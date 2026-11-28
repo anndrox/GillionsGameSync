@@ -137,6 +137,18 @@ internal static class CollectibleReadinessTests {
         var folklore = CollectibleSnapshotPolicy.Capture(() => character, identity, [new("cards", () => new long[] { 1 }), new("folkloreBookIds", () => throw new CollectibleSourceUnavailableException("PlayerState"))]);
         Check(SyncSectionReport.LogLine(Report(folklore).Single()) == "Gillions Game Sync: Collections sent without folklore tomes (PlayerState not loaded).",
             "a native state that isn't loaded is named without a row");
+        // Titles (Testing): an unloaded title list leaves only titleIds out, named with its source and no row, and the rest is sent.
+        var titles = CollectibleSnapshotPolicy.Capture(() => character, identity, [new("cards", () => new long[] { 1 }), new("mounts", () => new long[] { 7 }),
+            new("titleIds", () => throw new CollectibleSourceUnavailableException("TitleList"))]);
+        var titlesJson = Json(titles);
+        Check(!titlesJson.TryGetProperty("titleIds", out _) && titlesJson.GetProperty("cards")[0].GetInt64() == 1 && titlesJson.GetProperty("mounts")[0].GetInt64() == 7,
+            "titles not loaded: only titleIds is left out, never sent empty, and the rest is sent");
+        Check(titles.Withheld.SequenceEqual(["collectibles.titleIds:NotLoaded:TitleList:"]), "titles not loaded: named as withheld with the TitleList source");
+        Check(!CollectibleSnapshotPolicy.ClearedWhenOmitted.Contains("titleIds"), "titles never withhold the whole send");
+        Check(SyncSectionReport.LogLine(Report(titles).Single()) == "Gillions Game Sync: Collections sent without titles (TitleList not loaded).",
+            "titles not loaded: the log names the list and its source");
+        var loadedTitles = Json(CollectibleSnapshotPolicy.Capture(() => character, identity, [new("cards", () => new long[] { 1 }), new("titleIds", () => Array.Empty<long>())]));
+        Check(loadedTitles.GetProperty("titleIds").GetArrayLength() == 0, "a loaded title list with nothing unlocked is sent as an empty list");
         Check(new CollectibleSourceUnavailableException("Bad name; drop table", 1).SourceName == "", "a source name that isn't a plain identifier is dropped");
         Console.WriteLine($"Collectible readiness PASS: {checks}; managed fault/lifecycle fixtures, not physical FFXIV proof.");
     }

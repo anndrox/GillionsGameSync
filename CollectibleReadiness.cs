@@ -82,7 +82,7 @@ internal static class CollectibleSnapshotPolicy {
         ["portraitFrames"] = "portrait frames", ["portraitPoses"] = "portrait poses", ["masterRecipeBookIds"] = "master recipe books",
         ["folkloreBookIds"] = "folklore tomes",
         // Testing's gallery ownership keys.
-        ["facewearGlassesIds"] = "facewear", ["hairstyleUnlockLinks"] = "hairstyles", ["outfitSetIds"] = "outfits",
+        ["facewearGlassesIds"] = "facewear", ["hairstyleUnlockLinks"] = "hairstyles", ["outfitSetIds"] = "outfits", ["titleIds"] = "titles",
     };
 
     internal static string Label(string key) => Labels.TryGetValue(key, out var label) ? label : key;

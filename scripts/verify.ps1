@@ -78,6 +78,7 @@ if (!$NoFileDeletion) { & (Join-Path $root 'tests/package-manifest-contract-test
 & (Join-Path $root 'tests/testing-site-admission-contract-test.ps1')
 & (Join-Path $root 'tests/bardings-collector-contract-test.ps1')
 & (Join-Path $root 'tests/folklore-collector-contract-test.ps1')
+& (Join-Path $root 'tests/titles-collector-contract-test.ps1')
 & (Join-Path $root 'tests/performance-contract-test.ps1')
 & (Join-Path $root 'tests/audit-orchestration-contract-test.ps1')
 & (Join-Path $root 'tests/stable-readiness-contract-test.ps1')
