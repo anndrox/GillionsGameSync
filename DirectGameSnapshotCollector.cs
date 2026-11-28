@@ -180,6 +180,8 @@ public static class DirectGameSnapshotCollector {
                 new("facewearGlassesIds", () => CollectibleOwnership.WithinLimit(CollectibleCollector.ReadFacewear(dataManager, unlockState, budget))),
                 new("hairstyleUnlockLinks", () => CollectibleOwnership.WithinLimit(CollectibleCollector.ReadHairstyleUnlockLinks(dataManager, unlockState, budget))),
                 new("outfitSetIds", () => CollectibleOwnership.WithinLimit(CollectibleCollector.ReadOutfitSetIds(dataManager))),
+                // Titles last, so the earlier lists keep their payload order.
+                new("titleIds", () => CollectibleOwnership.WithinLimit(CollectibleCollector.ReadTitles(dataManager, unlockState, budget))),
 #endif
             ]);
             if (collectibles.Payload is not null) yield return new GameSnapshot(CollectibleSnapshotPolicy.Resource, collectibles.Payload);
@@ -951,6 +953,12 @@ internal static class CollectibleCollector {
         var dresser = new List<uint>(800);
         foreach (var itemId in manager->PrismBoxItemIds) dresser.Add(itemId);
         return CollectibleOwnership.OutfitSetIds(sets.Select(row => row.RowId), dresser, ArmoireCollector.OwnedItemIds(dataManager) ?? []);
+    }
+    // Titles: every unlocked Title row, sent as titleIds. The game sends the client the title list only when the player asks for
+    // it in game; until then the list is left out and named (TitleList), never sent empty, and the Site keeps the last one.
+    public static long[] ReadTitles(IDataManager dataManager, IUnlockState unlockState, NativeRowBudget budget) {
+        if (!unlockState.IsTitleListLoaded) throw new CollectibleSourceUnavailableException("TitleList");
+        return Read<Lumina.Excel.Sheets.Title>(dataManager, unlockState.IsTitleUnlocked, budget);
     }
 #endif
     public static long[] ReadMasterRecipeBooks(IDataManager dataManager, IUnlockState unlockState, NativeRowBudget budget) => Read<SecretRecipeBook>(dataManager, unlockState.IsSecretRecipeBookUnlocked, budget);
