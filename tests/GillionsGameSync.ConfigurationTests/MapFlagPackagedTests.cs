@@ -18,9 +18,11 @@ internal static class MapFlagPackagedTests {
         var configType = TypeOf("PluginConfiguration");
         var setting = configType.GetProperty("EnableMapFlagRequests");
         var testing = assembly.GetName().Name == "GillionsGameSyncTest";
-        Check((assembly.GetType("GillionsGameSync.MapFlagPolicy") is not null) == testing, "Testing-only request parser");
-        Check((setting is not null) == testing, "Testing-only local setting");
-        if (!testing) return;
+        // Testing and Stable (1.0.31.17+) both carry map flags.
+        Check(assembly.GetType("GillionsGameSync.MapFlagPolicy") is not null, "request parser in both channels");
+        Check(setting is not null, "local setting in both channels");
+        Check(((string[])TypeOf("PermissionAuthority").GetField("Keys", statics)!.GetValue(null)!).Contains("mapFlags"),
+            "mapFlags permission key in both channels");
         var config = Activator.CreateInstance(configType)!;
         Check((bool)setting!.GetValue(config)!, "new configuration defaults On");
         Check((bool)setting.GetValue(JsonConvert.DeserializeObject("{}", configType))!, "existing configuration upgrades to On");
@@ -44,7 +46,7 @@ internal static class MapFlagPackagedTests {
         configType.GetProperty("EnablePartyFinderLinkRequests")!.SetValue(config, false);
         configType.GetProperty("AutomaticallyShowHuntMap")!.SetValue(config, false);
         configType.GetProperty("ActiveSession")!.SetValue(config, TypeOf("PairedSession").GetMethod("Create")!
-            .Invoke(null, ["https://test.gillions.app", device, token]));
+            .Invoke(null, [testing ? "https://test.gillions.app" : "https://gillions.app", device, token]));
         Set("configuration", config);
         Set("activeOwnedState", Activator.CreateInstance(TypeOf("OwnedCharacterState"))!);
         var authorityType = TypeOf("PermissionAuthority");
@@ -89,6 +91,6 @@ internal static class MapFlagPackagedTests {
         // Public SDK constructor, no game method is invoked.
         Check(typeof(MapLinkPayload).GetConstructor([typeof(uint), typeof(uint), typeof(float), typeof(float), typeof(float)]) is not null,
             "public SDK supports human-readable map coordinates");
-        Console.WriteLine($"Packaged map flags PASS: {checks} permission, upgrade, channel and SDK checks. Synthetic only.");
+        Console.WriteLine($"Packaged map flags PASS ({(testing ? "Testing" : "Stable")}): {checks} permission, upgrade, channel and SDK checks. Synthetic only.");
     }
 }

@@ -1,11 +1,12 @@
 # Website map flags
 
-Testing candidate 0.0.114.0. In-game TEST acceptance is pending the Site side
-being available and the PP arranging a flag in another zone.
+Testing from 0.0.114.0; Stable from 1.0.31.17. Both channels run the same code.
+Testing reaches only test.gillions.app and Stable reaches gillions.app, so each
+Site offers map flags only to the product it admits.
 
 The device permission key is `mapFlags`, labelled "Map flags from the site",
 with scope `server:game-sync:receive:map-flag:v1`. The plugin setting
-`EnableMapFlagRequests` starts On for new and upgraded Testing configurations.
+`EnableMapFlagRequests` starts On for new and upgraded configurations in both channels.
 A saved local Off blocks delivery. A fresh Site permission must also permit
 delivery. A missing permission does not authorise a flag.
 

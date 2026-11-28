@@ -89,6 +89,16 @@ internal static class MapFlagTests {
         var off = JsonSerializer.SerializeToElement(MapFlagPolicy.PollBody("0.0.114.0", true, false, false));
         check(off.EnumerateObject().Count() == 2 && !off.TryGetProperty("nativeRequests", out _),
             "Map flags Off retains the existing item-only poll");
+        // Stable 1.0.31.16 and earlier sent exactly these bodies; with map flags Off the shared body is byte-identical.
+        foreach (var pf in new[] { false, true }) {
+            object before = pf
+                ? new { capability = "native_item_link", pluginVersion = "1.0.31.16",
+                    nativeRequests = new { contract = "native-requests-v1", contractVersion = 1, capabilities = new[] { "native_party_finder_link_v1" } } }
+                : new { capability = "native_item_link", pluginVersion = "1.0.31.16" };
+            foreach (var items in new[] { false, true })
+                check(JsonSerializer.Serialize(MapFlagPolicy.PollBody("1.0.31.16", items, pf, false)) == JsonSerializer.Serialize(before),
+                    "Map flags Off sends the pre-map-flag Stable poll body");
+        }
         var mapOnly = JsonSerializer.SerializeToElement(MapFlagPolicy.PollBody("0.0.114.0", false, false, true));
         check(mapOnly.GetProperty("requestTypes").EnumerateArray().Select(x => x.GetString()).SequenceEqual(["map_flag"]),
             "Map flags work independently of item and PF permission");

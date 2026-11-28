@@ -17,13 +17,13 @@ internal sealed class PermissionAuthority {
     internal const string Origin = "https://test.gillions.app";
     internal static readonly string[] Keys = ["marketContribution", "partyFinderContribution", "personalHunts",
         "personalSubmarines", "huntRoutingLocation", "itemLinks", "partyFinderLinks", "automaticHuntMaps", "desynthesisResults"
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         , "mapFlags"
 #endif
     ];
     private const string DesynthesisPermission = "desynthesisResults";
     private static readonly string[] OptionalKeys = [DesynthesisPermission
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         , "mapFlags"
 #endif
     ];

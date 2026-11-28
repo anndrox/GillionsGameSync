@@ -104,8 +104,13 @@ print('Testing awareness wiring PASS: current claimed Hunt, local exact flags an
 
 map_flag=(root/'MapFlagRequests.cs').read_text(encoding='utf-8')
 map_plugin=(root/'PluginMapFlags.cs').read_text(encoding='utf-8')
-assert map_flag.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_HUNT_MAP_TESTS')
-assert map_plugin.startswith('#if GILLIONS_TEST_BUILD\n')
+# Map flags ship in Testing and Stable (1.0.31.17+); only the separate Testing identity differs.
+assert map_flag.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_HUNT_MAP_TESTS\n')
+assert map_plugin.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n')
+authority_src=(root/'PermissionAuthority.cs').read_text(encoding='utf-8')
+assert authority_src.count('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        , "mapFlags"\n#endif') == 2
+public_ui_src=(root/'PluginPublicUi.cs').read_text(encoding='utf-8')
+assert '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n            SettingsGroup("Website map flags");' in public_ui_src
 assert 'MapFlagPolicy.PollBody(PluginVersion, itemLinksAllowed, pfAllowed, mapFlagsAllowed)' in p
 assert 'await ProcessMapFlagAsync(permit, pollDocument.RootElement, commandClock)' in p
 assert 'server:game-sync:receive:map-flag:v1' in map_flag and 'Map flags from the site' in map_flag
@@ -119,4 +124,4 @@ assert 'attempts.TryBegin(request.RequestId)' in map_flag and 'lock (gate)' in m
 assert 'EnableMapFlagRequests { get; set; } = true' in p
 permissions=(root/'PluginPermissions.cs').read_text()
 assert '|| MapFlagsEnabled' in permissions and 'requestLifetime.InvalidateItemLinks()' in permissions
-print('Testing map flags use the existing website lane, shared attempt memory, pre-consume catalog gate and public framework map API.')
+print('Testing and Stable map flags use the existing website lane, shared attempt memory, pre-consume catalog gate and public framework map API.')

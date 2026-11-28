@@ -96,7 +96,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private volatile string personalStatus = "Private Hunt/submarine sync OFF. Local retention and ordinary sync are independent.";
     private PartyFinderLinkRequestProcessor partyFinderLinkProcessor = new();
     private bool observedPartyFinderLinks;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     private bool observedMapFlags;
 #endif
     private volatile string partyFinderLinkStatus = "Party Finder website links OFF; existing item links unchanged.";
@@ -313,7 +313,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (!string.IsNullOrWhiteSpace(configuration.DeviceToken)) { configuration.PairingRequired = true; RequestConfigurationSave(); }
         }
         observedAutomaticSync = configuration.AutomaticSync; observedItemLinks = configuration.EnableItemLinkRequests;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         observedMapFlags = configuration.EnableMapFlagRequests;
 #endif
         if (!evidenceBudget.Measure(configuration.OwnedCharacters.Values).Fits && !configuration.CoverageGap.Paused) {
@@ -878,20 +878,11 @@ public sealed partial class Plugin : IDalamudPlugin {
             var pfAllowed = await framework.RunOnFrameworkThread(() => PartyFinderLinksPermitted(permit));
             // Each delivery advertises only its own effective permission.
             // The existing item-link lane owns the single request in flight.
-#if GILLIONS_TEST_BUILD
+            // With map flags off this is the body Stable sent before map flags: the PF capability only when PF is permitted.
             var mapFlagsAllowed = await framework.RunOnFrameworkThread(() => MapFlagPermitted(permit));
             var itemLinksAllowed = await framework.RunOnFrameworkThread(() => ItemLinksEnabled);
             using var pollRequest = Request("/api/game-sync/item-links/poll", permit,
                 MapFlagPolicy.PollBody(PluginVersion, itemLinksAllowed, pfAllowed, mapFlagsAllowed));
-#else
-            using var pollRequest = pfAllowed
-                ? Request("/api/game-sync/item-links/poll", permit, new {
-                    capability = "native_item_link", pluginVersion = PluginVersion,
-                    nativeRequests = new { contract = PartyFinderLinkPolicy.Contract, contractVersion = 1,
-                        capabilities = new[] { PartyFinderLinkPolicy.Capability } }
-                })
-                : Request("/api/game-sync/item-links/poll", permit, new { capability = "native_item_link", pluginVersion = PluginVersion });
-#endif
 #else
             using var pollRequest = Request("/api/game-sync/item-links/poll", permit, new { capability = "native_item_link", pluginVersion = PluginVersion });
 #endif
@@ -922,7 +913,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (pollDocument.RootElement.TryGetProperty("request", out var typedRequest) && typedRequest.ValueKind == JsonValueKind.Object
                 && typedRequest.TryGetProperty("requestType", out var requestType)
                 && !(requestType.ValueKind == JsonValueKind.String && requestType.GetString() == "item")) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 if (requestType.ValueKind == JsonValueKind.String && requestType.GetString() == MapFlagPolicy.RequestType) {
                     await ProcessMapFlagAsync(permit, pollDocument.RootElement, commandClock);
                 } else
@@ -2137,7 +2128,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             requestLifetime.InvalidateAutomatic(); ClearTransientState();
             if (observedAutomaticSync) nextAutomaticSyncUtc = DateTime.MinValue;
         }
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (observedMapFlags != configuration.EnableMapFlagRequests) {
             observedMapFlags = configuration.EnableMapFlagRequests;
             requestLifetime.InvalidateItemLinks();
@@ -3065,9 +3056,7 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public bool AutomaticSync { get; set; } = true;
     public bool EnableItemLinkRequests { get; set; } = true;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-#if GILLIONS_TEST_BUILD
     public bool EnableMapFlagRequests { get; set; } = true;
-#endif
     public bool EnablePartyFinderLinkRequests { get; set; }
     public bool AutomaticallyShowHuntMap { get; set; }
 #endif

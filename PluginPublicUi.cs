@@ -323,7 +323,7 @@ public sealed partial class Plugin {
         if(ImGui.BeginTabItem("General")) {
             Label("Window placement and resizing follow Dalamud. Drag a window edge to resize it; shorter windows scroll. Game Sync never automates gameplay.");
             DrawHuntSettings();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             SettingsGroup("Website map flags");
             var mapFlags = configuration.EnableMapFlagRequests;
             if (ImGui.Checkbox(MapFlagPolicy.Label, ref mapFlags))
