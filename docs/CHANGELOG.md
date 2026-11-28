@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.17 (Stable candidate)
+
+Gillions can put a flag on your map when you choose a place on the site, including an ordinary hunt mark at its area centre. See the [release notes](releases/v1.0.31.17.md).
+
 ## 1.0.31.16 (Stable candidate)
 
 A Hunt bill you pick up again with the same order number starts from its own count once Key Items shows the old one ended. The October 2026 game builds are no longer listed. See the [release notes](releases/v1.0.31.16.md).
