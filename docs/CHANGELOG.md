@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.16 (Stable candidate)
+
+A Hunt bill you pick up again with the same order number starts from its own count once Key Items shows the old one ended. The October 2026 game builds are no longer listed. See the [release notes](releases/v1.0.31.16.md).
+
 ## 1.0.31.15 (Stable candidate)
 
 Hunt Progress puts the mark you are hunting at the top and fits each mark on one line. See the [release notes](releases/v1.0.31.15.md).
