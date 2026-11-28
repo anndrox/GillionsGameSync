@@ -54,7 +54,7 @@ The request has exactly these fields.
 | territoryId, mapId | Positive uint IDs |
 | mapX, mapY | Finite numbers in 0 through 100 |
 | label | 1 through 120 characters under Hunt's plain-text rules |
-| source | `vendor`, `quest`, `card_match` or `fate` |
+| source | `vendor`, `quest`, `card_match`, `fate` or `hunt` (an ordinary hunt mark at its area centre) |
 
 Unknown, duplicate, missing or mistyped fields are rejected. Hunt and map flags
 share one thread-safe FIFO of 128 attempted IDs. Attempted claims survive

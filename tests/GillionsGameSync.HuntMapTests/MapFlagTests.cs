@@ -30,11 +30,11 @@ internal static class MapFlagTests {
             var extra = Fixture(); extra["request"]![name] = 1;
             check(Parse(extra) is null, "Map flag rejects additional " + name);
         }
-        foreach (var source in new[] { "vendor", "quest", "card_match", "fate" }) {
+        foreach (var source in new[] { "vendor", "quest", "card_match", "fate", "hunt" }) {
             var value = Fixture(); value["request"]!["source"] = source;
             check(Parse(value) is not null, "Map flag source " + source);
         }
-        foreach (var source in new[] { "hunt", "Vendor", "card", "", "quest " }) {
+        foreach (var source in new[] { "Hunt", "hunt ", "hunts", "hunt_mark", "elite", "Vendor", "card", "", "quest " }) {
             var value = Fixture(); value["request"]!["source"] = source;
             check(Parse(value) is null, "Map flag rejects unsupported source " + source);
         }
