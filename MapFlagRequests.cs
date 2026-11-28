@@ -37,7 +37,7 @@ internal static class MapFlagPolicy {
         && float.IsFinite(request.MapX) && float.IsFinite(request.MapY)
         && request.MapX is >= 0 and <= 100 && request.MapY is >= 0 and <= 100
         && HuntMapPolicy.Text(request.Label, 120)
-        && request.Source is "vendor" or "quest" or "card_match" or "fate";
+        && request.Source is "vendor" or "quest" or "card_match" or "fate" or "hunt";
 
     internal static MapFlagRequest? Parse(JsonElement root, DateTime now) {
         try {
