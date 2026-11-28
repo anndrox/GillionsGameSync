@@ -78,6 +78,23 @@ internal static class SyncSectionReportTests {
         foreach (var shown in new[] { SyncSectionReport.AchievementsStep, "Gillions paused updates for Inventory. Game Sync will retry. " + SyncSectionReport.AchievementsStep,
             "Gillions paused updates for Inventory. Game Sync will retry. Not ready yet, kept unchanged on Gillions: Currencies, Collections (not ready: minions). Collections were sent without portrait conditions (not ready yet). Try again in a moment. " + SyncSectionReport.AchievementsStep })
             Check(PublicConnectionPresentation.ActionMessage(shown) == shown, "the window shows: " + shown);
+        // Titles (Testing): an unloaded title list names its window step; left out on its own it doesn't ask to try again.
+        var titlesOnly = SyncSectionReport.Message(SyncSectionReport.Build(["collectibles"], new HashSet<string> { "collectibles" },
+            ["collectibles.titleIds:NotLoaded:TitleList:"], noParks, now, none), anySent: true);
+        Check(titlesOnly == "Collections were sent without titles (not ready yet). " + SyncSectionReport.TitlesStep
+            && PublicConnectionPresentation.ActionMessage(titlesOnly) == titlesOnly, "titles alone: the window step, no try again (" + titlesOnly + ")");
+        var titlesAndMore = SyncSectionReport.Message(SyncSectionReport.Build(["achievements", "collectibles"], new HashSet<string> { "collectibles" },
+            ["achievements:NotLoaded", "collectibles.folkloreBookIds:NotLoaded:PlayerState:", "collectibles.titleIds:NotLoaded:TitleList:"], noParks, now, none), anySent: true);
+        Check(titlesAndMore == "Collections were sent without folklore tomes, titles (not ready yet). Try again in a moment. " + SyncSectionReport.AchievementsStep + " " + SyncSectionReport.TitlesStep
+            && PublicConnectionPresentation.ActionMessage(titlesAndMore) == titlesAndMore, "titles with another list and Achievements: try again and both steps (" + titlesAndMore + ")");
+        var titlesStopped = SyncSectionReport.Message(SyncSectionReport.Build(["collectibles"], new HashSet<string>(),
+            ["collectibles.titleIds:NotLoaded:TitleList:", "collectibles:NotLoaded"], noParks, now, none), anySent: false);
+        Check(titlesStopped == "Not ready yet, kept unchanged on Gillions: Collections (not ready: titles). Try again in a moment. " + SyncSectionReport.TitlesStep
+            && PublicConnectionPresentation.ActionMessage(titlesStopped) == titlesStopped, "Collections not sent with titles among the lists: try again and the step (" + titlesStopped + ")");
+        Check(!SyncSectionReport.Message(partial, anySent: true).Contains(SyncSectionReport.TitlesStep, StringComparison.Ordinal), "no titles step when titles weren't left out");
+        foreach (var refused in new[] { " " + SyncSectionReport.TitlesStep, SyncSectionReport.TitlesStep + " synthetic-bearer", SyncSectionReport.TitlesStep + " " + SyncSectionReport.AchievementsStep,
+            "Not ready yet, kept unchanged on Gillions: Currencies. " + SyncSectionReport.TitlesStep })
+            Check(PublicConnectionPresentation.ActionMessage(refused).Length == 0, "the window refuses: [" + refused + "]");
         foreach (var refused in new[] { "", " " + SyncSectionReport.AchievementsStep, SyncSectionReport.AchievementsStep + " synthetic-bearer", "Try again in a moment. synthetic-token" })
             Check(PublicConnectionPresentation.ActionMessage(refused).Length == 0, "the window refuses: [" + refused + "]");
         Check(SyncSectionReport.LogLine(partial[1]) == "Gillions Game Sync: Collections sent without portrait conditions (BannerCondition row 123 missing), folklore tomes (PlayerState not loaded).",

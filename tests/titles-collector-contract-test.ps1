@@ -20,4 +20,11 @@ if ($readiness -match '"titleIds"[^\r\n]*ClearedWhenOmitted|ClearedWhenOmitted[^
     throw 'Titles must never withhold the whole Collections send.'
 }
 
+$report = Get-Content (Join-Path $root 'SyncSectionReport.cs') -Raw
+if ($report -notmatch 'internal const string TitlesStep = "Open Character > Profile > Acquired Titles once, then sync\.";' -or
+    $report -notmatch 'if \(titles\) sentences\.Add\(TitlesStep\);' -or
+    $report -notmatch 'list\.Key == "titleIds" && list\.Source == "TitleList"') {
+    throw 'An unloaded title list must tell the player to open Acquired Titles once, as the owner checked in game.'
+}
+
 Write-Output 'Titles collector contract passed.'

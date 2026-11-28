@@ -152,24 +152,31 @@ internal static class SyncSectionReport {
     }
 
     internal const string AchievementsStep = "Open the Achievements window in game, then sync again.";
+    // The game has the title list only once its window has been opened this login (Testing's titleIds).
+    internal const string TitlesStep = "Open Character > Profile > Acquired Titles once, then sync.";
+
+    private static bool WaitsForTitlesWindow(SyncSectionList list) => list.Key == "titleIds" && list.Source == "TitleList";
 
     // The Sync now result. "Sync completed." only when every section was sent or unchanged (a section that only loads with
     // its window open doesn't count against it); otherwise it names what was paused, what wasn't ready and which Collections
-    // lists were left out, and "Try again in a moment." only when trying again can help. Achievements name their step.
+    // lists were left out, and "Try again in a moment." only when trying again can help. Achievements and titles name
+    // their step; titles left out on their own don't ask to try again, since waiting doesn't load them.
     internal static string Message(IReadOnlyList<SyncSectionStatus> statuses, bool anySent) {
         var paused = statuses.Where(status => status.Reason is SiteRefused or SiteRetryWait).Select(status => Name(status.Resource)).ToArray();
         var notReady = statuses.Where(status => status.Outcome == SyncSectionOutcome.Skipped && status.Reason is not (SiteRefused or SiteRetryWait or NotOpened or AchievementsWindow))
             .Select(status => status.Lists.Count > 0 ? $"{Name(status.Resource)} (not ready: {Labels(status)})" : Name(status.Resource)).ToArray();
         var partial = statuses.Where(status => status.Outcome != SyncSectionOutcome.Skipped && status.Lists.Count > 0).ToArray();
         var achievements = statuses.Any(status => status.Outcome == SyncSectionOutcome.Skipped && status.Reason == AchievementsWindow);
+        var titles = statuses.Any(status => status.Lists.Any(WaitsForTitlesWindow));
         if (paused.Length == 0 && notReady.Length == 0 && partial.Length == 0 && !achievements)
             return anySent ? "Sync completed." : "Your supported data is already current.";
         var sentences = new List<string>();
         if (paused.Length > 0) sentences.Add($"Gillions paused updates for {string.Join(", ", paused)}. Game Sync will retry.");
         if (notReady.Length > 0) sentences.Add($"Not ready yet, kept unchanged on Gillions: {string.Join(", ", notReady)}.");
         foreach (var status in partial) sentences.Add($"{Name(status.Resource)} were sent without {Labels(status)} (not ready yet).");
-        if (notReady.Length > 0 || partial.Length > 0) sentences.Add("Try again in a moment.");
+        if (notReady.Length > 0 || partial.Any(status => status.Lists.Any(list => !WaitsForTitlesWindow(list)))) sentences.Add("Try again in a moment.");
         if (achievements) sentences.Add(AchievementsStep);
+        if (titles) sentences.Add(TitlesStep);
         return string.Join(" ", sentences);
     }
 
@@ -185,10 +192,12 @@ internal static class SyncSectionReport {
         var paused = "Gillions paused updates for " + List(name) + "\\. Game Sync will retry\\.";
         var notReady = "Not ready yet, kept unchanged on Gillions: " + List(notReadyItem) + "\\.";
         var partial = name + " were sent without " + labels + " \\(not ready yet\\)\\.";
-        var tryAgain = "(?:(?:" + notReady + ")(?: " + partial + ")*|" + partial + "(?: " + partial + ")*) Try again in a moment\\.";
+        // Not-ready sentences always end with "Try again"; left-out sentences alone may not (titles only).
+        var tryAgain = "(?:(?:" + notReady + ")(?: " + partial + ")* Try again in a moment\\.|" + partial + "(?: " + partial + ")*(?: Try again in a moment\\.)?)";
         var step = Regex.Escape(AchievementsStep);
-        // paused, then the not-ready and left-out sentences with "Try again", then the Achievements step; at least one of them.
-        return new Regex("^(?=.)(?:" + paused + ")?(?:(?<=\\.) )?(?:" + tryAgain + ")?(?:(?<=\\.) )?(?:" + step + ")?$", RegexOptions.CultureInvariant);
+        var titlesStep = Regex.Escape(TitlesStep);
+        // paused, then the not-ready and left-out sentences, then the Achievements step, then the titles step; at least one of them.
+        return new Regex("^(?=.)(?:" + paused + ")?(?:(?<=\\.) )?(?:" + tryAgain + ")?(?:(?<=\\.) )?(?:" + step + ")?(?:(?<=\\.) )?(?:" + titlesStep + ")?$", RegexOptions.CultureInvariant);
     }
 
     internal static bool IsMessage(string value) => MessageShape.IsMatch(value);
