@@ -21,4 +21,7 @@ assert catch.index('!PermitIsCurrent(operationPermit)) return;') < catch.index('
 assert 'if (submitted > 0) characterRefusals.Reset();' in sync
 reset = plugin.split('private void ResetSessionContext()', 1)[1].split('private void RefreshSessionContext()', 1)[0]
 assert 'characterRefusals?.Reset();' in reset
+# Presence retries use the capped policy: a server Retry-After can't stretch the wait past MaximumBackoffSeconds.
+assert 'RetainerPresencePolicy.FailureDelay(presenceFailureCount' in presence and 'serverDelay > delay' not in presence
+assert presence.count('log.Information(') == 2 and 'RetainerPresencePolicy.LostLine(' in presence and 'RetainerPresencePolicy.RecoveredLine(' in presence
 print('Character refusal back-off wiring PASS: captures before the gate, uploads after it; presence never clears it; current-permit refusals only.')

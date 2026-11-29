@@ -256,6 +256,19 @@ Assert(emptyState.RosterObservation.Status == "authoritative_empty" && emptyStat
 Assert(RetainerPresencePolicy.NextSuccessDelay(5) == TimeSpan.FromSeconds(35)
     && RetainerPresencePolicy.NextFailureDelay(20, 5) == TimeSpan.FromSeconds(300),
     "presence cadence must use bounded jitter and capped exponential backoff");
+// A server Retry-After lengthens a presence retry only up to the 5-minute cap.
+Assert(RetainerPresencePolicy.FailureDelay(1, 0, null) == TimeSpan.FromSeconds(10)
+    && RetainerPresencePolicy.FailureDelay(1, 0, TimeSpan.FromSeconds(30)) == TimeSpan.FromSeconds(30)
+    && RetainerPresencePolicy.FailureDelay(1, 0, TimeSpan.FromSeconds(5)) == TimeSpan.FromSeconds(10)
+    && RetainerPresencePolicy.FailureDelay(1, 0, TimeSpan.FromHours(2)) == TimeSpan.FromSeconds(300)
+    && RetainerPresencePolicy.FailureDelay(20, 5, TimeSpan.FromDays(1)) == TimeSpan.FromSeconds(300)
+    && RetainerPresencePolicy.FailureDelay(3, 0, TimeSpan.FromSeconds(-30)) == TimeSpan.FromSeconds(40),
+    "a server Retry-After can lengthen a presence retry but never past the cap");
+Assert(RetainerPresencePolicy.LostLine("HttpRequestException", null) == "Gillions Game Sync: lost contact with Gillions (HttpRequestException); retrying at least every 5 minutes."
+    && RetainerPresencePolicy.LostLine("GillionsHttpException", 503) == "Gillions Game Sync: lost contact with Gillions (HTTP 503); retrying at least every 5 minutes."
+    && RetainerPresencePolicy.RecoveredLine(1) == "Gillions Game Sync: back in contact with Gillions after 1 failed attempt."
+    && RetainerPresencePolicy.RecoveredLine(4) == "Gillions Game Sync: back in contact with Gillions after 4 failed attempts.",
+    "presence outage and recovery log lines name only the error type or HTTP status");
 var presenceResponse = JsonSerializer.Serialize(new { ok = true, schemaVersion = 1, serverTimeUtc = ventureNow,
     recommendedHeartbeatSeconds = 30, onlineWindowSeconds = 90, maximumBackoffSeconds = 300,
     featureCompatibility = new { observations = "supported", results = "supported", planner = "server_disabled" } });

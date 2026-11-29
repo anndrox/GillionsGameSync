@@ -524,6 +524,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (!RetainerPresenceResponsePolicy.TryParse(responseJson, RetainerClient, out var uploadSupported))
                 throw new InvalidOperationException("Invalid presence response.");
             await CommitAsync(permit, _ => {
+                if (presenceFailureCount > 0) log.Information("{Line}", RetainerPresencePolicy.RecoveredLine(presenceFailureCount));
                 retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0;
                 ObserveSyncStatusContract(responseJson);
                 ClearConnectionFailure(presence: true);
@@ -573,6 +574,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (error is NullReferenceException) backgroundObservation.Report("presence", error);
                 ObserveConnectionFailure(error);
                 permissionAuthority.Invalidate(); ReconcilePermissions(force: true);
+                if (presenceFailureCount == 0)
+                    log.Information("{Line}", RetainerPresencePolicy.LostLine(error.GetType().Name, (error as GillionsHttpException)?.Status));
                 ClearRetainerServerAcceptance(); presenceFailureCount++;
 #if GILLIONS_TEST_BUILD
                 PauseAppearance();
@@ -582,8 +585,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 travelAccepted = false; ClearTravelPending();
                 huntFocus.Clear();
 #endif
-                var delay = RetainerPresencePolicy.NextFailureDelay(presenceFailureCount, Random.Shared.Next(-5, 6));
-                if (error is GillionsHttpException { RetryAfter: { } serverDelay } && serverDelay > delay) delay = serverDelay;
+                var delay = RetainerPresencePolicy.FailureDelay(presenceFailureCount, Random.Shared.Next(-5, 6), (error as GillionsHttpException)?.RetryAfter);
                 nextRetainerPresenceUtc = DateTime.UtcNow.Add(delay);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 nextHuntFocusPresenceUtc = nextRetainerPresenceUtc; // Priority cannot bypass existing failure backoff.
