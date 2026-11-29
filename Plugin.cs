@@ -159,6 +159,9 @@ public sealed partial class Plugin : IDalamudPlugin {
     private string lastRetainerVentureResultProbeStatus = "inactive";
     private bool presenceInFlight;
     private int presenceFailureCount;
+    // The last presence Gillions accepted this session; the Connected row reads it.
+    private DateTime? lastPresenceSuccessUtc;
+    private static readonly TimeSpan SitePresenceInterval = TimeSpan.FromSeconds(15);
     private ulong activeRetainerCharacterContentId;
     private bool retainerUploadServerSupported;
     // Per-section sync diagnostics for the logged-in character, this session only (framework thread).
@@ -524,7 +527,8 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (!RetainerPresenceResponsePolicy.TryParse(responseJson, RetainerClient, out var uploadSupported))
                 throw new InvalidOperationException("Invalid presence response.");
             await CommitAsync(permit, _ => {
-                retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0;
+                if (presenceFailureCount > 0) log.Information("{Line}", RetainerPresencePolicy.RecoveredLine(presenceFailureCount));
+                retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0; lastPresenceSuccessUtc = DateTime.UtcNow;
                 ObserveSyncStatusContract(responseJson);
                 ClearConnectionFailure(presence: true);
                 var permissionsAccepted = ApplyPermissions(responseJson, permit, response, Stopwatch.GetElapsedTime(permissionRequestStarted));
@@ -560,7 +564,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (NativeProduct.TransportOrigin(permit.Origin) && FateIdleDiscovery.PresenceAuthorized(responseJson)) fateSender.Wake(Environment.TickCount64);
 #endif
 #endif
-                nextRetainerPresenceUtc = DateTime.UtcNow.Add(SitePermissionOrigin ? TimeSpan.FromSeconds(15)
+                nextRetainerPresenceUtc = DateTime.UtcNow.Add(SitePermissionOrigin ? SitePresenceInterval
                     : RetainerPresencePolicy.NextSuccessDelay(Random.Shared.Next(-5, 6)));
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 nextHuntFocusPresenceUtc = huntFocus.Supported
@@ -573,6 +577,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (error is NullReferenceException) backgroundObservation.Report("presence", error);
                 ObserveConnectionFailure(error);
                 permissionAuthority.Invalidate(); ReconcilePermissions(force: true);
+                if (presenceFailureCount == 0)
+                    log.Information("{Line}", RetainerPresencePolicy.LostLine(error.GetType().Name, (error as GillionsHttpException)?.Status));
                 ClearRetainerServerAcceptance(); presenceFailureCount++;
 #if GILLIONS_TEST_BUILD
                 PauseAppearance();
@@ -582,8 +588,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 travelAccepted = false; ClearTravelPending();
                 huntFocus.Clear();
 #endif
-                var delay = RetainerPresencePolicy.NextFailureDelay(presenceFailureCount, Random.Shared.Next(-5, 6));
-                if (error is GillionsHttpException { RetryAfter: { } serverDelay } && serverDelay > delay) delay = serverDelay;
+                var delay = RetainerPresencePolicy.FailureDelay(presenceFailureCount, Random.Shared.Next(-5, 6), (error as GillionsHttpException)?.RetryAfter);
                 nextRetainerPresenceUtc = DateTime.UtcNow.Add(delay);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 nextHuntFocusPresenceUtc = nextRetainerPresenceUtc; // Priority cannot bypass existing failure backoff.
@@ -2053,6 +2058,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (disposed) return;
         var now = DateTime.UtcNow;
         requestLifetime.Invalidate(); ClearTransientState(); ClearRetainerServerAcceptance(); retainerUploadedAtUtc = DateTime.MinValue; ClearCharacterFailure();
+        lastPresenceSuccessUtc = null; // A new session proves contact again with its own presence.
         permissionAuthority.Bind("", ""); permissionTransitions.Clear(); permissionFreshFrom.Clear();
 #if GILLIONS_TEST_BUILD
         backgroundObservation.Run("appearance reset", (Plugin: this, ContentId: nextContentId, SamePairing: samePairing), now,

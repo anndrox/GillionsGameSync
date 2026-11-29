@@ -497,4 +497,15 @@ public static class RetainerPresencePolicy {
         var seconds = Math.Min(MaximumBackoffSeconds, 10 * (1 << (exponent - 1)));
         return TimeSpan.FromSeconds(Math.Clamp(seconds + Math.Clamp(jitterSeconds, -5, 5), 5, MaximumBackoffSeconds));
     }
+    // A server's Retry-After can lengthen the wait, but never past the cap, so a long value can't silence presence.
+    public static TimeSpan FailureDelay(int consecutiveFailures, int jitterSeconds, TimeSpan? serverRetryAfter) {
+        var delay = NextFailureDelay(consecutiveFailures, jitterSeconds);
+        var cap = TimeSpan.FromSeconds(MaximumBackoffSeconds);
+        return serverRetryAfter is { } server && server > delay ? (server < cap ? server : cap) : delay;
+    }
+    // One log line when presence first fails and one when it succeeds again; type names and HTTP status only.
+    public static string LostLine(string errorType, int? httpStatus) =>
+        $"Gillions Game Sync: lost contact with Gillions ({(httpStatus is { } status ? $"HTTP {status}" : errorType)}); retrying at least every {MaximumBackoffSeconds / 60} minutes.";
+    public static string RecoveredLine(int failedAttempts) =>
+        $"Gillions Game Sync: back in contact with Gillions after {failedAttempts} failed {(failedAttempts == 1 ? "attempt" : "attempts")}.";
 }

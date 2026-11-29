@@ -58,6 +58,21 @@ internal static class PublicExperienceTests {
         Check(PublicHealth.ConnectionState(true,false,"DEVICE_INVALID").Contains("revoked"),"revocation UX");
         Check(PublicHealth.ConnectionState(true,false,"VERSION_UNSUPPORTED")=="Update required","version UX");
         Check(PublicHealth.ConnectionState(false,true,"")=="Connecting","pairing UX");
+        // "Connected" only while the last accepted presence is within two heartbeats.
+        var beat=TimeSpan.FromSeconds(15); var at=new DateTime(2026,11,29,10,55,50,DateTimeKind.Utc);
+        string since=at.ToLocalTime().ToString("HH:mm",System.Globalization.CultureInfo.InvariantCulture);
+        Check(PublicHealth.Contact(true,at,at.AddSeconds(29),beat,false)=="Connected"
+            && PublicHealth.Contact(true,at,at.AddSeconds(30),beat,true)=="Connected","recent presence is Connected, even right after one failed retry");
+        Check(PublicHealth.Contact(true,at,at.AddSeconds(31),beat,false)==$"Not in touch with Gillions since {since}, retrying"
+            && PublicHealth.Contact(true,at,at.AddMinutes(36),beat,true)==$"Not in touch with Gillions since {since}, retrying","stale presence names when contact was last made");
+        Check(PublicHealth.Contact(true,null,at,beat,false)=="Connecting" && PublicHealth.Contact(true,null,at,beat,true)=="Not in touch with Gillions, retrying",
+            "no presence yet: Connecting, or not in touch once one has failed");
+        Check(PublicHealth.Contact(false,at,at.AddSeconds(5),beat,false)==PublicHealth.PausedLoggedOut
+            && PublicHealth.Contact(false,null,at,beat,true)==PublicHealth.PausedLoggedOut,"logged out says paused, never Connected");
+        foreach(string shown in new[]{PublicHealth.PausedLoggedOut,"Not in touch with Gillions, retrying",$"Not in touch with Gillions since {since}, retrying"})
+            Check(new PublicHealth(shown,"c","Ready","Ready","Ready","Ready",null,"Testing","0.0.116.0","2026.11.03.0000.0000").SupportSummary().Contains("\nConnection: "+shown+"\n"),"support summary keeps: "+shown);
+        foreach(string refused in new[]{"Not in touch with Gillions since 1:00, retrying","Not in touch with Gillions since 10:00, retrying synthetic-bearer","Paused: not logged in synthetic-token"})
+            Check(new PublicHealth(refused,"c","Ready","Ready","Ready","Ready",null,"Testing","0.0.116.0","2026.11.03.0000.0000").SupportSummary().Contains("\nConnection: Temporarily unavailable\n"),"support summary refuses: "+refused);
         foreach(string marker in new[]{"synthetic-bearer","synthetic-pairing","synthetic-cookie","synthetic-header","private-hunt-json","private-market-json","account-id-123"}) {
             var health=new PublicHealth(marker,marker,marker,marker,marker,marker,null,marker,marker,marker);
             Check(!health.SupportSummary().Contains(marker),"copy summary whitelist: "+marker);
