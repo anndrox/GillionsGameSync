@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.18 (Stable candidate)
+
+The Connected line in the Game Sync window now shows whether Gillions is actually hearing from Game Sync, and says when you are logged out. See the [release notes](releases/v1.0.31.18.md).
+
 ## 1.0.31.17 (Stable candidate)
 
 Gillions can put a flag on your map when you choose a place on the site, including an ordinary hunt mark at its area centre. See the [release notes](releases/v1.0.31.17.md).
