@@ -159,6 +159,9 @@ public sealed partial class Plugin : IDalamudPlugin {
     private string lastRetainerVentureResultProbeStatus = "inactive";
     private bool presenceInFlight;
     private int presenceFailureCount;
+    // The last presence Gillions accepted this session; the Connected row reads it.
+    private DateTime? lastPresenceSuccessUtc;
+    private static readonly TimeSpan SitePresenceInterval = TimeSpan.FromSeconds(15);
     private ulong activeRetainerCharacterContentId;
     private bool retainerUploadServerSupported;
     // Per-section sync diagnostics for the logged-in character, this session only (framework thread).
@@ -525,7 +528,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 throw new InvalidOperationException("Invalid presence response.");
             await CommitAsync(permit, _ => {
                 if (presenceFailureCount > 0) log.Information("{Line}", RetainerPresencePolicy.RecoveredLine(presenceFailureCount));
-                retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0;
+                retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0; lastPresenceSuccessUtc = DateTime.UtcNow;
                 ObserveSyncStatusContract(responseJson);
                 ClearConnectionFailure(presence: true);
                 var permissionsAccepted = ApplyPermissions(responseJson, permit, response, Stopwatch.GetElapsedTime(permissionRequestStarted));
@@ -561,7 +564,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (NativeProduct.TransportOrigin(permit.Origin) && FateIdleDiscovery.PresenceAuthorized(responseJson)) fateSender.Wake(Environment.TickCount64);
 #endif
 #endif
-                nextRetainerPresenceUtc = DateTime.UtcNow.Add(SitePermissionOrigin ? TimeSpan.FromSeconds(15)
+                nextRetainerPresenceUtc = DateTime.UtcNow.Add(SitePermissionOrigin ? SitePresenceInterval
                     : RetainerPresencePolicy.NextSuccessDelay(Random.Shared.Next(-5, 6)));
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 nextHuntFocusPresenceUtc = huntFocus.Supported
@@ -2055,6 +2058,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (disposed) return;
         var now = DateTime.UtcNow;
         requestLifetime.Invalidate(); ClearTransientState(); ClearRetainerServerAcceptance(); retainerUploadedAtUtc = DateTime.MinValue; ClearCharacterFailure();
+        lastPresenceSuccessUtc = null; // A new session proves contact again with its own presence.
         permissionAuthority.Bind("", ""); permissionTransitions.Clear(); permissionFreshFrom.Clear();
 #if GILLIONS_TEST_BUILD
         backgroundObservation.Run("appearance reset", (Plugin: this, ContentId: nextContentId, SamePairing: samePairing), now,

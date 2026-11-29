@@ -74,7 +74,12 @@ public sealed partial class Plugin {
     }
     private void PublishPublicHealth(DateTime now) {
         string code=publicConnectionFailure.Length>0 ? publicConnectionFailure : configuration.SyncBlockedCode;
-        string connection=disconnectAttempt is not null ? "Disconnecting" : pairingInFlight ? "Connecting" : code=="UNAVAILABLE" ? "Gillions unavailable" : PublicHealth.ConnectionState(HasPairedSession,false,code);
+        string state=PublicHealth.ConnectionState(HasPairedSession,false,code);
+        // A refusal keeps its own state; otherwise the row reports the last presence Gillions accepted.
+        string connection=disconnectAttempt is not null ? "Disconnecting" : pairingInFlight ? "Connecting"
+            : HasPairedSession && SitePermissionOrigin && (code=="UNAVAILABLE" || state=="Connected")
+                ? PublicHealth.Contact(activeOwnedState is not null && clientState.IsLoggedIn, lastPresenceSuccessUtc, now, SitePresenceInterval, code=="UNAVAILABLE")
+            : code=="UNAVAILABLE" ? "Gillions unavailable" : state;
         string character=activeOwnedState is { } c ? $"{c.CharacterName} · {c.CharacterWorld}" : "Character unavailable";
         string waiting=HasPairedSession ? "Waiting for supported context" : "Gillions unavailable";
         string game=dataManager.GameData.Repositories.TryGetValue("ffxiv",out var repo) ? repo.Version : "unavailable";
@@ -136,7 +141,7 @@ public sealed partial class Plugin {
 
     private static void DrawConnection(string state) {
         if (state == "Connected") DrawStatus("✓", UiGreen, "Connected to Gillions");
-        else if (state is "Not connected" or "Connecting") DrawStatus("?", UiAmber, state);
+        else if (state is "Not connected" or "Connecting" or PublicHealth.PausedLoggedOut) DrawStatus("?", UiAmber, state);
         else DrawStatus("×", UiRed, state);
     }
     private void DrawPairingBranding() {
@@ -217,7 +222,7 @@ public sealed partial class Plugin {
             Label("Connect Game Sync to your Gillions account to use supported current-game features.");
             if(ImGui.Button("Connect to Gillions")) { pairingRepair=HasPairedSession; publicUi.ShowPairing(); }
         } else if(h.Connection=="Update required") Link("Update Game Sync",IsTesting ? "https://github.com/anndrox/GillionsGameSync-Testing/releases" : "https://github.com/anndrox/GillionsGameSync/releases");
-        else if(h.Connection=="Gillions unavailable") Label("Gillions is temporarily unreachable. Local history is preserved; Game Sync will retry safely.");
+        else if(h.Connection=="Gillions unavailable" || PublicHealth.IsNotInTouch(h.Connection)) Label("Gillions is temporarily unreachable. Local history is preserved; Game Sync will retry safely.");
         else if(h.Connection=="Account unavailable") Label("Check your Gillions account access on the website.");
         else if(h.Connection==PublicHealth.CharacterNotLinked) Label((IsTesting ? "This character is not linked to your Gillions TEST account." : "This character is not linked to your Gillions account.")
             +" Add it on the website in Preferences (for example from the Lodestone), then use Sync now. Nothing is uploaded for it until then.");
@@ -232,7 +237,8 @@ public sealed partial class Plugin {
         }
         else if(h.Connection==PublicHealth.Refused) Label("Gillions refused this device's request. Local history is preserved. Check the device and character on the website.");
         ImGui.Separator();
-        bool sharedUnavailable=h.Connection is "Not connected" or "Gillions unavailable" or "Authorization expired or revoked" or "Account unavailable" or "Update required"
+        bool sharedUnavailable=(h.Connection is "Not connected" or "Gillions unavailable" or "Authorization expired or revoked" or "Account unavailable" or "Update required"
+            || PublicHealth.IsNotInTouch(h.Connection))
             && h.Hunts=="Gillions unavailable" && h.PartyFinder=="Gillions unavailable"
             && h.Fates=="Gillions unavailable" && h.Market=="Gillions unavailable";
         DrawFeatureHealth(h,sharedUnavailable);

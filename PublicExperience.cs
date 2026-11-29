@@ -11,7 +11,18 @@ internal sealed record PublicHealth(string Connection, string Character, string 
     private static string SafeVersion(string v) => Regex.IsMatch(v,@"^\d{1,8}(?:\.\d{1,8}){2,4}$") ? v : "unavailable";
     private static string SafeStatus(string s) => s is "Connected" or "Not connected" or "Connecting" or "Authorization expired or revoked"
         or "Account unavailable" or "Ready" or "Off on Gillions" or "Waiting for supported context" or "Temporarily unavailable" or "Gillions unavailable" or "Update required"
-        or "Off" or "Not available on Gillions" or "Game version not supported yet" or CharacterNotLinked or OtherCharacter or ReconnectRequired or Refused ? s : "Temporarily unavailable";
+        or "Off" or "Not available on Gillions" or "Game version not supported yet" or CharacterNotLinked or OtherCharacter or ReconnectRequired or Refused
+        or PausedLoggedOut || IsNotInTouch(s) ? s : "Temporarily unavailable";
+    internal const string PausedLoggedOut = "Paused: not logged in";
+    private static readonly Regex NotInTouchShape = new(@"\ANot in touch with Gillions(?: since [0-9]{2}:[0-9]{2})?, retrying\z", RegexOptions.CultureInvariant);
+    internal static bool IsNotInTouch(string s) => NotInTouchShape.IsMatch(s);
+    // "Connected" only while the last accepted presence is within two heartbeats; otherwise when contact was last made,
+    // in local time. Logged out pauses presence, so it says so instead of claiming a connection.
+    internal static string Contact(bool loggedIn, DateTime? lastPresenceUtc, DateTime nowUtc, TimeSpan heartbeat, bool failed) =>
+        !loggedIn ? PausedLoggedOut
+        : lastPresenceUtc is { } last && nowUtc - last <= heartbeat + heartbeat ? "Connected"
+        : lastPresenceUtc is { } since ? $"Not in touch with Gillions since {since.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)}, retrying"
+        : failed ? "Not in touch with Gillions, retrying" : "Connecting";
     internal const string CharacterNotLinked = "Character not linked on Gillions";
     internal const string OtherCharacter = "Paired to a different character";
     internal const string ReconnectRequired = "Reconnect required";

@@ -33,7 +33,7 @@ internal sealed class WebsiteResponseClock {internal DateTime UtcNow=>DateTime.U
 internal sealed record RetainerPresenceDocument();
 public sealed record RetainerClientProfile(string ProductName,bool RequiresExplicitServerProductAcceptance);
 internal static class RetainerClientPolicy {internal const int ContractVersion=1;}
-internal static class RetainerPresencePolicy {internal static TimeSpan NextSuccessDelay(int n)=>TimeSpan.FromSeconds(15);internal static TimeSpan NextFailureDelay(int n,int j)=>TimeSpan.FromSeconds(30);}
+internal static class RetainerPresencePolicy {internal static TimeSpan NextSuccessDelay(int n)=>TimeSpan.FromSeconds(15);internal static TimeSpan NextFailureDelay(int n,int j)=>TimeSpan.FromSeconds(30);internal static TimeSpan FailureDelay(int n,int j,TimeSpan? s)=>TimeSpan.FromSeconds(30);internal static string LostLine(string t,int? s)=>"";internal static string RecoveredLine(int n)=>"";}
 internal sealed class FixtureConfiguration {
     internal PairedSession? ActiveSession;
     internal bool EnableItemLinkRequests,EnablePartyFinderLinkRequests,AutomaticallyShowHuntMap,ContributeObservedMarketData,ShareHuntRoutingLocation,SyncPersonalHunts=true,SyncPersonalSubmarines;
@@ -58,6 +58,8 @@ public sealed partial class Plugin : IDisposable {
     private readonly Noop marketContributor=new(),partyFinderContributor=new(),travelLocal=new(),travelRetries=new(),huntFocus=new(),fateSender=new(),log=new();
     private bool PartyFinderContributionEnabled=>false;
     private bool MapFlagsEnabled=>false;
+    private DateTime? lastPresenceSuccessUtc;
+    private static readonly TimeSpan SitePresenceInterval=TimeSpan.FromSeconds(15);
     private readonly Noop requestLifetime=new();
     private void ClearTravelPending(){}
     private void RequestConfigurationSave(){}
