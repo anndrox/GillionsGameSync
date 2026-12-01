@@ -1,9 +1,5 @@
 # Gillions Game Sync 0.0.118 (Testing)
 
-<!-- WIP (Plugin lane, 2026-12-01): prepared on the Dalamud staging build for
-game build 2026.11.25.0000.0000. The runtime values move to the release-channel
-promotion before review. Beastmaster is listed on the Reviewer's 12-01 code-read ruling. -->
-
 ## What's new
 
 - Game Sync works with the 2026.11.25 game update. Hunts, Travel, FATEs, submarines, Appearance, Desynthesis and Beastmaster read the game again on the new build.
@@ -15,7 +11,7 @@ promotion before review. Beastmaster is listed on the Reviewer's 12-01 code-read
 
 ## Compatibility and acceptance
 
-- Game build 2026.11.25.0000.0000, Dalamud 15.0.4.1 (`d3eb66ba`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`).
+- Game build 2026.11.25.0000.0000, Dalamud 15.0.4.2 (`2a7b31cb`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`).
 - The Site's TEST server must admit this version on the new game build first.
 - In-game TEST check, through the PP, with the patched client and this Testing build, in one session:
   - **Hunts:** a kill updates the bill; Recalculate picks the nearest same-map target; the map flag lands on the target.

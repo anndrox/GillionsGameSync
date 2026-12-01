@@ -26,18 +26,14 @@ admission and capability negotiation stay where they were and are still required
 
 ## 2026.11.25 (7.58 hotfix) qualification
 
-<!-- WIP (2026-12-01): measured on the Dalamud staging archive. The values and
-links move to the release-channel promotion commit before review. -->
-
-The [Dalamud staging build](https://github.com/goatcorp/dalamud-distrib/commit/3c75e82142cff936a14cc521825722ced393f50f)
-for the 7.58 hotfix landed at 2026-12-01 19:33:21 UTC. Its `stg/latest.zip` hashes to
-`6D92A1F0729D6D97A1A5477C6A5013CFAF50BD3C87CA224D8C82487D8FB753F1` (SHA-256).
+The [Dalamud 15.0.4.2 promotion](https://github.com/goatcorp/dalamud-distrib/commit/a30a47dbb11dbab750bacf8d9a647801d1b9efad)
+for the 7.58 hotfix landed at 2026-12-01 21:14:52 UTC. Its root archive hashes to
+`2EAD3C5917276763CD872C9B8594C66B2E1AAE1A7181E6D35AAFF3E0111AEF08` (SHA-256).
 The runtime is `2026.11.25.0000.0000` ([ClientStructs game build](https://github.com/aers/FFXIVClientStructs/blob/7a01d7b1af981801f11367ee0c7e939bb9d9dc1a/ida/data.yml);
 the same as `game/ffxivgame.ver` on a patched client),
-Dalamud `15.0.4.1+d3eb66ba6f0631e39bf59c688ab07017ed41572a` (API 15),
+Dalamud `15.0.4.2+2a7b31cb7bd09fc1c9ac87b5052043c1539b2f41` (API 15),
 ClientStructs `7.58.1.9524+7a01d7b1af981801f11367ee0c7e939bb9d9dc1a`,
-Lumina `7.7.0` and Lumina.Excel `7.5.1`. The Dalamud version string stays
-15.0.4.1, so the exact revision is what separates this runtime from the 11-19 release.
+Lumina `7.7.0` and Lumina.Excel `7.5.1`.
 
 Ran `--native-layout-report` on that archive. Every family fingerprint matches
 its November value with no missing member. The
@@ -59,10 +55,10 @@ changes 37 files. Of the sources the families read, only these changed:
 | Beastmaster | `7984e5ebc96f48c5` | Yes, by reviewed call. `XBMManager` changes only the signature of `HandlePetListPacket`, which the reader never calls; PlayerState adds only a comment. In-game local check pending before Stable claims it. |
 | Dashboard | `72e3d331203627af` | **No.** Still not requalified after September; measured for comparison only. |
 
-The [Dalamud source comparison](https://github.com/goatcorp/Dalamud/compare/d0e93484f99fdb7d58b3a2f22152cf108f3486ff...d3eb66ba6f0631e39bf59c688ab07017ed41572a)
+The [Dalamud source comparison](https://github.com/goatcorp/Dalamud/compare/d0e93484f99fdb7d58b3a2f22152cf108f3486ff...2a7b31cb7bd09fc1c9ac87b5052043c1539b2f41)
 changes only `RentedSeStringBuilder`, `SeStringBuilderExtensions`, a self-test
-step and the ClientStructs submodule. It doesn't touch the FATE or appearance
-wrappers used here. No layout change required an offset or signature fix.
+step, the Dalamud version and the ClientStructs submodule. It doesn't touch the
+FATE or appearance wrappers used here. No layout change required an offset or signature fix.
 
 CI pins this archive, and rechecks the recorded values against the 15.0.4.1
 release archive as well, since November stays listed. Physical acceptance for

@@ -31,10 +31,9 @@ internal static partial class NativeCompatibility {
     internal static readonly NativeBuild NovemberDalamudUpdate = November with {
         DalamudVersion = "15.0.4.1", DalamudRevision = "d0e93484f99fdb7d58b3a2f22152cf108f3486ff",
     };
-    // 7.58 hotfix game build with the Dalamud build for it. WIP: measured on the
-    // 2026-12-01 staging archive; the release-channel promotion confirms these values.
-    internal static readonly NativeBuild December = new("2026.11.25.0000.0000", "15.0.4.1",
-        "d3eb66ba6f0631e39bf59c688ab07017ed41572a", "7.58.1.9524", "7a01d7b1af981801f11367ee0c7e939bb9d9dc1a", "7.7.0", "7.5.1");
+    // 7.58 hotfix game build with the Dalamud release promoted on 2026-12-01.
+    internal static readonly NativeBuild December = new("2026.11.25.0000.0000", "15.0.4.2",
+        "2a7b31cb7bd09fc1c9ac87b5052043c1539b2f41", "7.58.1.9524", "7a01d7b1af981801f11367ee0c7e939bb9d9dc1a", "7.7.0", "7.5.1");
 
     // October and OctoberHotfix are retired: the 2026.11.03 patch replaced both
     // game builds, so no client can run them. Their records stay as identities

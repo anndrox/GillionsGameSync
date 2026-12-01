@@ -23,16 +23,15 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Install qualified Dalamud 15.0.4.1 (2026.11.25) references
+      - name: Install qualified Dalamud 15.0.4.2 (2026.11.25) references
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'dalamud.zip'
           $destination = Join-Path $env:RUNNER_TEMP 'dalamud'
           # The exact archive whose runtime is listed in NativeCompatibility.cs and
-          # inspected by packaged tests. WIP: the 2026-12-01 staging archive; this pin
-          # moves to the release-channel promotion commit before review.
-          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/goatcorp/dalamud-distrib/3c75e82142cff936a14cc521825722ced393f50f/stg/latest.zip' -OutFile $archive
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -cne '6D92A1F0729D6D97A1A5477C6A5013CFAF50BD3C87CA224D8C82487D8FB753F1') {
+          # inspected by packaged tests.
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/goatcorp/dalamud-distrib/a30a47dbb11dbab750bacf8d9a647801d1b9efad/latest.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -cne '2EAD3C5917276763CD872C9B8594C66B2E1AAE1A7181E6D35AAFF3E0111AEF08') {
             throw 'The qualified Dalamud archive checksum did not match.'
           }
           Expand-Archive -LiteralPath $archive -DestinationPath $destination
