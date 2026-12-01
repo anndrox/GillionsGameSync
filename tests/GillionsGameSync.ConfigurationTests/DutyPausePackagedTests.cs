@@ -87,7 +87,10 @@ internal static class DutyPausePackagedTests {
         var travelFamily = Enum.Parse(TypeOf("NativeFamily"), "Travel");
         var builds = (Array)compatibility.GetMethod("Qualified", Static)!.Invoke(null,[travelFamily])!;
         var loadedVersion = typeof(IFramework).Assembly.GetName().Version!.ToString();
-        var runtime = builds.Cast<object>().Single(b => (string)b.GetType().GetProperty("DalamudVersion")!.GetValue(b)! == loadedVersion);
+        var loadedRevision = NativeCompatibilityPackagedTests.Revision(typeof(IFramework).Assembly);
+        // Two runtimes can share a Dalamud version, so match the exact revision too.
+        var runtime = builds.Cast<object>().Single(b => (string)b.GetType().GetProperty("DalamudVersion")!.GetValue(b)! == loadedVersion
+            && (string)b.GetType().GetProperty("DalamudRevision")!.GetValue(b)! == loadedRevision);
         string RuntimeValue(string field) => (string)runtime.GetType().GetProperty(field)!.GetValue(runtime)!;
         var gameBuild = RuntimeValue("GameBuild");
         var sdkVersion = RuntimeValue("ClientStructsVersion");

@@ -1,0 +1,26 @@
+# Gillions Game Sync 0.0.118 (Testing)
+
+## What's new
+
+- Game Sync works with the 2026.11.25 game update. Hunts, Travel, FATEs, submarines, Appearance, Desynthesis and Beastmaster read the game again on the new build.
+- The Dashboard stays off on 2026.11.25.
+
+## Updating
+
+- Use only one Game Sync channel at a time. This Testing update uses your existing Testing pairing and sharing settings.
+
+## Compatibility and acceptance
+
+- Game build 2026.11.25.0000.0000, Dalamud 15.0.4.2 (`2a7b31cb`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`).
+- The Site's TEST server must admit this version on the new game build first.
+- In-game TEST check, through the PP, with the patched client and this Testing build, in one session:
+  - **Hunts:** a kill updates the bill; Recalculate picks the nearest same-map target; the map flag lands on the target.
+  - **Travel:** a location upload succeeds (no "invalid travel context").
+  - **FATE:** `/gillionsfates` shows "Site policy ON" plus rows.
+  - **Beastmaster:** the local view renders your unlocked pets (needed before Stable 1.0.31.19 lists 2026.11.25 for it).
+  - **Dashboard:** shows its expected hold.
+  - **Appearance:** opt in; gear and dyes show from the visible look.
+  - **Character switch:** says "Now showing".
+  - **Glamour plates:** sync after the dresser is opened.
+  - **Submarines:** no in-game check (owner waiver 11-23); data evidence only.
+- Expected to fail: the Dashboard, because its readers have not been requalified since September.
