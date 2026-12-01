@@ -137,8 +137,8 @@ internal static class NativeCompatibilityPackagedTests {
         [("Beastmaster", "7.56.2.9136")] = "7984e5ebc96f48c5", [("Beastmaster", "7.57.0.9480")] = "7984e5ebc96f48c5",
         // Recorded for comparison only; Dashboard is not admitted on 15.0.4.0.
         [("Dashboard", "7.56.2.9136")] = "72e3d331203627af", [("Dashboard", "7.57.0.9480")] = "72e3d331203627af",
-        // 2026.11.25 (7.58 hotfix), measured on the 2026-12-01 Dalamud archive. Beastmaster
-        // and Dashboard are recorded for comparison only; neither is listed for December.
+        // 2026.11.25 (7.58 hotfix), measured on the 2026-12-01 Dalamud archive. Dashboard is
+        // recorded for comparison only; it is not listed for December.
         [("Hunt", "7.58.1.9524")] = HuntLayout, [("Submarine", "7.58.1.9524")] = SubmarineLayout,
         [("Travel", "7.58.1.9524")] = TravelLayout, [("Fate", "7.58.1.9524")] = FateLayout,
         [("Appearance", "7.58.1.9524")] = "555794b7a8157af9", [("Desynthesis", "7.58.1.9524")] = "e25c169d60f8290b",
@@ -228,7 +228,7 @@ internal static class NativeCompatibilityPackagedTests {
             var exact=Builds(family).Contains(runtime);
             Check((bool)supportsRuntime.Invoke(null,[Family(family),game])! == exact,"loaded runtime differs from "+family+" qualification");
             if(P(runtime!,"DalamudRevision")=="d0e93484f99fdb7d58b3a2f22152cf108f3486ff")Check(exact==(family is "Hunt" or "Travel" or "Fate"),"15.0.4.1 qualification changed for "+family);
-            if(game=="2026.11.25.0000.0000")Check(exact==(family is "Hunt" or "Travel" or "Fate" or "Submarine" or "Appearance" or "Desynthesis"),"December qualification changed for "+family);
+            if(game=="2026.11.25.0000.0000")Check(exact==(family is "Hunt" or "Travel" or "Fate" or "Submarine" or "Appearance" or "Desynthesis" or "Beastmaster"),"December qualification changed for "+family);
             foreach(var wrong in mismatch)
                 Check(!(bool)supportsExact.Invoke(null,[Family(family),wrong])!,"mismatched runtime must block "+family);
             Check(Supports(family,game,installed)==listed,"packaged "+family+" gate differs from its own qualification list");

@@ -44,7 +44,7 @@ internal static partial class NativeCompatibility {
         NativeFamily.Appearance => [September, November, December],
         NativeFamily.Travel => [September, November, NovemberDalamudUpdate, December],
         NativeFamily.Submarine => [September, November, December],
-        NativeFamily.Beastmaster => [September, November],
+        NativeFamily.Beastmaster => [September, November, December],
         NativeFamily.Dashboard => [September],
         NativeFamily.Desynthesis => [November, December],
         _ => [],

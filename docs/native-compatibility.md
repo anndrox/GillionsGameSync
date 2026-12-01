@@ -45,6 +45,8 @@ its November value with no missing member. The
 changes 37 files. Of the sources the families read, only these changed:
 - `PlayerState`: one added `/// <remarks>` comment on `_selectedPoses`. No member or offset changed.
 - `XBMManager`: the `HandlePetListPacket` signature string changed. Beastmaster's reader doesn't call it.
+  The `Instance` address, `NumUnlockedPets` (0x10), `State` (0x14), `IsPetUnlocked`, the
+  `DataState` values and the 0x20 size are unchanged (Reviewer ruling, 2026-12-01).
 
 | Family | Fingerprint | 2026.11.25 source qualification |
 |---|---|---|
@@ -54,7 +56,7 @@ changes 37 files. Of the sources the families read, only these changed:
 | Submarine | `8c4e37e328c571a9` | Yes. Housing/workshop and exploration agents are byte-identical; PlayerState adds only a comment. The D reference comparison (Scribe, 400/400 rows equal) is the data evidence. |
 | Appearance | `555794b7a8157af9` | Yes. The rendered equipment, stains and type-query sources are byte-identical; the Dalamud appearance APIs are unchanged. |
 | Desynthesis | `e25c169d60f8290b` | Yes. The salvage agent and addons and AtkUnitBase are byte-identical. |
-| Beastmaster | `7984e5ebc96f48c5` | **Not listed.** The fingerprint matches, but `XBMManager`'s source diff is neither byte-identical nor additive, so it waits for a reviewed call. |
+| Beastmaster | `7984e5ebc96f48c5` | Yes, by reviewed call. `XBMManager` changes only the signature of `HandlePetListPacket`, which the reader never calls; PlayerState adds only a comment. In-game local check pending before Stable claims it. |
 | Dashboard | `72e3d331203627af` | **No.** Still not requalified after September; measured for comparison only. |
 
 The [Dalamud source comparison](https://github.com/goatcorp/Dalamud/compare/d0e93484f99fdb7d58b3a2f22152cf108f3486ff...d3eb66ba6f0631e39bf59c688ab07017ed41572a)

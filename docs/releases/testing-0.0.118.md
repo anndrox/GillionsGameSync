@@ -2,12 +2,12 @@
 
 <!-- WIP (Plugin lane, 2026-12-01): prepared on the Dalamud staging build for
 game build 2026.11.25.0000.0000. The runtime values move to the release-channel
-promotion before review. Beastmaster waits for a reviewed call on XBMManager. -->
+promotion before review. Beastmaster is listed on the Reviewer's 12-01 code-read ruling. -->
 
 ## What's new
 
-- Game Sync works with the 2026.11.25 game update. Hunts, Travel, FATEs, submarines, Appearance and Desynthesis read the game again on the new build.
-- Beastmaster and the Dashboard stay off on 2026.11.25 for now.
+- Game Sync works with the 2026.11.25 game update. Hunts, Travel, FATEs, submarines, Appearance, Desynthesis and Beastmaster read the game again on the new build.
+- The Dashboard stays off on 2026.11.25.
 
 ## Updating
 
@@ -21,10 +21,10 @@ promotion before review. Beastmaster waits for a reviewed call on XBMManager. --
   - **Hunts:** a kill updates the bill; Recalculate picks the nearest same-map target; the map flag lands on the target.
   - **Travel:** a location upload succeeds (no "invalid travel context").
   - **FATE:** `/gillionsfates` shows "Site policy ON" plus rows.
-  - **Dashboard and Beastmaster:** they show their expected hold.
+  - **Beastmaster:** the local view renders your unlocked pets (needed before Stable 1.0.31.19 lists 2026.11.25 for it).
+  - **Dashboard:** shows its expected hold.
   - **Appearance:** opt in; gear and dyes show from the visible look.
   - **Character switch:** says "Now showing".
   - **Glamour plates:** sync after the dresser is opened.
   - **Submarines:** no in-game check (owner waiver 11-23); data evidence only.
-- Expected to fail: Beastmaster, because its game-structure source changed in a way that still needs review (the pet-list signature), so it stays closed on 2026.11.25.
 - Expected to fail: the Dashboard, because its readers have not been requalified since September.
