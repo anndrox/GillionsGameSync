@@ -137,6 +137,12 @@ internal static class NativeCompatibilityPackagedTests {
         [("Beastmaster", "7.56.2.9136")] = "7984e5ebc96f48c5", [("Beastmaster", "7.57.0.9480")] = "7984e5ebc96f48c5",
         // Recorded for comparison only; Dashboard is not admitted on 15.0.4.0.
         [("Dashboard", "7.56.2.9136")] = "72e3d331203627af", [("Dashboard", "7.57.0.9480")] = "72e3d331203627af",
+        // 2026.11.25 (7.58 hotfix), measured on the 2026-12-01 Dalamud archive. Beastmaster
+        // and Dashboard are recorded for comparison only; neither is listed for December.
+        [("Hunt", "7.58.1.9524")] = HuntLayout, [("Submarine", "7.58.1.9524")] = SubmarineLayout,
+        [("Travel", "7.58.1.9524")] = TravelLayout, [("Fate", "7.58.1.9524")] = FateLayout,
+        [("Appearance", "7.58.1.9524")] = "555794b7a8157af9", [("Desynthesis", "7.58.1.9524")] = "e25c169d60f8290b",
+        [("Beastmaster", "7.58.1.9524")] = "7984e5ebc96f48c5", [("Dashboard", "7.58.1.9524")] = "72e3d331203627af",
     };
 
     internal static void Run(Assembly plugin,string libraries) {
@@ -175,10 +181,9 @@ internal static class NativeCompatibilityPackagedTests {
         void Offset(Type t,string f,int at)=>Check(t.GetField(f,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!
             .GetCustomAttribute<FieldOffsetAttribute>()?.Value==at,t.Name+"."+f+" offset");
         var hunt=N("UI.MobHunt");Check(hunt.StructLayoutAttribute!.Size==0x1f0,"MobHunt size");
-        Check(Builds("Desynthesis") is [var desynthesis]
-            && P(desynthesis,"GameBuild")=="2026.11.03.0000.0000"
-            && P(desynthesis,"ClientStructsVersion")=="7.57.0.9480", "Desynthesis has its own November-only runtime");
-        if (installed=="7.57.0.9480") {
+        Check(Builds("Desynthesis").Select(b=>P(b,"GameBuild")+"/"+P(b,"ClientStructsVersion"))
+            .SequenceEqual(["2026.11.03.0000.0000/7.57.0.9480","2026.11.25.0000.0000/7.58.1.9524"]), "Desynthesis lists only November and December");
+        if (installed is "7.57.0.9480" or "7.58.1.9524") {
             Type Ui(string name)=>native.GetType("FFXIVClientStructs.FFXIV."+name,true)!;
             Offset(Ui("Component.GUI.AtkUnitBase"),"Flags198",0x198);
             Check(Convert.ToByte(Enum.Parse(Ui("Component.GUI.AtkUnitBaseVisibilityState"),"Show"))==2,
@@ -222,7 +227,8 @@ internal static class NativeCompatibilityPackagedTests {
             var listed=Builds(family).Any(b=>P(b,"GameBuild")==game&&P(b,"ClientStructsVersion")==installed);
             var exact=Builds(family).Contains(runtime);
             Check((bool)supportsRuntime.Invoke(null,[Family(family),game])! == exact,"loaded runtime differs from "+family+" qualification");
-            if(dalamud=="15.0.4.1")Check(exact==(family is "Hunt" or "Travel" or "Fate"),"15.0.4.1 qualification changed for "+family);
+            if(P(runtime!,"DalamudRevision")=="d0e93484f99fdb7d58b3a2f22152cf108f3486ff")Check(exact==(family is "Hunt" or "Travel" or "Fate"),"15.0.4.1 qualification changed for "+family);
+            if(game=="2026.11.25.0000.0000")Check(exact==(family is "Hunt" or "Travel" or "Fate" or "Submarine" or "Appearance" or "Desynthesis"),"December qualification changed for "+family);
             foreach(var wrong in mismatch)
                 Check(!(bool)supportsExact.Invoke(null,[Family(family),wrong])!,"mismatched runtime must block "+family);
             Check(Supports(family,game,installed)==listed,"packaged "+family+" gate differs from its own qualification list");
@@ -269,7 +275,7 @@ internal static class NativeCompatibilityPackagedTests {
         if(check && compared==0) throw new Exception("Native layout: no recorded layout for ClientStructs "+version);
     }
 
-    private static string Revision(Assembly assembly) {
+    internal static string Revision(Assembly assembly) {
         var version=assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
         return version.Contains('+') ? version[(version.LastIndexOf('+')+1)..] : "unavailable";
     }

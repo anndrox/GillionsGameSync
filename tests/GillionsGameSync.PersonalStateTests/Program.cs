@@ -139,14 +139,15 @@ foreach (var bad in new[] {
     (index: (byte)0, flags: 1, loaded: true, item: 0u, present: true)
 }) Check(!HuntObservationAdmission.CanUseBillCache(bad.index, bad.flags, bad.loaded, bad.item, bad.present), "Unavailable/foreign/absent bill admitted.");
 bool NativeAdmits(NativeFamily family, string game, string sdk) => NativeCompatibility.Supports(family, game, sdk);
-foreach (var build in new[] { NativeCompatibility.September, NativeCompatibility.November, NativeCompatibility.NovemberDalamudUpdate })
+foreach (var build in new[] { NativeCompatibility.September, NativeCompatibility.November, NativeCompatibility.NovemberDalamudUpdate, NativeCompatibility.December })
     Check(NativeAdmits(NativeFamily.Hunt, build.GameBuild, build.ClientStructsVersion), "Qualified Hunt build rejected: " + build.GameBuild);
 // The October runtimes are retired for every family.
 foreach (var family in new[] { NativeFamily.Hunt, NativeFamily.Fate, NativeFamily.Submarine, NativeFamily.Travel, NativeFamily.Appearance })
     foreach (var build in new[] { NativeCompatibility.October, NativeCompatibility.OctoberHotfix })
         Check(!NativeAdmits(family, build.GameBuild, build.ClientStructsVersion), "Retired October build admitted for " + family + ": " + build.GameBuild);
 foreach (var family in new[] { NativeFamily.Submarine, NativeFamily.Travel })
-    Check(NativeAdmits(family, "2026.09.15.0000.0000", "7.56.2.9136") && NativeAdmits(family, "2026.11.03.0000.0000", "7.57.0.9480"), "Qualified private build rejected.");
+    Check(NativeAdmits(family, "2026.09.15.0000.0000", "7.56.2.9136") && NativeAdmits(family, "2026.11.03.0000.0000", "7.57.0.9480")
+        && NativeAdmits(family, "2026.11.25.0000.0000", "7.58.1.9524"), "Qualified private build rejected.");
 Check(NativeAdmits(NativeFamily.Dashboard, "2026.09.15.0000.0000", "7.56.2.9136"), "Known Dashboard pair disabled.");
 Check(!NativeAdmits(NativeFamily.Dashboard, "2026.10.06.0000.0000", "7.57.0.9378") && !NativeAdmits(NativeFamily.Dashboard, "2026.10.16.0000.0000", "7.57.0.9414"),
     "Unqualified Dashboard readers followed other families.");

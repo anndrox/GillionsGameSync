@@ -24,6 +24,48 @@ Dalamud shipping ClientStructs rebuilt for each patch.
 The table is native safety only. Player consent, Site authority, Site source
 admission and capability negotiation stay where they were and are still required.
 
+## 2026.11.25 (7.58 hotfix) qualification
+
+<!-- WIP (2026-12-01): measured on the Dalamud staging archive. The values and
+links move to the release-channel promotion commit before review. -->
+
+The [Dalamud staging build](https://github.com/goatcorp/dalamud-distrib/commit/3c75e82142cff936a14cc521825722ced393f50f)
+for the 7.58 hotfix landed at 2026-12-01 19:33:21 UTC. Its `stg/latest.zip` hashes to
+`6D92A1F0729D6D97A1A5477C6A5013CFAF50BD3C87CA224D8C82487D8FB753F1` (SHA-256).
+The runtime is `2026.11.25.0000.0000` ([ClientStructs game build](https://github.com/aers/FFXIVClientStructs/blob/7a01d7b1af981801f11367ee0c7e939bb9d9dc1a/ida/data.yml);
+the same as `game/ffxivgame.ver` on a patched client),
+Dalamud `15.0.4.1+d3eb66ba6f0631e39bf59c688ab07017ed41572a` (API 15),
+ClientStructs `7.58.1.9524+7a01d7b1af981801f11367ee0c7e939bb9d9dc1a`,
+Lumina `7.7.0` and Lumina.Excel `7.5.1`. The Dalamud version string stays
+15.0.4.1, so the exact revision is what separates this runtime from the 11-19 release.
+
+Ran `--native-layout-report` on that archive. Every family fingerprint matches
+its November value with no missing member. The
+[ClientStructs source comparison](https://github.com/aers/FFXIVClientStructs/compare/80cb4a7b7e11a6702e2eb8839afd301a918c638e...7a01d7b1af981801f11367ee0c7e939bb9d9dc1a)
+changes 37 files. Of the sources the families read, only these changed:
+- `PlayerState`: one added `/// <remarks>` comment on `_selectedPoses`. No member or offset changed.
+- `XBMManager`: the `HandlePetListPacket` signature string changed. Beastmaster's reader doesn't call it.
+
+| Family | Fingerprint | 2026.11.25 source qualification |
+|---|---|---|
+| Hunt | `2312d897d65b4177` | Yes. MobHunt and key-item inventory are byte-identical; PlayerState adds only a comment. |
+| Travel | `22c25911f7cc88bf` | Yes. AgentTeleport, Telepo/TeleportInfo, UIState, AtkUnitBase and AgentInterface are byte-identical. |
+| FATE | `6923c1e09b662322` | Yes. FateContext and FateManager are byte-identical; the Dalamud FATE wrapper is unchanged. |
+| Submarine | `8c4e37e328c571a9` | Yes. Housing/workshop and exploration agents are byte-identical; PlayerState adds only a comment. The D reference comparison (Scribe, 400/400 rows equal) is the data evidence. |
+| Appearance | `555794b7a8157af9` | Yes. The rendered equipment, stains and type-query sources are byte-identical; the Dalamud appearance APIs are unchanged. |
+| Desynthesis | `e25c169d60f8290b` | Yes. The salvage agent and addons and AtkUnitBase are byte-identical. |
+| Beastmaster | `7984e5ebc96f48c5` | **Not listed.** The fingerprint matches, but `XBMManager`'s source diff is neither byte-identical nor additive, so it waits for a reviewed call. |
+| Dashboard | `72e3d331203627af` | **No.** Still not requalified after September; measured for comparison only. |
+
+The [Dalamud source comparison](https://github.com/goatcorp/Dalamud/compare/d0e93484f99fdb7d58b3a2f22152cf108f3486ff...d3eb66ba6f0631e39bf59c688ab07017ed41572a)
+changes only `RentedSeStringBuilder`, `SeStringBuilderExtensions`, a self-test
+step and the ClientStructs submodule. It doesn't touch the FATE or appearance
+wrappers used here. No layout change required an offset or signature fix.
+
+CI pins this archive, and rechecks the recorded values against the 15.0.4.1
+release archive as well, since November stays listed. Physical acceptance for
+2026.11.25 is pending; use the [Testing 0.0.118 checklist](releases/testing-0.0.118.md).
+
 ## November 2026 patch qualification
 
 The [Dalamud 15.0.4.0 promotion](https://github.com/goatcorp/dalamud-distrib/commit/38d5859b17b014bfdbfbbd5d60d9433333ce330b)
