@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.19 (Stable candidate)
+
+Game Sync works with the 2026.11.25 game update: Hunts, Travel, FATEs and submarines read the game again. See the [release notes](releases/v1.0.31.19.md).
+
 ## 1.0.31.18 (Stable candidate)
 
 The Connected line in the Game Sync window now shows whether Gillions is actually hearing from Game Sync, and says when you are logged out. See the [release notes](releases/v1.0.31.18.md).
