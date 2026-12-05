@@ -1,4 +1,4 @@
-"""Release A point 5: the outage suite must catch a broken retry schedule, contact gate, not-current spiral or false dropped line.
+"""Release A point 5: the outage suite must catch a broken retry schedule, contact gate, not-current spiral, false dropped line or SITE_BUSY pause.
 
 Copies the suite and its linked sources to a temp folder, applies one mutation at a time,
 builds and runs it there, and requires a completed run with at least one named failure.
@@ -32,6 +32,10 @@ mutations = [
      'Classify(error) == SyncFailureKind.Refusal && !Resampled(error) ? JournalEvent.Dropped : JournalEvent.Retry;',
      'Classify(error) == SyncFailureKind.Refusal ? JournalEvent.Dropped : JournalEvent.Retry;',
      ['T23', 'O8']),
+    ('a Gillions SITE_BUSY 503 (Retry-After 2-5 s) takes the old doubling schedule (a pause)', 'SyncReliability.cs',
+     '&& after <= TimeSpan.FromSeconds(ShortServerWaitLimitSeconds);',
+     '&& after < TimeSpan.Zero;',
+     ['T23', 'O8b']),
 ]
 
 def run(folder):
@@ -67,4 +71,4 @@ with tempfile.TemporaryDirectory(prefix='gillions-mutation-') as temp:
         if code == 0 or not caught:
             raise SystemExit(f'Outage suite missed the mutation "{label}" ({summary}; failed: {failed}).')
         print(f'Mutation caught: {label} -> {", ".join(caught)} ({summary}).')
-print('Outage suite mutation check PASS: a broken retry schedule, a broken contact gate, a not-current backoff spiral and a false dropped journal line are all caught.')
+print('Outage suite mutation check PASS: a broken retry schedule, a broken contact gate, a not-current backoff spiral, a false dropped journal line and a SITE_BUSY pause are all caught.')

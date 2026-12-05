@@ -239,6 +239,37 @@ await Case("T5 not current re-samples after 1 s up to three times, then 5/15/30/
         else Check(w>=steps[i-3]-0.5&&w<=steps[i-3]*1.2+0.1,$"not current {i+1}: {w:F2}s, expected {steps[i-3]} s (+0-20%), never the long schedule");
     }
 });
+await Case("T5b a Gillions busy 503 or 429 with Retry-After <= 60 s waits the short steps, never 120 s+ (SITE_BUSY, PP 12-05)",async()=>{
+    // Site SITE_BUSY: a deadlock retried out answers 503 with Retry-After 2-5 s. Stable Hunts wait
+    // max(Retry-After, the 5/15/30/60 s step +0-20%), the step capped at 60 s; contact holds; success resets the count.
+    foreach(var (status,code,after) in new[]{(503,"SITE_BUSY",3),(503,"SITE_BUSY",20),(429,"RATE_LIMITED",2)}){
+        using var p=new Plugin();await p.Presence(Presence(current));
+        p.Handler.Status=status;p.Handler.RetryAfter=TimeSpan.FromSeconds(after);
+        p.Handler.RejectionBody=$$"""{"ok":false,"code":"{{code}}","error":"Try again shortly."}""";
+        int[] steps=[5,15,30,60,60,60];
+        for(int i=0;i<steps.Length;i++){
+            var prep=p.Prepare(Sample(p))!;await p.Send(prep);
+            Check(!prep.Blocked,$"{status} {code}: busy blocked the lane");
+            var w=Wait(p);
+            Check(w>=Math.Max(after,steps[i])-0.5&&w<=Math.Max(after,steps[i]*1.2)+0.1,$"{status} {code} try {i+1}: {w:F2}s, expected max({after}, {steps[i]} s +0-20%), never 120 s+");
+        }
+        var reason=status==429?"RateLimited":"ServerWait";
+        Check(p.Reliability.Count(r=>r.StartsWith($"failed:Hunt:{reason}:"))==steps.Length&&p.Reliability.All(r=>!r.StartsWith("failed:Hunt:Connection")),
+            $"{status} {code}: not journalled as a server wait (contact): "+string.Join(",",p.Reliability.Where(r=>r.StartsWith("failed"))));
+        p.Handler.Status=200;p.Handler.RetryAfter=null;await p.Send(p.Prepare(Sample(p))!);
+        p.Handler.Status=status;p.Handler.RetryAfter=TimeSpan.FromSeconds(after);await p.Send(p.Prepare(Sample(p))!);
+        var again=Wait(p);
+        Check(again>=Math.Max(after,5)-0.5&&again<=Math.Max(after,6)+0.1,$"{status} {code}: success did not reset the count ({again:F2}s)");
+    }
+    // A Retry-After over 60 s keeps the existing schedule and the server's wait.
+    {
+        using var p=new Plugin();await p.Presence(Presence(current));
+        p.Handler.Status=503;p.Handler.RetryAfter=TimeSpan.FromSeconds(90);
+        p.Handler.RejectionBody="""{"ok":false,"code":"SITE_BUSY","error":"x"}""";
+        await p.Send(p.Prepare(Sample(p))!);
+        Check(Wait(p)>=119.5,$"a 90 s Retry-After took the short steps ({Wait(p):F2}s)");
+    }
+});
 await Case("T6 presence blip inside the lease keeps permission, acceptance and fresh-from",async()=>{
     using var p=new Plugin();await p.Presence(Presence(current));
     var fresh=p.HuntFresh;var prep=p.Prepare(Sample(p));Check(prep is not null,"no first preparation");

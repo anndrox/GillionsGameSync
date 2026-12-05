@@ -12,7 +12,7 @@ using GillionsGameSync;
 // Server answers: Gillions JSON with a code (busy 503, Retry-After 503, 429, refusal).
 internal enum Fault {
     None, Timeout, ConnectReset, ResetAfterHeaders, Dns, SlowBody, BadGateway, Html503, Upstream, CaptivePortal, Redirect,
-    Busy503, Error503RetryAfter, RateLimited, Refusal, NotCurrent,
+    Busy503, Error503RetryAfter, RateLimited, Refusal, NotCurrent, SiteBusy,
 }
 
 internal sealed class FaultServer : HttpMessageHandler {
@@ -20,6 +20,8 @@ internal sealed class FaultServer : HttpMessageHandler {
     internal const string Secret = "Authorization: Bearer fixture-token-at-least-twenty-four from 203.0.113.45";
     internal Func<HttpRequestMessage, int, Fault> Plan = (_, _) => Fault.None;
     internal int Calls;
+    // Site SITE_BUSY (PP 12-05): a deadlock retried out answers 503 with Retry-After 2-5 s.
+    internal Func<int> SiteBusyRetryAfter = () => 3;
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
         var fault = Plan(request, Calls++);
@@ -38,6 +40,7 @@ internal sealed class FaultServer : HttpMessageHandler {
             Fault.RateLimited => Task.FromResult(Answer(429, 60, "application/json", """{"ok":false,"code":"RATE_LIMITED","error":"Slow down."}""")),
             Fault.Refusal => Task.FromResult(Answer(400, null, "application/json", """{"ok":false,"code":"CHARACTER_MISMATCH","error":"Wrong character."}""")),
             Fault.NotCurrent => Task.FromResult(Answer(400, null, "application/json", """{"ok":false,"code":"INVALID_HUNT_COVERAGE","error":"Hunt coverage is not current."}""")),
+            Fault.SiteBusy => Task.FromResult(Answer(503, SiteBusyRetryAfter(), "application/json", """{"ok":false,"code":"SITE_BUSY","error":"Gillions is busy. Try again shortly."}""")),
             _ => Task.FromResult(Answer(201, null, "application/json", """{"ok":true}""")),
         };
     }

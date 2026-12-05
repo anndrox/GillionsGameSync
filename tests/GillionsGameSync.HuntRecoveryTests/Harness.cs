@@ -13,14 +13,17 @@ internal sealed class FakeHandler : HttpMessageHandler {
     internal Action? BeforeResponse;
     internal string RejectionBody = "synthetic terminal";
     internal Exception? Throw;
+    internal TimeSpan? RetryAfter;
     internal readonly List<string> Bodies=[];
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token) {
         token.ThrowIfCancellationRequested();Calls++;
         if(Throw is {} thrown) throw thrown;
         Bodies.Add(await request.Content!.ReadAsStringAsync(token));
         BeforeResponse?.Invoke();BeforeResponse=null;
-        return new((HttpStatusCode)Status) { RequestMessage=request,Content=new StringContent(Status is >=200 and <=299
+        var response=new HttpResponseMessage((HttpStatusCode)Status) { RequestMessage=request,Content=new StringContent(Status is >=200 and <=299
             ? JsonSerializer.Serialize(new {ok=true,snapshotId=Guid.NewGuid(),unchanged=false,receivedAt=DateTime.UtcNow}) : RejectionBody) };
+        if(Status is not (>=200 and <=299)&&RetryAfter is {} after)response.Headers.RetryAfter=new System.Net.Http.Headers.RetryConditionHeaderValue(after);
+        return response;
     }
 }
 internal sealed class ImmediateFramework { internal Task RunOnFrameworkThread(Action action) {action();return Task.CompletedTask;} }

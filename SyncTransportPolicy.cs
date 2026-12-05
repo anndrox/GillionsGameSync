@@ -216,6 +216,12 @@ internal sealed class ResourceRetry {
             return;
         }
         refusedRevision = null;
+        if (TransportRetryPolicy.ShortServerWait(error)) {
+            // A short Gillions busy (SITE_BUSY 503, 429): the short steps, not the doubling schedule.
+            until = now + (long)TransportRetryPolicy.ShortServerWaitDelay(failures++, TimeSpan.FromMilliseconds(serverDelay)).TotalMilliseconds;
+            TransportWait = false;
+            return;
+        }
         var existing = Math.Min(300_000, 5000L << Math.Min(failures, 6)) / 1000d;
         if (TransportRetryPolicy.Classify(error) != SyncFailureKind.Transport) {
             // An answer from Gillions (Retry-After, 429, a busy 5xx such as PERSONAL_CAPACITY)

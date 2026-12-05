@@ -51,6 +51,20 @@ internal static class TransportRetryPolicy {
     internal static TimeSpan NotCurrentWait(int tries) =>
         Jittered(ShortSeconds[Math.Clamp(tries - 3, 0, ShortSeconds.Length - 1)]);
 
+    // A short server wait (PP 12-05, Site SITE_BUSY: a deadlock retried out gives 503 with
+    // Retry-After 2-5 s): a Gillions 5xx or 429 naming a Retry-After of at most 60 s waits
+    // max(Retry-After, the 5, 15, 30, 60 s step +0-20%): the step is capped at the last one and
+    // jittered, the server's own wait is kept exact; never the long schedule. The caller's counter resets on success. A longer Retry-After keeps the
+    // existing schedule; a non-Gillions page is transport.
+    internal const int ShortServerWaitLimitSeconds = 60;
+    internal static bool ShortServerWait(Exception? error) =>
+        error is GillionsHttpException { SiteAnswer: true, Status: >= 500 or 429, RetryAfter: { } after }
+            && after <= TimeSpan.FromSeconds(ShortServerWaitLimitSeconds);
+    internal static TimeSpan ShortServerWaitDelay(int tries, TimeSpan retryAfter) {
+        var step = Jittered(ShortSeconds[Math.Clamp(tries, 0, ShortSeconds.Length - 1)]);
+        return retryAfter > step ? retryAfter : step;
+    }
+
     // Release A defect 1 (Reviewer, PP 12-05): a Gillions JSON answer is never transport,
     // whatever its status: Retry-After, 429 and a busy 5xx (PERSONAL_CAPACITY) are server
     // waits; other answers are refusals (hunt "not current" included: it re-samples).

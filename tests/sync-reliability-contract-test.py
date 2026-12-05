@@ -143,6 +143,13 @@ assert 'NoteLocalConsent();' in body(plugin, 'private void SetPersonalSync(strin
 # Slow uplink (PP 12-05): "not current" never climbs the long schedule on either path.
 assert 'huntSplitRetry.NotCurrent(clock);' in split and 'retryableRefusal' not in split
 assert 'TransportRetryPolicy.NotCurrentWait(tries)' in body(reliability, 'private TimeSpan HuntRetryDelay(', 'private void LogHuntRetry(')
+# Site SITE_BUSY (PP 12-05): a Gillions 5xx/429 with Retry-After <= 60 s takes the short steps on both paths, ahead of the old schedules.
+delay = body(reliability, 'private TimeSpan HuntRetryDelay(', 'private void LogHuntRetry(')
+assert delay.index('if (TransportRetryPolicy.ShortServerWait(error)) {') < delay.index('} else if (kind is SyncFailureKind.Transport) {')
+assert 'TransportRetryPolicy.ShortServerWaitDelay(huntFailures, serverWait)' in delay
+resource = body(read('SyncTransportPolicy.cs'), 'internal void Failed(long now, object revision, Exception error, bool retryableRefusal = false) {', 'internal bool TransportWait')
+assert resource.index('if (TransportRetryPolicy.ShortServerWait(error)) {') < resource.index('var existing = Math.Min(300_000, 5000L << Math.Min(failures, 6)) / 1000d;')
+assert resource.index('refusedRevision = revision;') < resource.index('if (TransportRetryPolicy.ShortServerWait(error)) {')
 # Nit: a hunt-map poll is contact only after its body validates.
 poll = body(plugin, 'var commandClock = CommandResponseClock(response, permit, headerRoundTrip);', '#if GILLIONS_TEST_BUILD')
 assert poll.index('if (!valid) {') < poll.rindex('SyncSucceeded(SyncCategory.HuntMap)')

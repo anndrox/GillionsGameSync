@@ -294,7 +294,9 @@ public sealed partial class Plugin {
     //  - "not current": re-sample and resend after 1 s, up to 3 times, then 5, 15, 30, 60 s and
     //    60 s from then on, never the long schedule (a slow uplink, PP 12-05);
     //  - transport: 5, 15, 30, 60 s, then the existing 60·2^n schedule;
-    //  - Retry-After / 429 and other answers: unchanged.
+    //  - a Gillions 5xx or 429 with Retry-After of at most 60 s (SITE_BUSY): max(Retry-After, the
+    //    5, 15, 30, 60 s step +0-20%), the step capped at 60 s (PP 12-05);
+    //  - a longer Retry-After and other answers: unchanged.
     private TimeSpan HuntRetryDelay(Exception? error) {
         if (error is GillionsHttpException { HuntCoverageNotCurrent: true }) {
             var tries = huntNotCurrentTries++;
@@ -304,7 +306,11 @@ public sealed partial class Plugin {
         var kind = TransportRetryPolicy.Classify(error);
         var serverWait = (error as GillionsHttpException)?.RetryAfter ?? TimeSpan.Zero;
         TimeSpan delay;
-        if (kind is SyncFailureKind.Transport) {
+        if (TransportRetryPolicy.ShortServerWait(error)) {
+            // A short Gillions busy (SITE_BUSY 503, 429, Retry-After ≤ 60 s): the short steps, never 120 s+.
+            delay = TransportRetryPolicy.ShortServerWaitDelay(huntFailures, serverWait);
+            huntRetryIsTransport = false;
+        } else if (kind is SyncFailureKind.Transport) {
             // After the four short steps the existing schedule starts again from its first step (120 s).
             var existing = PersonalSyncPolicy.RetrySeconds(Math.Max(1, huntFailures - TransportRetryPolicy.ShortSeconds.Length + 1));
             delay = huntFailures < TransportRetryPolicy.ShortSeconds.Length

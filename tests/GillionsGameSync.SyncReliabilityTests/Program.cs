@@ -371,6 +371,39 @@ await Case("T23 what counts as Gillions (Reviewer defect 1): busy 503, captive p
     foreach (var portal in new Exception[] { new InvalidOperationException("Invalid presence response."), new JsonException("not json") })
         Check(TransportRetryPolicy.Classify(portal) == SyncFailureKind.Transport && TransportRetryPolicy.IsNetwork(portal) && !TransportRetryPolicy.SiteAnswer(portal), "captive portal 200");
     Check(TransportRetryPolicy.Reason(html) == JournalReason.NotGillions && TransportRetryPolicy.Reason(capacity) == JournalReason.ServerError, "journal reasons");
+    // Site SITE_BUSY (PP 12-05): 503 + Retry-After 2-5 s is contact plus a short wait, never a pause or a drop.
+    var siteBusy = await Read(503, """{"ok":false,"code":"SITE_BUSY","error":"Gillions is busy. Try again shortly."}""", "application/json", 3);
+    Check(siteBusy.SiteAnswer && TransportRetryPolicy.SiteAnswer(siteBusy) && TransportRetryPolicy.Classify(siteBusy) == SyncFailureKind.ServerWait
+        && !TransportRetryPolicy.IsNetwork(siteBusy) && TransportRetryPolicy.FailureEvent(siteBusy) == JournalEvent.Retry
+        && TransportRetryPolicy.Reason(siteBusy) == JournalReason.ServerWait && TransportRetryPolicy.ShortServerWait(siteBusy), "SITE_BUSY 503 is not contact plus a short wait");
+    var limited = await Read(429, """{"ok":false,"code":"RATE_LIMITED","error":"x"}""", "application/json", 10);
+    var longBusy = await Read(503, """{"ok":false,"code":"SITE_BUSY","error":"x"}""", "application/json", 61);
+    var busyNoHint = await Read(503, """{"ok":false,"code":"PERSONAL_CAPACITY","error":"x"}""", "application/json");
+    var refusalHint = await Read(400, """{"ok":false,"code":"CHARACTER_MISMATCH","error":"x"}""", "application/json", 5);
+    Check(TransportRetryPolicy.ShortServerWait(limited) && !TransportRetryPolicy.ShortServerWait(longBusy) && !TransportRetryPolicy.ShortServerWait(busyNoHint)
+        && !TransportRetryPolicy.ShortServerWait(refusalHint) && !TransportRetryPolicy.ShortServerWait(html) && !TransportRetryPolicy.ShortServerWait(null),
+        "short server wait: only a Gillions 5xx or 429 with Retry-After <= 60 s");
+    // max(Retry-After, the 5/15/30/60 s step +0-20%): the step capped at 60 s and jittered, the server's wait exact.
+    foreach (var (tries, after, step) in new[] { (0, 3, 5), (0, 8, 5), (1, 3, 15), (2, 3, 30), (3, 3, 60), (9, 3, 60), (9, 60, 60), (1, 40, 15) })
+        for (var i = 0; i < 20; i++) {
+            var w = TransportRetryPolicy.ShortServerWaitDelay(tries, TimeSpan.FromSeconds(after)).TotalSeconds;
+            Check(w >= Math.Max(after, step) && w <= Math.Max(after, step * 1.2) + 1e-9,
+                $"short server wait try {tries}, Retry-After {after}: {w:F2} s, expected max({after}, {step} s +0-20%)");
+        }
+    // The Testing uploader (ResourceRetry): a SITE_BUSY streak waits 5, 15, 30, 60, 60 s; success resets it.
+    var retry = new ResourceRetry();
+    long clock = 0;
+    foreach (var step in new[] { 5, 15, 30, 60, 60, 60 }) {
+        retry.Failed(clock, 1, siteBusy);
+        var w = retry.Remaining(clock, 1).TotalSeconds;
+        Check(w >= step - 0.001 && w <= step * 1.2 + 0.001 && !retry.TransportWait, $"ResourceRetry SITE_BUSY waited {w:F2} s, expected {step} s +0-20%");
+        Check(retry.Ready(clock + (long)(w * 1000) + 1, 1) && !retry.Ready(clock + 4_000, 1), "SITE_BUSY parked the revision");
+        clock += (long)(w * 1000) + 1;
+    }
+    retry.Clear(); retry.Failed(clock, 1, siteBusy);
+    Check(retry.Remaining(clock, 1).TotalSeconds is >= 5 and <= 6.001, "success did not reset the SITE_BUSY count");
+    retry.Clear(); retry.Failed(clock, 1, longBusy);
+    Check(retry.Remaining(clock, 1).TotalSeconds >= 61, "a Retry-After over 60 s was cut short");
 });
 
 await Case("T24 spread (Reviewer defect 2, PP 12-05): +0-20% on each transport retry, 0-3 s before the flush", async () => {
@@ -505,6 +538,43 @@ await Case("O8 slow uplink for 11 minutes (PP 12-05: PC link saturated 10:46-10:
         Check(Count(text, "\"e\":\"dropped\"") == 0, tag + ": the journal shows dropped lines for retried uploads");
         Console.WriteLine($"  O8 {tag}: Hunt attempts {attempts.Count(a => Slow(a))} in 11 min (busiest minute {busiest}), longest wait {longest.TotalSeconds:F0} s, "
             + $"contact lost {sim.LostSpans.Count}x, Hunts caught up {(sim.CaughtUpAt(SyncCategory.Hunt) - to) / 1000.0:F1} s after the link cleared");
+    }
+    await Task.CompletedTask;
+});
+
+await Case("O8b Site SITE_BUSY for 11 minutes (PP 12-05: deadlocks answer 503, Retry-After 2-5 s): contact held, short waits only, nothing lost", async () => {
+    // 4 minutes of every upload answered SITE_BUSY (a deadlock storm), then 7 minutes at about half.
+    // Each busy answer waits max(Retry-After, 5/15/30/60 s) +0-20%: never the 80 s+ doubling, never a pause.
+    foreach (var seed in new[] { 1205, 1057 }) {
+        var tag = $"seed {seed}";
+        using var sim = new OutageSim();
+        var random = new Random(seed);
+        long from = 10_000, storm = from + 4 * 60_000, to = from + 11 * 60_000;
+        sim.Server.SiteBusyRetryAfter = () => random.Next(2, 6);
+        sim.Plan = (now, c, _) => c != SyncCategory.Presence && now >= from && now < to && (now < storm || random.Next(2) == 0) ? Fault.SiteBusy : Fault.None;
+        sim.ChangeAll(); sim.Run(5_000);
+        Check(sim.CaughtUp, tag + ": first sync");
+        sim.ChangeAll();
+        for (var kill = from; kill < to; kill += 20_000) { sim.Run(kill); sim.Change(SyncCategory.Hunt); }
+        sim.Run(to + 180_000);
+        Check(sim.Problems.Count == 0, tag + ": " + string.Join("; ", sim.Problems));
+        Check(sim.CaughtUp, tag + ": data lost");
+        Check(sim.LostSpans.Count == 0, $"{tag}: a Gillions busy answer marked contact lost {sim.LostSpans.Count} times");
+        foreach (var c in OutageSim.Uploads) {
+            var longest = sim.Lanes[c].Waits.DefaultIfEmpty(TimeSpan.Zero).Max();
+            Check(longest.TotalSeconds <= 72.01, $"{tag}: a {c} wait reached {longest.TotalSeconds:F0} s (a pause, not a short wait)");
+            Check(sim.CaughtUpAt(c) - to <= 90_000, $"{tag}: {c} caught up {(sim.CaughtUpAt(c) - to) / 1000.0:F1} s after Gillions stopped being busy");
+        }
+        // No retry storm: every busy answer waits at least 5 s (and the Retry-After), so no lane passes 12 a minute.
+        var attempts = sim.Lanes[SyncCategory.Hunt].Attempts;
+        var busiest = attempts.Max(a => attempts.Count(b => b >= a && b < a + 60_000));
+        Check(busiest <= 12, $"{tag}: {busiest} Hunt attempts in one minute");
+        NoPacingBreach(sim, tag);
+        var text = sim.JournalText();
+        Check(text.Contains("\"reason\":\"server_wait\"") && text.Contains("\"code\":\"SITE_BUSY\""), tag + ": journal reason or code");
+        Check(Count(text, "\"e\":\"dropped\"") == 0 && Count(text, "\"e\":\"lost\"") == 0, tag + ": the journal shows dropped or lost lines for a busy Gillions");
+        Console.WriteLine($"  O8b {tag}: Hunt attempts {attempts.Count(a => a >= from && a < to)} in 11 min (busiest minute {busiest}), "
+            + $"longest Hunt wait {sim.Lanes[SyncCategory.Hunt].Waits.Max().TotalSeconds:F0} s, Hunts caught up {(sim.CaughtUpAt(SyncCategory.Hunt) - to) / 1000.0:F1} s after");
     }
     await Task.CompletedTask;
 });
