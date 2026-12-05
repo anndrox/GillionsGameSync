@@ -106,10 +106,9 @@ public sealed partial class Plugin {
                 if (error is NullReferenceException) backgroundObservation.Report("Hunt bills", error);
                 if (error is GillionsHttpException { HuntCoverageNotCurrent: true }) huntSplitUpload.DiscardStale(preparation);
                 var clock = Environment.TickCount64;
-                // P6: "not current" re-samples after 1 s, up to 3 times, before the transport schedule.
-                if (error is GillionsHttpException { HuntCoverageNotCurrent: true } && ++huntNotCurrentTries <= 3) huntSplitRetry.Hold(clock, 1000);
-                else huntSplitRetry.Failed(clock, preparation.Key.Revision, error,
-                    retryableRefusal: error is GillionsHttpException { HuntCoverageNotCurrent: true });
+                // P6: "not current" re-samples after 1 s, up to 3 times, then the short steps capped at 60 s.
+                if (error is GillionsHttpException { HuntCoverageNotCurrent: true }) { huntNotCurrentTries++; huntSplitRetry.NotCurrent(clock); }
+                else huntSplitRetry.Failed(clock, preparation.Key.Revision, error);
                 var wait = huntSplitRetry.Remaining(clock, preparation.Key.Revision);
                 SyncFailed(SyncCategory.Hunt, error, wait);
                 if (error is not GillionsHttpException { HuntCoverageNotCurrent: true } || huntNotCurrentTries > 3) LogHuntRetry(error, wait);

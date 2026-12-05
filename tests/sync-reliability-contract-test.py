@@ -133,4 +133,17 @@ ack = body(reliability, 'private void HuntAcknowledged(', END)
 assert 'RequestConfigurationSave()' in ack and 'Save()' not in ack.replace('RequestConfigurationSave()', '')
 assert send.index('await framework.RunOnFrameworkThread(() => {', send.index('var receipt = await')) < send.index('HuntAcknowledged(uploadId')
 assert split.index('await framework.RunOnFrameworkThread(() => {', split.index('Invalid Hunt receipt')) < split.index('HuntAcknowledged(uploadId')
+# Reviewer 12-05 (consent, second round): every frame notices a local consent change, lease or no
+# lease; the change ends the kept grant, forces the transition and drops pending hunt counts when off.
+reconcile = body(permissions, 'private void ReconcilePermissions(bool force = false) {', 'foreach (var key in PermissionAuthority.Keys)')
+assert reconcile.index('NoteLocalConsent();') < reconcile.index('if (!force && now < nextPermissionMaintenanceUtc) return;')
+changed = body(permissions, 'private void LocalConsentChanged(string key, int consent) {', 'private void ReconcilePermission(')
+assert 'permissionGranted.Remove(key);' in changed and 'permissionTransitions.Remove(key);' in changed and 'ClearHuntOutbox();' in changed
+assert 'NoteLocalConsent();' in body(plugin, 'private void SetPersonalSync(string resource, bool enabled) {', 'RequestConfigurationSave();')
+# Slow uplink (PP 12-05): "not current" never climbs the long schedule on either path.
+assert 'huntSplitRetry.NotCurrent(clock);' in split and 'retryableRefusal' not in split
+assert 'TransportRetryPolicy.NotCurrentWait(tries)' in body(reliability, 'private TimeSpan HuntRetryDelay(', 'private void LogHuntRetry(')
+# Nit: a hunt-map poll is contact only after its body validates.
+poll = body(plugin, 'var commandClock = CommandResponseClock(response, permit, headerRoundTrip);', '#if GILLIONS_TEST_BUILD')
+assert poll.index('if (!valid) {') < poll.rindex('SyncSucceeded(SyncCategory.HuntMap)')
 print('Review fixes PASS: Gillions answers are contact; off drops pending counts; off categories stay green; acks save on the framework thread.')

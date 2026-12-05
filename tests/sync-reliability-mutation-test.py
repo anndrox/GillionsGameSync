@@ -1,4 +1,4 @@
-"""Release A point 5: the outage suite must catch a broken retry schedule or contact gate.
+"""Release A point 5: the outage suite must catch a broken retry schedule, contact gate or not-current spiral.
 
 Copies the suite and its linked sources to a temp folder, applies one mutation at a time,
 builds and runs it there, and requires a completed run with at least one named failure.
@@ -24,6 +24,10 @@ mutations = [
      '!Lost && now >= BackAt + (long)category * StepMilliseconds;',
      'now >= BackAt + (long)category * StepMilliseconds;',
      ['T3', 'O1']),
+    ('not current climbs the old 5-300 s schedule (slow uplink spiral)', 'SyncTransportPolicy.cs',
+     'until = now + (tries < 3 ? 1000 : (long)TransportRetryPolicy.NotCurrentWait(tries).TotalMilliseconds);',
+     'until = now + (tries < 3 ? 1000 : (long)TransportRetryPolicy.Jittered(Math.Min(300, 5 << Math.Min(tries - 3, 6))).TotalMilliseconds);',
+     ['O8']),
 ]
 
 def run(folder):
@@ -59,4 +63,4 @@ with tempfile.TemporaryDirectory(prefix='gillions-mutation-') as temp:
         if code == 0 or not caught:
             raise SystemExit(f'Outage suite missed the mutation "{label}" ({summary}; failed: {failed}).')
         print(f'Mutation caught: {label} -> {", ".join(caught)} ({summary}).')
-print('Outage suite mutation check PASS: a broken retry schedule and a broken contact gate are both caught.')
+print('Outage suite mutation check PASS: a broken retry schedule, a broken contact gate and a not-current backoff spiral are all caught.')

@@ -34,6 +34,13 @@ internal static class TransportRetryPolicy {
     internal const double JitterFraction = 0.2;
     internal static TimeSpan Jittered(double seconds) => TimeSpan.FromSeconds(seconds * (1 + Random.Shared.NextDouble() * JitterFraction));
 
+    // Hunt "not current" after the three 1 s re-samples (tries counts from 0): the short steps,
+    // capped at the last one (60 s), never the long schedule. A slow uplink can make every sample
+    // arrive late for minutes (PP 12-05: the owner's PC link, 10:46-10:57Z); hunts must resume
+    // within about a minute of it recovering.
+    internal static TimeSpan NotCurrentWait(int tries) =>
+        Jittered(ShortSeconds[Math.Clamp(tries - 3, 0, ShortSeconds.Length - 1)]);
+
     // Release A defect 1 (Reviewer, PP 12-05): a Gillions JSON answer is never transport,
     // whatever its status: Retry-After, 429 and a busy 5xx (PERSONAL_CAPACITY) are server
     // waits; other answers are refusals (hunt "not current" included: it re-samples).

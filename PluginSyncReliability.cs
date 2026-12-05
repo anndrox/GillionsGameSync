@@ -290,18 +290,20 @@ public sealed partial class Plugin {
     }
 
     // Hunt coverage failure schedule (replaces the 120-900 s wait for transport):
-    //  - "not current": re-sample and resend after 1 s, up to 3 times;
+    //  - "not current": re-sample and resend after 1 s, up to 3 times, then 5, 15, 30, 60 s and
+    //    60 s from then on, never the long schedule (a slow uplink, PP 12-05);
     //  - transport: 5, 15, 30, 60 s, then the existing 60·2^n schedule;
     //  - Retry-After / 429 and other answers: unchanged.
     private TimeSpan HuntRetryDelay(Exception? error) {
-        if (error is GillionsHttpException { HuntCoverageNotCurrent: true } && ++huntNotCurrentTries <= 3) {
-            huntRetryIsTransport = false;
-            return TimeSpan.FromSeconds(1);
+        if (error is GillionsHttpException { HuntCoverageNotCurrent: true }) {
+            var tries = huntNotCurrentTries++;
+            huntRetryIsTransport = tries >= 3;
+            return tries < 3 ? TimeSpan.FromSeconds(1) : TransportRetryPolicy.NotCurrentWait(tries);
         }
         var kind = TransportRetryPolicy.Classify(error);
         var serverWait = (error as GillionsHttpException)?.RetryAfter ?? TimeSpan.Zero;
         TimeSpan delay;
-        if (kind is SyncFailureKind.Transport || error is GillionsHttpException { HuntCoverageNotCurrent: true }) {
+        if (kind is SyncFailureKind.Transport) {
             // After the four short steps the existing schedule starts again from its first step (120 s).
             var existing = PersonalSyncPolicy.RetrySeconds(Math.Max(1, huntFailures - TransportRetryPolicy.ShortSeconds.Length + 1));
             delay = huntFailures < TransportRetryPolicy.ShortSeconds.Length

@@ -12,7 +12,7 @@ using GillionsGameSync;
 // Server answers: Gillions JSON with a code (busy 503, Retry-After 503, 429, refusal).
 internal enum Fault {
     None, Timeout, ConnectReset, ResetAfterHeaders, Dns, SlowBody, BadGateway, Html503, Upstream, CaptivePortal, Redirect,
-    Busy503, Error503RetryAfter, RateLimited, Refusal,
+    Busy503, Error503RetryAfter, RateLimited, Refusal, NotCurrent,
 }
 
 internal sealed class FaultServer : HttpMessageHandler {
@@ -37,6 +37,7 @@ internal sealed class FaultServer : HttpMessageHandler {
             Fault.Error503RetryAfter => Task.FromResult(Answer(503, 30, "application/json", """{"ok":false,"code":"UNAVAILABLE","error":"Maintenance."}""")),
             Fault.RateLimited => Task.FromResult(Answer(429, 60, "application/json", """{"ok":false,"code":"RATE_LIMITED","error":"Slow down."}""")),
             Fault.Refusal => Task.FromResult(Answer(400, null, "application/json", """{"ok":false,"code":"CHARACTER_MISMATCH","error":"Wrong character."}""")),
+            Fault.NotCurrent => Task.FromResult(Answer(400, null, "application/json", """{"ok":false,"code":"INVALID_HUNT_COVERAGE","error":"Hunt coverage is not current."}""")),
             _ => Task.FromResult(Answer(201, null, "application/json", """{"ok":true}""")),
         };
     }
@@ -58,6 +59,7 @@ internal sealed class OutageSim : IDisposable {
         internal int Local, Server;
         internal readonly List<long> Attempts = [];
         internal readonly List<(long At, int Version)> Accepted = [];
+        internal readonly List<TimeSpan> Waits = [];
     }
 
     internal long Now;
@@ -80,10 +82,22 @@ internal sealed class OutageSim : IDisposable {
     private SyncCategory current;
     private long attemptCall;
 
+    // Slow uplink (PP 12-05: the owner's PC link saturated by a PC-to-NAS copy, 10:46-10:57Z):
+    // each request spends Transit ms on the way out. Past the category's own deadline it is a
+    // local timeout; a hunt sample that reaches Gillions 15 s or more after it was read is
+    // answered "not current", as Site does (hunt-bill-coverage.mjs:43). 0 = answered at once.
+    internal Func<long, SyncCategory, long> Transit = (_, _) => 0;
+    internal static long Deadline(SyncCategory c) => c switch { SyncCategory.Hunt => 12_000, SyncCategory.Presence => 25_000, _ => 30_000 };
+    // Age of the hunt sample when it leaves the PC (reads every 3 s; the dispatch gate allows up to 13 s).
+    internal Func<long, long> HuntSampleAge = _ => 1_500;
+    internal const long HuntFreshLimit = 15_000;
+    private readonly Dictionary<SyncCategory, (long Done, int Version, Exception? Error)> inFlight = [];
+    private Fault? forced;
+
     internal OutageSim() {
         Folder = Directory.CreateTempSubdirectory("gillions-outage-").FullName;
         Log = new SyncJournal(Folder) { FlushIntervalMilliseconds = 3_600_000 };
-        Server.Plan = (_, call) => Plan(Now, current, call);
+        Server.Plan = (_, call) => forced ?? Plan(Now, current, call);
         http = new HttpClient(new RetryOnceHandler(Server));
     }
 
@@ -96,7 +110,7 @@ internal sealed class OutageSim : IDisposable {
 
     // Plugin restart: RAM state is new; acked counts (outbox) and Site state survive.
     internal void Restart() {
-        Contact = new(); Pacer = new(); presenceBackoff = new(); nextPresence = Now;
+        Contact = new(); Pacer = new(); presenceBackoff = new(); nextPresence = Now; inFlight.Clear();
         foreach (var lane in Lanes.Values) lane.Retry = new();
     }
 
@@ -108,8 +122,30 @@ internal sealed class OutageSim : IDisposable {
     }
 
     private void Tick() {
-        if (Now >= nextPresence) {
-            var error = Send(SyncCategory.Presence, resendable: false);
+        foreach (var (c, f) in inFlight.Where(e => e.Value.Done <= Now).ToList()) { inFlight.Remove(c); Complete(c, f.Version, f.Error); }
+        if (Now >= nextPresence && !inFlight.ContainsKey(SyncCategory.Presence)) Start(SyncCategory.Presence, 0, resendable: false);
+        foreach (var category in Uploads) {
+            var lane = Lanes[category];
+            if (inFlight.ContainsKey(category) || lane.Local <= lane.Server || !Contact.Ready(category, Now) || !lane.Retry.Ready(Now, lane.Local)) continue;
+            if (Paced(category)) { if (!Pacer.CanSend(Now, category == SyncCategory.Hunt)) continue; Pacer.Record(Now); PacedSends.Add((Now, category)); }
+            if (Contact.Lost) Problems.Add($"{category} sent at {Now} while contact was lost");
+            lane.Attempts.Add(Now);
+            Start(category, lane.Local, Paced(category));
+        }
+    }
+
+    private void Start(SyncCategory category, int version, bool resendable) {
+        var transit = Transit(Now, category);
+        if (transit >= Deadline(category)) forced = Fault.Timeout;
+        else if (category == SyncCategory.Hunt && HuntSampleAge(Now) + transit >= HuntFreshLimit) forced = Fault.NotCurrent;
+        Exception? error;
+        try { error = Send(category, resendable); } finally { forced = null; }
+        var done = Now + Math.Min(transit, Deadline(category));
+        if (done > Now) inFlight[category] = (done, version, error); else Complete(category, version, error);
+    }
+
+    private void Complete(SyncCategory category, int version, Exception? error) {
+        if (category == SyncCategory.Presence) {
             if (error is null) { presenceBackoff.Clear(); Succeeded(SyncCategory.Presence); nextPresence = Now + 15_000; } // SitePresenceInterval
             else {
                 var wait = TransportRetryPolicy.Classify(error) == SyncFailureKind.Transport ? presenceBackoff.Next(60)
@@ -117,23 +153,20 @@ internal sealed class OutageSim : IDisposable {
                 Failed(SyncCategory.Presence, error, wait);
                 nextPresence = Now + (long)wait.TotalMilliseconds;
             }
+            return;
         }
-        foreach (var category in Uploads) {
-            var lane = Lanes[category];
-            if (lane.Local <= lane.Server || !Contact.Ready(category, Now) || !lane.Retry.Ready(Now, lane.Local)) continue;
-            if (Paced(category)) { if (!Pacer.CanSend(Now, category == SyncCategory.Hunt)) continue; Pacer.Record(Now); PacedSends.Add((Now, category)); }
-            if (Contact.Lost) Problems.Add($"{category} sent at {Now} while contact was lost");
-            lane.Attempts.Add(Now);
-            var version = lane.Local;
-            var error = Send(category, Paced(category));
-            if (error is null) {
-                if (version < lane.Server) Problems.Add($"{category} count went backwards ({lane.Server} -> {version})");
-                lane.Server = Math.Max(lane.Server, version); lane.Accepted.Add((Now, version));
-                lane.Retry.Clear(); Succeeded(category);
-            } else {
-                lane.Retry.Failed(Now, version, error);
-                Failed(category, error, lane.Retry.Remaining(Now, version));
-            }
+        var lane = Lanes[category];
+        if (error is null) {
+            if (version < lane.Server) Problems.Add($"{category} count went backwards ({lane.Server} -> {version})");
+            lane.Server = Math.Max(lane.Server, version); lane.Accepted.Add((Now, version));
+            lane.Retry.Clear(); Succeeded(category);
+        } else {
+            // The shipped Testing hunt lane (PluginHuntSplit): "not current" re-samples; the rest use Failed.
+            if (category == SyncCategory.Hunt && error is GillionsHttpException { HuntCoverageNotCurrent: true }) lane.Retry.NotCurrent(Now);
+            else lane.Retry.Failed(Now, version, error);
+            var wait = lane.Retry.Remaining(Now, version);
+            lane.Waits.Add(wait);
+            Failed(category, error, wait);
         }
     }
 

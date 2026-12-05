@@ -452,6 +452,50 @@ await Case("O7 Gillions busy for 2 minutes (Reviewer defect 1): no lost/back fla
     await Task.CompletedTask;
 });
 
+await Case("O8 slow uplink for 11 minutes (PP 12-05: PC link saturated 10:46-10:57Z): nothing lost, no backoff spiral, no retry storm", async () => {
+    // (a) every request 10-30 s in transit: past the 12 s hunt deadline it is a local timeout.
+    // (b) requests 10-11.9 s in transit with samples 4-12 s old at dispatch: they reach Gillions
+    //     15 s or more after the read and are answered "not current" (the re-sample path).
+    foreach (var (variant, seed) in new[] { ("timeouts", 1205), ("timeouts", 1046), ("not current", 1057), ("not current", 1100) }) {
+        var tag = $"{variant}/seed {seed}";
+        using var sim = new OutageSim();
+        var random = new Random(seed);
+        long from = 10_000, to = from + 11 * 60_000;
+        bool Slow(long now) => now >= from && now < to;
+        sim.Transit = variant == "timeouts"
+            ? (now, _) => Slow(now) ? random.Next(10_000, 30_001) : 0
+            : (now, _) => Slow(now) ? random.Next(10_000, 11_901) : 0;
+        if (variant == "not current") sim.HuntSampleAge = now => Slow(now) ? random.Next(4_000, 12_001) : 1_500;
+        sim.ChangeAll(); sim.Run(5_000);
+        Check(sim.CaughtUp, tag + ": first sync");
+        sim.ChangeAll();
+        for (var kill = from; kill < to; kill += 20_000) { sim.Run(kill); sim.Change(SyncCategory.Hunt); }
+        sim.Run(to + 180_000);
+        Check(sim.Problems.Count == 0, tag + ": " + string.Join("; ", sim.Problems));
+        Check(sim.CaughtUp, tag + ": data lost");
+        // No backoff spiral: no Hunt wait passes the last short step (60 s +20%), never 120-900 s.
+        var longest = sim.Lanes[SyncCategory.Hunt].Waits.DefaultIfEmpty(TimeSpan.Zero).Max();
+        Check(longest.TotalSeconds <= 72.01, $"{tag}: a Hunt wait reached {longest.TotalSeconds:F0} s (backoff spiral)");
+        // Recovery once the link is clear: the longest wait (72 s) + a request still in flight (12 s) + the 0-3 s flush start.
+        foreach (var c in OutageSim.Uploads)
+            Check(sim.CaughtUpAt(c) - to <= 90_000, $"{tag}: {c} caught up {(sim.CaughtUpAt(c) - to) / 1000.0:F1} s after the link cleared");
+        // No retry storm: one Hunt request in flight at a time, each at least 10 s in transit here, bounds any
+        // rolling minute to 6 attempts; and the 1 s re-sample never runs more than 3 times in a row.
+        var attempts = sim.Lanes[SyncCategory.Hunt].Attempts;
+        var busiest = attempts.Max(a => attempts.Count(b => b >= a && b < a + 60_000));
+        Check(busiest <= 6, $"{tag}: {busiest} Hunt attempts in one minute");
+        var run = 0; var longestRun = 0;
+        foreach (var wait in sim.Lanes[SyncCategory.Hunt].Waits) { run = wait.TotalSeconds <= 1.05 ? run + 1 : 0; longestRun = Math.Max(longestRun, run); }
+        Check(longestRun <= 3, $"{tag}: {longestRun} quick re-samples in a row");
+        NoPacingBreach(sim, tag);
+        var text = sim.JournalText();
+        if (variant == "not current") Check(text.Contains("\"reason\":\"not_current\""), tag + ": the not-current path never ran");
+        Console.WriteLine($"  O8 {tag}: Hunt attempts {attempts.Count(a => Slow(a))} in 11 min (busiest minute {busiest}), longest wait {longest.TotalSeconds:F0} s, "
+            + $"contact lost {sim.LostSpans.Count}x, Hunts caught up {(sim.CaughtUpAt(SyncCategory.Hunt) - to) / 1000.0:F1} s after the link cleared");
+    }
+    await Task.CompletedTask;
+});
+
 await Case("O3 refusal: that category parks and shows red; the rest sync; it recovers when Gillions accepts", async () => {
     using var sim = new OutageSim();
     var refuse = true;

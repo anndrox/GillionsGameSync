@@ -1126,7 +1126,6 @@ public sealed partial class Plugin : IDalamudPlugin {
                 return;
             }
             var commandClock = CommandResponseClock(response, permit, headerRoundTrip);
-            _ = framework.RunOnFrameworkThread(() => { huntMapBackoff.Clear(); SyncSucceeded(SyncCategory.HuntMap); });
             var json = await HuntMapTransport.ReadAsync(response.Content, cancellation);
             DateTime? deferredUntil = null;
             var valid = action is null ? HuntMapPolicy.TryPoll(json, commandClock.UtcNow, context.Capability, out var parsed)
@@ -1136,11 +1135,14 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (!HuntMapPermitted(permit, cancellation)) return;
                     if (action is null && context.Capability == HuntMapPolicy.CapabilityV2 && huntMapNegotiation.LegacyEmpty(json, commandClock.UtcNow)) {
                         huntMapNegotiation.Unsupported(DateTime.UtcNow);
+                        huntMapBackoff.Clear(); SyncSucceeded(SyncCategory.HuntMap); // a Gillions V1 answer is contact
                         huntMapStatus = "Site V1-only response; next normal poll uses unchanged V1. No V2 claim interpreted.";
                     } else { huntMapStatus = "Unsupported/malformed Hunt response; no command consumed or presented."; huntMapPoll.Backoff(DateTime.UtcNow, TimeSpan.FromSeconds(30)); RecordDiagnostic($"Hunt command poll: malformed response; {timing.PollSummary()}; retry 30 seconds. No map."); }
                 });
                 return;
             }
+            // Contact only once the body is a valid Gillions poll answer (Reviewer 12-05: a 200 portal page is not).
+            _ = framework.RunOnFrameworkThread(() => { huntMapBackoff.Clear(); SyncSucceeded(SyncCategory.HuntMap); });
 #if GILLIONS_TEST_BUILD
             await framework.RunOnFrameworkThread(() => {
                 if (!HuntMapPermitted(permit, cancellation)) return;
@@ -2644,6 +2646,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (personalCancellation.Remove(resource, out var previous)) { previous.Cancel(); previous.Dispose(); }
         if (resource == "hunt_bills") huntCoverageSync.Clear();
         if (resource == "hunt_bills" && !enabled) ClearHuntOutbox(); // P5: Hunts off clears the hunt outbox.
+        NoteLocalConsent(); // A local change ends any kept grant for this key, lease or no lease.
         nextPersonalUtc = DateTime.MinValue; nextRetainerPresenceUtc = DateTime.MinValue;
         personalStatus = enabled ? "Awaiting compatible Gillions permission and positive current-character observations."
             : "Private resource sync OFF; retained/pending state preserved. Ordinary sync unchanged.";

@@ -38,7 +38,8 @@ internal static class RetainerClientPolicy {internal const int ContractVersion=1
 internal static class RetainerPresencePolicy {internal static TimeSpan NextSuccessDelay(int n)=>TimeSpan.FromSeconds(15);internal static TimeSpan NextFailureDelay(int n,int j)=>TimeSpan.FromSeconds(30);internal static TimeSpan FailureDelay(int n,int j,TimeSpan? s)=>TimeSpan.FromSeconds(30);internal static string LostLine(string t,int? s)=>"";internal static string RecoveredLine(int n)=>"";}
 internal sealed class FixtureConfiguration {
     internal PairedSession? ActiveSession;
-    internal bool EnableItemLinkRequests,EnablePartyFinderLinkRequests,AutomaticallyShowHuntMap,ContributeObservedMarketData,ShareHuntRoutingLocation,SyncPersonalHunts=true,SyncPersonalSubmarines;
+    internal bool EnableItemLinkRequests,EnablePartyFinderLinkRequests,AutomaticallyShowHuntMap,ContributeObservedMarketData,ShareHuntRoutingLocation,SyncPersonalHunts=true,SyncPersonalSubmarines,
+        EnableMapFlagRequests,EnableGillionsPartyFinderContributions;
     internal HuntBillRetention HuntBills=new(){LocalRetentionEnabled=false};
     internal SubmarineRetention SubmarineVoyages=new();
     internal PersonalSyncState PersonalSync=new();
@@ -156,6 +157,12 @@ public sealed partial class Plugin : IDisposable {
     internal void Revoke() {permissionAuthority.Invalidate();ReconcilePermissions(force:true);}
     internal void LocalHunts(bool on) {configuration.SyncPersonalHunts=on;ReconcilePermissions(force:true);}
     internal void LocalRetention(bool on)=>configuration.HuntBills.LocalRetentionEnabled=on;
+    internal void LocalSubmarines(bool on) {configuration.SyncPersonalSubmarines=on;ReconcilePermissions(force:true);}
+    internal void LocalSubmarineRetention(bool on)=>configuration.SubmarineVoyages.LocalRetentionEnabled=on;
+    internal DateTime SubmarineFresh=>FreshFrom("personalSubmarines");
+    internal bool SubmarinesEnabled=>PersonalEnabled("submarine_personal");
+    // One framework tick of permission maintenance (the 250 ms gate may skip the rest).
+    internal void Tick()=>ReconcilePermissions();
     internal void ChangeCharacter(ulong id) {lifetime.Invalidate();permissionAuthority.Bind("","");permissionTransitions.Clear();permissionFreshFrom.Clear();permissionGranted.Clear();huntCoverageSync.Clear();huntLocal.Coverage.Clear();activeRetainerCharacterContentId=id;}
     internal void ChangeSession() {ChangeCharacter(activeRetainerCharacterContentId);configuration.ActiveSession=PairedSession.Create("https://gillions.app","11111111-1111-4111-8111-111111111111","fixture-token-at-least-twenty-four");}
     internal bool Current(PersonalPreparedSnapshot p)=>CoveragePreparedCurrent(p,Permit());

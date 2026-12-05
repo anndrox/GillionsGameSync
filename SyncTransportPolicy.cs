@@ -243,15 +243,22 @@ internal sealed class ResourceRetry {
         return true;
     }
 
-    // Short hold that keeps the failure count (hunt "not current" re-sample).
-    internal void Hold(long now, long milliseconds) { until = now + milliseconds; TransportWait = false; }
+    // Hunt "not current" (P6): re-sample after 1 s up to 3 times, then the short steps capped at
+    // 60 s, never the long schedule. A slow uplink (owner's PC link, 12-05 10:46-10:57Z) can make
+    // every sample arrive late for minutes; the wait never climbs past the last short step.
+    internal void NotCurrent(long now) {
+        refusedRevision = null; serverUntil = 0; TransportWait = false;
+        var tries = notCurrent++;
+        until = now + (tries < 3 ? 1000 : (long)TransportRetryPolicy.NotCurrentWait(tries).TotalMilliseconds);
+    }
+    private int notCurrent;
 
     internal static TimeSpan WithJitter(TimeSpan delay) => delay * (1 + Random.Shared.NextDouble() / 4);
 
     internal void Clear() {
         until = serverUntil = 0;
         refusedRevision = null;
-        failures = 0;
+        failures = 0; notCurrent = 0;
         TransportWait = false;
     }
 }

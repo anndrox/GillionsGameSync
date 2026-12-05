@@ -225,14 +225,18 @@ await Case("T1 hunt upload timeout retries at 5/15/30/60 s, then the existing sc
     p.Handler.Throw=null;p.Handler.Status=201;var ok=p.Prepare(Sample(p))!;await p.Send(ok);
     Check(ok.Acknowledged&&p.HuntRetryUtc==DateTime.MinValue&&p.Reliability.Last()=="ok:Hunt","kill not acked on first success");
 });
-await Case("T5 not current re-samples after 1 s up to three times, then the transport schedule",async()=>{
+await Case("T5 not current re-samples after 1 s up to three times, then 5/15/30/60 s capped at 60 s (slow uplink)",async()=>{
     using var p=new Plugin();await p.Presence(Presence(current));
     p.Handler.Status=400;p.Handler.RejectionBody="""{"ok":false,"code":"INVALID_HUNT_COVERAGE","error":"Hunt coverage is not current."}""";
-    for(int i=0;i<4;i++){
+    // A slow uplink (PP 12-05) can make every sample arrive late for minutes: after the three
+    // quick re-samples the wait follows 5, 15, 30, 60 s and stays at 60 s, never the 120-900 s schedule.
+    int[] steps=[5,15,30,60,60,60,60,60,60];
+    for(int i=0;i<3+steps.Length;i++){
         var prep=p.Prepare(Sample(p))!;await p.Send(prep);
         Check(!prep.Blocked,"not current blocked the lane");
         var w=Wait(p);
-        if(i<3)Check(w>0.5&&w<=1.05,$"try {i}: {w:F2}s, expected 1 s");else Check(w>=4.5&&w<=6.1,$"after 3 quick tries: {w:F2}s, expected 5-6 s");
+        if(i<3)Check(w>0.5&&w<=1.05,$"try {i}: {w:F2}s, expected 1 s");
+        else Check(w>=steps[i-3]-0.5&&w<=steps[i-3]*1.2+0.1,$"not current {i+1}: {w:F2}s, expected {steps[i-3]} s (+0-20%), never the long schedule");
     }
 });
 await Case("T6 presence blip inside the lease keeps permission, acceptance and fresh-from",async()=>{
@@ -278,6 +282,28 @@ await Case("T7 lapse and same re-grant keep fresh-from and outbox; off/on or a n
     await Task.Delay(20);l.LocalHunts(true);await l.Presence(Presence(current,mutate:Legacy));
     Check(l.Enabled&&l.HuntFresh>legacyFresh&&l.Floor>legacyFresh&&l.Outbox.Characters.Single().Acked.Count==0,"legacy off-then-on reused the old floor");
     l.Revoke();Check(l.Outbox.Characters.Count==1,"a lease lapse dropped the outbox");
+});
+await Case("T7b local off-then-on while the lease has lapsed never reuses the old floor (Reviewer 12-05, Hunts and Submarines)",async()=>{
+    // During a lapse the identity is "unavailable" whatever the local toggle, so OFF -> ON makes no
+    // transition; the re-grant must still start over, or rows observed while OFF would pass the old floor.
+    void Legacy(JsonObject root){foreach(var key in new[]{"personalHunts","personalSubmarines"}){var h=root["permissionAuthority"]!["permissions"]![key]!.AsObject();h["state"]="legacy";h["enabled"]=null;h["generation"]=null;h["decidedAt"]=null;}}
+    foreach(var how in new[]{"sync toggles","retention toggles"}){
+        using var l=new Plugin();l.LocalRetention(true);l.LocalSubmarineRetention(true);l.LocalSubmarines(true);
+        await l.Presence(Presence(current,mutate:Legacy));
+        Check(l.Enabled&&l.SubmarinesEnabled,how+": legacy grants not recorded");
+        var hunts=l.HuntFresh;var subs=l.SubmarineFresh;var floor=l.Floor;
+        HuntSyncOutboxPolicy.Acknowledge(l.Outbox,l.Character,l.GrantHash,[new(5,1234,0,3,5)]);
+        l.Revoke();Check(!l.Enabled&&!l.SubmarinesEnabled,how+": the lease did not lapse");
+        if(how=="sync toggles"){l.LocalHunts(false);l.LocalSubmarines(false);await Task.Delay(20);l.LocalHunts(true);l.LocalSubmarines(true);}
+        else{l.LocalRetention(false);l.LocalSubmarineRetention(false);l.Tick();await Task.Delay(20);l.LocalRetention(true);l.LocalSubmarineRetention(true);l.Tick();}
+        await l.Presence(Presence(current,mutate:Legacy));
+        Check(l.Enabled&&l.HuntFresh>hunts&&l.Floor>floor,$"{how}: Hunts reused the old floor (before {hunts:O}, after {l.HuntFresh:O}, floor {l.Floor:O})");
+        Check(l.Outbox.Characters.All(c=>c.Acked.Count==0),how+": counts from before the OFF survived");
+        Check(l.SubmarinesEnabled&&l.SubmarineFresh>subs,$"{how}: Submarines reused the old floor");
+        // P3 still holds: a lapse with no local change keeps the floor.
+        var kept=l.HuntFresh;var keptSubs=l.SubmarineFresh;l.Revoke();await l.Presence(Presence(current,mutate:Legacy));
+        Check(l.HuntFresh==kept&&l.SubmarineFresh==keptSubs,how+": a plain lapse moved the floor (P3)");
+    }
 });
 await Case("T8/T9 relog or restart mid-queue: the same grant keeps its floor, so a pending kill is sent on the first presence",async()=>{
     using var p=new Plugin();await p.Presence(Presence(current));
