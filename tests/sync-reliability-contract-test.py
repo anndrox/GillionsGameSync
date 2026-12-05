@@ -1,0 +1,160 @@
+"""Hunt sync hotfix (12-05) wiring: lanes, clear paths, presence blips, log lines and journal custody.
+
+Source boundaries only; behaviour is in SyncReliabilityTests and HuntRecoveryTests.
+"""
+from pathlib import Path
+import re
+
+r = Path(__file__).resolve().parents[1]
+def read(name):
+    return (r / name).read_text(encoding='utf-8').replace('\r\n', '\n')
+def body(source, start, end):
+    return source.split(start, 1)[1].split(end, 1)[0]
+
+plugin = read('Plugin.cs')
+reliability = read('PluginSyncReliability.cs')
+permissions = read('PluginPermissions.cs')
+journal = read('SyncJournal.cs')
+split = read('PluginHuntSplit.cs')
+ui = read('PluginPublicUi.cs')
+
+# T13: Hunts have their own in-flight lane, deadline and retry state, apart from submarines.
+hunt_tick = body(plugin, 'private void TickHuntCoverage(', '\n    }\n')
+assert 'personalInFlight' not in hunt_tick and 'huntInFlight = true;' in hunt_tick
+assert 'personalRetryUtc' not in hunt_tick and 'huntRetryUtc' in hunt_tick
+send = body(plugin, 'private async Task SendPersonalAsync(', 'private async Task CommitAsync(')
+assert 'cancellation.CancelAfter(TimeSpan.FromSeconds(coverage ? 12 : 30));' in send
+assert 'if (coverage) huntInFlight = false; else personalInFlight = false;' in send
+assert 'request.Options.Set(GillionsHttp.Resendable, true);' in send
+assert 'linked.CancelAfter(TimeSpan.FromSeconds(12));' in split and 'request.Options.Set(GillionsHttp.Resendable, true);' in split
+print('T13 PASS: Hunt uploads use their own lane, 12 s deadline and resend-safe marking.')
+
+# T16: the hunt map poll shares no lane, flag or client with hunt uploads.
+hunt_map = body(plugin, 'private async Task PollHuntMapRequestAsync(', 'private async Task<HttpResponseMessage> SendHuntMapAsync(')
+assert not re.search(r'huntInFlight|personalInFlight|personalCancellation|personalHttp', hunt_map)
+# The shared client pool has no per-server connection cap, so a stalled poll takes its own connection.
+assert 'MaxConnectionsPerServer' not in read('SyncReliability.cs')
+print('T16 PASS: a Hunt map timeout cannot hold or cancel a Hunt upload.')
+
+# P5 clear paths: unlink, Hunts off, consent revoked and any grant change.
+assert 'ClearHuntOutbox(); // P5: unlink clears the hunt outbox.' in body(plugin, 'private void FinishDisconnect(', '\n    }\n')
+assert 'if (resource == "hunt_bills" && !enabled) ClearHuntOutbox();' in body(plugin, 'private void SetPersonalSync(', '\n    }\n')
+assert 'if (key == "personalHunts") ObserveHuntGrant();' in permissions
+observe = body(reliability, 'private void ObserveHuntGrant()', '\n    }\n')
+assert 'HuntSyncOutboxPolicy.ClearCharacter(configuration.HuntSyncOutbox, key)' in observe
+assert 'HuntSyncOutboxPolicy.Observe(configuration.HuntSyncOutbox, key, hash,' in observe
+assert '!HuntSyncOutboxPolicy.Usable(identity)) return;' in observe  # lease expiry is not a change
+config = body(plugin, 'public sealed partial class PluginConfiguration', 'public void Save(')
+assert 'public HuntSyncOutbox HuntSyncOutbox { get; set; }' in config and 'public string SyncJournalSalt { get; set; }' in config
+outbox = read('HuntSyncOutbox.cs')
+for cls, props in {'HuntSyncOutbox': ['SchemaVersion', 'Characters'],
+                   'HuntSyncGrant': ['CharacterKey', 'GrantHash', 'GrantFromUtc', 'Acked'],
+                   'HuntAckedCount': ['Bill', 'Order', 'Target', 'Kills']}.items():
+    found = re.findall(r'public \S+ (\w+) \{ get; set; \}', body(outbox, f'public sealed class {cls} {{', '\n}\n'))
+    assert found == props, (cls, found)
+print('P5 PASS: unlink, Hunts off, consent revoked and grant change clear the outbox; it holds only acked counts and the grant.')
+
+# P3: a transport blip keeps the lease; acceptance clears only with an expired lease.
+presence = body(plugin, 'private async Task SendRetainerPresenceAsync(', 'private void ClearRetainerServerAcceptance()')
+catch = presence.split('} catch (Exception error) {', 1)[1]
+assert 'var transportBlip = TransportRetryPolicy.IsNetwork(error);' in catch
+assert 'if (!transportBlip) { permissionAuthority.Invalidate(); ReconcilePermissions(force: true); }' in catch
+assert 'if (!transportBlip) ClearRetainerServerAcceptance();' in catch
+current = body(plugin, 'private void SendCurrentRetainerPresence(', 'private void OnFrameworkUpdate(')
+assert 'if (!permissionAuthority.Fresh(Environment.TickCount64)) ClearRetainerServerAcceptance();' in current
+assert 'permissionGranted.TryGetValue(key, out var last) && last.Identity == identity' in permissions
+print('P3 PASS: presence blips keep permission; same re-grant keeps fresh-from.')
+
+# P7: Sync now skips transport waits only; P10 log lines.
+assert 'SyncNowSkipWaits();' in body(plugin, 'private async Task SyncAsync(', 'RefreshSessionContext();\n                if (!HasPairedSession')
+for line in ['Gillions Hunt kills sent (', 'Hunt kills received by Gillions (', 'Hunt upload will retry in ',
+             'Hunt uploads caught up after ', 'Hunt uploads started (first contact, ']:
+    assert line in reliability, line
+assert 'without bypassing consent/backoff' not in plugin
+print('P7/P10 PASS: Sync now skips transport waits only; Hunt INF lines present; release note updated.')
+
+# Journal custody: no free-text field can be written.
+entry = body(journal, 'internal readonly record struct JournalEntry(', '\n}\n')
+strings = re.findall(r'internal string\??\[?\]?\?? (\w+)', entry)
+assert sorted(strings) == ['Carries', 'Character', 'Code', 'Id', 'Receipt'], strings
+write = body(journal, 'internal static void Write(Utf8JsonWriter w, in JournalEntry e)', '\n    }\n')
+assert 'SafeId(e.Id)' in write and 'SafeCode(e.Code)' in write and '"^[0-9a-f]{8}$"' in write
+assert 'Message' not in write and 'ToString()' not in write.replace('ToString("', '')
+assert 'GetPluginConfigDirectory()' in reliability and 'ExportSyncLog()' in ui
+assert 'Journal.CharacterHash(configuration.SyncJournalSalt, activeRetainerCharacterContentId)' in reliability
+print('Journal PASS: typed fields only, salted character hash, export from Advanced.')
+
+END = '\n    }\n'
+
+# Release A point 3 (plugin half): the dot reads a cached level each frame; text only on hover.
+dot = body(ui, 'private void DrawHealthDot(', END)
+assert 'var level = HealthLevel;' in dot and 'if (ImGui.IsMouseHoveringRect(centre - reach, centre + reach)) ImGui.SetTooltip(HealthTooltip());' in dot
+assert dot.count('HealthTooltip()') == 1 and 'health.' not in dot
+assert 'DrawBranding(42, healthDot: HasPairedSession);' in ui
+tick = body(reliability, 'private void TickReliability(DateTime now)', END)
+assert 'healthLevel = (int)health.Level(contact, behind, clock, siteClock.TooFarAheadSeconds);' in tick
+failed = body(reliability, 'private SyncFailureKind SyncFailed(', END)
+assert 'health.Refused(category, (error as GillionsHttpException)?.ServerCode);' in failed and 'TransportRetryPolicy.FailureEvent(error)' in failed
+assert 'health.Accepted(category);' in body(reliability, 'private void SyncSucceeded(', END)
+assert 'ClearSyncHealth();' in body(plugin, 'private void FinishDisconnect(', END)
+print('Health dot PASS: cached level per frame, tooltip built only on hover, refusals red, cleared on unlink.')
+
+# Release A point 7: one self-check per session, after the first presence (again once contact returns).
+assert 'ReportSelfCheck(true, null, (int)Stopwatch.GetElapsedTime(permissionRequestStarted).TotalMilliseconds);' in presence
+assert 'ReportSelfCheck(false, error, null);' in catch
+assert 'loginJournalPending = true; selfCheckState = 0; }' in plugin
+report = body(reliability, 'private void ReportSelfCheck(', END)
+assert 'if (selfCheckState == 2 || selfCheckState == 1 && contactOk != true) return;' in report
+assert 'log.Information("{Line}", facts.Line());' in report and 'JournalEvent.SelfCheck) { Check = facts }' in report
+assert 'lastSelfCheck ?? SelfCheckNow(null, null, null)' in body(reliability, 'private void ExportSyncLog(', END)
+facts = body(journal, 'internal sealed record SelfCheckFacts(', '\n}\n')
+parameters = facts.split(') {', 1)[0]
+assert re.findall(r'(string\??|string\[\]|\(string Name, bool On\)\[\]) (\w+)', parameters) == [
+    ('string', 'Plugin'), ('string', 'Channel'), ('string?', 'Game'), ('string[]', 'Supported'), ('string?', 'Dalamud'), ('(string Name, bool On)[]', 'Private')]
+print('Self-check PASS: once per session after the first presence; typed facts only; export header carries it.')
+
+# Reviewer defect 1 / PP 12-05: any Gillions JSON answer is contact; only no answer or a non-Gillions page is lost.
+assert 'if (TransportRetryPolicy.SiteAnswer(error)) ContactProven(now);' in failed
+assert 'ContactProven(now);' in body(reliability, 'private void SyncSucceeded(', END)
+proven = body(reliability, 'private void ContactProven(long now)', END)
+assert 'contact.Succeed(now)' in proven and 'ClearTransportWaits()' in proven
+reader = read('SyncTransportPolicy.cs')
+assert 'if (code == SiteRefusalPolicy.UpstreamUnavailable) siteJson = false;' in reader and reader.count('SiteAnswer = siteJson') == 2
+assert 'SiteAnswer: true }) {' in reader  # only a Gillions 4xx parks a category
+# Reviewer defect 3: every switch to off drops pending counts; a lease lapse keeps them.
+assert 'if (key == "personalHunts") DropHuntOutboxAtOff(identity);' in permissions
+drop = body(reliability, 'private void DropHuntOutboxAtOff(string identity)', END)
+assert 'identity.StartsWith("unavailable", StringComparison.Ordinal) || PersonalEnabled("hunt_bills")) return;' in drop
+assert 'HuntSyncOutboxPolicy.ClearCharacter(' in drop and 'RequestConfigurationSave();' in drop
+# Health condition: a category switched off by permission never colours the dot.
+assert 'if (!PersonalEnabled(resource)) ForgetSyncCategory(' in permissions and 'if (key == "huntRoutingLocation" && !TravelEnabled) ForgetSyncCategory(SyncCategory.Travel);' in permissions
+# P5 condition: acked counts are applied on the framework thread and saved through the ordered writer.
+ack = body(reliability, 'private void HuntAcknowledged(', END)
+assert 'RequestConfigurationSave()' in ack and 'Save()' not in ack.replace('RequestConfigurationSave()', '')
+assert send.index('await framework.RunOnFrameworkThread(() => {', send.index('var receipt = await')) < send.index('HuntAcknowledged(uploadId')
+assert split.index('await framework.RunOnFrameworkThread(() => {', split.index('Invalid Hunt receipt')) < split.index('HuntAcknowledged(uploadId')
+# Reviewer 12-05 (consent, second round): every frame notices a local consent change, lease or no
+# lease; the change ends the kept grant, forces the transition and drops pending hunt counts when off.
+reconcile = body(permissions, 'private void ReconcilePermissions(bool force = false) {', 'foreach (var key in PermissionAuthority.Keys)')
+assert reconcile.index('NoteLocalConsent();') < reconcile.index('if (!force && now < nextPermissionMaintenanceUtc) return;')
+changed = body(permissions, 'private void LocalConsentChanged(string key, int consent) {', 'private void ReconcilePermission(')
+assert 'permissionGranted.Remove(key);' in changed and 'permissionTransitions.Remove(key);' in changed and 'ClearHuntOutbox();' in changed
+assert 'NoteLocalConsent();' in body(plugin, 'private void SetPersonalSync(string resource, bool enabled) {', 'RequestConfigurationSave();')
+# Slow uplink (PP 12-05): "not current" never climbs the long schedule on either path.
+assert 'huntSplitRetry.NotCurrent(clock);' in split and 'retryableRefusal' not in split
+assert 'TransportRetryPolicy.NotCurrentWait(tries)' in body(reliability, 'private TimeSpan HuntRetryDelay(', 'private void LogHuntRetry(')
+# Site SITE_BUSY (PP 12-05): a Gillions 5xx/429 with Retry-After <= 60 s takes the short steps on both paths, ahead of the old schedules.
+delay = body(reliability, 'private TimeSpan HuntRetryDelay(', 'private void LogHuntRetry(')
+assert delay.index('if (TransportRetryPolicy.ShortServerWait(error)) {') < delay.index('} else if (kind is SyncFailureKind.Transport) {')
+assert 'TransportRetryPolicy.ShortServerWaitDelay(huntFailures, serverWait)' in delay
+resource = body(read('SyncTransportPolicy.cs'), 'internal void Failed(long now, object revision, Exception error, bool retryableRefusal = false) {', 'internal bool TransportWait')
+assert resource.index('if (TransportRetryPolicy.ShortServerWait(error)) {') < resource.index('var existing = Math.Min(300_000, 5000L << Math.Min(failures, 6)) / 1000d;')
+assert resource.index('refusedRevision = revision;') < resource.index('if (TransportRetryPolicy.ShortServerWait(error)) {')
+# Nit: a hunt-map poll is contact only after its body validates.
+poll = body(plugin, 'var commandClock = CommandResponseClock(response, permit, headerRoundTrip);', '#if GILLIONS_TEST_BUILD')
+assert poll.index('if (!valid) {') < poll.rindex('SyncSucceeded(SyncCategory.HuntMap)')
+# Reviewer 12-05 (round 2): a re-sampled refusal journals "retry", never "dropped", and never colours the dot red.
+failed = body(reliability, 'private SyncFailureKind SyncFailed(', 'private void SyncSucceeded(')
+assert 'var dropped = TransportRetryPolicy.FailureEvent(error) == JournalEvent.Dropped;' in failed
+assert 'if (dropped) health.Refused(' in failed and 'dropped ? JournalEvent.Dropped : JournalEvent.Retry' in failed
+print('Review fixes PASS: Gillions answers are contact; off drops pending counts; off categories stay green; acks save on the framework thread.')

@@ -140,7 +140,10 @@ await Case("permission decision transition already recovers published sender ind
     var next=p.Prepare(Sample(p))!;Check(next is not null&&!ReferenceEquals(old,next)&&!next.Blocked,"genuine new authority did not clear old cache");
 });
 await Case("failed presence then restored permission already clears published cache",async()=>{
-    using var p=new Plugin();var old=await Rejected(p,legacy);await p.Presence("{}");Check(!p.Enabled,"bad presence retained grant");
+    using var p=new Plugin();var old=await Rejected(p,legacy);await p.Presence("{}");
+    // Release A defect 1: a body that isn't Gillions' schema is not an answer from Gillions, so it is
+    // a blip (P3): the 30 s lease stands until it lapses; it never grants anything new.
+    Check(p.Enabled,"a non-Gillions body revoked the lease like a refusal");p.Revoke();Check(!p.Enabled,"lapsed lease retained grant");
     await p.Presence(Presence(current));var next=p.Prepare(Sample(p))!;
     Check(next is not null&&!ReferenceEquals(old,next)&&!next.Blocked,"restored authority not refreshed");
 });
@@ -207,6 +210,156 @@ await Case("stale revisions and late old response preserve second terminal stop 
     }
     var later=current.DeepClone();later["revision"]="hunt-reference:"+new string('c',64);
     await p.Presence(Presence(later));Check(ReferenceEquals(next,p.Prepare(Sample(p)))&&p.Handler.Calls==2,"accepted alternating revision granted second recovery");
+});
+// ---- Hunt sync hotfix (12-05): actual production methods, synthetic I/O ----
+double Wait(Plugin p)=>(p.HuntRetryUtc-DateTime.UtcNow).TotalSeconds;
+await Case("T1 hunt upload timeout retries at 5/15/30/60 s, then the existing schedule, never 120 s first",async()=>{
+    using var p=new Plugin();await p.Presence(Presence(current));
+    double[] low={5,15,30,60,120},high={6.1,18.1,36.1,72.1,151}; // +0-20% spread (PP 12-05)
+    for(int i=0;i<low.Length;i++){
+        var prep=p.Prepare(Sample(p));Check(prep is not null,"no preparation "+i);
+        p.Handler.Throw=new TaskCanceledException("synthetic stall");await p.Send(prep!);
+        var w=Wait(p);Check(w>=low[i]-0.5&&w<=high[i],$"step {i}: waited {w:F1}s");
+    }
+    Check(p.Reliability.Contains("failed:Hunt:Timeout:5")||p.Reliability.Any(r=>r.StartsWith("failed:Hunt:Timeout:")),"journal hook missing retry");
+    p.Handler.Throw=null;p.Handler.Status=201;var ok=p.Prepare(Sample(p))!;await p.Send(ok);
+    Check(ok.Acknowledged&&p.HuntRetryUtc==DateTime.MinValue&&p.Reliability.Last()=="ok:Hunt","kill not acked on first success");
+});
+await Case("T5 not current re-samples after 1 s up to three times, then 5/15/30/60 s capped at 60 s (slow uplink)",async()=>{
+    using var p=new Plugin();await p.Presence(Presence(current));
+    p.Handler.Status=400;p.Handler.RejectionBody="""{"ok":false,"code":"INVALID_HUNT_COVERAGE","error":"Hunt coverage is not current."}""";
+    // A slow uplink (PP 12-05) can make every sample arrive late for minutes: after the three
+    // quick re-samples the wait follows 5, 15, 30, 60 s and stays at 60 s, never the 120-900 s schedule.
+    int[] steps=[5,15,30,60,60,60,60,60,60];
+    for(int i=0;i<3+steps.Length;i++){
+        var prep=p.Prepare(Sample(p))!;await p.Send(prep);
+        Check(!prep.Blocked,"not current blocked the lane");
+        var w=Wait(p);
+        if(i<3)Check(w>0.5&&w<=1.05,$"try {i}: {w:F2}s, expected 1 s");
+        else Check(w>=steps[i-3]-0.5&&w<=steps[i-3]*1.2+0.1,$"not current {i+1}: {w:F2}s, expected {steps[i-3]} s (+0-20%), never the long schedule");
+    }
+});
+await Case("T5b a Gillions busy 503 or 429 with Retry-After <= 60 s waits the short steps, never 120 s+ (SITE_BUSY, PP 12-05)",async()=>{
+    // Site SITE_BUSY: a deadlock retried out answers 503 with Retry-After 2-5 s. Stable Hunts wait
+    // max(Retry-After, the 5/15/30/60 s step +0-20%), the step capped at 60 s; contact holds; success resets the count.
+    foreach(var (status,code,after) in new[]{(503,"SITE_BUSY",3),(503,"SITE_BUSY",20),(429,"RATE_LIMITED",2)}){
+        using var p=new Plugin();await p.Presence(Presence(current));
+        p.Handler.Status=status;p.Handler.RetryAfter=TimeSpan.FromSeconds(after);
+        p.Handler.RejectionBody=$$"""{"ok":false,"code":"{{code}}","error":"Try again shortly."}""";
+        int[] steps=[5,15,30,60,60,60];
+        for(int i=0;i<steps.Length;i++){
+            var prep=p.Prepare(Sample(p))!;await p.Send(prep);
+            Check(!prep.Blocked,$"{status} {code}: busy blocked the lane");
+            var w=Wait(p);
+            Check(w>=Math.Max(after,steps[i])-0.5&&w<=Math.Max(after,steps[i]*1.2)+0.1,$"{status} {code} try {i+1}: {w:F2}s, expected max({after}, {steps[i]} s +0-20%), never 120 s+");
+        }
+        var reason=status==429?"RateLimited":"ServerWait";
+        Check(p.Reliability.Count(r=>r.StartsWith($"failed:Hunt:{reason}:"))==steps.Length&&p.Reliability.All(r=>!r.StartsWith("failed:Hunt:Connection")),
+            $"{status} {code}: not journalled as a server wait (contact): "+string.Join(",",p.Reliability.Where(r=>r.StartsWith("failed"))));
+        p.Handler.Status=200;p.Handler.RetryAfter=null;await p.Send(p.Prepare(Sample(p))!);
+        p.Handler.Status=status;p.Handler.RetryAfter=TimeSpan.FromSeconds(after);await p.Send(p.Prepare(Sample(p))!);
+        var again=Wait(p);
+        Check(again>=Math.Max(after,5)-0.5&&again<=Math.Max(after,6)+0.1,$"{status} {code}: success did not reset the count ({again:F2}s)");
+    }
+    // A Retry-After over 60 s keeps the existing schedule and the server's wait.
+    {
+        using var p=new Plugin();await p.Presence(Presence(current));
+        p.Handler.Status=503;p.Handler.RetryAfter=TimeSpan.FromSeconds(90);
+        p.Handler.RejectionBody="""{"ok":false,"code":"SITE_BUSY","error":"x"}""";
+        await p.Send(p.Prepare(Sample(p))!);
+        Check(Wait(p)>=119.5,$"a 90 s Retry-After took the short steps ({Wait(p):F2}s)");
+    }
+});
+await Case("T6 presence blip inside the lease keeps permission, acceptance and fresh-from",async()=>{
+    using var p=new Plugin();await p.Presence(Presence(current));
+    var fresh=p.HuntFresh;var prep=p.Prepare(Sample(p));Check(prep is not null,"no first preparation");
+    foreach(var blip in new Exception[]{new HttpRequestException("reset",null,null){},new TaskCanceledException(),new IOException("x")}){
+        p.PresenceError=blip;await p.Renew(Presence(current));
+        Check(p.Enabled&&p.HuntFresh==fresh,"blip "+blip.GetType().Name+" reset permission");
+        Check(p.Prepare(Sample(p)) is not null,"blip cleared Hunt acceptance");
+    }
+    p.PresenceError=null;await p.Renew(Presence(current));Check(p.Enabled&&p.HuntFresh==fresh,"renewal moved fresh-from");
+    p.PresenceError=new GillionsHttpException("DEVICE_INVALID","refused",403,null);await p.Renew(Presence(current));
+    Check(!p.Enabled,"a refusal from Gillions did not revoke");
+    // Release A point 7: the real presence path reports the self-check on success and on failure.
+    Check(p.Reliability.Contains("selfcheck:True:None")&&p.Reliability.Contains("selfcheck:False:Connection")&&p.Reliability.Contains("selfcheck:False:Timeout"),
+        "presence did not report the self-check: "+string.Join(",",p.Reliability.Where(r=>r.StartsWith("selfcheck"))));
+});
+await Case("T7 lapse and same re-grant keep fresh-from and outbox; off/on or a new grant start over",async()=>{
+    using var p=new Plugin();await p.Presence(Presence(current));
+    var fresh=p.HuntFresh;var hash=p.GrantHash;
+    Check(hash.Length==64&&p.Outbox.Characters.Single().GrantHash==hash&&p.Outbox.Characters[0].GrantFromUtc==fresh,"grant not recorded");
+    HuntSyncOutboxPolicy.Acknowledge(p.Outbox,p.Character,hash,[new(5,1234,0,3,5)]);
+    p.Revoke();Check(!p.Enabled&&p.Outbox.Characters.Single().Acked.Count==1,"lease lapse cleared the outbox");
+    await Task.Delay(20);await p.Presence(Presence(current));
+    Check(p.Enabled&&p.HuntFresh==fresh&&p.GrantHash==hash&&p.Outbox.Characters.Single().Acked.Count==1,"same re-grant lost fresh-from/outbox");
+    await p.Presence(Presence(current,enabled:false));
+    Check(!p.Enabled&&p.Outbox.Characters.Count==0,"consent revoked did not clear the outbox");
+    await Task.Delay(20);await p.Presence(Presence(current));
+    Check(p.Enabled&&p.HuntFresh>fresh&&p.Outbox.Characters.Single().Acked.Count==0,"off then on reused the old floor");
+    var hash2=p.GrantHash;HuntSyncOutboxPolicy.Acknowledge(p.Outbox,p.Character,hash2,[new(5,1234,0,4,5)]);
+    await p.Presence(Presence(current,gen:"33333333-3333-4333-8333-333333333333"));
+    Check(p.GrantHash!=hash2&&p.Outbox.Characters.Single().Acked.Count==0,"grant change did not clear the outbox");
+    p.ClearOutbox();Check(p.Outbox.Characters.Count==0&&p.GrantHash=="","ClearHuntOutbox left state");
+    // Reviewer defect 3: a legacy decision runs on the local toggle and its identity is the constant
+    // "legacy"; switching the toggle off must still drop the pending counts, and on must start over.
+    using var l=new Plugin();l.LocalRetention(true); // a legacy decision needs local Hunt retention
+    void Legacy(JsonObject root){var h=root["permissionAuthority"]!["permissions"]!["personalHunts"]!.AsObject();h["state"]="legacy";h["enabled"]=null;h["generation"]=null;h["decidedAt"]=null;}
+    await l.Presence(Presence(current,mutate:Legacy));
+    Check(l.Enabled&&l.Outbox.Characters.Count==1,"legacy grant not recorded");
+    var legacyFresh=l.HuntFresh;HuntSyncOutboxPolicy.Acknowledge(l.Outbox,l.Character,l.GrantHash,[new(5,1234,0,3,5)]);
+    l.LocalHunts(false);
+    Check(!l.Enabled&&l.Outbox.Characters.Count==0&&l.Reliability.Contains("forget:Hunt"),"legacy local off kept pending counts or stayed behind");
+    await Task.Delay(20);l.LocalHunts(true);await l.Presence(Presence(current,mutate:Legacy));
+    Check(l.Enabled&&l.HuntFresh>legacyFresh&&l.Floor>legacyFresh&&l.Outbox.Characters.Single().Acked.Count==0,"legacy off-then-on reused the old floor");
+    l.Revoke();Check(l.Outbox.Characters.Count==1,"a lease lapse dropped the outbox");
+});
+await Case("T7b local off-then-on while the lease has lapsed never reuses the old floor (Reviewer 12-05, Hunts and Submarines)",async()=>{
+    // During a lapse the identity is "unavailable" whatever the local toggle, so OFF -> ON makes no
+    // transition; the re-grant must still start over, or rows observed while OFF would pass the old floor.
+    void Legacy(JsonObject root){foreach(var key in new[]{"personalHunts","personalSubmarines"}){var h=root["permissionAuthority"]!["permissions"]![key]!.AsObject();h["state"]="legacy";h["enabled"]=null;h["generation"]=null;h["decidedAt"]=null;}}
+    foreach(var how in new[]{"sync toggles","retention toggles"}){
+        using var l=new Plugin();l.LocalRetention(true);l.LocalSubmarineRetention(true);l.LocalSubmarines(true);
+        await l.Presence(Presence(current,mutate:Legacy));
+        Check(l.Enabled&&l.SubmarinesEnabled,how+": legacy grants not recorded");
+        var hunts=l.HuntFresh;var subs=l.SubmarineFresh;var floor=l.Floor;
+        HuntSyncOutboxPolicy.Acknowledge(l.Outbox,l.Character,l.GrantHash,[new(5,1234,0,3,5)]);
+        l.Revoke();Check(!l.Enabled&&!l.SubmarinesEnabled,how+": the lease did not lapse");
+        if(how=="sync toggles"){l.LocalHunts(false);l.LocalSubmarines(false);await Task.Delay(20);l.LocalHunts(true);l.LocalSubmarines(true);}
+        else{l.LocalRetention(false);l.LocalSubmarineRetention(false);l.Tick();await Task.Delay(20);l.LocalRetention(true);l.LocalSubmarineRetention(true);l.Tick();}
+        await l.Presence(Presence(current,mutate:Legacy));
+        Check(l.Enabled&&l.HuntFresh>hunts&&l.Floor>floor,$"{how}: Hunts reused the old floor (before {hunts:O}, after {l.HuntFresh:O}, floor {l.Floor:O})");
+        Check(l.Outbox.Characters.All(c=>c.Acked.Count==0),how+": counts from before the OFF survived");
+        Check(l.SubmarinesEnabled&&l.SubmarineFresh>subs,$"{how}: Submarines reused the old floor");
+        // P3 still holds: a lapse with no local change keeps the floor.
+        var kept=l.HuntFresh;var keptSubs=l.SubmarineFresh;l.Revoke();await l.Presence(Presence(current,mutate:Legacy));
+        Check(l.HuntFresh==kept&&l.SubmarineFresh==keptSubs,how+": a plain lapse moved the floor (P3)");
+    }
+});
+await Case("T8/T9 relog or restart mid-queue: the same grant keeps its floor, so a pending kill is sent on the first presence",async()=>{
+    using var p=new Plugin();await p.Presence(Presence(current));
+    var grantFrom=p.Outbox.Characters.Single().GrantFromUtc;var stamped=grantFrom.AddMilliseconds(5);
+    var row=$$"""{"bills":[{"observedAtUtc":"{{stamped:O}}"}]}""";
+    await Task.Delay(20);
+    p.ChangeCharacter(123);Check(p.Outbox.Characters.Count==1,"relog cleared the outbox");
+    await p.Presence(Presence(current));
+    Check(p.HuntFresh>stamped&&p.Floor==grantFrom,"relog moved the floor past the pending row");
+    Check(PermissionObservationFilter.FreshPersonal("hunt_bills",row,p.Floor) is not null&&PermissionObservationFilter.FreshPersonal("hunt_bills",row,p.HuntFresh) is null,"pending row filtered");
+    var saved=JsonSerializer.Serialize(p.Outbox);
+    using var q=new Plugin();q.Session=p.Session;q.LoadOutbox(JsonSerializer.Deserialize<HuntSyncOutbox>(saved)!);await q.Presence(Presence(current));
+    Check(q.Floor==grantFrom&&q.Outbox.Characters.Single().GrantFromUtc==grantFrom,"restart lost the grant floor");
+    using var r=new Plugin();r.Session=p.Session;r.LoadOutbox(JsonSerializer.Deserialize<HuntSyncOutbox>(saved)!);await r.Presence(Presence(current,gen:"33333333-3333-4333-8333-333333333333"));
+    Check(r.Floor==r.HuntFresh&&r.Floor>stamped,"a different grant reused the old floor");
+});
+await Case("T10 login reads before the first presence are re-stamped at the floor, not held for a minute",async()=>{
+    var history=new HuntBillRetention{LocalRetentionEnabled=true};var policy=new HuntBillRetentionPolicy(history);var key=new string('c',64);
+    var t0=DateTime.UtcNow;var rows=targets.Select(t=>t with{ObservedKills=1}).ToArray();
+    HuntBillObservation Obs(DateTime at)=>new((byte)input["billTypeId"]!.GetValue<int>(),"daily",1,input["orderId"]!.GetValue<uint>(),ids[18],rows,at,NativeCompatibility.November.GameBuild,"1.0.31.7"){SourceEvidence=HuntObservationAdmission.KeyItemEvidence};
+    Check(policy.Observe(key,[Obs(t0)]),"first read");
+    Check(!policy.Observe(key,[Obs(t0.AddSeconds(3))]),"unchanged row re-stamped without a floor");
+    policy.RestampBelowUtc=t0.AddSeconds(2);
+    Check(policy.Observe(key,[Obs(t0.AddSeconds(4))])&&!policy.LastSemanticChange,"row below the floor not re-stamped");
+    Check(!policy.Observe(key,[Obs(t0.AddSeconds(7))]),"row re-stamped again above the floor");
 });
 Console.WriteLine(JsonSerializer.Serialize(new {fixtureOnly=true,sourceVariant="maintained-source",passed,failed,assertions,results},new JsonSerializerOptions{WriteIndented=true}));
 return failed==0?0:1;

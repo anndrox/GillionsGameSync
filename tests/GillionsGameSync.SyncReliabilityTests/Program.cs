@@ -1,0 +1,671 @@
+// Hunt sync hotfix (12-05): outage, retry, pacing, outbox and journal policy fixtures.
+// Synthetic in-process I/O only: no sockets, game, Dalamud or live settings.
+// T1, T5, T6 and T7 run the actual extracted Plugin methods in HuntRecoveryTests;
+// the FATE schedule (T19) is also checked in FateTests.
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using GillionsGameSync;
+
+var failures = new List<string>();
+int assertions = 0, cases = 0;
+void Check(bool ok, string why) { assertions++; if (!ok) throw new Exception(why); }
+async Task Case(string name, Func<Task> run) {
+    cases++;
+    try { await run(); Console.WriteLine("PASS " + name); }
+    catch (Exception e) { failures.Add(name + ": " + e.Message); Console.WriteLine("FAIL " + name + ": " + e.Message); }
+}
+static double Sec(TimeSpan t) => t.TotalSeconds;
+static GillionsHttpException Http(int status, double? retryAfter = null, string code = "REJECTED", bool site = true) =>
+    new(code, "synthetic", status, retryAfter is { } r ? TimeSpan.FromSeconds(r) : null) { SiteAnswer = site };
+
+await Case("T2 reset/connection retry once, same nonce and body, only where a resend is safe", async () => {
+    async Task<(int Calls, bool Threw, List<string> Bodies, List<byte[]> Bytes)> Run(HttpMethod method, bool resendable, params Exception?[] script) {
+        var inner = new ScriptedHandler(script);
+        using var client = new HttpClient(new RetryOnceHandler(inner));
+        using var request = new HttpRequestMessage(method, "https://gillions.app/api/game-sync/sync");
+        if (method != HttpMethod.Get) request.Content = new StringContent("""{"resourceType":"hunt_bills","nonce":"n0nce0000"}""", Encoding.UTF8, "application/json");
+        if (resendable) request.Options.Set(GillionsHttp.Resendable, true);
+        try { using var _ = await client.SendAsync(request); return (inner.Calls, false, inner.Bodies, inner.Bytes); }
+        catch (HttpRequestException) { return (inner.Calls, true, inner.Bodies, inner.Bytes); }
+        catch (IOException) { return (inner.Calls, true, inner.Bodies, inner.Bytes); }
+    }
+    var connection = new HttpRequestException(HttpRequestError.ConnectionError, "synthetic connect");
+    var ended = new HttpRequestException(HttpRequestError.ResponseEnded, "synthetic reset");
+    var r1 = await Run(HttpMethod.Post, false, connection, null);
+    Check(r1.Calls == 2 && !r1.Threw && r1.Bodies.Distinct().Count() == 1 && r1.Bodies[0].Contains("n0nce0000"), "connection error: one retry, same nonce");
+    // Site answers 409 NONCE_CONFLICT for the same nonce with a different body hash: the resend must be byte-identical.
+    Check(r1.Bytes[0].AsSpan().SequenceEqual(r1.Bytes[1]) && r1.Bytes[0].Length > 0, "connection error resend not byte-identical");
+    var r2 = await Run(HttpMethod.Post, false, ended, null);
+    Check(r2.Calls == 1 && r2.Threw, "reset on an ordinary POST was resent");
+    var r3 = await Run(HttpMethod.Post, true, ended, null);
+    Check(r3.Calls == 2 && !r3.Threw && r3.Bytes[0].AsSpan().SequenceEqual(r3.Bytes[1]), "reset on a nonce upload not retried with byte-identical body");
+    var r4 = await Run(HttpMethod.Get, false, new IOException("synthetic"), null);
+    Check(r4.Calls == 2 && !r4.Threw, "GET poll not retried");
+    var r5 = await Run(HttpMethod.Post, true, connection, connection);
+    Check(r5.Calls == 2 && r5.Threw, "retried more than once");
+    using var handler = GillionsHttp.CreateSocketsHandler();
+    Check(handler.PooledConnectionIdleTimeout == TimeSpan.FromSeconds(15) && handler.PooledConnectionLifetime == TimeSpan.FromMinutes(5)
+        && handler.ConnectTimeout == TimeSpan.FromSeconds(5) && !handler.AllowAutoRedirect && !handler.UseCookies, "handler settings");
+});
+
+await Case("T3 DNS/connect failure is transport; contact lost; only presence probes", async () => {
+    var dns = new HttpRequestException(HttpRequestError.NameResolutionError, "synthetic dns");
+    Check(TransportRetryPolicy.Classify(dns) == SyncFailureKind.Transport && TransportRetryPolicy.Reason(dns) == JournalReason.Dns
+        && TransportRetryPolicy.IsNetwork(dns), "DNS classification");
+    var contact = new ContactMonitor();
+    Check(contact.Fail(1000, JournalReason.Dns) && !contact.Fail(2000, JournalReason.Dns), "lost once");
+    foreach (var category in Enum.GetValues<SyncCategory>()) Check(!contact.Ready(category, 5000), category + " sent while contact lost");
+    var probes = new TransportBackoff();
+    var waits = Enumerable.Range(0, 7).Select(_ => Sec(probes.Next(60))).ToArray();
+    double[] expected = [5, 15, 30, 60, 60, 60, 60];
+    Check(waits.Zip(expected).All(p => p.First >= p.Second && p.First <= p.Second * 1.2), "presence probes: " + string.Join(",", waits.Select(w => w.ToString("F1"))));
+    await Task.CompletedTask;
+});
+
+await Case("T4 non-Gillions 5xx short schedule; Gillions 503 and Retry-After are server waits; 429 60; 400 park", async () => {
+    Check(TransportRetryPolicy.Classify(Http(500, site: false)) == SyncFailureKind.Transport, "non-Gillions 5xx");
+    Check(TransportRetryPolicy.Classify(Http(503, code: "PERSONAL_CAPACITY")) == SyncFailureKind.ServerWait, "Gillions busy 503");
+    Check(TransportRetryPolicy.Classify(Http(503, 30)) == SyncFailureKind.ServerWait, "503 Retry-After");
+    Check(TransportRetryPolicy.Classify(Http(503, 30, site: false)) == SyncFailureKind.Transport, "nginx HTML 503 is transport");
+    Check(TransportRetryPolicy.Classify(Http(429, 60)) == SyncFailureKind.ServerWait && TransportRetryPolicy.Classify(Http(429)) == SyncFailureKind.ServerWait, "429");
+    Check(TransportRetryPolicy.Classify(Http(400)) == SyncFailureKind.Refusal && TransportRetryPolicy.Classify(Http(403)) == SyncFailureKind.Refusal, "refusal");
+    Check(TransportRetryPolicy.Classify(Http(403, site: false)) == SyncFailureKind.Transport, "a proxy 403 page is not a refusal");
+    // ResourceRetry: submarines, v1 hunts, ordinary sections, travel, Testing hunt lane.
+    var retry = new ResourceRetry();
+    retry.Failed(0, "r", Http(500, site: false)); Check(Sec(retry.Remaining(0, "r")) is >= 5 and <= 6.01 && retry.TransportWait, "5xx first wait");
+    retry = new(); retry.Failed(0, "r", Http(503, code: "PERSONAL_CAPACITY"));
+    Check(!retry.TransportWait && !retry.ClearTransportWait() && Sec(retry.Remaining(0, "r")) >= 5, "Gillions busy 503 skipped as transport");
+    retry = new(); retry.Failed(0, "r", Http(503, 30, site: false)); Check(Sec(retry.Remaining(0, "r")) >= 30, "HTML 503 Retry-After 30");
+    retry = new(); retry.Failed(0, "r", Http(403, site: false)); Check(Sec(retry.Remaining(0, "r")) < 7, "a proxy 403 page parked the category");
+    retry = new(); retry.Failed(0, "r", Http(429, 60)); Check(Sec(retry.Remaining(0, "r")) >= 60, "429 Retry-After 60");
+    retry = new(); retry.Failed(0, "r", Http(400)); Check(Sec(retry.Remaining(0, "r")) == 300 && retry.Remaining(0, "other") == TimeSpan.Zero, "400 park unchanged");
+    await Task.CompletedTask;
+});
+
+await Case("T11 Sync now skips transport waits only", async () => {
+    var transport = new ResourceRetry(); transport.Failed(0, "r", new TaskCanceledException());
+    Check(transport.ClearTransportWait() && transport.Remaining(1, "r") == TimeSpan.Zero, "transport wait not skipped");
+    var server = new ResourceRetry(); server.Failed(0, "r", Http(503, 30));
+    Check(!server.ClearTransportWait() && Sec(server.Remaining(1, "r")) > 29, "Retry-After skipped");
+    var limited = new ResourceRetry(); limited.Failed(0, "r", Http(429, 60));
+    Check(!limited.ClearTransportWait() && Sec(limited.Remaining(1, "r")) > 59, "429 skipped");
+    var refused = new ResourceRetry(); refused.Failed(0, "r", Http(400));
+    Check(!refused.ClearTransportWait() && Sec(refused.Remaining(1, "r")) > 299, "refusal skipped");
+    await Task.CompletedTask;
+});
+
+await Case("T12 contact back: hunts first, 250 ms apart, at most 20 private uploads a minute", async () => {
+    var contact = new ContactMonitor(); contact.Fail(0, JournalReason.Timeout);
+    var down = contact.Succeed(15_000, 0);
+    Check(down == TimeSpan.FromSeconds(15) && contact.Epoch == 1, "back not reported");
+    Check(contact.Ready(SyncCategory.Hunt, 15_000) && !contact.Ready(SyncCategory.Submarine, 15_000), "hunts not first");
+    var order = Enum.GetValues<SyncCategory>().OrderBy(c => Enumerable.Range(0, 10_000).First(ms => contact.Ready(c, 15_000 + ms))).ToArray();
+    Check(order.SequenceEqual(Enum.GetValues<SyncCategory>()), "release order " + string.Join(",", order));
+    var pacer = new PersonalPacer(); var sent = new List<(long At, bool Hunt)>();
+    for (long t = 0; t < 120_000; t += 50) {
+        var hunt = t % 400 == 0;
+        if (pacer.CanSend(t, hunt)) { pacer.Record(t); sent.Add((t, hunt)); }
+    }
+    Check(sent.Zip(sent.Skip(1)).All(p => p.Second.At - p.First.At >= 250), "gap under 250 ms");
+    Check(sent.All(s => sent.Count(o => o.At > s.At - 60_000 && o.At <= s.At) <= 20), "over 20 a minute");
+    var others = new PersonalPacer();
+    for (long t = 0; t < 30_000; t += 300) if (others.CanSend(t, false)) others.Record(t);
+    Check(others.InLastMinute(30_000) == 18 && others.CanSend(30_000, true), "hunt reserve not kept");
+    await Task.CompletedTask;
+});
+
+await Case("T14 count safety and P5 outbox clear paths", async () => {
+    var key = new string('a', 64); var other = new string('b', 64);
+    var outbox = new HuntSyncOutbox();
+    var hash = HuntSyncOutboxPolicy.GrantHash("g1", "d1", "explicit:g1:True:True", true, key);
+    var at = new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc);
+    Check(HuntSyncOutboxPolicy.Observe(outbox, key, hash, at) && !HuntSyncOutboxPolicy.Observe(outbox, key, hash, at.AddHours(1)), "grant observe");
+    Check(HuntSyncOutboxPolicy.Floor(outbox, key, hash, at.AddHours(2)) == at && HuntSyncOutboxPolicy.Floor(outbox, key, "x", at.AddHours(2)) == at.AddHours(2)
+        && HuntSyncOutboxPolicy.Floor(outbox, key, null, at.AddHours(2)) == at.AddHours(2), "floor only under the same grant");
+    Check(HuntSyncOutboxPolicy.Acknowledge(outbox, key, hash, [new(5, 100, 0, 4, 5)]), "ack");
+    Check(!HuntSyncOutboxPolicy.Acknowledge(outbox, key, hash, [new(5, 100, 0, 4, 5)]), "unchanged ack not idempotent");
+    HuntSyncOutboxPolicy.Acknowledge(outbox, key, hash, [new(5, 100, 0, 2, 5)]);
+    Check(outbox.Characters[0].Acked.Single().Kills == 4, "lower same-order count replaced a higher ack");
+    Check(HuntSyncOutboxPolicy.Pending(outbox, key, [new(5, 100, 0, 4, 5), new(5, 100, 1, 1, 5)]).Single().Target == 1, "pending");
+    HuntSyncOutboxPolicy.Acknowledge(outbox, key, hash, [new(5, 200, 0, 1, 5)]);
+    Check(outbox.Characters[0].Acked.Single().Order == 200, "new order did not replace the old order");
+    Check(!HuntSyncOutboxPolicy.Acknowledge(outbox, key, "other", [new(5, 200, 0, 5, 5)]), "ack under another grant recorded");
+    // Clear paths: grant change, consent revoked (character), unlink and Hunts off (all).
+    HuntSyncOutboxPolicy.Observe(outbox, other, hash, at);
+    Check(HuntSyncOutboxPolicy.Observe(outbox, key, "changed", at) && outbox.Characters.Single(c => c.CharacterKey == key).Acked.Count == 0, "grant change kept counts");
+    Check(HuntSyncOutboxPolicy.ClearCharacter(outbox, key) && outbox.Characters.Single().CharacterKey == other, "consent revoked cleared the wrong character");
+    Check(HuntSyncOutboxPolicy.ClearAll(outbox) && outbox.Characters.Count == 0 && !HuntSyncOutboxPolicy.ClearAll(outbox), "unlink / Hunts off clear");
+    // Durable shape: only the grant hash, its first time and acked counts survive a round trip.
+    HuntSyncOutboxPolicy.Observe(outbox, key, hash, at); HuntSyncOutboxPolicy.Acknowledge(outbox, key, hash, [new(5, 100, 0, 4, 5)]);
+    var json = JsonSerializer.Serialize(outbox);
+    var back = JsonSerializer.Deserialize<HuntSyncOutbox>(json)!;
+    Check(HuntSyncOutboxPolicy.Valid(back) && back.Characters[0].GrantFromUtc == at && back.Characters[0].Acked[0].Kills == 4, "restart round trip");
+    var names = Regex.Matches(json, "\"([A-Za-z]+)\":").Select(m => m.Groups[1].Value).Distinct().Order().ToArray();
+    Check(names.SequenceEqual(["Acked", "Bill", "CharacterKey", "Characters", "GrantFromUtc", "GrantHash", "Kills", "Order", "SchemaVersion", "Target"]),
+        "outbox stores more than acked counts and the grant: " + string.Join(",", names));
+    var payload = """{"bills":[{"billTypeId":5,"orderId":100,"targets":[{"targetIndex":0,"requiredKills":5,"observedKills":3,"npcNameId":99}]}]}""";
+    Check(HuntSyncOutboxPolicy.Counts(payload).Single() == new HuntKillCount(5, 100, 0, 3, 5) && HuntSyncOutboxPolicy.Counts("{bad").Length == 0, "payload counts");
+    await Task.CompletedTask;
+});
+
+await Case("T15 behind over 60 s: one compact line, one journal line per episode, cleared on catch-up", async () => {
+    var tracker = new BehindTracker();
+    tracker.Pending(SyncCategory.Hunt, 0, JournalReason.Timeout);
+    Check(tracker.Line(59_000, _ => null) is null && !tracker.NewlyBehind(59_000).Any(), "behind too early");
+    var line = tracker.Line(80_000, _ => TimeSpan.FromSeconds(5));
+    Check(line == "Behind: Hunts 1m 20s, retry in 5s (timeout)", "line: " + line);
+    Check(tracker.NewlyBehind(80_000).Count() == 1 && !tracker.NewlyBehind(90_000).Any(), "behind journaled more than once");
+    Check(tracker.Caught(SyncCategory.Hunt, 95_000) == 95_000 && tracker.Line(96_000, _ => null) is null, "not cleared on catch-up");
+    tracker.Pending(SyncCategory.Fate, 0); Check(tracker.Caught(SyncCategory.Fate, 30_000) is null, "short episode reported");
+    await Task.CompletedTask;
+});
+
+await Case("T17 journal: rotation keeps one previous file; writes off the caller thread; unload drains", async () => {
+    var dir = Directory.CreateTempSubdirectory("gillions-journal-").FullName;
+    try {
+        var caller = Environment.CurrentManagedThreadId;
+        using (var journal = new SyncJournal(dir) { FlushIntervalMilliseconds = 0 }) {
+            journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Queued) { Id = "k1", Bill = 5, Kills = 1, Of = 5 });
+            Check(journal.LastWriterThread == 0 || journal.LastWriterThread != caller, "wrote on the caller thread");
+            for (var i = 0; i < 200 && !File.Exists(journal.CurrentPath); i++) await Task.Delay(10);
+            Check(File.Exists(journal.CurrentPath) && journal.LastWriterThread != caller, "background flush missing");
+            for (var round = 0; round < 6; round++) {
+                for (var i = 0; i < 4000; i++) journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Acked) { Id = "u1", Queue = i, Milliseconds = 412, Status = 201, Received = DateTime.UtcNow, Unchanged = false, Receipt = "3f2a9c1e" });
+                journal.Drain(TimeSpan.FromSeconds(2));
+            }
+            Check(File.Exists(journal.PreviousPath) && new FileInfo(journal.PreviousPath).Length <= SyncJournal.MaximumBytes
+                && new FileInfo(journal.CurrentPath).Length <= SyncJournal.MaximumBytes, "rotation sizes");
+            Check(Directory.GetFiles(dir).Length == 2, "more than one previous file");
+
+        }
+        var lines = File.ReadAllLines(Path.Combine(dir, SyncJournal.FileName));
+        Check(lines.All(l => JsonDocument.Parse(l).RootElement.ValueKind == JsonValueKind.Object), "not one JSON object per line");
+        using (var slow = new SyncJournal(dir) { FlushIntervalMilliseconds = 3_600_000 }) {
+            slow.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.SyncNow) { Skipped = [SyncCategory.Hunt] });
+            slow.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.SyncNow) { Skipped = [SyncCategory.Fate] });
+        } // Dispose drains.
+        Check(File.ReadAllText(Path.Combine(dir, SyncJournal.FileName)).Contains("\"skipped_waits\":[\"fate\"]"), "unload did not drain");
+    } finally { Directory.Delete(dir, true); }
+});
+
+await Case("T18 no secrets in the journal or the export", async () => {
+    string[] secrets = ["fixture-token-at-least-twenty-four", "gk_live_9f8e7d6c5b4a", "session=qz81kv77", "Bearer zz9xy8wv7",
+        "Authorization", "Cookie", "player@example.com", "203.0.113.45", "2001:db8::7334", "17592186044416"];
+    var contentId = 17592186044416UL; var salt = Journal.NewSalt();
+    Exception[] errors = [
+        new HttpRequestException("Authorization: Bearer zz9xy8wv7 to 203.0.113.45"),
+        new IOException("Cookie session=qz81kv77 from 2001:db8::7334"),
+        new GillionsHttpException("fixture-token-at-least-twenty-four", "player@example.com gk_live_9f8e7d6c5b4a", 401, null) { ServerCode = "gk_live_9f8e7d6c5b4a" },
+        new InvalidOperationException("fixture-token-at-least-twenty-four"), new TaskCanceledException("17592186044416"),
+    ];
+    var dir = Directory.CreateTempSubdirectory("gillions-export-").FullName;
+    try {
+        string zipPath;
+        using (var journal = new SyncJournal(dir) { FlushIntervalMilliseconds = 3_600_000 }) {
+            foreach (var e in Enum.GetValues<JournalEvent>())
+                foreach (var error in errors)
+                    foreach (var secret in secrets)
+                        journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, e) {
+                            Id = secret, Code = secret, Receipt = secret, Character = secret, Carries = [secret, "k1"],
+                            Reason = TransportRetryPolicy.Reason(error), Status = (error as GillionsHttpException)?.Status,
+                        });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Login) { Character = Journal.CharacterHash(salt, contentId) });
+            journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Dropped) { Code = "CHARACTER_MISMATCH", Reason = JournalReason.Refused });
+            zipPath = journal.Export(dir, new JournalHeader("1.0.31.20", "Stable", DateTime.UtcNow, "player@example.com", "Bearer zz9xy8wv7"));
+        }
+        using var zip = ZipFile.OpenRead(zipPath);
+        Check(zip.Entries.Select(e => e.FullName).Order().SequenceEqual(["header.json", "sync-journal.jsonl"]), "zip entries");
+        var text = string.Join("\n", zip.Entries.Select(e => { using var r = new StreamReader(e.Open()); return r.ReadToEnd(); }));
+        foreach (var secret in secrets)
+            for (var i = 0; i + 6 <= secret.Length; i++)
+                Check(!text.Contains(secret.Substring(i, 6), StringComparison.Ordinal), $"export contains part of a secret ({secret[..3]}…: {secret.Substring(i, 6)})");
+        Check(!text.Contains('@') && !text.Contains("Bearer") && !text.Contains("Authorization") && !text.Contains("Cookie"), "forbidden field");
+        var journalText = text[text.IndexOf("\n{\"t\"", StringComparison.Ordinal)..];
+        Check(!Regex.IsMatch(journalText, @"\b\d{1,3}(\.\d{1,3}){3}\b") && !Regex.IsMatch(journalText, @"\b[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{0,4}){2,7}\b"), "IP pattern in journal");
+        Check(text.Contains("\"char\":\"" + Journal.CharacterHash(salt, contentId) + "\"") && text.Contains("\"code\":\"CHARACTER_MISMATCH\""), "allowed fields missing");
+        using var header = JsonDocument.Parse(new StreamReader(zip.GetEntry("header.json")!.Open()).ReadToEnd());
+        Check(header.RootElement.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["channel", "dalamud", "exportedUtc", "game", "plugin", "schema", "selfCheck"]), "header keys");
+        Check(header.RootElement.GetProperty("selfCheck").GetString() == "not yet", "header self-check without a check");
+    } finally { Directory.Delete(dir, true); }
+});
+
+await Case("T19 every category's transport schedule: 5/15/30/60 s, then existing (never under 60 s)", async () => {
+    // ResourceRetry: submarines, v1 hunts, ordinary sections, travel and the Testing hunt lane.
+    var retry = new ResourceRetry(); var waits = new List<double>();
+    long now = 0;
+    for (var i = 0; i < 7; i++) { retry.Failed(now, "r", new HttpRequestException("x")); waits.Add(Sec(retry.Remaining(now, "r"))); }
+    double[] expected = [5, 15, 30, 60, 80, 160, 300];
+    Check(waits.Zip(expected).All(p => p.First >= p.Second && p.First <= p.Second * 1.21), "ResourceRetry: " + string.Join(",", waits.Select(w => w.ToString("F0"))));
+    // Presence (60), hunt map poll (30), item-link poll (30), ordinary sync exception (10).
+    foreach (var (name, existing) in new[] { ("presence", 60d), ("huntmap", 30d), ("itemlink", 30d), ("ordinary", 10d) }) {
+        var backoff = new TransportBackoff();
+        var seq = Enumerable.Range(0, 6).Select(_ => Sec(backoff.Next(existing))).ToArray();
+        Check(seq.Zip(new double[] { 5, 15, 30, 60, 60, 60 }).All(p => p.First >= p.Second && p.First <= p.Second * 1.2), name + ": " + string.Join(",", seq.Select(w => w.ToString("F0"))));
+        backoff.Clear(); Check(Sec(backoff.Next(existing)) <= 6, name + " not reset");
+    }
+    Check(TransportRetryPolicy.Seconds(4, 900) == 900 && TransportRetryPolicy.Seconds(4, double.NaN) == 60, "after-short rule");
+    await Task.CompletedTask;
+});
+
+await Case("T20 cost: enqueue is cheap on the frame thread; 10k events stay within the rotation bound", async () => {
+    var dir = Directory.CreateTempSubdirectory("gillions-cost-").FullName;
+    try {
+        using var journal = new SyncJournal(dir) { FlushIntervalMilliseconds = 3_600_000 };
+        var entry = new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Queued) { Id = "k1f3", Queue = 2, Bill = 5, Order = 1234, Target = 1, Kills = 4, Of = 5 };
+        for (var i = 0; i < 100; i++) journal.Add(entry);
+        journal.Drain(TimeSpan.FromSeconds(1));
+        var before = GC.GetAllocatedBytesForCurrentThread(); var watch = Stopwatch.StartNew();
+        for (var i = 0; i < 4000; i++) journal.Add(entry);
+        watch.Stop(); var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check(watch.Elapsed.TotalMilliseconds / 4000 < 0.02, $"enqueue {watch.Elapsed.TotalMilliseconds / 4000 * 1000:F2} µs");
+        // The queue's own storage for the entry (a ~200 B struct in growing segments), freed after the flush.
+        Check(bytes / 4000.0 < 600, $"enqueue allocates {bytes / 4000.0:F0} B");
+        for (var round = 0; round < 3; round++) { journal.Drain(TimeSpan.FromSeconds(2)); for (var i = 0; i < 2000; i++) journal.Add(entry); }
+        journal.Drain(TimeSpan.FromSeconds(2));
+        var total = Directory.GetFiles(dir).Sum(f => new FileInfo(f).Length);
+        Check(total < 2 * SyncJournal.MaximumBytes && total > 100_000, $"10k events took {total} bytes");
+    } finally { Directory.Delete(dir, true); }
+});
+
+await Case("T21 health dot: green, amber, red; the tooltip lists only what isn't green", async () => {
+    var contact = new ContactMonitor(); var behind = new BehindTracker(); var health = new SyncHealth();
+    TimeSpan? Next(SyncCategory c) => c == SyncCategory.Presence ? TimeSpan.FromSeconds(15) : null;
+    Check(health.Level(contact, behind, 0) == SyncHealthLevel.Green && health.Tooltip(contact, behind, 0, Next).StartsWith("In contact"), "green");
+    contact.Fail(1_000, JournalReason.Timeout);
+    Check(health.Level(contact, behind, 60_000) == SyncHealthLevel.Amber, "lost under 2 minutes is amber");
+    Check(health.Level(contact, behind, 121_000) == SyncHealthLevel.Red, "lost 2 minutes is red");
+    var tip = health.Tooltip(contact, behind, 121_000, Next);
+    Check(tip == "Out of contact with Gillions for 2m 0s (timeout), retry in 15s.", "lost tooltip: " + tip);
+    contact.Succeed(122_000);
+    Check(health.Level(contact, behind, 122_000) == SyncHealthLevel.Green, "contact back is green");
+    behind.Pending(SyncCategory.Hunt, 122_000, JournalReason.Timeout);
+    Check(health.Level(contact, behind, 150_000) == SyncHealthLevel.Green && health.Level(contact, behind, 183_000) == SyncHealthLevel.Amber, "behind over 60 s is amber");
+    health.Refused(SyncCategory.Submarine, "CHARACTER_MISMATCH");
+    health.Refused(SyncCategory.Fate, "gk_live_9f8e7d6c5b4a Bearer zz9");
+    tip = health.Tooltip(contact, behind, 183_000, Next);
+    Check(health.Level(contact, behind, 183_000) == SyncHealthLevel.Red, "a refusal is red");
+    Check(tip == "Behind: Hunts 1m 1s (timeout).\nSubmarines: paused by Gillions (CHARACTER_MISMATCH).\nFATEs: paused by Gillions.", "tooltip: " + tip);
+    Check(!tip.Contains("gk_live") && !tip.Contains("Bearer"), "unsafe code shown");
+    health.Accepted(SyncCategory.Submarine); health.Accepted(SyncCategory.Fate); behind.Caught(SyncCategory.Hunt, 184_000);
+    Check(health.Level(contact, behind, 184_000) == SyncHealthLevel.Green, "not green after catch-up");
+    Check(health.Level(contact, behind, 184_000, clockAhead: 8) == SyncHealthLevel.Amber
+        && health.Tooltip(contact, behind, 184_000, Next, clockAhead: 8) == "PC clock 8 s ahead of Gillions. Hunt uploads wait until it is corrected.", "clock hint");
+    health.Refused(SyncCategory.Hunt, "X"); health.Clear();
+    Check(!health.AnyRefused && health.Level(contact, behind, 185_000) == SyncHealthLevel.Green, "unlink clear");
+    await Task.CompletedTask;
+});
+
+await Case("T22 self-check line: supported, unsupported, unpaired, contact failed; nothing identifying", async () => {
+    (string, bool)[] personal = [("Hunts", true), ("Submarines", false)];
+    var ok = new SelfCheckFacts("1.0.31.20", "Stable", "2026.11.25.0000.0000", ["Hunt", "Travel", "FATE", "Submarine"], "15.0.4.2",
+        true, true, 410, JournalReason.None, personal, true);
+    Check(ok.Line() == "Game Sync self-check: 1.0.31.20 Stable; game 2026.11.25.0000.0000 supported (Hunt, Travel, FATE, Submarine); Dalamud 15.0.4.2; paired; contact OK 410 ms; private: Hunts on, Submarines off; journal OK.", ok.Line());
+    Check((ok with { Supported = [] }).Line().Contains("; game 2026.11.25.0000.0000 not supported;"), "unsupported");
+    var unpaired = (ok with { Paired = false, ContactOk = null, ContactMilliseconds = null, Private = [] }).Line();
+    Check(unpaired == "Game Sync self-check: 1.0.31.20 Stable; game 2026.11.25.0000.0000 supported (Hunt, Travel, FATE, Submarine); Dalamud 15.0.4.2; not paired; journal OK.", unpaired);
+    Check((ok with { ClockAheadSeconds = 8 }).Line().EndsWith("; PC clock 8 s ahead; journal OK."), "self-check clock hint");
+    var failed = (ok with { ContactOk = false, ContactMilliseconds = null, ContactReason = JournalReason.Timeout, JournalOk = false }).Line();
+    Check(failed.Contains("; paired; contact: not yet (timeout), retrying; private: Hunts on, Submarines off; journal unavailable."), failed);
+    var hostile = new SelfCheckFacts("1.0 player@example.com", "Stable\nBearer zz9", "Cookie: session=qz81kv77", ["Hunt", "gk_live_9f8e", "Lalafell Name"],
+        "Authorization: x", true, true, 5, JournalReason.None, [("Hunts", true), ("player@example.com", true)], true);
+    var dir = Directory.CreateTempSubdirectory("gillions-selfcheck-").FullName;
+    try {
+        string text;
+        using (var journal = new SyncJournal(dir) { FlushIntervalMilliseconds = 3_600_000 }) {
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.SelfCheck) { Check = ok });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.SelfCheck) { Check = hostile });
+            var zip = journal.Export(dir, new JournalHeader("1.0.31.20", "Stable", DateTime.UtcNow, "2026.11.25.0000.0000", "15.0.4.2", hostile));
+            using var archive = ZipFile.OpenRead(zip);
+            text = hostile.Line() + "\n" + string.Join("\n", archive.Entries.Select(e => { using var r = new StreamReader(e.Open()); return r.ReadToEnd(); }));
+        }
+        foreach (var bad in new[] { "@", "Bearer", "Cookie", "session=", "gk_live", "Lalafell", "Authorization", "\\n" })
+            Check(!text.Contains(bad, StringComparison.Ordinal), "self-check leaked " + bad);
+        var first = JsonDocument.Parse(File.ReadAllLines(Path.Combine(dir, SyncJournal.FileName))[0]).RootElement;
+        Check(first.GetProperty("e").GetString() == "selfcheck", "journal event");
+        var check = first.GetProperty("check");
+        Check(check.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["channel", "contact", "dalamud", "game", "journal", "ms", "paired", "plugin", "private", "supported"]), "check keys");
+        Check(check.GetProperty("contact").GetString() == "ok" && check.GetProperty("ms").GetInt32() == 410 && check.GetProperty("private").GetProperty("Hunts").GetBoolean(), "check values");
+    } finally { Directory.Delete(dir, true); }
+});
+
+await Case("T23 what counts as Gillions (Reviewer defect 1): busy 503, captive portal, redirect, nginx pages", async () => {
+    static async Task<GillionsHttpException> Read(int status, string body, string type, int? retryAfter = null) {
+        using var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, type) };
+        if (retryAfter is { } seconds) response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
+        return await SyncResponsePolicy.ReadFailureAsync(response, CancellationToken.None);
+    }
+    var capacity = await Read(503, """{"ok":false,"code":"PERSONAL_CAPACITY","error":"Try again shortly."}""", "application/json");
+    Check(capacity.SiteAnswer && TransportRetryPolicy.Classify(capacity) == SyncFailureKind.ServerWait && !TransportRetryPolicy.IsNetwork(capacity)
+        && TransportRetryPolicy.SiteAnswer(capacity), "Gillions busy 503 marked contact lost");
+    var refusal = await Read(400, """{"ok":false,"code":"CHARACTER_MISMATCH","error":"x"}""", "application/json");
+    Check(TransportRetryPolicy.Classify(refusal) == SyncFailureKind.Refusal && TransportRetryPolicy.SiteAnswer(refusal), "refusal");
+    var notCurrent = await Read(400, """{"ok":false,"code":"INVALID_HUNT_COVERAGE","error":"Hunt coverage is not current."}""", "application/json");
+    Check(notCurrent.HuntCoverageNotCurrent && TransportRetryPolicy.Classify(notCurrent) != SyncFailureKind.Transport, "Hunt not current would mark contact lost");
+    // Only hunt "not current" is re-sampled, so it alone journals as "retry"; every other refusal is "dropped".
+    var badBody = await Read(400, """{"ok":false,"code":"INVALID_PERSONAL_BODY","error":"x"}""", "application/json");
+    var timeConflict = await Read(409, """{"ok":false,"code":"OBSERVATION_TIME_CONFLICT","error":"x"}""", "application/json");
+    Check(TransportRetryPolicy.Resampled(notCurrent) && !TransportRetryPolicy.Resampled(badBody) && !TransportRetryPolicy.Resampled(timeConflict)
+        && !TransportRetryPolicy.Resampled(refusal) && !TransportRetryPolicy.Resampled(capacity) && !TransportRetryPolicy.Resampled(null), "re-sampled refusals");
+    // The event SyncFailed journals (shared helper): a retried "not current" is never "dropped" (PP/Reviewer 12-05).
+    // Bad body and time conflict are blocked or parked where SyncFailed runs, so they stay "dropped" (Reviewer round 3).
+    Check(TransportRetryPolicy.FailureEvent(notCurrent) == JournalEvent.Retry && TransportRetryPolicy.FailureEvent(badBody) == JournalEvent.Dropped
+        && TransportRetryPolicy.FailureEvent(timeConflict) == JournalEvent.Dropped && TransportRetryPolicy.FailureEvent(capacity) == JournalEvent.Retry
+        && TransportRetryPolicy.FailureEvent(new TaskCanceledException()) == JournalEvent.Retry
+        && TransportRetryPolicy.FailureEvent(refusal) == JournalEvent.Dropped, "journal event for a failure");
+    var html = await Read(503, "<html><body>503 Service Temporarily Unavailable</body></html>", "text/html", 30);
+    Check(!html.SiteAnswer && TransportRetryPolicy.Classify(html) == SyncFailureKind.Transport && TransportRetryPolicy.IsNetwork(html), "nginx HTML 503");
+    var upstream = await Read(503, """{"ok":false,"code":"UPSTREAM_UNAVAILABLE"}""", "application/json");
+    Check(!upstream.SiteAnswer && TransportRetryPolicy.Classify(upstream) == SyncFailureKind.Transport, "nginx JSON upstream 503 is an answer");
+    var redirect = await Read(302, "", "text/html");
+    Check(!redirect.SiteAnswer && TransportRetryPolicy.Classify(redirect) == SyncFailureKind.Transport, "302 is an answer");
+    var proxy = await Read(403, "<html>Access denied by proxy</html>", "text/html");
+    Check(!proxy.SiteAnswer && TransportRetryPolicy.Classify(proxy) == SyncFailureKind.Transport, "a proxy 403 page is a refusal");
+    var wrongJson = await Read(500, """{"ok":true}""", "application/json");
+    Check(!wrongJson.SiteAnswer, "ok:true on an error status counted as a Gillions answer");
+    // A captive portal answers 200 with HTML: the body fails the schema check, so the plugin throws
+    // InvalidOperationException/JsonException. That is transport, a presence blip, never contact.
+    foreach (var portal in new Exception[] { new InvalidOperationException("Invalid presence response."), new JsonException("not json") })
+        Check(TransportRetryPolicy.Classify(portal) == SyncFailureKind.Transport && TransportRetryPolicy.IsNetwork(portal) && !TransportRetryPolicy.SiteAnswer(portal), "captive portal 200");
+    Check(TransportRetryPolicy.Reason(html) == JournalReason.NotGillions && TransportRetryPolicy.Reason(capacity) == JournalReason.ServerError, "journal reasons");
+    // Site SITE_BUSY (PP 12-05): 503 + Retry-After 2-5 s is contact plus a short wait, never a pause or a drop.
+    var siteBusy = await Read(503, """{"ok":false,"code":"SITE_BUSY","error":"Gillions is busy. Try again shortly."}""", "application/json", 3);
+    Check(siteBusy.SiteAnswer && TransportRetryPolicy.SiteAnswer(siteBusy) && TransportRetryPolicy.Classify(siteBusy) == SyncFailureKind.ServerWait
+        && !TransportRetryPolicy.IsNetwork(siteBusy) && TransportRetryPolicy.FailureEvent(siteBusy) == JournalEvent.Retry
+        && TransportRetryPolicy.Reason(siteBusy) == JournalReason.ServerWait && TransportRetryPolicy.ShortServerWait(siteBusy), "SITE_BUSY 503 is not contact plus a short wait");
+    var limited = await Read(429, """{"ok":false,"code":"RATE_LIMITED","error":"x"}""", "application/json", 10);
+    var longBusy = await Read(503, """{"ok":false,"code":"SITE_BUSY","error":"x"}""", "application/json", 61);
+    var busyNoHint = await Read(503, """{"ok":false,"code":"PERSONAL_CAPACITY","error":"x"}""", "application/json");
+    var refusalHint = await Read(400, """{"ok":false,"code":"CHARACTER_MISMATCH","error":"x"}""", "application/json", 5);
+    Check(TransportRetryPolicy.ShortServerWait(limited) && !TransportRetryPolicy.ShortServerWait(longBusy) && !TransportRetryPolicy.ShortServerWait(busyNoHint)
+        && !TransportRetryPolicy.ShortServerWait(refusalHint) && !TransportRetryPolicy.ShortServerWait(html) && !TransportRetryPolicy.ShortServerWait(null),
+        "short server wait: only a Gillions 5xx or 429 with Retry-After <= 60 s");
+    // max(Retry-After, the 5/15/30/60 s step +0-20%): the step capped at 60 s and jittered, the server's wait exact.
+    foreach (var (tries, after, step) in new[] { (0, 3, 5), (0, 8, 5), (1, 3, 15), (2, 3, 30), (3, 3, 60), (9, 3, 60), (9, 60, 60), (1, 40, 15) })
+        for (var i = 0; i < 20; i++) {
+            var w = TransportRetryPolicy.ShortServerWaitDelay(tries, TimeSpan.FromSeconds(after)).TotalSeconds;
+            Check(w >= Math.Max(after, step) && w <= Math.Max(after, step * 1.2) + 1e-9,
+                $"short server wait try {tries}, Retry-After {after}: {w:F2} s, expected max({after}, {step} s +0-20%)");
+        }
+    // The Testing uploader (ResourceRetry): a SITE_BUSY streak waits 5, 15, 30, 60, 60 s; success resets it.
+    var retry = new ResourceRetry();
+    long clock = 0;
+    foreach (var step in new[] { 5, 15, 30, 60, 60, 60 }) {
+        retry.Failed(clock, 1, siteBusy);
+        var w = retry.Remaining(clock, 1).TotalSeconds;
+        Check(w >= step - 0.001 && w <= step * 1.2 + 0.001 && !retry.TransportWait, $"ResourceRetry SITE_BUSY waited {w:F2} s, expected {step} s +0-20%");
+        Check(retry.Ready(clock + (long)(w * 1000) + 1, 1) && !retry.Ready(clock + 4_000, 1), "SITE_BUSY parked the revision");
+        clock += (long)(w * 1000) + 1;
+    }
+    retry.Clear(); retry.Failed(clock, 1, siteBusy);
+    Check(retry.Remaining(clock, 1).TotalSeconds is >= 5 and <= 6.001, "success did not reset the SITE_BUSY count");
+    retry.Clear(); retry.Failed(clock, 1, longBusy);
+    Check(retry.Remaining(clock, 1).TotalSeconds >= 61, "a Retry-After over 60 s was cut short");
+});
+
+await Case("T24 spread (Reviewer defect 2, PP 12-05): +0-20% on each transport retry, 0-3 s before the flush", async () => {
+    var waits = Enumerable.Range(0, 2000).Select(_ => Sec(TransportRetryPolicy.Jittered(60))).ToArray();
+    Check(waits.Min() >= 60 && waits.Max() <= 72 && waits.Max() - waits.Min() > 10, $"60 s step spread {waits.Min():F1}-{waits.Max():F1}");
+    var starts = Enumerable.Range(0, 2000).Select(_ => { var c = new ContactMonitor(); c.Fail(0, JournalReason.Timeout); c.Succeed(10_000); return c.BackAt - 10_000; }).ToArray();
+    Check(starts.Min() >= 0 && starts.Max() <= 3000 && starts.Max() - starts.Min() > 2500, $"flush start spread {starts.Min()}-{starts.Max()} ms");
+    Check(starts.Where(s => s < 3000).GroupBy(s => s / 500).Count() == 6, "flush starts not spread across the 3 s");
+    var monitor = new ContactMonitor(); monitor.Fail(0, JournalReason.Timeout); monitor.Succeed(10_000, 1200);
+    Check(!monitor.Ready(SyncCategory.Hunt, 11_199) && monitor.Ready(SyncCategory.Hunt, 11_200) && !monitor.Ready(SyncCategory.Submarine, 11_449)
+        && monitor.Ready(SyncCategory.Submarine, 11_450), "250 ms order not kept within the spread");
+    await Task.CompletedTask;
+});
+
+// ---- Outage suite (release A point 5) ----
+
+void NoPacingBreach(OutageSim sim, string tag) {
+    var sends = sim.PacedSends;
+    Check(sends.Zip(sends.Skip(1)).All(p => p.Second.At - p.First.At >= PersonalPacer.GapMilliseconds), tag + ": private uploads under 250 ms apart");
+    Check(sends.All(s => sends.Count(o => o.At > s.At - 60_000 && o.At <= s.At) <= PersonalPacer.PerMinute), tag + ": over 20 private uploads a minute");
+}
+
+int Count(string text, string what) => text.Split(what).Length - 1;
+
+await Case("O1 transport faults and non-Gillions pages: nothing lost, only presence probes, paced catch-up in order", async () => {
+    foreach (var fault in new[] { Fault.Timeout, Fault.ConnectReset, Fault.ResetAfterHeaders, Fault.Dns, Fault.SlowBody,
+        Fault.BadGateway, Fault.Html503, Fault.Upstream, Fault.CaptivePortal, Fault.Redirect })
+    foreach (var outage in new long[] { 20_000, 300_000 }) {
+        var tag = $"{fault}/{outage / 1000}s";
+        using var sim = new OutageSim();
+        long from = 10_000, to = from + outage;
+        sim.Plan = (now, _, _) => now >= from && now < to ? fault : Fault.None;
+        sim.ChangeAll(); sim.Run(5_000);
+        Check(sim.CaughtUp, tag + ": first sync");
+        sim.Run(from + 1_000); sim.ChangeAll();
+        sim.Run(from + outage / 2); sim.ChangeAll();
+        sim.Run(to + 120_000);
+        Check(sim.Problems.Count == 0, tag + ": " + string.Join("; ", sim.Problems));
+        Check(sim.CaughtUp, tag + ": data lost");
+        Check(sim.LostSpans.Count == 1 && sim.LostSpans[0].To is not null, tag + ": contact spans " + sim.LostSpans.Count);
+        var back = sim.LostSpans[0].To!.Value;
+        // Next presence probe (60 s after the short steps, +0-20%), the 0-3 s flush start and the release order.
+        var bound = outage <= 30_000 ? 45_000 : 80_000;
+        foreach (var c in OutageSim.Uploads)
+            Check(sim.CaughtUpAt(c) - to <= bound, $"{tag}: {c} caught up {(sim.CaughtUpAt(c) - to) / 1000.0:F1} s after Gillions returned");
+        var firsts = OutageSim.Uploads.Select(c => sim.Lanes[c].Attempts.First(a => a >= back)).ToArray();
+        // nginx's Retry-After 30 on the first failing lane is still honoured, so it may come later.
+        if (fault != Fault.Html503) {
+            Check(firsts.Zip(firsts.Skip(1)).All(p => p.Second >= p.First), tag + ": flush order " + string.Join(",", firsts));
+            Check(firsts[0] - back <= ContactMonitor.FlushSpreadMilliseconds + 100, tag + ": Hunts not first after the flush start");
+        }
+        NoPacingBreach(sim, tag);
+        var text = sim.JournalText();
+        Check(Count(text, "\"e\":\"lost\"") == 1 && Count(text, "\"e\":\"back\"") == 1, tag + ": journal lost/back lines");
+        Check(!text.Contains("fixture-token") && !text.Contains("203.0.113") && !text.Contains("Bearer"), tag + ": secret in journal");
+    }
+    await Task.CompletedTask;
+});
+
+await Case("O2 Gillions server waits: Retry-After 30, 429 60 and a busy 503 keep their waits; no contact loss; others unaffected", async () => {
+    foreach (var (fault, seconds, reason) in new[] { (Fault.Error503RetryAfter, 30, "server_wait"), (Fault.RateLimited, 60, "rate_limited"), (Fault.Busy503, 5, "server_error") }) {
+        using var sim = new OutageSim();
+        sim.Run(5_000);
+        var hunts = 0;
+        sim.Plan = (_, c, _) => c == SyncCategory.Hunt && hunts++ == 0 ? fault : Fault.None;
+        sim.ChangeAll(); sim.Run(5_000 + seconds * 1000 + 20_000);
+        var attempts = sim.Lanes[SyncCategory.Hunt].Attempts;
+        Check(attempts.Count == 2 && attempts[1] - attempts[0] >= seconds * 1000, $"{fault}: resent after {(attempts.Count > 1 ? (attempts[1] - attempts[0]) / 1000.0 : -1):F1} s");
+        Check(sim.LostSpans.Count == 0 && sim.CaughtUp && sim.Problems.Count == 0, $"{fault}: contact lost or data lost");
+        foreach (var c in OutageSim.Uploads.Where(c => c != SyncCategory.Hunt)) Check(sim.CaughtUpAt(c) < 8_000, $"{fault}: {c} held by the Hunt wait");
+        Check(sim.JournalText().Contains("\"reason\":\"" + reason + "\""), $"{fault}: journal reason");
+    }
+    await Task.CompletedTask;
+});
+
+await Case("O7 Gillions busy for 2 minutes (Reviewer defect 1): no lost/back flapping, no retry storm, nothing lost", async () => {
+    using var sim = new OutageSim();
+    sim.Run(5_000);
+    long until = 125_000;
+    sim.Plan = (now, c, _) => c == SyncCategory.Hunt && now < until ? Fault.Busy503 : Fault.None;
+    sim.ChangeAll(); sim.Run(until);
+    var attempts = sim.Lanes[SyncCategory.Hunt].Attempts;
+    Check(sim.LostSpans.Count == 0, "a Gillions answer marked contact lost " + sim.LostSpans.Count + " times");
+    Check(attempts.Count <= 6, $"busy 503 retried {attempts.Count} times in 2 minutes");
+    Check(OutageSim.Uploads.Where(c => c != SyncCategory.Hunt).All(c => sim.CaughtUpAt(c) < 8_000), "others held by a busy Hunt lane");
+    sim.Run(until + 200_000);
+    Check(sim.CaughtUp && sim.Problems.Count == 0, "Hunts not delivered after Gillions stopped being busy");
+    var text = sim.JournalText();
+    Check(Count(text, "\"e\":\"lost\"") == 0 && Count(text, "\"e\":\"back\"") == 0, "journal shows contact flapping");
+    await Task.CompletedTask;
+});
+
+await Case("O8 slow uplink for 11 minutes (PP 12-05: PC link saturated 10:46-10:57Z): nothing lost, no backoff spiral, no retry storm", async () => {
+    // (a) every request 10-30 s in transit: past the 12 s hunt deadline it is a local timeout.
+    // (b) requests 10-11.9 s in transit with samples 4-12 s old at dispatch: they reach Gillions
+    //     15 s or more after the read and are answered "not current" (the re-sample path).
+    foreach (var (variant, seed) in new[] { ("timeouts", 1205), ("timeouts", 1046), ("not current", 1057), ("not current", 1100) }) {
+        var tag = $"{variant}/seed {seed}";
+        using var sim = new OutageSim();
+        var random = new Random(seed);
+        long from = 10_000, to = from + 11 * 60_000;
+        bool Slow(long now) => now >= from && now < to;
+        sim.Transit = variant == "timeouts"
+            ? (now, _) => Slow(now) ? random.Next(10_000, 30_001) : 0
+            : (now, _) => Slow(now) ? random.Next(10_000, 11_901) : 0;
+        if (variant == "not current") sim.HuntSampleAge = now => Slow(now) ? random.Next(4_000, 12_001) : 1_500;
+        sim.ChangeAll(); sim.Run(5_000);
+        Check(sim.CaughtUp, tag + ": first sync");
+        sim.ChangeAll();
+        for (var kill = from; kill < to; kill += 20_000) { sim.Run(kill); sim.Change(SyncCategory.Hunt); }
+        sim.Run(to + 180_000);
+        Check(sim.Problems.Count == 0, tag + ": " + string.Join("; ", sim.Problems));
+        Check(sim.CaughtUp, tag + ": data lost");
+        // No backoff spiral: no Hunt wait passes the last short step (60 s +20%), never 120-900 s.
+        var longest = sim.Lanes[SyncCategory.Hunt].Waits.DefaultIfEmpty(TimeSpan.Zero).Max();
+        Check(longest.TotalSeconds <= 72.01, $"{tag}: a Hunt wait reached {longest.TotalSeconds:F0} s (backoff spiral)");
+        // Recovery once the link is clear: the longest wait (72 s) + a request still in flight (12 s) + the 0-3 s flush start.
+        foreach (var c in OutageSim.Uploads)
+            Check(sim.CaughtUpAt(c) - to <= 90_000, $"{tag}: {c} caught up {(sim.CaughtUpAt(c) - to) / 1000.0:F1} s after the link cleared");
+        // No retry storm: one Hunt request in flight at a time, each at least 10 s in transit here, bounds any
+        // rolling minute to 6 attempts; and the 1 s re-sample never runs more than 3 times in a row.
+        var attempts = sim.Lanes[SyncCategory.Hunt].Attempts;
+        var busiest = attempts.Max(a => attempts.Count(b => b >= a && b < a + 60_000));
+        Check(busiest <= 6, $"{tag}: {busiest} Hunt attempts in one minute");
+        var run = 0; var longestRun = 0;
+        foreach (var wait in sim.Lanes[SyncCategory.Hunt].Waits) { run = wait.TotalSeconds <= 1.05 ? run + 1 : 0; longestRun = Math.Max(longestRun, run); }
+        Check(longestRun <= 3, $"{tag}: {longestRun} quick re-samples in a row");
+        NoPacingBreach(sim, tag);
+        var text = sim.JournalText();
+        if (variant == "not current") Check(text.Contains("\"reason\":\"not_current\""), tag + ": the not-current path never ran");
+        // Point 8's clean journal: a re-sampled refusal is a retry line, never "dropped" (Reviewer 12-05).
+        Check(Count(text, "\"e\":\"dropped\"") == 0, tag + ": the journal shows dropped lines for retried uploads");
+        Console.WriteLine($"  O8 {tag}: Hunt attempts {attempts.Count(a => Slow(a))} in 11 min (busiest minute {busiest}), longest wait {longest.TotalSeconds:F0} s, "
+            + $"contact lost {sim.LostSpans.Count}x, Hunts caught up {(sim.CaughtUpAt(SyncCategory.Hunt) - to) / 1000.0:F1} s after the link cleared");
+    }
+    await Task.CompletedTask;
+});
+
+await Case("O8b Site SITE_BUSY for 11 minutes (PP 12-05: deadlocks answer 503, Retry-After 2-5 s): contact held, short waits only, nothing lost", async () => {
+    // 4 minutes of every upload answered SITE_BUSY (a deadlock storm), then 7 minutes at about half.
+    // Each busy answer waits max(Retry-After, 5/15/30/60 s) +0-20%: never the 80 s+ doubling, never a pause.
+    foreach (var seed in new[] { 1205, 1057 }) {
+        var tag = $"seed {seed}";
+        using var sim = new OutageSim();
+        var random = new Random(seed);
+        long from = 10_000, storm = from + 4 * 60_000, to = from + 11 * 60_000;
+        sim.Server.SiteBusyRetryAfter = () => random.Next(2, 6);
+        sim.Plan = (now, c, _) => c != SyncCategory.Presence && now >= from && now < to && (now < storm || random.Next(2) == 0) ? Fault.SiteBusy : Fault.None;
+        sim.ChangeAll(); sim.Run(5_000);
+        Check(sim.CaughtUp, tag + ": first sync");
+        sim.ChangeAll();
+        for (var kill = from; kill < to; kill += 20_000) { sim.Run(kill); sim.Change(SyncCategory.Hunt); }
+        sim.Run(to + 180_000);
+        Check(sim.Problems.Count == 0, tag + ": " + string.Join("; ", sim.Problems));
+        Check(sim.CaughtUp, tag + ": data lost");
+        Check(sim.LostSpans.Count == 0, $"{tag}: a Gillions busy answer marked contact lost {sim.LostSpans.Count} times");
+        foreach (var c in OutageSim.Uploads) {
+            var longest = sim.Lanes[c].Waits.DefaultIfEmpty(TimeSpan.Zero).Max();
+            Check(longest.TotalSeconds <= 72.01, $"{tag}: a {c} wait reached {longest.TotalSeconds:F0} s (a pause, not a short wait)");
+            Check(sim.CaughtUpAt(c) - to <= 90_000, $"{tag}: {c} caught up {(sim.CaughtUpAt(c) - to) / 1000.0:F1} s after Gillions stopped being busy");
+        }
+        // No retry storm: every busy answer waits at least 5 s (and the Retry-After), so no lane passes 12 a minute.
+        var attempts = sim.Lanes[SyncCategory.Hunt].Attempts;
+        var busiest = attempts.Max(a => attempts.Count(b => b >= a && b < a + 60_000));
+        Check(busiest <= 12, $"{tag}: {busiest} Hunt attempts in one minute");
+        NoPacingBreach(sim, tag);
+        var text = sim.JournalText();
+        Check(text.Contains("\"reason\":\"server_wait\"") && text.Contains("\"code\":\"SITE_BUSY\""), tag + ": journal reason or code");
+        Check(Count(text, "\"e\":\"dropped\"") == 0 && Count(text, "\"e\":\"lost\"") == 0, tag + ": the journal shows dropped or lost lines for a busy Gillions");
+        Console.WriteLine($"  O8b {tag}: Hunt attempts {attempts.Count(a => a >= from && a < to)} in 11 min (busiest minute {busiest}), "
+            + $"longest Hunt wait {sim.Lanes[SyncCategory.Hunt].Waits.Max().TotalSeconds:F0} s, Hunts caught up {(sim.CaughtUpAt(SyncCategory.Hunt) - to) / 1000.0:F1} s after");
+    }
+    await Task.CompletedTask;
+});
+
+await Case("O3 refusal: that category parks and shows red; the rest sync; it recovers when Gillions accepts", async () => {
+    using var sim = new OutageSim();
+    var refuse = true;
+    sim.Plan = (_, c, _) => c == SyncCategory.Submarine && refuse ? Fault.Refusal : Fault.None;
+    sim.ChangeAll(); sim.Run(20_000);
+    Check(OutageSim.Uploads.Where(c => c != SyncCategory.Submarine).All(c => sim.CaughtUpAt(c) < 5_000), "others held by a refusal");
+    Check(sim.Lanes[SyncCategory.Submarine].Attempts.Count == 1 && sim.LostSpans.Count == 0, "refusal retried or treated as an outage");
+    Check(sim.Health.Level(sim.Contact, sim.Behind, sim.Now) == SyncHealthLevel.Red
+        && sim.Health.Tooltip(sim.Contact, sim.Behind, sim.Now, _ => null).Contains("Submarines: paused by Gillions (CHARACTER_MISMATCH)."), "health not red");
+    sim.Run(250_000);
+    Check(sim.Lanes[SyncCategory.Submarine].Attempts.Count == 1, "parked refusal retried early");
+    refuse = false; sim.Change(SyncCategory.Submarine); sim.Run(sim.Now + 5_000);
+    Check(sim.CaughtUp && sim.Health.Level(sim.Contact, sim.Behind, sim.Now) == SyncHealthLevel.Green, "no recovery after acceptance");
+    var text = sim.JournalText();
+    Check(text.Contains("\"e\":\"dropped\"") && text.Contains("\"code\":\"CHARACTER_MISMATCH\""), "journal refusal line");
+    await Task.CompletedTask;
+});
+
+await Case("O4 one reset: the single resend recovers resend-safe uploads at once; others take the short step", async () => {
+    foreach (var (category, fault, resent) in new[] {
+        (SyncCategory.Hunt, Fault.ConnectReset, true), (SyncCategory.Retainer, Fault.ConnectReset, true),
+        (SyncCategory.Hunt, Fault.ResetAfterHeaders, true), (SyncCategory.Retainer, Fault.ResetAfterHeaders, false) }) {
+        var tag = $"{category}/{fault}";
+        using var sim = new OutageSim();
+        sim.Run(5_000);
+        var first = -1;
+        sim.Plan = (_, c, call) => { if (c == category && first < 0) first = call; return c == category && call == first ? fault : Fault.None; };
+        sim.Change(category); sim.Run(40_000);
+        var attempts = sim.Lanes[category].Attempts;
+        Check(sim.CaughtUp && sim.Problems.Count == 0, tag + ": not delivered");
+        if (resent) Check(attempts.Count == 1 && sim.LostSpans.Count == 0, tag + ": the one resend did not recover it");
+        else Check(attempts.Count == 2 && attempts[1] - attempts[0] >= 5_000, tag + ": an unsafe POST was resent");
+    }
+    await Task.CompletedTask;
+});
+
+await Case("O5 relog and plugin restart mid-queue: nothing lost, counts never go back", async () => {
+    foreach (var restart in new[] { false, true }) {
+        var tag = restart ? "restart" : "relog";
+        using var sim = new OutageSim();
+        long from = 10_000, to = 70_000;
+        sim.Plan = (now, _, _) => now >= from && now < to ? Fault.Timeout : Fault.None;
+        sim.ChangeAll(); sim.Run(from + 1_000); sim.ChangeAll(); sim.Run(40_000);
+        if (restart) sim.Restart(); else sim.Relog();
+        sim.ChangeAll(); sim.Run(to + 90_000);
+        Check(sim.Problems.Count == 0 && sim.CaughtUp, tag + ": " + string.Join("; ", sim.Problems));
+        foreach (var c in OutageSim.Uploads) Check(sim.CaughtUpAt(c) - to <= 70_000, $"{tag}: {c} slow");
+        NoPacingBreach(sim, tag);
+    }
+    await Task.CompletedTask;
+});
+
+await Case("O6 client clock 2 s ahead: held samples never reach Gillions from its future", async () => {
+    var random = new Random(7);
+    foreach (var ahead in new[] { 2.0, 0.31, -0.31, 4.5 }) {
+        var skew = new ClockSkew();
+        var server = new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc);
+        for (var i = 0; i < 8; i++) {
+            server = server.AddSeconds(15 + random.NextDouble());
+            var date = new DateTimeOffset(server.Ticks - server.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero); // HTTP Date has whole seconds
+            skew.Observe(server.AddSeconds(ahead + random.NextDouble() * 0.08), date);
+        }
+        for (var i = 0; i < 1000; i++) {
+            var local = server.AddSeconds(ahead + i * 0.37);
+            var observed = local.AddMilliseconds(-random.Next(0, 300));
+            var dispatch = local + skew.Hold(observed, local);
+            var arrives = dispatch.AddSeconds(-ahead).AddMilliseconds(random.Next(5, 80));
+            Check(observed <= arrives, $"ahead {ahead}: sample from Gillions' future by {(observed - arrives).TotalMilliseconds:F0} ms");
+        }
+        // Date has whole seconds, so the estimate errs high by under a second; never more.
+        Check(skew.Offset <= TimeSpan.FromSeconds(Math.Max(0, ahead) + 1.1), $"ahead {ahead}: held {skew.Offset.TotalSeconds:F2} s");
+    }
+    await Task.CompletedTask;
+});
+
+Console.WriteLine($"Sync reliability fixtures: {cases - failures.Count}/{cases} passed, {assertions} assertions. Synthetic, not live network evidence.");
+return failures.Count == 0 ? 0 : 1;
+
+sealed class ScriptedHandler(Exception?[] script) : HttpMessageHandler {
+    internal int Calls;
+    internal readonly List<string> Bodies = [];
+    internal readonly List<byte[]> Bytes = [];
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
+        var step = script[Math.Min(Calls, script.Length - 1)]; Calls++;
+        var bytes = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(token);
+        Bytes.Add(bytes); Bodies.Add(Encoding.UTF8.GetString(bytes));
+        if (step is not null) throw step;
+        return new HttpResponseMessage(HttpStatusCode.Created) { Content = new StringContent("""{"ok":true}""") };
+    }
+}

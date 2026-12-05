@@ -36,7 +36,8 @@ assert 'SendPersonalAsync(coveragePermit, current, coverageCancellation.Token' n
 assert 'HuntBillItemSync.NeedsCurrentSample(disposition) && !CoveragePreparedCurrent' in plugin
 assert 'if (!coverage) RequestConfigurationSave();' in plugin
 assert 'prompt || refreshDue' in plugin and 'huntCoverageSync.RefreshDue' in plugin
-assert 'CoverageObservedAtUtc(HuntBillRetentionPolicy.CharacterKey' in plugin
+# Hunt sync hotfix (2026-12-05): coverage has its own lane; the key is the active character's.
+assert 'var key = HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId);' in plugin and 'huntLocal.CoverageObservedAtUtc(key, now)' in plugin
 assert 'internal const int RefreshAfterSeconds = 6' in model
 assert 'newest > observedUtc && newest <= now' in model
 assert 'candidateObservedUtc <= observedUtc' in model

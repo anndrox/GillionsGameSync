@@ -30,12 +30,24 @@ methods = [method(source, anchor) for anchor in [
     '    private void RequireDispatch(',
     '    private void DelayLegacyCoverage(',
     '    private ResourceRetry PrivateRetry(',
+    '    private void PrivateFailed(',
     '    private async Task SendPersonalAsync(',
     '    private async Task<GillionsHttpException?> ReadPersonalUploadFailureAsync(',
 ]]
 start = source.index('    private bool PersonalEnabled(')
 end = source.index('    private void SetPersonalSync(', start)
 methods.append(source[start:end])
+# Hunt sync hotfix: the real hunt retry schedule, not a stub.
+reliability = (root / 'PluginSyncReliability.cs').read_text(encoding='utf-8')
+methods += [method(reliability, anchor) for anchor in [
+    '    private TimeSpan HuntRetryDelay(',
+    '    private void LogHuntRetry(',
+    '    private string? CurrentHuntGrantHash(',
+    '    private DateTime HuntFloor(',
+    '    private void ObserveHuntGrant(',
+    '    private void ClearHuntOutbox(',
+    '    private void DropHuntOutboxAtOff(',
+]]
 (generated / 'PluginPaths.cs').write_text('''// Generated from complete current production methods; do not edit.
 using System; using System.Linq; using System.Net.Http; using System.Text; using System.Text.Json;
 using System.Diagnostics; using System.Threading; using System.Threading.Tasks;

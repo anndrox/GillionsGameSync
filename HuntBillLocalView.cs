@@ -38,6 +38,7 @@ internal sealed class HuntBillLocalView : IDisposable {
     internal long CoverageRevision => itemCoverage.Revision;
     internal long CoverageEpoch => itemCoverage.Epoch;
     internal void ClearCoverage() => itemCoverage.Clear();
+    internal DateTime RestampBelowUtc { get => policy.RestampBelowUtc; set => policy.RestampBelowUtc = value; }
     internal Func<bool> SiteRetentionAuthorized { set => policy.SiteRetentionAuthorized = value; }
     internal HuntBillItemSnapshot? CurrentCoverage(string key, DateTime now) => policy.RetentionEnabled
         ? itemCoverage.Current(key, now, Stopwatch.GetTimestamp()) : null;

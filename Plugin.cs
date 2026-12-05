@@ -82,7 +82,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private readonly HttpClient marketHttp = PartyFinderHttp.CreateClient();
     private string marketAcceptedGeneration = "";
     private DateTime nextMarketMaintenanceUtc;
-    private readonly HttpClient personalHttp = PartyFinderHttp.CreateClient();
+    private readonly HttpClient personalHttp = GillionsHttp.CreateClient();
     private readonly HashSet<string> personalAccepted = new(StringComparer.Ordinal);
     private bool huntCoverageAccepted;
     private readonly HuntBillItemSync huntCoverageSync = new();
@@ -91,7 +91,6 @@ public sealed partial class Plugin : IDalamudPlugin {
     private string lastPersonalDispatch = "";
     private DateTime nextPersonalUtc;
     private DateTime personalRetryUtc;
-    private int personalFailures;
     private bool observedPersonalHunts, observedPersonalSubmarines;
     private volatile string personalStatus = "Private Hunt/submarine sync OFF. Local retention and ordinary sync are independent.";
     private PartyFinderLinkRequestProcessor partyFinderLinkProcessor = new();
@@ -114,7 +113,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private bool huntMapPollInFlight;
     private volatile string huntMapStatus = "Automatic Hunt maps OFF.";
 #endif
-    private readonly HttpClient http = PartyFinderHttp.CreateClient();
+    private readonly HttpClient http = GillionsHttp.CreateClient();
     private readonly HttpClient partyFinderHttp = PartyFinderHttp.CreateClient();
     private readonly PluginConfiguration configuration;
     private readonly IPartyFinderContributor partyFinderContributor;
@@ -201,6 +200,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
     private static readonly string[] CurrentChangelog = [
 #if GILLIONS_TEST_BUILD
+        "This Testing build keeps Hunt kills syncing through connection drops: retries at 5, 15, 30 and 60 seconds, a quick resend when Gillions finds a sample late, no permission reset on a brief drop, and an \"Export sync log\" button in Advanced. A dot in the window header shows sync health; hover it for details.",
         "Testing 0.0.109 tells Gillions when it reads a retainer's market listings again, so unchanged listings show as seen now.",
         "Testing 0.0.108 sends Collections even when one list isn't ready, names what was left out in Sync now and the log, and shows each section's last sync in Advanced.",
         "Testing 0.0.107 sends your glamour dresser contents with your inventory, after you open a dresser.",
@@ -220,7 +220,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         "Testing83 reports private Hunt bill Key Item absence only after a complete loaded snapshot. Presence remains unresolved; unavailable state never supersedes history. Exact order/acquisition/reset is unsupported, and historical progress is unchanged.",
         "Hunt item coverage uses latest-only RAM, existing Hunt consent and unchanged three-second reads. It uploads only after Site explicitly admits hunt_bills_v2; older Site keeps positive-only v1 sync. No new local history, public sharing or travel permission.",
         "Testing80 binds typed numeric Hunt progress to a recent exact bill/order/target. Raw/accessor disagreement fails closed; stale same-order reads never undo positive progress. No localized chat parsing or completion from absence.",
-        "Hunts use three-second bounded reads and prompt semantic-change sync. Sync now refreshes eligible Hunt data without bypassing consent/backoff. Recent same-session final counters can survive bill-item removal; disappearance alone remains UNKNOWN.",
+        "Hunts use three-second bounded reads and prompt semantic-change sync. Sync now refreshes eligible Hunt data and skips connection retry waits, never consent, server waits or refusals. Recent same-session final counters can survive bill-item removal; disappearance alone remains UNKNOWN.",
         "Automatic Hunt map guidance has its own default-OFF permission. Secure TEST V2 requests consume the current Site revision before opening a public reference map; never teleport, move or target. Site Next intentionally selects the next possible B-rank location; V1 remains a single-anchor fallback.",
         "Active Hunt focus is a short-lived server signal, not consent. It prioritizes existing requests only while private Hunt sync is permitted; no location sharing or faster native collection is enabled.",
         "Testing PF contribution now uses the approved secure TEST paired origin, never production. Website PF links require a new separate opt-in and compatible Site request contract; they deliver a native chat link requiring a final in-game click, never join or apply.",
@@ -232,6 +232,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         "Testing Party Finder contribution requires fresh Testing pairing with site permission and a separate local opt-in. Public listings go to Gillions HTTPS, not directly to xivpf.com or localhost.",
         "Gillions keeps only an expiring, runtime current-listing cache; the paired token is used only for Gillions Authorization, never listing data. Permission denials stay stopped across logout/reload until fresh pairing.",
 #else
+        "Hunt kills keep syncing through connection drops: retries at 5, 15, 30 and 60 seconds, a quick resend when Gillions finds a sample late, no permission reset on a brief drop, and an \"Export sync log\" button in Advanced for support. A dot in the window header shows sync health; hover it for details.",
         "Hunt Progress supports the current 7.57 hotfix game version with Dalamud 15.0.3.9. Each Hunt, submarine, routing and FATE reader still checks its own exact compatibility first.",
         "Main, Settings and Pairing are manually resizable with readable minimum widths and scrolling; saved window identities are preserved.",
         "October Hunt/FATE compatibility retains exact source and Site permission guards; unsupported future patches still fail closed.",
@@ -373,6 +374,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         unlockState.Unlock += OnProgressionUnlock;
         chatGui.LogMessage += OnLogMessage;
         chatGui.ChatMessage += OnChatMessage;
+        StartJournal();
         framework.Update += OnFrameworkUpdate;
     }
 
@@ -473,6 +475,10 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void FinishDisconnect(bool revoked) {
         disconnectAttempt = null;
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        ClearHuntOutbox(); // P5: unlink clears the hunt outbox.
+#endif
+        ClearSyncHealth();
         configuration.ClearDevicePairing();
         RequestConfigurationSave();
         settingsMessage = revoked ? PublicConnectionPresentation.Disconnected : PublicConnectionPresentation.DisconnectedLocally;
@@ -529,6 +535,9 @@ public sealed partial class Plugin : IDalamudPlugin {
             await CommitAsync(permit, _ => {
                 if (presenceFailureCount > 0) log.Information("{Line}", RetainerPresencePolicy.RecoveredLine(presenceFailureCount));
                 retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0; lastPresenceSuccessUtc = DateTime.UtcNow;
+                presenceBackoff.Clear(); siteClock.Observe(DateTime.UtcNow, response.Headers.Date);
+                SyncSucceeded(SyncCategory.Presence);
+                ReportSelfCheck(true, null, (int)Stopwatch.GetElapsedTime(permissionRequestStarted).TotalMilliseconds);
                 ObserveSyncStatusContract(responseJson);
                 ClearConnectionFailure(presence: true);
                 var permissionsAccepted = ApplyPermissions(responseJson, permit, response, Stopwatch.GetElapsedTime(permissionRequestStarted));
@@ -576,10 +585,15 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (!PermitIsCurrent(permit)) return;
                 if (error is NullReferenceException) backgroundObservation.Report("presence", error);
                 ObserveConnectionFailure(error);
-                permissionAuthority.Invalidate(); ReconcilePermissions(force: true);
+                // P3: a transport blip keeps the 30 s lease, its acceptance and any in-flight
+                // Hunt upload. Only an answer from Gillions (refusal, bad response) or lease
+                // expiry revokes permission.
+                var transportBlip = TransportRetryPolicy.IsNetwork(error);
+                if (!transportBlip) { permissionAuthority.Invalidate(); ReconcilePermissions(force: true); }
                 if (presenceFailureCount == 0)
                     log.Information("{Line}", RetainerPresencePolicy.LostLine(error.GetType().Name, (error as GillionsHttpException)?.Status));
-                ClearRetainerServerAcceptance(); presenceFailureCount++;
+                if (!transportBlip) ClearRetainerServerAcceptance();
+                presenceFailureCount++;
 #if GILLIONS_TEST_BUILD
                 PauseAppearance();
                 SuspendHuntAwareness();
@@ -588,7 +602,13 @@ public sealed partial class Plugin : IDalamudPlugin {
                 travelAccepted = false; ClearTravelPending();
                 huntFocus.Clear();
 #endif
-                var delay = RetainerPresencePolicy.FailureDelay(presenceFailureCount, Random.Shared.Next(-5, 6), (error as GillionsHttpException)?.RetryAfter);
+                // Transport failures probe at 5, 15, 30, 60 s, then once a minute while contact is
+                // lost; Retry-After and other answers keep the existing capped schedule.
+                var delay = TransportRetryPolicy.Classify(error) == SyncFailureKind.Transport
+                    ? presenceBackoff.Next(60)
+                    : RetainerPresencePolicy.FailureDelay(presenceFailureCount, Random.Shared.Next(-5, 6), (error as GillionsHttpException)?.RetryAfter);
+                SyncFailed(SyncCategory.Presence, error, delay);
+                ReportSelfCheck(false, error, null);
                 nextRetainerPresenceUtc = DateTime.UtcNow.Add(delay);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 nextHuntFocusPresenceUtc = nextRetainerPresenceUtc; // Priority cannot bypass existing failure backoff.
@@ -645,7 +665,10 @@ public sealed partial class Plugin : IDalamudPlugin {
         // A95: TEST may admit an unchanged native family by fingerprint, not only by version.
         presence = presence with { NativeFingerprints = NativeFingerprints.ByFamily };
 #endif
-        ClearRetainerServerAcceptance(); presenceInFlight = true;
+        // P3: acceptance lives with the permission lease. A renewal inside a fresh lease
+        // keeps it, so a slow presence no longer pauses Hunt uploads; an expired lease clears it.
+        if (!permissionAuthority.Fresh(Environment.TickCount64)) ClearRetainerServerAcceptance();
+        presenceInFlight = true;
         _ = SendRetainerPresenceAsync(permit, presence);
     }
 
@@ -653,6 +676,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (disposed) return;
         var now = DateTime.UtcNow;
         try {
+            Observe("sync reliability", now, static (plugin, at) => plugin.TickReliability(at));
             Observe("observation recovery", now, static (plugin, _) => {
                 if (!plugin.backgroundObservation.RecoverIfStalled(Environment.TickCount64, plugin.HasPairedSession)) return;
                 var generation = plugin.activeGeneration;
@@ -769,6 +793,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         }
         // Captures above keep running; queued uploads go out once the wait ends.
         if (syncInFlight || characterRefusals.Waiting(now)) return;
+        // While contact is lost only presence probes; on return ordinary sync follows hunts.
+        if (!ContactReady(SyncCategory.Retainer)) return;
         // A due ordinary resource keeps its cadence even during repeated Retainer
         // changes. Every sync also drains its captured owner's queued Gil events.
         if (now >= nextAutomaticSyncUtc) {
@@ -799,10 +825,16 @@ public sealed partial class Plugin : IDalamudPlugin {
         var huntRevision = huntLocal.SemanticRevision;
         var coverageRevision = huntLocal.CoverageRevision;
         var huntRawRevision = huntLocal.RawRevision;
-        huntLocal.Tick(now);
+        // P4: a new hunt grant forces one read now (re-stamping rows below the floor).
+        var forced = huntReadForced && PersonalEnabled("hunt_bills");
+        huntReadForced = false;
+        huntLocal.Tick(now, force: forced);
         if (huntLocal.SemanticRevision != huntRevision || huntRawRevision != huntLocal.RawRevision)
             RecordDiagnostic(huntLocal.LastDiagnostic);
-        return huntLocal.SemanticRevision != huntRevision || huntLocal.CoverageRevision != coverageRevision;
+        if (huntLocal.SemanticRevision != huntRevision && PersonalEnabled("hunt_bills"))
+            Observe("Hunt journal", now, static (plugin, at) => plugin.JournalHuntQueued(plugin.huntLocal.CoveragePayload(
+                HuntBillRetentionPolicy.CharacterKey(plugin.activeRetainerCharacterContentId), at)));
+        return forced || huntLocal.SemanticRevision != huntRevision || huntLocal.CoverageRevision != coverageRevision;
 #else
         huntLocal.Tick(now);
         return false;
@@ -971,7 +1003,10 @@ public sealed partial class Plugin : IDalamudPlugin {
             await CommitAsync(permit, _ => RecordDiagnostic($"Item-link request: {result}."));
         } catch (Exception error) {
             if (!disposed && permit is not null) await framework.RunOnFrameworkThread(() => {
-                if (PermitIsCurrent(permit)) BackoffItemLinkPoll(TimeSpan.FromSeconds(30));
+                if (!PermitIsCurrent(permit)) return;
+                var itemLinkWait = TransportRetryPolicy.IsNetwork(error) ? itemLinkBackoff.Next(30) : TimeSpan.FromSeconds(30);
+                BackoffItemLinkPoll(itemLinkWait);
+                if (TransportRetryPolicy.IsNetwork(error)) SyncFailed(SyncCategory.ItemLink, error, itemLinkWait);
             });
             log.Debug("Gillions item-link request did not complete ({Type}).", error.GetType().Name);
         } finally {
@@ -1006,12 +1041,12 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void PollHuntMap(DateTime now) {
         if (HuntReceivingEnabled && NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin)
-            && !huntMapPollInFlight && huntMapPoll.TryBegin(now, HuntFocusActive(now)))
+            && !huntMapPollInFlight && ContactReady(SyncCategory.HuntMap) && huntMapPoll.TryBegin(now, HuntFocusActive(now)))
             _ = PollHuntMapRequestAsync();
     }
 
     private void PollWebsiteLinks(DateTime now) {
-        if (WebsiteLinksEnabled && HasPairedSession && !itemLinkPollInFlight
+        if (WebsiteLinksEnabled && HasPairedSession && !itemLinkPollInFlight && ContactReady(SyncCategory.ItemLink)
             && websiteItemPoll.TryBegin(now, HuntFocusActive(now)))
             _ = PollItemLinkRequestsAsync();
     }
@@ -1100,11 +1135,14 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (!HuntMapPermitted(permit, cancellation)) return;
                     if (action is null && context.Capability == HuntMapPolicy.CapabilityV2 && huntMapNegotiation.LegacyEmpty(json, commandClock.UtcNow)) {
                         huntMapNegotiation.Unsupported(DateTime.UtcNow);
+                        huntMapBackoff.Clear(); SyncSucceeded(SyncCategory.HuntMap); // a Gillions V1 answer is contact
                         huntMapStatus = "Site V1-only response; next normal poll uses unchanged V1. No V2 claim interpreted.";
                     } else { huntMapStatus = "Unsupported/malformed Hunt response; no command consumed or presented."; huntMapPoll.Backoff(DateTime.UtcNow, TimeSpan.FromSeconds(30)); RecordDiagnostic($"Hunt command poll: malformed response; {timing.PollSummary()}; retry 30 seconds. No map."); }
                 });
                 return;
             }
+            // Contact only once the body is a valid Gillions poll answer (Reviewer 12-05: a 200 portal page is not).
+            _ = framework.RunOnFrameworkThread(() => { huntMapBackoff.Clear(); SyncSucceeded(SyncCategory.HuntMap); });
 #if GILLIONS_TEST_BUILD
             await framework.RunOnFrameworkThread(() => {
                 if (!HuntMapPermitted(permit, cancellation)) return;
@@ -1160,7 +1198,10 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (!disposed && permit is not null) await framework.RunOnFrameworkThread(() => {
                 if (!inDuty && !commandCancellation.IsCancellationRequested && PermitIsCurrent(permit)) {
                     huntMapStatus = "Hunt map request interrupted; no retry of a consumed action.";
-                    huntMapPoll.Backoff(DateTime.UtcNow, TimeSpan.FromSeconds(30));
+                    var huntMapWait = TransportRetryPolicy.IsNetwork(error) ? huntMapBackoff.Next(30) : TimeSpan.FromSeconds(30);
+                    huntMapPoll.Backoff(DateTime.UtcNow, huntMapWait);
+                    JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntMap, JournalEvent.Result) { Reason = TransportRetryPolicy.Reason(error), Wait = huntMapWait.TotalSeconds });
+                    if (TransportRetryPolicy.IsNetwork(error)) SyncFailed(SyncCategory.HuntMap, error, huntMapWait);
                     RecordDiagnostic($"Hunt command poll: interrupted ({error.GetType().Name}); eligible now={HuntMapPermitted(permit, huntMapCancellation.Token)}; command cancelled={commandCancellation.IsCancellationRequested}; focus={(HuntFocusActive(DateTime.UtcNow) ? "active" : "background")}; {timing.PollSummary()}; retry 30 seconds. No replay of an attempted request.");
                 }
             });
@@ -1618,8 +1659,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                 var captureStopwatch = Stopwatch.StartNew();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 // Manual personal refresh is independent of ordinary-sync flight
-                // and opt-out. It never overrides a failure backoff or permissions.
+                // and opt-out. It skips transport waits only (owner rule 3), never
+                // Retry-After, 429, a refusal or permissions.
                 if (!disposed && force && mode == SyncRequestMode.Manual) {
+                    SyncNowSkipWaits();
                     RefreshSessionContext();
                     if (PersonalEnabled("hunt_bills")) {
                         huntLocal.Tick(DateTime.UtcNow, force: true);
@@ -1809,6 +1852,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             var sendSectionReport = false;
             await CommitAsync(captured.Permit, _ => {
                 if (submitted > 0) characterRefusals.Reset();
+                if (submitted > 0) { ordinaryBackoff.Clear(); ordinaryTransportWait = false; SyncSucceeded(SyncCategory.Sections); }
                 if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {
                     configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; RequestConfigurationSave();
                 }
@@ -1867,7 +1911,15 @@ public sealed partial class Plugin : IDalamudPlugin {
                     configuration.SyncBlockedMessage = OperationFailureMessage(error); RequestConfigurationSave(); RefreshSessionContext();
                 } else if (background && ownsSync) {
                     var now = DateTime.UtcNow;
-                    var delay = ResourceRetry.WithJitter(TimeSpan.FromSeconds(AutomaticFailureRetrySeconds));
+                    // Transport failures: 5, 15, 30, 60 s, then the existing AutomaticFailureRetrySeconds
+                    // schedule (never under 60 s); other failures keep the existing short retry.
+                    var network = SyncFailureDiagnostic.IsTransportStage(failureStage) && TransportRetryPolicy.IsNetwork(error);
+                    var delay = network ? ordinaryBackoff.Next(AutomaticFailureRetrySeconds)
+                        : ResourceRetry.WithJitter(TimeSpan.FromSeconds(AutomaticFailureRetrySeconds));
+                    if (network) {
+                        ordinaryTransportWait = true; ordinaryInventoryWait |= scopes?.Contains("inventory") == true;
+                        SyncFailed(SyncCategory.Sections, error, delay);
+                    }
                     if (activeOwnedState?.PendingGilLedgerEvents.Count > 0) nextGilLedgerUploadUtc = now.Add(delay);
                     // A Retainer retry always schedules that resource explicitly.
                     if (activeOwnedState?.RetainerState.PendingResultEvents.Count > 0 || scopes?.Contains(RetainerClientPolicy.ResourceType) == true)
@@ -2050,7 +2102,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         gilLedgerDirty = false; inventoryUploads.Reset(); nextGilLedgerUploadUtc = DateTime.MaxValue;
     }
 
-    private void OnLogin() { frameworkTickContentId = null; logoutPending = false; huntProgress.Invalidate(endTerritorySession: true); ResetSessionContext(); }
+    private void OnLogin() { frameworkTickContentId = null; logoutPending = false; huntProgress.Invalidate(endTerritorySession: true); ResetSessionContext(); loginJournalPending = true; selfCheckState = 0; }
+    private bool loginJournalPending;
     private void OnLogout(int type, int code) { frameworkTickContentId = null; logoutPending = true; huntProgress.Invalidate(endTerritorySession: true); ResetSessionContext(); }
     private void ResetSessionContext() => ResetSessionContext(0, samePairing: false);
 
@@ -2059,7 +2112,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         var now = DateTime.UtcNow;
         requestLifetime.Invalidate(); ClearTransientState(); ClearRetainerServerAcceptance(); retainerUploadedAtUtc = DateTime.MinValue; ClearCharacterFailure();
         lastPresenceSuccessUtc = null; // A new session proves contact again with its own presence.
-        permissionAuthority.Bind("", ""); permissionTransitions.Clear(); permissionFreshFrom.Clear();
+        permissionAuthority.Bind("", ""); permissionTransitions.Clear(); permissionFreshFrom.Clear(); permissionGranted.Clear();
 #if GILLIONS_TEST_BUILD
         backgroundObservation.Run("appearance reset", (Plugin: this, ContentId: nextContentId, SamePairing: samePairing), now,
             static (state, _) => state.Plugin.ResetAppearance(state.ContentId, state.SamePairing));
@@ -2252,7 +2305,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         fateSender.Bind(binding,fateLocal.Epoch);
         fateSender.Maintain(now,clock);
         if(binding.Length==0) { fateLocal.SetAuthorized(false); fateLocal.CancelUnsent(); fateLocal.RemoteStatus=fateSender.Status; return; }
-        if(fateSender.Discover(clock)) {
+        var fateContact = ContactReady(SyncCategory.Fate);
+        if(fateContact && fateSender.Discover(clock)) {
             var dispatched = false;
             try {
                 var permit = CapturePermit(SyncRequestMode.Manual);
@@ -2264,6 +2318,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         }
         fateLocal.SetAuthorized(fateSender.Authorized(now,clock));
         if(!fateSender.Authorized(now,clock)) fateLocal.CancelUnsent();
+        else if(!fateContact) { } // P8: wait for Site contact before sending FATE batches.
         else if(fateLocal.ContextReady && fateSender.Take(fateLocal.Prepared,source!,session!.Generation,now,clock) is { } batch) {
             var dispatched = false;
             try {
@@ -2489,7 +2544,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         huntFocusActiveDiagnostic = HuntFocusActive(now);
         // Reuse presence's one flight/backoff and unchanged body. No second
         // polling subsystem or native source reads. Private sends take priority.
-        if (presenceInFlight || personalInFlight || now < nextHuntFocusPresenceUtc) return;
+        if (presenceInFlight || personalInFlight || huntInFlight || now < nextHuntFocusPresenceUtc) return;
         SendCurrentRetainerPresence(activeRetainerCharacterContentId, now, SyncRequestMode.Personal);
     }
     private void ClearTravelPending() => travelSync.Clear();
@@ -2517,12 +2572,13 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (observation is null) return;
         var revision = TravelUploadRevision(observation);
         if (!travelRetries.Ready(Environment.TickCount64, revision)) return;
+        if (!ContactReady(SyncCategory.Travel) || !personalPacer.CanSend(Environment.TickCount64, hunt: false)) return;
         var prepared = travelSync.Prepare(binding, observation, now);
         if (prepared is null) return;
         var permit = CapturePermit(SyncRequestMode.Personal);
         if (binding != TravelBinding(permit)) { ClearTravelPending(); return; }
         var featureToken = prepared.Lifetime.Token;
-        travelSync.Dispatched(now); travelInFlight = true;
+        travelSync.Dispatched(now); travelInFlight = true; personalPacer.Record(Environment.TickCount64);
         _ = Task.Run(() => SendTravelAsync(permit, prepared, featureToken, revision));
     }
 
@@ -2589,12 +2645,20 @@ public sealed partial class Plugin : IDalamudPlugin {
         else configuration.SyncPersonalSubmarines = enabled;
         if (personalCancellation.Remove(resource, out var previous)) { previous.Cancel(); previous.Dispose(); }
         if (resource == "hunt_bills") huntCoverageSync.Clear();
+        if (resource == "hunt_bills" && !enabled) ClearHuntOutbox(); // P5: Hunts off clears the hunt outbox.
+        NoteLocalConsent(); // A local change ends any kept grant for this key, lease or no lease.
         nextPersonalUtc = DateTime.MinValue; nextRetainerPresenceUtc = DateTime.MinValue;
         personalStatus = enabled ? "Awaiting compatible Gillions permission and positive current-character observations."
             : "Private resource sync OFF; retained/pending state preserved. Ordinary sync unchanged.";
         RequestConfigurationSave();
     }
     private readonly Dictionary<string, ResourceRetry> privateRetries = new(StringComparer.Ordinal);
+    private void PrivateFailed(PersonalPreparedSnapshot prepared, Exception error) {
+        var retry = PrivateRetry(prepared.Resource);
+        var clock = Environment.TickCount64;
+        retry.Failed(clock, prepared.PayloadHash, error);
+        SyncFailed(prepared.Resource == "hunt_bills" ? SyncCategory.Hunt : SyncCategory.Submarine, error, retry.Remaining(clock, prepared.PayloadHash));
+    }
     private ResourceRetry PrivateRetry(string resource) {
         if (!privateRetries.TryGetValue(resource, out var retry)) privateRetries.Add(resource, retry = new());
         return retry;
@@ -2608,14 +2672,12 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (before && !enabled && personalCancellation.Remove(resource, out var canceled)) { canceled.Cancel(); canceled.Dispose(); }
             if (resource == "hunt_bills") observedPersonalHunts = enabled; else observedPersonalSubmarines = enabled;
         }
-#if GILLIONS_TEST_BUILD
-        const bool refreshDue = false;
-#else
-        var refreshDue = huntCoverageAccepted && PersonalEnabled("hunt_bills")
-            && huntCoverageSync.RefreshDue(now, System.Diagnostics.Stopwatch.GetTimestamp(),
-                huntLocal.CoverageObservedAtUtc(HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId), now));
+#if !GILLIONS_TEST_BUILD
+        // P6: Hunts have their own lane, deadline and retry state.
+        TickHuntCoverage(now, prompt);
 #endif
-        if (!PersonalSyncPolicy.Due(now, nextPersonalUtc, personalRetryUtc, personalInFlight, prompt || refreshDue,
+        if (!ContactReady(SyncCategory.Submarine) && !prompt) return;
+        if (!PersonalSyncPolicy.Due(now, nextPersonalUtc, personalRetryUtc, personalInFlight, prompt,
             PersonalEnabled("hunt_bills") || PersonalEnabled("submarine_personal"))) return;
         nextPersonalUtc = now.AddSeconds(5);
         if (!NativeProduct.TransportOrigin(configuration.ActiveSession!.Origin)) {
@@ -2631,25 +2693,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         // Alternate the first resource so one that keeps failing cannot starve the other.
         foreach (var resource in PersonalSyncPolicy.Resources.OrderBy(r => r == lastPersonalDispatch ? 1 : 0)) {
             if (!PersonalEnabled(resource) || !personalAccepted.Contains(resource)) continue;
-            if (resource == "hunt_bills" && huntCoverageAccepted) {
-#if GILLIONS_TEST_BUILD
-                continue; // The independent coverage lane has its own deadline.
-#else
-                var coveragePayload = huntLocal.CoveragePayload(HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId), now);
-                coveragePayload = PermissionObservationFilter.FreshPersonal(resource, coveragePayload, FreshFrom(PersonalPermission(resource)));
-                if (coveragePayload is null) { huntCoverageSync.Clear(); continue; }
-                var current = huntCoverageSync.Prepare(owner, coveragePayload, huntLocal.CoverageEpoch, now, System.Diagnostics.Stopwatch.GetTimestamp());
-                if (current is null || current.Acknowledged || current.Blocked) continue;
-                var coveragePermit = CapturePermit(SyncRequestMode.Personal);
-                if (!personalCancellation.TryGetValue(resource, out var coverageCancellation)) {
-                    coverageCancellation = new CancellationTokenSource(); personalCancellation.Add(resource, coverageCancellation);
-                }
-                var coverageToken = coverageCancellation.Token; // Capture before OFF/logout can dispose its source.
-                personalInFlight = true; lastPersonalDispatch = resource;
-                _ = Task.Run(() => SendPersonalAsync(coveragePermit, current, coverageToken, coverage: true));
-                return;
-#endif
-            }
+            if (resource == "hunt_bills" && huntCoverageAccepted) continue; // The coverage lane has its own deadline.
             string? payload;
             try {
                 payload = resource == "hunt_bills"
@@ -2659,7 +2703,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             // No negative/empty replacement. Submarines wait for verified
             // workshop evidence in this character's session, including reload.
             if (payload is null) continue;
-            payload = PermissionObservationFilter.FreshPersonal(resource, payload, FreshFrom(PersonalPermission(resource)));
+            payload = PermissionObservationFilter.FreshPersonal(resource, payload, resource == "hunt_bills" ? HuntFloor() : FreshFrom(PersonalPermission(resource)));
             if (payload is null) continue;
             var prior = configuration.PersonalSync.Prepared.SingleOrDefault(p => p.OwnerKey == owner && p.Resource == resource);
             var clock = Environment.TickCount64;
@@ -2689,33 +2733,74 @@ public sealed partial class Plugin : IDalamudPlugin {
                 featureCancellation = new CancellationTokenSource(); personalCancellation.Add(resource, featureCancellation);
             }
             var featureToken = featureCancellation.Token;
+            if (!personalPacer.CanSend(clock, resource == "hunt_bills")) return;
+            personalPacer.Record(clock);
             personalInFlight = true; lastPersonalDispatch = resource;
             _ = Task.Run(() => SendPersonalAsync(permit, prepared, featureToken, durable: durable));
             return;
         }
         personalStatus = "Private sync waiting for explicit server permission/new positive observations, or retained state already acknowledged. No empty replacement.";
     }
-    private void DelayLegacyCoverage(GillionsHttpException? error) {
-        var delay = ResourceRetry.WithJitter(TimeSpan.FromSeconds(PersonalSyncPolicy.RetrySeconds(++personalFailures)));
-        personalRetryUtc = DateTime.UtcNow.AddSeconds(Math.Max(delay.TotalSeconds, error?.RetryAfter?.TotalSeconds ?? 0));
-        nextPersonalUtc = personalRetryUtc;
+    // Hunt coverage retry (P1, P6): "not current" re-samples after 1 s up to 3 times;
+    // transport failures wait 5, 15, 30, 60 s, then the existing 60·2^n schedule;
+    // Retry-After, 429 and other answers keep the existing wait.
+    private void DelayLegacyCoverage(Exception? error) {
+        var delay = HuntRetryDelay(error);
+        huntRetryUtc = DateTime.UtcNow.Add(delay);
+        nextHuntUtc = huntRetryUtc;
+        SyncFailed(SyncCategory.Hunt, error, delay);
+        if (error is not GillionsHttpException { HuntCoverageNotCurrent: true } || huntNotCurrentTries > 3) LogHuntRetry(error, delay);
     }
+
+#if !GILLIONS_TEST_BUILD
+    private void TickHuntCoverage(DateTime now, bool prompt) {
+        if (huntInFlight || !huntCoverageAccepted || !PersonalEnabled("hunt_bills") || !personalAccepted.Contains("hunt_bills")) return;
+        if (!NativeProduct.TransportOrigin(configuration.ActiveSession!.Origin) || !ContactReady(SyncCategory.Hunt)) return;
+        var key = HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId);
+        var refreshDue = huntCoverageSync.RefreshDue(now, System.Diagnostics.Stopwatch.GetTimestamp(), huntLocal.CoverageObservedAtUtc(key, now));
+        if (!PersonalSyncPolicy.Due(now, nextHuntUtc, huntRetryUtc, huntInFlight, prompt || refreshDue, true)) return;
+        nextHuntUtc = now.AddSeconds(5);
+        var owner = PersonalSyncPolicy.Owner(configuration.ActiveSession.Generation, key);
+        var coveragePayload = PermissionObservationFilter.FreshPersonal("hunt_bills", huntLocal.CoveragePayload(key, now), HuntFloor());
+        if (coveragePayload is null) { huntCoverageSync.Clear(); return; }
+        var current = huntCoverageSync.Prepare(owner, coveragePayload, huntLocal.CoverageEpoch, now, System.Diagnostics.Stopwatch.GetTimestamp());
+        if (current is null || current.Acknowledged || current.Blocked) return;
+        // P6 clock skew: hold the sample until Site's clock has passed it. The prepared
+        // sample is kept; only the dispatch waits.
+        var observedUtc = huntLocal.CoverageObservedAtUtc(key, now) ?? now;
+        if (siteClock.Hold(observedUtc, now) is var hold && hold > TimeSpan.Zero) { nextHuntUtc = now.Add(hold); return; }
+        var clock = Environment.TickCount64;
+        if (!personalPacer.CanSend(clock, hunt: true)) { nextHuntUtc = now.AddMilliseconds(PersonalPacer.GapMilliseconds); return; }
+        personalPacer.Record(clock);
+        var coveragePermit = CapturePermit(SyncRequestMode.Personal);
+        if (!personalCancellation.TryGetValue("hunt_bills", out var coverageCancellation)) {
+            coverageCancellation = new CancellationTokenSource(); personalCancellation.Add("hunt_bills", coverageCancellation);
+        }
+        var coverageToken = coverageCancellation.Token; // Capture before OFF/logout can dispose its source.
+        huntInFlight = true;
+        _ = Task.Run(() => SendPersonalAsync(coveragePermit, current, coverageToken, coverage: true));
+    }
+#endif
 
     private bool CoveragePreparedCurrent(PersonalPreparedSnapshot prepared, SyncRequestPermit permit) {
         if (!huntCoverageAccepted || !PermitIsCurrent(permit) || !PersonalEnabled("hunt_bills")) return false;
         var now = DateTime.UtcNow;
         var key = HuntBillRetentionPolicy.CharacterKey(permit.ContentId);
         var owner = PersonalSyncPolicy.Owner(permit.Session!.Generation, key);
-        return huntCoverageSync.Current(prepared, owner, PermissionObservationFilter.FreshPersonal("hunt_bills", huntLocal.CoveragePayload(key, now), FreshFrom("personalHunts")), huntLocal.CoverageEpoch, now, System.Diagnostics.Stopwatch.GetTimestamp());
+        return huntCoverageSync.Current(prepared, owner, PermissionObservationFilter.FreshPersonal("hunt_bills", huntLocal.CoveragePayload(key, now), HuntFloor()), huntLocal.CoverageEpoch, now, System.Diagnostics.Stopwatch.GetTimestamp());
     }
     private async Task SendPersonalAsync(SyncRequestPermit permit, PersonalPreparedSnapshot prepared, CancellationToken featureToken, bool coverage = false, Task? durable = null) {
         try {
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(permit.Cancellation, featureToken);
-            cancellation.CancelAfter(TimeSpan.FromSeconds(30)); // Bound headers and receipt.
+            // Bound headers and receipt. Hunts: 12 s, since Site refuses a sample older than ~13 s anyway.
+            cancellation.CancelAfter(TimeSpan.FromSeconds(coverage ? 12 : 30));
+            var uploadId = "u" + prepared.Nonce[..6];
+            long started = 0;
             var token = cancellation.Token;
             if (durable is not null) await durable.ConfigureAwait(false);
             using var request = SnapshotRequest("/api/game-sync/sync", permit, prepared.Resource, prepared.Nonce, Encoding.UTF8.GetBytes(prepared.Payload));
             request.Headers.Add("X-Gillions-Personal-Contract", PersonalSyncPolicy.Contract);
+            request.Options.Set(GillionsHttp.Resendable, true); // Same nonce: Site replays the original receipt.
             Task<HttpResponseMessage>? pending = null;
             await framework.RunOnFrameworkThread(() => {
                 RequireDispatch(request, permit); token.ThrowIfCancellationRequested();
@@ -2724,6 +2809,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (coverage && !CoveragePreparedCurrent(prepared, permit)) throw new OperationCanceledException();
                 if (coverage && !PersonalSyncPolicy.HuntCoverageFresh(prepared.Payload, DateTime.UtcNow, forDispatch: true))
                     return; // Leave time for Site's freshness recheck. The next observation can supersede this one.
+                started = Environment.TickCount64;
+                if (coverage) HuntSent(uploadId, prepared.Payload);
                 pending = personalHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
             });
             if (pending is null) {
@@ -2735,8 +2822,9 @@ public sealed partial class Plugin : IDalamudPlugin {
             // error body. Only success needs bounded receipt JSON validation.
             var terminal = PersonalSyncPolicy.TerminalStatus((int)response.StatusCode);
             var refusal = await ReadPersonalUploadFailureAsync(response, token);
+            string? receiptJson = null;
             var receipt = await PersonalSyncPolicy.ReadReceiptAsync((int)response.StatusCode,
-                () => SyncResponsePolicy.ReadAsync(response.Content, token));
+                async () => receiptJson = await SyncResponsePolicy.ReadAsync(response.Content, token));
             await framework.RunOnFrameworkThread(() => {
                 var disposition = PersonalSyncPolicy.Disposition(PermitIsCurrent(permit), permit.Cancellation.IsCancellationRequested,
                     featureToken.IsCancellationRequested, PersonalEnabled(prepared.Resource), receipt, terminal);
@@ -2749,24 +2837,32 @@ public sealed partial class Plugin : IDalamudPlugin {
                         return;
                     }
                     huntCoverageSync.Block(prepared, (int)response.StatusCode);
+                    SyncFailed(SyncCategory.Hunt, refusal, TimeSpan.Zero);
                     personalStatus = $"Hunt v2: HTTP {(int)response.StatusCode}; unchanged terminal input stopped in RAM. Historical progress and ordinary sync unchanged.";
                     return;
                 }
                 if (coverage && HuntBillItemSync.NeedsCurrentSample(disposition) && !CoveragePreparedCurrent(prepared, permit)) return;
                 if (disposition == PersonalResponseDisposition.Acknowledged) {
-                    prepared.Acknowledged = true; personalFailures = 0; personalRetryUtc = DateTime.MinValue;
-                    if (!coverage) PrivateRetry(prepared.Resource).Clear();
+                    prepared.Acknowledged = true;
+                    if (coverage) {
+                        huntFailures = 0; huntNotCurrentTries = 0; huntRetryUtc = DateTime.MinValue; nextHuntUtc = DateTime.MinValue;
+                        HuntAcknowledged(uploadId, prepared.Payload, receiptJson, (int)response.StatusCode, started);
+                    } else {
+                        personalRetryUtc = DateTime.MinValue;
+                        PrivateRetry(prepared.Resource).Clear();
+                        SyncSucceeded(prepared.Resource == "hunt_bills" ? SyncCategory.Hunt : SyncCategory.Submarine);
+                    }
                     nextPersonalUtc = DateTime.MinValue; // Drain a newer semantic successor immediately after this receipt.
                     personalStatus = coverage ? "Hunt v2 receipt accepted: bounded item absence/presence facts only. Historical progress unchanged; exact order/cycle unsupported."
                         : $"{prepared.Resource}: Receipt accepted by Gillions. Positive retained observations only; current ownership/reset/completion claims remain limited.";
                 } else if (disposition == PersonalResponseDisposition.Blocked) {
                     prepared.Blocked = true;
                     PrivateRetry(prepared.Resource).Failed(Environment.TickCount64, prepared.PayloadHash, refusal!);
+                    SyncFailed(prepared.Resource == "hunt_bills" ? SyncCategory.Hunt : SyncCategory.Submarine, refusal, TimeSpan.FromMinutes(5));
                     personalStatus = $"Gillions paused {prepared.Resource}. HTTP {refusal!.Status} ({refusal.Code}).";
                 } else {
-                    if (coverage) DelayLegacyCoverage(refusal);
-                    else PrivateRetry(prepared.Resource).Failed(Environment.TickCount64, prepared.PayloadHash,
-                        refusal ?? new InvalidOperationException("Invalid private sync receipt."));
+                    if (coverage) DelayLegacyCoverage(refusal ?? new InvalidOperationException("Invalid private sync receipt."));
+                    else PrivateFailed(prepared, refusal ?? new InvalidOperationException("Invalid private sync receipt."));
                     personalStatus = $"{prepared.Resource} will retry.";
                 }
                 if (!coverage) RequestConfigurationSave();
@@ -2775,12 +2871,12 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (!disposed) await framework.RunOnFrameworkThread(() => {
                 if (!PermitIsCurrent(permit) || featureToken.IsCancellationRequested || permit.Cancellation.IsCancellationRequested) return;
                 if (error is NullReferenceException) backgroundObservation.Report(coverage ? "Hunt coverage upload" : "private upload", error);
-                if (coverage) DelayLegacyCoverage(error as GillionsHttpException);
-                else PrivateRetry(prepared.Resource).Failed(Environment.TickCount64, prepared.PayloadHash, error);
+                if (coverage) DelayLegacyCoverage(error);
+                else PrivateFailed(prepared, error);
                 personalStatus = $"{prepared.Resource} will retry.";
             });
         } finally {
-            if (!disposed) await framework.RunOnFrameworkThread(() => { personalInFlight = false; });
+            if (!disposed) await framework.RunOnFrameworkThread(() => { if (coverage) huntInFlight = false; else personalInFlight = false; });
         }
     }
 #endif
@@ -2988,6 +3084,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             catch (Exception error) { log.Warning("Gillions settings could not be saved on unload ({Type}).", error.GetType().Name); }
         }
         disposed = true; requestLifetime.Dispose(); ClearTransientState();
+        journal?.Dispose(); // Drains queued journal lines (bounded to 200 ms).
 #if GILLIONS_TEST_BUILD
         appearanceCancellation.Cancel();appearanceCancellation.Dispose();appearanceQueue.Clear();
         ResetDesynthesis();
@@ -3036,6 +3133,10 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public bool LockHuntProgressPosition { get; set; }
     public bool OnboardingCompleted { get; set; }
     public HuntBillRetention HuntBills { get; set; } = new();
+    // Hunt sync hotfix: acked counts and the grant hash only (see HuntSyncOutbox).
+    public HuntSyncOutbox HuntSyncOutbox { get; set; } = new();
+    // Per-install random salt for the journal's 8-hex character hash; never exported.
+    public string SyncJournalSalt { get; set; } = "";
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     public SubmarineVoyageRetention SubmarineVoyages { get; set; } = new();
 #if GILLIONS_TEST_BUILD

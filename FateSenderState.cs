@@ -81,7 +81,21 @@ internal sealed class FateSenderState : IDisposable {
     }
     internal void DiscoveryFailed(long clock,double? retry=null) {
         Install(null,DateTime.UtcNow,clock);
-        nextDiscovery=Math.Max(nextDiscovery,clock+1000L*FateTransportPolicy.RetrySeconds(discoveryFailures++,retry));
+        nextDiscovery=Math.Max(nextDiscovery,clock+(long)(1000*TransportSeconds(discoveryFailures++,retry)));
+        discoveryTransportWait=retry is null;
+    }
+    // Hunt sync hotfix: transport failures (no server delay) retry at 5, 15, 30, 60 s,
+    // then the existing schedule capped at 300 s. A server delay keeps its wait.
+    private bool sendTransportWait, discoveryTransportWait;
+    private static double TransportSeconds(int failures,double? retry)=>retry is not null
+        ? FateTransportPolicy.RetrySeconds(failures,retry)
+        : TransportRetryPolicy.Seconds(failures,Math.Min(300,FateTransportPolicy.RetrySeconds(failures,null)));
+    internal bool ClearTransportWait(long clock) {
+        bool cleared=false;
+        if(sendTransportWait && nextSend>clock) { nextSend=clock; failures=0; cleared=true; }
+        if(discoveryTransportWait && nextDiscovery>clock) { nextDiscovery=clock; discoveryFailures=0; cleared=true; }
+        sendTransportWait=discoveryTransportWait=false;
+        return cleared;
     }
     internal void Maintain(DateTime now,long clock) {
         if(Grant is not null && (clock>=expires || Grant.Admission.ExpiresAt<=now)) {
@@ -111,7 +125,7 @@ internal sealed class FateSenderState : IDisposable {
             acknowledged=batch.BatchId; retryBatch=null; failures=0; LastAcknowledged=now; LastAccepted=accepted;
             Status=$"Acknowledged FATE batch; {accepted} accepted. Renewal uses fresh observations, not retries.";
         } else if(outcome==FateSendDisposition.Retry) {
-            nextSend=Math.Max(nextSend,clock+1000L*FateTransportPolicy.RetrySeconds(failures++,retry));
+            nextSend=Math.Max(nextSend,clock+(long)(1000*TransportSeconds(failures++,retry))); sendTransportWait=retry is null;
             Status="FATE transport unavailable/rate-limited; bounded retry, original bytes/time retained.";
         } else {
             Cancel(); suspended=true; correctionRequired=outcome==FateSendDisposition.Invalid; consentAfter=DateTime.MaxValue;

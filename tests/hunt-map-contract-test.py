@@ -6,7 +6,8 @@ m=(root/'HuntMapRequests.cs').read_text(encoding='utf-8')
 assert m.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_HUNT_MAP_TESTS')
 assert 'public bool AutomaticallyShowHuntMap { get; set; }' in p
 loop=p.split('private void PollWebsiteRequests(DateTime now)',1)[1].split('private bool HuntMapPermitted',1)[0]
-assert '!huntMapPollInFlight && huntMapPoll.TryBegin(now, HuntFocusActive(now))' in loop
+# Hunt sync hotfix (2026-12-05): the poll also waits for Site contact after an outage.
+assert '!huntMapPollInFlight && ContactReady(SyncCategory.HuntMap) && huntMapPoll.TryBegin(now, HuntFocusActive(now))' in loop
 assert '!itemLinkPollInFlight' in loop and 'websiteItemPoll.TryBegin(now, HuntFocusActive(now))' in loop
 assert 'await' not in loop # unrelated item/PF cannot serialize Hunt behind it
 assert 'PollHuntMapRequestAsync' in loop and 'PollItemLinkRequestsAsync' in loop
@@ -48,7 +49,8 @@ assert 'request.Headers.Add(HuntFocusState.Header, HuntFocusState.Contract)' in 
 assert 'HuntFocusEligible() && personalAccepted.Contains("hunt_bills")' in p
 assert 'PersonalEnabled("hunt_bills") && HasPairedSession && activeOwnedState is not null' in p
 assert 'nextHuntFocusPresenceUtc = nextRetainerPresenceUtc' in p
-assert 'if (presenceInFlight || personalInFlight || now < nextHuntFocusPresenceUtc)' in p
+# Hunt sync hotfix (2026-12-05): Hunt uploads have their own in-flight lane, which also takes priority.
+assert 'if (presenceInFlight || personalInFlight || huntInFlight || now < nextHuntFocusPresenceUtc)' in p
 tick=p.split('private void TickHuntFocus',1)[1].split('private void ClearTravelPending',1)[0]
 assert 'SendCurrentRetainerPresence' in tick and 'Capture' not in tick and 'travelLocal' not in tick
 assert 'huntFocus.Clear(); nextHuntFocusPresenceUtc = DateTime.MinValue;' in p

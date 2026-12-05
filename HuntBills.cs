@@ -184,6 +184,10 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
         : "Hunt retention off; prior state preserved. No Hunt uploads.";
     // Missing/cleared obtained flags do NOT delete bills. Complete cache ownership
     // and reset/absence cannot be established from these native fields alone.
+    // P4: rows last stamped before the current permission floor are re-stamped on the
+    // next read, so an unchanged bill uploads right after the first presence instead of
+    // waiting out the once-a-minute provenance refresh. Still a fresh observation.
+    internal DateTime RestampBelowUtc { get; set; } = DateTime.MinValue;
     internal bool Observe(string characterKey, HuntBillObservation[] observations) {
         LastSemanticChange = false;
         if (!RetentionEnabled || !Supported || !PersonalObservationCompatibility.Key(characterKey)
@@ -215,8 +219,8 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
             var comparison = prior is null ? null : prior with { ObservedAtUtc = observation.ObservedAtUtc, ObservationId = observation.ObservationId };
             bool same = comparison is not null && JsonSerializer.Serialize(comparison) == JsonSerializer.Serialize(observation);
             // Refresh provenance at most once/minute; semantic changes and a cleared end mark save promptly.
-            if (same && !ended
-                && observation.ObservedAtUtc - prior!.ObservedAtUtc < TimeSpan.FromMinutes(1)) continue;
+            if (same && !ended && prior!.ObservedAtUtc >= RestampBelowUtc
+                && observation.ObservedAtUtc - prior.ObservedAtUtc < TimeSpan.FromMinutes(1)) continue;
             semantic |= !same;
             if (prior is not null) candidate.Bills.Remove(prior);
             candidate.Bills.Add(observation); changed = true;

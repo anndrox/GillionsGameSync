@@ -59,7 +59,8 @@ assert "state.Plugin.TickPersonalSync(at, prompt: state.HuntChanged)" in plugin
 manual = plugin.split("private async Task SyncAsync",1)[1].split("var snapshots = captured.Snapshots",1)[0]
 assert "PersonalEnabled(\"hunt_bills\")" in manual and "huntLocal.Tick(DateTime.UtcNow, force: true)" in manual
 assert "TickPersonalSync(DateTime.UtcNow, prompt: true)" in manual
-assert "cancellation.CancelAfter(TimeSpan.FromSeconds(30))" in plugin
+# Hunt sync hotfix (2026-12-05): Hunt coverage gives up at 12 s (Site refuses older samples); others keep 30 s.
+assert "cancellation.CancelAfter(TimeSpan.FromSeconds(coverage ? 12 : 30))" in plugin
 disposition = plugin.split("var disposition = PersonalSyncPolicy.Disposition",1)[1].split("RequestConfigurationSave();",1)[0]
 assert "featureToken.IsCancellationRequested" in disposition and "permit.Cancellation.IsCancellationRequested" in disposition
 assert "token.IsCancellationRequested" not in disposition

@@ -12,13 +12,18 @@ internal sealed class FakeHandler : HttpMessageHandler {
     internal int Calls;
     internal Action? BeforeResponse;
     internal string RejectionBody = "synthetic terminal";
+    internal Exception? Throw;
+    internal TimeSpan? RetryAfter;
     internal readonly List<string> Bodies=[];
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token) {
         token.ThrowIfCancellationRequested();Calls++;
+        if(Throw is {} thrown) throw thrown;
         Bodies.Add(await request.Content!.ReadAsStringAsync(token));
         BeforeResponse?.Invoke();BeforeResponse=null;
-        return new((HttpStatusCode)Status) { RequestMessage=request,Content=new StringContent(Status is >=200 and <=299
+        var response=new HttpResponseMessage((HttpStatusCode)Status) { RequestMessage=request,Content=new StringContent(Status is >=200 and <=299
             ? JsonSerializer.Serialize(new {ok=true,snapshotId=Guid.NewGuid(),unchanged=false,receivedAt=DateTime.UtcNow}) : RejectionBody) };
+        if(Status is not (>=200 and <=299)&&RetryAfter is {} after)response.Headers.RetryAfter=new System.Net.Http.Headers.RetryConditionHeaderValue(after);
+        return response;
     }
 }
 internal sealed class ImmediateFramework { internal Task RunOnFrameworkThread(Action action) {action();return Task.CompletedTask;} }
@@ -36,16 +41,19 @@ internal static class RetainerClientPolicy {internal const int ContractVersion=1
 internal static class RetainerPresencePolicy {internal static TimeSpan NextSuccessDelay(int n)=>TimeSpan.FromSeconds(15);internal static TimeSpan NextFailureDelay(int n,int j)=>TimeSpan.FromSeconds(30);internal static TimeSpan FailureDelay(int n,int j,TimeSpan? s)=>TimeSpan.FromSeconds(30);internal static string LostLine(string t,int? s)=>"";internal static string RecoveredLine(int n)=>"";}
 internal sealed class FixtureConfiguration {
     internal PairedSession? ActiveSession;
-    internal bool EnableItemLinkRequests,EnablePartyFinderLinkRequests,AutomaticallyShowHuntMap,ContributeObservedMarketData,ShareHuntRoutingLocation,SyncPersonalHunts=true,SyncPersonalSubmarines;
+    internal bool EnableItemLinkRequests,EnablePartyFinderLinkRequests,AutomaticallyShowHuntMap,ContributeObservedMarketData,ShareHuntRoutingLocation,SyncPersonalHunts=true,SyncPersonalSubmarines,
+        EnableMapFlagRequests,EnableGillionsPartyFinderContributions;
     internal HuntBillRetention HuntBills=new(){LocalRetentionEnabled=false};
     internal SubmarineRetention SubmarineVoyages=new();
     internal PersonalSyncState PersonalSync=new();
+    internal HuntSyncOutbox HuntSyncOutbox=new();
 }
 internal sealed class SubmarineRetention {internal bool LocalRetentionEnabled;}
 internal sealed class LocalCoverage {
     internal HuntBillItemCoverage Coverage=new(); internal HuntBillRetentionPolicy History;
     internal LocalCoverage(HuntBillRetentionPolicy history)=>History=history;
     internal long CoverageEpoch=>Coverage.Epoch;
+    internal DateTime RestampBelowUtc;
     internal string? CoveragePayload(string key,DateTime now)=>Coverage.Payload(History,key,now,Stopwatch.GetTimestamp());
 }
 public sealed partial class Plugin : IDisposable {
@@ -75,7 +83,7 @@ public sealed partial class Plugin : IDisposable {
     private string marketAcceptedGeneration="",personalStatus="";
     private readonly HashSet<string> personalAccepted=[];
     private readonly Dictionary<string,CancellationTokenSource> personalCancellation=[];
-    private int personalFailures,presenceFailureCount;
+    private int presenceFailureCount;
     private DateTime personalRetryUtc=DateTime.MinValue,nextPersonalUtc=DateTime.MinValue,nextRetainerPresenceUtc,nextHuntFocusPresenceUtc;
     private readonly HttpClient personalHttp;
     internal readonly FakeHandler Handler=new();
@@ -83,13 +91,32 @@ public sealed partial class Plugin : IDisposable {
     private string nextPresence="";
     private string responseOrigin="https://gillions.app";
     private bool HuntFocusEligible()=>false;
+    // Hunt sync hotfix boundary: journal/contact hooks are recorded, not written.
+    private readonly TransportBackoff presenceBackoff=new();
+    private readonly ClockSkew siteClock=new();
+    private bool huntInFlight,huntRetryIsTransport,huntRetryLogged;
+    private int huntFailures,huntNotCurrentTries,huntAttempts;
+    private DateTime huntRetryUtc,nextHuntUtc;
+    internal readonly List<string> Reliability=[];
+    internal DateTime HuntRetryUtc=>huntRetryUtc;
+    internal bool HuntInFlight=>huntInFlight;
+    private SyncFailureKind SyncFailed(SyncCategory c,Exception? e,TimeSpan w){Reliability.Add($"failed:{c}:{TransportRetryPolicy.Reason(e)}:{Math.Round(w.TotalSeconds)}");return TransportRetryPolicy.Classify(e);}
+    private void SyncSucceeded(SyncCategory c)=>Reliability.Add($"ok:{c}");
+    private void ForgetSyncCategory(SyncCategory c)=>Reliability.Add($"forget:{c}");
+    private void ReportSelfCheck(bool? ok,Exception? e,int? ms)=>Reliability.Add($"selfcheck:{ok}:{(e is null ? JournalReason.None : TransportRetryPolicy.Reason(e))}");
+    private void HuntSent(string id,string payload)=>Reliability.Add("sent:"+id);
+    private void HuntAcknowledged(string id,string payload,string? receipt,int status,long started){Reliability.Add("acked:"+id);huntRetryLogged=false;huntAttempts=0;SyncSucceeded(SyncCategory.Hunt);}
+    private string huntGrantHash="";
+    private bool huntReadForced,huntStartedLogged;
+    private readonly HuntKillLedger huntKills=new();
     private bool HuntFocusActive(DateTime now)=>false;
     private WebsiteResponseClock CommandResponseClock(HttpResponseMessage r,SyncRequestPermit p,TimeSpan t)=>new();
     private void ClearConnectionFailure(bool presence){}
     private void ObserveConnectionFailure(Exception e){}
     private Task EnsureSuccessfulResponse(HttpResponseMessage r,CancellationToken t) {r.EnsureSuccessStatusCode();return Task.CompletedTask;}
+    internal Exception? PresenceError;
     private Task<HttpResponseMessage> SendPresenceAsync(HttpRequestMessage r,SyncRequestPermit p,CancellationToken t) {
-        t.ThrowIfCancellationRequested();return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){
+        t.ThrowIfCancellationRequested();if(PresenceError is {} presenceError) return Task.FromException<HttpResponseMessage>(presenceError);return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){
             RequestMessage=new HttpRequestMessage(HttpMethod.Post,responseOrigin+"/api/game-sync/presence"),Content=new StringContent(nextPresence)});
     }
     private HttpRequestMessage Request(string path,SyncRequestPermit p,object body)=>new(HttpMethod.Post,p.Origin+path){Content=new StringContent("{}")};
@@ -104,6 +131,15 @@ public sealed partial class Plugin : IDisposable {
     internal string Owner=>PersonalSyncPolicy.Owner(configuration.ActiveSession!.Generation,HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId));
     internal string Character=>HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId);
     internal SyncRequestPermit Permit()=>lifetime.Capture(SyncRequestMode.Personal,activeRetainerCharacterContentId,configuration.ActiveSession,configuration.ActiveSession!.Origin,"fixture-token-at-least-twenty-four");
+    // A renewal as SendCurrentRetainerPresence now sends it: acceptance is cleared only when the lease is not fresh.
+    internal async Task Renew(string json) {nextPresence=json;if(!permissionAuthority.Fresh(Environment.TickCount64))ClearRetainerServerAcceptance();await SendRetainerPresenceAsync(Permit(),new());}
+    internal DateTime HuntFresh=>FreshFrom("personalHunts");
+    internal HuntSyncOutbox Outbox=>configuration.HuntSyncOutbox;
+    internal string GrantHash=>huntGrantHash;
+    internal void ClearOutbox()=>ClearHuntOutbox();
+    internal DateTime Floor=>HuntFloor();
+    internal void LoadOutbox(HuntSyncOutbox outbox)=>configuration.HuntSyncOutbox=outbox;
+    internal PairedSession Session {get=>configuration.ActiveSession!;set=>configuration.ActiveSession=value;}
     internal async Task Presence(string json,string origin="https://gillions.app") {nextPresence=json;responseOrigin=origin;ClearRetainerServerAcceptance();await SendRetainerPresenceAsync(Permit(),new());}
     internal PersonalPreparedSnapshot? Prepare(string payload) {
         // Same published freshness/permission filter and preparation call as TickPersonalSync.
@@ -122,7 +158,15 @@ public sealed partial class Plugin : IDisposable {
     internal void Block(PersonalPreparedSnapshot p)=>huntCoverageSync.Block(p);
     internal async Task Send(PersonalPreparedSnapshot p,bool cancel=false) {using var c=new CancellationTokenSource();if(cancel)c.Cancel();await SendPersonalAsync(Permit(),p,c.Token,true);}
     internal void Revoke() {permissionAuthority.Invalidate();ReconcilePermissions(force:true);}
-    internal void ChangeCharacter(ulong id) {lifetime.Invalidate();permissionAuthority.Bind("","");permissionTransitions.Clear();permissionFreshFrom.Clear();huntCoverageSync.Clear();huntLocal.Coverage.Clear();activeRetainerCharacterContentId=id;}
+    internal void LocalHunts(bool on) {configuration.SyncPersonalHunts=on;ReconcilePermissions(force:true);}
+    internal void LocalRetention(bool on)=>configuration.HuntBills.LocalRetentionEnabled=on;
+    internal void LocalSubmarines(bool on) {configuration.SyncPersonalSubmarines=on;ReconcilePermissions(force:true);}
+    internal void LocalSubmarineRetention(bool on)=>configuration.SubmarineVoyages.LocalRetentionEnabled=on;
+    internal DateTime SubmarineFresh=>FreshFrom("personalSubmarines");
+    internal bool SubmarinesEnabled=>PersonalEnabled("submarine_personal");
+    // One framework tick of permission maintenance (the 250 ms gate may skip the rest).
+    internal void Tick()=>ReconcilePermissions();
+    internal void ChangeCharacter(ulong id) {lifetime.Invalidate();permissionAuthority.Bind("","");permissionTransitions.Clear();permissionFreshFrom.Clear();permissionGranted.Clear();huntCoverageSync.Clear();huntLocal.Coverage.Clear();activeRetainerCharacterContentId=id;}
     internal void ChangeSession() {ChangeCharacter(activeRetainerCharacterContentId);configuration.ActiveSession=PairedSession.Create("https://gillions.app","11111111-1111-4111-8111-111111111111","fixture-token-at-least-twenty-four");}
     internal bool Current(PersonalPreparedSnapshot p)=>CoveragePreparedCurrent(p,Permit());
     public void Dispose() {disposed=true;lifetime.Dispose();personalHttp.Dispose();}
