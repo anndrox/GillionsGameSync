@@ -186,7 +186,9 @@ internal static class SenderTests {
         }
         using var backoff=new FateSenderState(); backoff.Bind("failures",1);
         long attempt=0;
-        foreach(long next in new long[]{10000,20000,40000,80000}) {
+        // Hunt sync hotfix: transport failures follow 5, 15, 30, 60 s (the 10 s discovery
+        // spacing still applies to the first), then the existing schedule capped at 300 s.
+        foreach(long next in new long[]{10000,25000,55000,115000}) {
             check(backoff.Discover(attempt),"discovery attempt at growing backoff"); backoff.DiscoveryFinished(); backoff.DiscoveryFailed(attempt);
             check(!backoff.Discover(next-1),"discovery failure exponential floor survives Install(null)"); attempt=next;
         }

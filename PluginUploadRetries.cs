@@ -43,6 +43,14 @@ public sealed partial class Plugin {
         return false;
     }
 
+    // Contact back or Sync now: transport waits end; refusals and Retry-After stay.
+    private bool ClearOrdinaryTransportWaits() {
+        var cleared = false;
+        foreach (var (resource, retry) in ordinaryRetries)
+            if (retry.ClearTransportWait()) { ScheduleOrdinaryRetry(resource, TimeSpan.Zero); cleared = true; }
+        return cleared;
+    }
+
     private void ScheduleOrdinaryRetry(string resource, TimeSpan wait) {
         var now = DateTime.UtcNow;
         if (resource == "inventory") inventoryUploads.Requeue(now, wait);

@@ -35,16 +35,20 @@ public sealed partial class Plugin {
     }
 
     private void TickHuntSplit(DateTime now) {
-        if (!HuntSplitEnabled || huntSplitInFlight) return;
+        if (!HuntSplitEnabled || huntSplitInFlight || !ContactReady(SyncCategory.Hunt)) return;
         var revision = HuntRevision;
         var clock = Environment.TickCount64;
         if (!huntSplitUpload.Due(revision, clock) || !huntSplitRetry.Ready(clock, revision)) return;
         var key = ActiveHuntKey();
-        var floor = FreshFrom("personalHunts");
+        var floor = HuntFloor();
         var sample = huntLocal.CurrentCoverage(key, now);
         if (sample is null || sample.ObservedAtUtc < floor) return;
+        // P6 clock skew: hold dispatch until Site's clock has passed the sample.
+        if (siteClock.Hold(sample.ObservedAtUtc, now) > TimeSpan.Zero) return;
+        if (!personalPacer.CanSend(clock, hunt: true)) return;
         var preparation = huntSplitUpload.Prepare(revision, sample, now, clock, () => huntLocal.PrivateBills(key, floor));
         if (preparation is null) return;
+        personalPacer.Record(clock);
         var permit = CapturePermit(SyncRequestMode.Personal);
         if (!personalCancellation.TryGetValue("hunt_bills", out var feature)) {
             feature = new CancellationTokenSource();
@@ -63,13 +67,15 @@ public sealed partial class Plugin {
         Task durable) {
         try {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(permit.Cancellation, feature);
-            linked.CancelAfter(TimeSpan.FromSeconds(30));
+            linked.CancelAfter(TimeSpan.FromSeconds(12)); // Site refuses a sample older than ~13 s anyway.
+            var uploadId = "u" + preparation.Nonce[..6];
             await durable.ConfigureAwait(false);
             using var request = SnapshotRequest("/api/game-sync/sync", permit, "hunt_bills", preparation.Nonce,
                 Encoding.UTF8.GetBytes(preparation.Body));
             request.Headers.Add("X-Gillions-Personal-Contract", PersonalSyncPolicy.Contract);
             request.Headers.Add("X-Gillions-Personal-Resource", "hunt_bills");
             request.Headers.Add("X-Gillions-Personal-Capability", PersonalSyncPolicy.HuntCoverageCapability);
+            request.Options.Set(GillionsHttp.Resendable, true); // Same nonce: Site replays the original receipt.
             Task<HttpResponseMessage>? pending = null;
             long dispatched = 0;
             await framework.RunOnFrameworkThread(() => {
@@ -79,17 +85,19 @@ public sealed partial class Plugin {
                 if (!HuntBillItemCoverage.UploadFresh(preparation.Key.ObservedAtUtc, DateTime.UtcNow))
                     throw new SyncNotStartedException("Hunt observation is too close to expiry.");
                 dispatched = Environment.TickCount64;
+                HuntSent(uploadId, preparation.Body);
                 pending = personalHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
             });
             using var response = await pending!;
             if (await ReadPersonalUploadFailureAsync(response, linked.Token) is { } refusal) throw refusal;
-            if ((int)response.StatusCode is not (200 or 201)
-                || !PersonalSyncPolicy.Receipt(await SyncResponsePolicy.ReadAsync(response.Content, linked.Token)))
+            var receiptJson = (int)response.StatusCode is 200 or 201 ? await SyncResponsePolicy.ReadAsync(response.Content, linked.Token) : null;
+            if (receiptJson is null || !PersonalSyncPolicy.Receipt(receiptJson))
                 throw new InvalidOperationException("Invalid Hunt receipt.");
             await framework.RunOnFrameworkThread(() => {
                 if (!PermitIsCurrent(permit) || feature.IsCancellationRequested || !HuntSplitCurrent(preparation, key, DateTime.UtcNow)) return;
                 huntSplitUpload.Acknowledge(preparation, dispatched);
-                huntSplitRetry.Clear();
+                huntSplitRetry.Clear(); huntNotCurrentTries = 0;
+                HuntAcknowledged(uploadId, preparation.Body, receiptJson, (int)response.StatusCode, dispatched);
                 personalStatus = "Hunt update received by Gillions.";
             });
         } catch (Exception error) when (error is not SyncNotStartedException) {
@@ -97,8 +105,13 @@ public sealed partial class Plugin {
                 if (!PermitIsCurrent(permit) || feature.IsCancellationRequested || !HuntSplitEnabled) return;
                 if (error is NullReferenceException) backgroundObservation.Report("Hunt bills", error);
                 if (error is GillionsHttpException { HuntCoverageNotCurrent: true }) huntSplitUpload.DiscardStale(preparation);
-                huntSplitRetry.Failed(Environment.TickCount64, preparation.Key.Revision, error,
-                    retryableRefusal: error is GillionsHttpException { HuntCoverageNotCurrent: true });
+                var clock = Environment.TickCount64;
+                // P6: "not current" re-samples after 1 s, up to 3 times, then the short steps capped at 60 s.
+                if (error is GillionsHttpException { HuntCoverageNotCurrent: true }) { huntNotCurrentTries++; huntSplitRetry.NotCurrent(clock); }
+                else huntSplitRetry.Failed(clock, preparation.Key.Revision, error);
+                var wait = huntSplitRetry.Remaining(clock, preparation.Key.Revision);
+                SyncFailed(SyncCategory.Hunt, error, wait);
+                if (error is not GillionsHttpException { HuntCoverageNotCurrent: true } || huntNotCurrentTries > 3) LogHuntRetry(error, wait);
                 personalStatus = error is GillionsHttpException refused
                     ? $"Gillions paused Hunt uploads. HTTP {refused.Status} ({refused.Code})."
                     : "Hunt upload will retry.";

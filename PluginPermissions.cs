@@ -9,6 +9,9 @@ public sealed partial class Plugin {
     private readonly PermissionAuthority permissionAuthority = new();
     private readonly Dictionary<string, string> permissionTransitions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTime> permissionFreshFrom = new(StringComparer.Ordinal);
+    // P3: the last granted decision per key and when it began, so a lapse and re-grant
+    // of the same decision (an outage longer than the lease) keeps its fresh-from time.
+    private readonly Dictionary<string, (string Identity, DateTime From)> permissionGranted = new(StringComparer.Ordinal);
     private bool SitePermissionOrigin => NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     private bool nativeVersionReported;
@@ -79,6 +82,7 @@ public sealed partial class Plugin {
         return accepted;
     }
     private void ReconcilePermissions(bool force = false) {
+        NoteLocalConsent();
         var now = DateTime.UtcNow;
         if (!force && now < nextPermissionMaintenanceUtc) return;
         nextPermissionMaintenanceUtc = now.AddMilliseconds(250);
@@ -95,6 +99,52 @@ public sealed partial class Plugin {
         Observe("travel permission", now, static (plugin, _) => plugin.travelLocal.SetEnabled(plugin.TravelEnabled));
 #endif
         Observe("Party Finder permission", now, static (plugin, _) => plugin.partyFinderContributor.SetEnabled(plugin.PartyFinderContributionEnabled));
+    }
+
+    // Reviewer 12-05 (consent): a kept fresh-from (P3) must never outlive a local consent change.
+    // While the lease has lapsed the identity reads "unavailable" whatever the local toggle, so a
+    // local OFF -> ON then makes no transition, and the re-grant would match the old entry and
+    // reopen the old floor. Every frame, before the 250 ms gate, a change in a key's local toggles
+    // drops that key's kept grant, whichever setter made it (a double-click included).
+    // Cost: about 12 field reads and int compares per frame, no allocation.
+    private readonly int[] localConsentSeen = Enumerable.Repeat(-1, PermissionAuthority.Keys.Length).ToArray();
+    private static int Bit(bool on, int shift = 0) => on ? 1 << shift : 0;
+    private int LocalConsent(string key) => key switch {
+        "itemLinks" => Bit(configuration.EnableItemLinkRequests),
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        "marketContribution" => Bit(configuration.ContributeObservedMarketData),
+        "partyFinderContribution" => Bit(configuration.EnableGillionsPartyFinderContributions),
+        "personalHunts" => Bit(configuration.SyncPersonalHunts) | Bit(configuration.HuntBills.LocalRetentionEnabled, 1),
+        "personalSubmarines" => Bit(configuration.SyncPersonalSubmarines) | Bit(configuration.SubmarineVoyages.LocalRetentionEnabled, 1),
+        "huntRoutingLocation" => Bit(configuration.ShareHuntRoutingLocation),
+        "partyFinderLinks" => Bit(configuration.EnableItemLinkRequests) | Bit(configuration.EnablePartyFinderLinkRequests, 1),
+        "automaticHuntMaps" => Bit(configuration.AutomaticallyShowHuntMap),
+        "mapFlags" => Bit(configuration.EnableMapFlagRequests),
+#else
+        "partyFinderContribution" => Bit(configuration.EnablePartyFinderContributions),
+#endif
+        _ => 0, // desynthesisResults: Site-only, no local toggle.
+    };
+    private void NoteLocalConsent() {
+        var keys = PermissionAuthority.Keys;
+        for (var i = 0; i < keys.Length; i++) {
+            var consent = LocalConsent(keys[i]);
+            if (localConsentSeen[i] == consent) continue;
+            var first = localConsentSeen[i] < 0; // the value loaded at start is not a change
+            localConsentSeen[i] = consent;
+            if (!first) LocalConsentChanged(keys[i], consent);
+        }
+    }
+
+    private void LocalConsentChanged(string key, int consent) {
+        permissionGranted.Remove(key);     // the next grant starts a new floor
+        permissionTransitions.Remove(key); // and runs the full transition (in-flight cancelled, prepared copies withdrawn)
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        // Defect 3 during a lapse: local consent going off drops the pending hunt counts even though
+        // no transition can be seen. Local retention is part of consent only for a legacy decision.
+        var explicitGrant = permissionAuthority.KnownIdentity(key)?.StartsWith("explicit:", StringComparison.Ordinal) == true;
+        if (key == "personalHunts" && ((consent & 1) == 0 || (consent & 2) == 0 && !explicitGrant)) ClearHuntOutbox();
+#endif
     }
 
     private void ReconcilePermission(string key, long clock, DateTime now) {
@@ -142,9 +192,20 @@ public sealed partial class Plugin {
                     RequestConfigurationSave();
             }
             nextPersonalUtc = DateTime.MinValue;
+            if (key == "personalHunts") DropHuntOutboxAtOff(identity);
+            if (!PersonalEnabled(resource)) ForgetSyncCategory(key == "personalHunts" ? SyncCategory.Hunt : SyncCategory.Submarine);
         }
+        if (key == "huntRoutingLocation" && !TravelEnabled) ForgetSyncCategory(SyncCategory.Travel);
 #endif
         permissionTransitions[key] = identity;
-        permissionFreshFrom[key] = now;
+        var granted = !identity.StartsWith("unavailable", StringComparison.Ordinal);
+        if (granted && permissionGranted.TryGetValue(key, out var last) && last.Identity == identity) permissionFreshFrom[key] = last.From;
+        else {
+            permissionFreshFrom[key] = now;
+            if (granted) permissionGranted[key] = (identity, now);
+        }
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        if (key == "personalHunts") ObserveHuntGrant();
+#endif
     }
 }

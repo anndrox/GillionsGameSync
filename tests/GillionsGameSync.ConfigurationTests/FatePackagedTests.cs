@@ -180,7 +180,7 @@ internal static class FatePackagedTests {
         object? Backoff(string method,params object?[] arguments)=>senderType.GetMethod(method,instanceFlags)!.Invoke(backoff,arguments);
         Backoff("Bind","backoff",(long)1);
         long attempt=0;
-        foreach(long next in new long[]{10000,20000,40000,80000}) {
+        foreach(long next in new long[]{10000,25000,55000,115000}) { // Hunt sync hotfix: transport steps 15/30/60 s after the first 10 s.
             Check((bool)Backoff("Discover",attempt)!,"Packaged discovery at exponential deadline."); Backoff("DiscoveryFinished"); Backoff("DiscoveryFailed",attempt,null);
             Check(!(bool)Backoff("Discover",next-1)!,"Packaged failed discovery retains exponential count."); attempt=next;
         }

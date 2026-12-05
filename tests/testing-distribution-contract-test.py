@@ -47,6 +47,10 @@ for line in [
 experience = experience.replace('or Disconnected or DisconnectedLocally', 'or "Disconnected. Saved history remains on this PC."')
 assert outside_status(experience) == outside_status(accepted)
 hunt=(r/'HuntBillLocalView.cs').read_text(encoding='utf-8').replace('    internal bool Reading => ReadEnabled;\n','')
+# Hunt sync hotfix P4 (PP 2026-12-05): the consent floor re-stamps unchanged bills through one pass-through property.
+restamp = '    internal DateTime RestampBelowUtc { get => policy.RestampBelowUtc; set => policy.RestampBelowUtc = value; }\n'
+assert hunt.count(restamp) == 1
+hunt = hunt.replace(restamp, '')
 hunt=hunt[:hunt.index('    internal HuntBillItemSnapshot? CurrentCoverage')] + hunt[hunt.index('    internal DateTime? CoverageObservedAtUtc'):]
 # The framework guard logs failed background reads after the existing cleanup.
 hunt_fault = '''        } catch (Exception) {
@@ -100,7 +104,11 @@ assert pair.index('!NativeProduct.RequestOrigin(origin)') < pair.index('configur
 permit=plugin.split('private bool PermitIsCurrent(',1)[1].split('private ',1)[0]
 assert 'NativeProduct.RequestOrigin(permit.Origin)' in permit
 assert 'configuration.PairingRequired, configuration.DeviceId, configuration.DeviceToken, NativeProduct.RequestOrigin)' in plugin
-assert '    private readonly HttpClient http = PartyFinderHttp.CreateClient();' in plugin
+# Hunt sync hotfix (PP 2026-12-05): Gillions calls use a pooled client that drops stale keep-alive connections;
+# like the Party Finder client it never follows redirects or keeps cookies.
+assert '    private readonly HttpClient http = GillionsHttp.CreateClient();' in plugin
+reliability=(r/'SyncReliability.cs').read_text(encoding='utf-8')
+assert 'AllowAutoRedirect = false, UseCookies = false,' in reliability
 assert 'private readonly HttpClient http = new' not in plugin
 for name in ['Request(string path','SnapshotRequest(string path']:
     body=plugin.split(name,1)[1].split('private ',1)[0]
