@@ -1,0 +1,262 @@
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace GillionsGameSync;
+
+// Hunt sync hotfix (12-05): a light local sync journal for support.
+// Safe by construction: entries hold only enums, numbers, times, local ids, a salted
+// 8-hex character hash and Site refusal codes that match ^[A-Z][A-Z0-9_]{0,63}$.
+// There is no free-text field, so no token, cookie, header, URL, host, name, world,
+// email, IP or exception message can be written. The frame thread only enqueues.
+
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started }
+internal enum JournalReason { None, Timeout, Connection, Dns, ServerError, ServerWait, RateLimited, Refused, NotCurrent, InvalidResponse, Canceled, Local, Permission, Capacity, Shown, Unsupported, NoCommand }
+
+internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category, JournalEvent Event) {
+    internal string? Id { get; init; }
+    internal int? Queue { get; init; }
+    internal int? Bill { get; init; }
+    internal long? Order { get; init; }
+    internal int? Target { get; init; }
+    internal int? Kills { get; init; }
+    internal int? Of { get; init; }
+    internal string[]? Carries { get; init; }
+    internal int? Try { get; init; }
+    internal int? Milliseconds { get; init; }
+    internal int? Status { get; init; }
+    internal DateTime? Received { get; init; }
+    internal bool? Unchanged { get; init; }
+    internal string? Receipt { get; init; }
+    internal JournalReason Reason { get; init; }
+    internal string? Code { get; init; }
+    internal double? Wait { get; init; }
+    internal DateTime? Next { get; init; }
+    internal int? After { get; init; }
+    internal int? DownSeconds { get; init; }
+    internal SyncCategory[]? Skipped { get; init; }
+    internal string? Character { get; init; }
+    internal int? Seconds { get; init; }
+}
+
+internal static class Journal {
+    private static readonly Regex CodePattern = new("^[A-Z][A-Z0-9_]{0,63}$", RegexOptions.CultureInvariant);
+    private static readonly Regex IdPattern = new("^[a-z][0-9a-f]{1,15}$", RegexOptions.CultureInvariant);
+
+    internal static string? SafeCode(string? code) => code is not null && CodePattern.IsMatch(code) ? code : null;
+    internal static string? SafeId(string? id) => id is not null && IdPattern.IsMatch(id) ? id : null;
+
+    // First 8 hex of a server snapshot id (a GUID); anything else is dropped.
+    internal static string? ReceiptId(string? snapshotId) =>
+        Guid.TryParse(snapshotId, out var id) && id != Guid.Empty ? id.ToString("N")[..8] : null;
+
+    // SHA-256 of a per-install random salt and the content id, first 8 hex. The salt
+    // never leaves config, so the hash can't be reversed or matched to the content id.
+    internal static string CharacterHash(string salt, ulong contentId) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(salt + ":" + contentId)))[..8];
+
+    internal static string NewSalt() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+
+    internal static string CategoryText(SyncCategory category) => category switch {
+        SyncCategory.HuntMap => "huntmap", SyncCategory.ItemLink => "itemlink", _ => category.ToString().ToLowerInvariant(),
+    };
+
+    internal static string EventText(JournalEvent e) => e switch {
+        JournalEvent.SyncNow => "syncnow", JournalEvent.CaughtUp => "caughtup", _ => e.ToString().ToLowerInvariant(),
+    };
+
+    internal static string ReasonText(JournalReason r) => r switch {
+        JournalReason.ServerError => "server error", JournalReason.ServerWait => "server asked to wait",
+        JournalReason.RateLimited => "rate limited", JournalReason.NotCurrent => "not current",
+        JournalReason.InvalidResponse => "invalid response", JournalReason.NoCommand => "no command",
+        _ => r.ToString().ToLowerInvariant(),
+    };
+
+    private static string ReasonKey(JournalReason r) => r switch {
+        JournalReason.ServerError => "server_error", JournalReason.ServerWait => "server_wait",
+        JournalReason.RateLimited => "rate_limited", JournalReason.NotCurrent => "not_current",
+        JournalReason.InvalidResponse => "invalid_response", JournalReason.NoCommand => "no_command",
+        _ => r.ToString().ToLowerInvariant(),
+    };
+
+    internal static void Write(Utf8JsonWriter w, in JournalEntry e) {
+        w.WriteStartObject();
+        w.WriteString("t", e.At.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
+        w.WriteString("c", e.Category is { } c ? CategoryText(c) : e.Event is JournalEvent.Lost or JournalEvent.Back ? "contact" : "sync");
+        w.WriteString("e", EventText(e.Event));
+        if (SafeId(e.Id) is { } id) w.WriteString("id", id);
+        if (e.Queue is { } q) w.WriteNumber("q", q);
+        if (e.Bill is { } bill) w.WriteNumber("bill", bill);
+        if (e.Order is { } order) w.WriteNumber("order", order);
+        if (e.Target is { } target) w.WriteNumber("tgt", target);
+        if (e.Kills is { } kills) w.WriteNumber("kills", kills);
+        if (e.Of is { } of) w.WriteNumber("of", of);
+        if (e.Carries is { Length: > 0 } carries) {
+            w.WriteStartArray("carries");
+            foreach (var item in carries.Take(32)) if (SafeId(item) is { } safe) w.WriteStringValue(safe);
+            w.WriteEndArray();
+        }
+        if (e.Try is { } attempt) w.WriteNumber("try", attempt);
+        if (e.Milliseconds is { } ms) w.WriteNumber("ms", ms);
+        if (e.Status is { } status) w.WriteNumber("status", status);
+        if (e.Received is { } received) w.WriteString("recv", received.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
+        if (e.Unchanged is { } unchanged) w.WriteString("result", unchanged ? "unchanged" : "accepted");
+        if (e.Receipt is { } receipt && Regex.IsMatch(receipt, "^[0-9a-f]{8}$")) w.WriteString("rcpt", receipt);
+        if (e.Reason != JournalReason.None) w.WriteString("reason", ReasonKey(e.Reason));
+        if (SafeCode(e.Code) is { } code) w.WriteString("code", code);
+        if (e.Wait is { } wait && double.IsFinite(wait)) w.WriteNumber("wait", Math.Round(wait, 1));
+        if (e.Next is { } next) w.WriteString("next", next.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture));
+        if (e.After is { } after) w.WriteNumber("after", after);
+        if (e.DownSeconds is { } down) w.WriteNumber("down_s", down);
+        if (e.Skipped is { Length: > 0 } skipped) {
+            w.WriteStartArray("skipped_waits");
+            foreach (var category in skipped.Distinct()) w.WriteStringValue(CategoryText(category));
+            w.WriteEndArray();
+        }
+        if (e.Character is { } character && Regex.IsMatch(character, "^[0-9a-f]{8}$")) w.WriteString("char", character);
+        if (e.Seconds is { } seconds) w.WriteNumber("s", seconds);
+        w.WriteEndObject();
+    }
+}
+
+internal sealed class SyncJournal : IDisposable {
+    internal const long MaximumBytes = 1024 * 1024;
+    internal const string FileName = "sync-journal.jsonl";
+    internal const string PreviousFileName = "sync-journal.1.jsonl";
+    internal const int MaximumQueued = 4096;
+    private readonly ConcurrentQueue<JournalEntry> queue = new();
+    private readonly string directory;
+    private readonly object fileLock = new();
+    private readonly ArrayBufferWriter buffer = new();
+    private int flushing;
+    private long lastFlush = long.MinValue / 2;
+    private volatile bool disposed;
+    private int dropped;
+    internal long FlushIntervalMilliseconds { get; init; } = 2000;
+    internal int LastWriterThread { get; private set; }
+    internal Exception? LastError { get; private set; }
+
+    internal SyncJournal(string directory) => this.directory = directory;
+    internal string CurrentPath => Path.Combine(directory, FileName);
+    internal string PreviousPath => Path.Combine(directory, PreviousFileName);
+
+    // Frame thread: one enqueue. The write happens on the thread pool, at most every 2 s.
+    internal void Add(in JournalEntry entry) {
+        if (disposed) return;
+        if (queue.Count >= MaximumQueued) { Interlocked.Increment(ref dropped); return; }
+        queue.Enqueue(entry);
+        MaybeFlush(Environment.TickCount64);
+    }
+
+    internal void MaybeFlush(long now) {
+        if (disposed || queue.IsEmpty || now - Interlocked.Read(ref lastFlush) < FlushIntervalMilliseconds) return;
+        if (Interlocked.CompareExchange(ref flushing, 1, 0) != 0) return;
+        Interlocked.Exchange(ref lastFlush, now);
+        _ = Task.Run(() => {
+            try { WritePending(); }
+            finally { Interlocked.Exchange(ref flushing, 0); }
+        });
+    }
+
+    // Unload and export: write what is queued now, bounded in time.
+    internal void Drain(TimeSpan limit) {
+        var until = Environment.TickCount64 + (long)limit.TotalMilliseconds;
+        while (Volatile.Read(ref flushing) != 0 && Environment.TickCount64 < until) Thread.Sleep(5);
+        WritePending();
+    }
+
+    private void WritePending() {
+        lock (fileLock) {
+            if (queue.IsEmpty) return;
+            LastWriterThread = Environment.CurrentManagedThreadId;
+            try {
+                buffer.Clear();
+                using (var writer = new Utf8JsonWriter(buffer)) {
+                    var count = 0;
+                    while (count++ < MaximumQueued && queue.TryDequeue(out var entry)) {
+                        Journal.Write(writer, entry);
+                        writer.Flush(); buffer.WriteNewLine(); writer.Reset(buffer);
+                    }
+                }
+                var lost = Interlocked.Exchange(ref dropped, 0);
+                if (lost > 0) {
+                    using var writer = new Utf8JsonWriter(buffer);
+                    Journal.Write(writer, new JournalEntry(DateTime.UtcNow, null, JournalEvent.Dropped) { Reason = JournalReason.Capacity, Queue = lost });
+                    writer.Flush(); buffer.WriteNewLine();
+                }
+                Directory.CreateDirectory(directory);
+                var path = CurrentPath;
+                var length = File.Exists(path) ? new FileInfo(path).Length : 0;
+                if (length > 0 && length + buffer.Count > MaximumBytes) File.Move(path, PreviousPath, overwrite: true);
+                using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+                stream.Write(buffer.Span);
+            } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                LastError = error; // The journal is best effort; sync never depends on it.
+            }
+        }
+    }
+
+    // One zip with a header and both journal files. Returns the zip path.
+    internal string Export(string folder, JournalHeader header) {
+        Drain(TimeSpan.FromMilliseconds(200));
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"GillionsGameSync-synclog-{header.ExportedUtc:yyyyMMdd'T'HHmmss'Z'}.zip");
+        lock (fileLock) {
+            using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+            var entry = zip.CreateEntry("header.json", CompressionLevel.Optimal);
+            using (var stream = entry.Open()) JsonSerializer.Serialize(stream, header.Document());
+            foreach (var (source, name) in new[] { (CurrentPath, FileName), (PreviousPath, PreviousFileName) }) {
+                if (!File.Exists(source)) continue;
+                var part = zip.CreateEntry(name, CompressionLevel.Optimal);
+                using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var output = part.Open();
+                input.CopyTo(output);
+            }
+        }
+        return path;
+    }
+
+    public void Dispose() {
+        if (disposed) return;
+        Drain(TimeSpan.FromMilliseconds(200));
+        disposed = true;
+    }
+
+    // A reused growable buffer: steady state allocates nothing per flush.
+    private sealed class ArrayBufferWriter : System.Buffers.IBufferWriter<byte> {
+        private byte[] data = new byte[16 * 1024];
+        internal int Count { get; private set; }
+        internal ReadOnlySpan<byte> Span => data.AsSpan(0, Count);
+        internal void Clear() => Count = 0;
+        internal void WriteNewLine() { GetSpan(1)[0] = (byte)'\n'; Advance(1); }
+        public void Advance(int count) => Count += count;
+        public Memory<byte> GetMemory(int sizeHint = 0) { Ensure(sizeHint); return data.AsMemory(Count); }
+        public Span<byte> GetSpan(int sizeHint = 0) { Ensure(sizeHint); return data.AsSpan(Count); }
+        private void Ensure(int sizeHint) {
+            if (data.Length - Count >= Math.Max(1, sizeHint)) return;
+            Array.Resize(ref data, Math.Max(data.Length * 2, Count + Math.Max(1, sizeHint)));
+        }
+    }
+}
+
+// Export header: product facts only. Every value is checked against a narrow pattern.
+internal sealed record JournalHeader(string PluginVersion, string Channel, DateTime ExportedUtc, string? GameVersion, string? DalamudVersion) {
+    private static readonly Regex VersionPattern = new("^[0-9A-Za-z.+_-]{1,40}$", RegexOptions.CultureInvariant);
+    private static string Safe(string? value) => value is not null && VersionPattern.IsMatch(value) ? value : "unknown";
+    internal object Document() => new {
+        schema = "gillions-sync-journal-v1",
+        plugin = Safe(PluginVersion),
+        channel = Channel is "Stable" or "Testing" ? Channel : "unknown",
+        exportedUtc = ExportedUtc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture),
+        game = Safe(GameVersion),
+        dalamud = Safe(DalamudVersion),
+    };
+}

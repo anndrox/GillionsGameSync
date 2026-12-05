@@ -199,12 +199,31 @@ internal sealed class ResourceRetry {
         if (!retryableRefusal && error is GillionsHttpException { Status: >= 400 and < 500 and not 408 and not 429 }) {
             refusedRevision = revision;
             until = now + SlowProbe;
+            TransportWait = false;
             return;
         }
         refusedRevision = null;
-        var jittered = WithJitter(TimeSpan.FromMilliseconds(Math.Min(300_000, 5000L << Math.Min(failures++, 6))));
+        // Retry-After / 429 keep the server's wait (serverUntil above). Everything else
+        // here is transport: 5, 15, 30, 60 s, then the existing 5·2^n schedule (min 60 s).
+        var existing = Math.Min(300_000, 5000L << Math.Min(failures, 6)) / 1000d;
+        var jittered = TransportRetryPolicy.Jittered(TransportRetryPolicy.Seconds(failures++, existing));
         until = now + (long)jittered.TotalMilliseconds;
+        TransportWait = serverDelay <= 0;
     }
+
+    // True while the current wait is a transport wait that contact-back or Sync now may skip.
+    internal bool TransportWait { get; private set; }
+    internal bool Waiting(long now) => Math.Max(serverUntil, until) > now;
+
+    // Contact back or Sync now: skip a transport wait only; Retry-After and refusals stay.
+    internal bool ClearTransportWait() {
+        if (!TransportWait || refusedRevision is not null) return false;
+        until = 0; failures = 0; TransportWait = false;
+        return true;
+    }
+
+    // Short hold that keeps the failure count (hunt "not current" re-sample).
+    internal void Hold(long now, long milliseconds) { until = now + milliseconds; TransportWait = false; }
 
     internal static TimeSpan WithJitter(TimeSpan delay) => delay * (1 + Random.Shared.NextDouble() / 4);
 
@@ -212,6 +231,7 @@ internal sealed class ResourceRetry {
         until = serverUntil = 0;
         refusedRevision = null;
         failures = 0;
+        TransportWait = false;
     }
 }
 

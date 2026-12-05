@@ -48,6 +48,11 @@ python (Join-Path $root 'tests/submarine-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Submarine source-boundary fixtures failed.' }
 python (Join-Path $root 'tests/hunt-recovery-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt support/authority recovery fixtures failed.' }
+# Hunt sync hotfix: outage/retry/pacing/outbox/journal fixtures and wiring.
+dotnet run --project (Join-Path $root 'tests/GillionsGameSync.SyncReliabilityTests/GillionsGameSync.SyncReliabilityTests.csproj') -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Sync reliability fixtures failed.' }
+python (Join-Path $root 'tests/sync-reliability-contract-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Sync reliability wiring failed.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.PersonalStateTests/GillionsGameSync.PersonalStateTests.csproj') -c Release -- --fixture (Join-Path $root 'artifacts/verification/personal-state/hunt-bills-v1.json')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt/private-state/patch fixtures failed.' }

@@ -216,6 +216,8 @@ public sealed partial class Plugin {
         DrawConnection(h.Connection);
         if (h.LastSync is { } t) DrawStatus("✓", UiGreen, $"Last sync: {t.ToLocalTime():g}");
         else DrawStatus("?", UiAmber, "Waiting for first sync");
+        // P9: one compact line while a category has been behind for over 60 s.
+        if (behindLine is { Length: > 0 } behindText) DrawStatus("!", UiAmber, behindText);
         Label(h.Character);
         if(uiState.Model.Warning is { } warning) Label(warning);
         if(h.Connection=="Not connected" || h.Connection=="Authorization expired or revoked") {
@@ -381,6 +383,14 @@ public sealed partial class Plugin {
             ImGui.BeginDisabled(!uiState.Model.CanSync);
             if(ImGui.Button("Sync now")) _=SyncAsync();
             ImGui.EndDisabled();
+            // Support: one zip of the local sync journal (no tokens, names or IDs) on the Desktop.
+            ImGui.SameLine();
+            if(ImGui.Button("Export sync log")) ExportSyncLog();
+            if(exportStatus is { Length: > 0 } exported) {
+                Label(exported);
+                if(exported.StartsWith("Sync log saved: ",StringComparison.Ordinal) && ImGui.SmallButton("Open folder"))
+                    Util.OpenLink(System.IO.Path.GetDirectoryName(exported["Sync log saved: ".Length..]) ?? "");
+            }
             ImGui.Separator(); ImGui.TextDisabled("Data providers");
             ImGui.TextUnformatted("Data provided by"); ImGui.SameLine();
             if(ImGui.SmallButton("xivpf.com")) Util.OpenLink("https://xivpf.com");

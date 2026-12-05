@@ -9,6 +9,9 @@ public sealed partial class Plugin {
     private readonly PermissionAuthority permissionAuthority = new();
     private readonly Dictionary<string, string> permissionTransitions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTime> permissionFreshFrom = new(StringComparer.Ordinal);
+    // P3: the last granted decision per key and when it began, so a lapse and re-grant
+    // of the same decision (an outage longer than the lease) keeps its fresh-from time.
+    private readonly Dictionary<string, (string Identity, DateTime From)> permissionGranted = new(StringComparer.Ordinal);
     private bool SitePermissionOrigin => NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     private bool nativeVersionReported;
@@ -145,6 +148,14 @@ public sealed partial class Plugin {
         }
 #endif
         permissionTransitions[key] = identity;
-        permissionFreshFrom[key] = now;
+        var granted = !identity.StartsWith("unavailable", StringComparison.Ordinal);
+        if (granted && permissionGranted.TryGetValue(key, out var last) && last.Identity == identity) permissionFreshFrom[key] = last.From;
+        else {
+            permissionFreshFrom[key] = now;
+            if (granted) permissionGranted[key] = (identity, now);
+        }
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        if (key == "personalHunts") ObserveHuntGrant();
+#endif
     }
 }
