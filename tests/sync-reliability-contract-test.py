@@ -94,7 +94,7 @@ assert 'DrawBranding(42, healthDot: HasPairedSession);' in ui
 tick = body(reliability, 'private void TickReliability(DateTime now)', END)
 assert 'healthLevel = (int)health.Level(contact, behind, clock, siteClock.TooFarAheadSeconds);' in tick
 failed = body(reliability, 'private SyncFailureKind SyncFailed(', END)
-assert 'health.Refused(category, (error as GillionsHttpException)?.ServerCode);' in failed and 'HuntCoverageNotCurrent: true' in failed
+assert 'health.Refused(category, (error as GillionsHttpException)?.ServerCode);' in failed and 'TransportRetryPolicy.FailureEvent(error)' in failed
 assert 'health.Accepted(category);' in body(reliability, 'private void SyncSucceeded(', END)
 assert 'ClearSyncHealth();' in body(plugin, 'private void FinishDisconnect(', END)
 print('Health dot PASS: cached level per frame, tooltip built only on hover, refusals red, cleared on unlink.')
@@ -146,4 +146,8 @@ assert 'TransportRetryPolicy.NotCurrentWait(tries)' in body(reliability, 'privat
 # Nit: a hunt-map poll is contact only after its body validates.
 poll = body(plugin, 'var commandClock = CommandResponseClock(response, permit, headerRoundTrip);', '#if GILLIONS_TEST_BUILD')
 assert poll.index('if (!valid) {') < poll.rindex('SyncSucceeded(SyncCategory.HuntMap)')
+# Reviewer 12-05 (round 2): a re-sampled refusal journals "retry", never "dropped", and never colours the dot red.
+failed = body(reliability, 'private SyncFailureKind SyncFailed(', 'private void SyncSucceeded(')
+assert 'var dropped = TransportRetryPolicy.FailureEvent(error) == JournalEvent.Dropped;' in failed
+assert 'if (dropped) health.Refused(' in failed and 'dropped ? JournalEvent.Dropped : JournalEvent.Retry' in failed
 print('Review fixes PASS: Gillions answers are contact; off drops pending counts; off categories stay green; acks save on the framework thread.')

@@ -56,9 +56,10 @@ public sealed partial class Plugin {
         // Any Gillions JSON answer, even a refusal or "busy", proves contact (PP 12-05).
         if (TransportRetryPolicy.SiteAnswer(error)) ContactProven(now);
         if (kind != SyncFailureKind.Local) behind.Pending(category, now, reason);
-        if (kind == SyncFailureKind.Refusal && error is not GillionsHttpException { HuntCoverageNotCurrent: true })
-            health.Refused(category, (error as GillionsHttpException)?.ServerCode);
-        JournalAdd(new JournalEntry(DateTime.UtcNow, category, kind == SyncFailureKind.Refusal ? JournalEvent.Dropped : JournalEvent.Retry) {
+        // A refusal the category re-samples (hunt "not current" and the like) is a retry, not a drop (Reviewer 12-05).
+        var dropped = TransportRetryPolicy.FailureEvent(error) == JournalEvent.Dropped;
+        if (dropped) health.Refused(category, (error as GillionsHttpException)?.ServerCode);
+        JournalAdd(new JournalEntry(DateTime.UtcNow, category, dropped ? JournalEvent.Dropped : JournalEvent.Retry) {
             Reason = reason, Code = (error as GillionsHttpException)?.ServerCode, Status = (error as GillionsHttpException)?.Status is > 0 and var s ? s : null,
             Wait = wait.TotalSeconds, Next = DateTime.UtcNow + wait,
         });

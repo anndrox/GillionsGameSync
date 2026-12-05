@@ -219,8 +219,10 @@ internal sealed class OutageSim : IDisposable {
         }
         if (TransportRetryPolicy.SiteAnswer(error)) ContactProven();
         if (kind != SyncFailureKind.Local) Behind.Pending(category, Now, reason);
-        if (kind == SyncFailureKind.Refusal) Health.Refused(category, (error as GillionsHttpException)?.ServerCode);
-        Log.Add(new JournalEntry(DateTime.UtcNow, category, kind == SyncFailureKind.Refusal ? JournalEvent.Dropped : JournalEvent.Retry) {
+        // As SyncFailed: a refusal the category re-samples is a retry, not a drop.
+        var dropped = TransportRetryPolicy.FailureEvent(error) == JournalEvent.Dropped;
+        if (dropped) Health.Refused(category, (error as GillionsHttpException)?.ServerCode);
+        Log.Add(new JournalEntry(DateTime.UtcNow, category, dropped ? JournalEvent.Dropped : JournalEvent.Retry) {
             Reason = reason, Code = (error as GillionsHttpException)?.ServerCode, Status = (error as GillionsHttpException)?.Status,
             Wait = wait.TotalSeconds,
         });

@@ -345,6 +345,16 @@ await Case("T23 what counts as Gillions (Reviewer defect 1): busy 503, captive p
     Check(TransportRetryPolicy.Classify(refusal) == SyncFailureKind.Refusal && TransportRetryPolicy.SiteAnswer(refusal), "refusal");
     var notCurrent = await Read(400, """{"ok":false,"code":"INVALID_HUNT_COVERAGE","error":"Hunt coverage is not current."}""", "application/json");
     Check(notCurrent.HuntCoverageNotCurrent && TransportRetryPolicy.Classify(notCurrent) != SyncFailureKind.Transport, "Hunt not current would mark contact lost");
+    // Re-sampled refusals journal as "retry" (Reviewer 12-05); a real refusal is still "dropped".
+    var badBody = await Read(400, """{"ok":false,"code":"INVALID_PERSONAL_BODY","error":"x"}""", "application/json");
+    var timeConflict = await Read(409, """{"ok":false,"code":"OBSERVATION_TIME_CONFLICT","error":"x"}""", "application/json");
+    Check(TransportRetryPolicy.Resampled(notCurrent) && TransportRetryPolicy.Resampled(badBody) && TransportRetryPolicy.Resampled(timeConflict)
+        && !TransportRetryPolicy.Resampled(refusal) && !TransportRetryPolicy.Resampled(capacity) && !TransportRetryPolicy.Resampled(null), "re-sampled refusals");
+    // The event SyncFailed journals (shared helper): a retried "not current" is never "dropped" (PP/Reviewer 12-05).
+    Check(TransportRetryPolicy.FailureEvent(notCurrent) == JournalEvent.Retry && TransportRetryPolicy.FailureEvent(badBody) == JournalEvent.Retry
+        && TransportRetryPolicy.FailureEvent(timeConflict) == JournalEvent.Retry && TransportRetryPolicy.FailureEvent(capacity) == JournalEvent.Retry
+        && TransportRetryPolicy.FailureEvent(new TaskCanceledException()) == JournalEvent.Retry
+        && TransportRetryPolicy.FailureEvent(refusal) == JournalEvent.Dropped, "journal event for a failure");
     var html = await Read(503, "<html><body>503 Service Temporarily Unavailable</body></html>", "text/html", 30);
     Check(!html.SiteAnswer && TransportRetryPolicy.Classify(html) == SyncFailureKind.Transport && TransportRetryPolicy.IsNetwork(html), "nginx HTML 503");
     var upstream = await Read(503, """{"ok":false,"code":"UPSTREAM_UNAVAILABLE"}""", "application/json");
@@ -490,6 +500,8 @@ await Case("O8 slow uplink for 11 minutes (PP 12-05: PC link saturated 10:46-10:
         NoPacingBreach(sim, tag);
         var text = sim.JournalText();
         if (variant == "not current") Check(text.Contains("\"reason\":\"not_current\""), tag + ": the not-current path never ran");
+        // Point 8's clean journal: a re-sampled refusal is a retry line, never "dropped" (Reviewer 12-05).
+        Check(Count(text, "\"e\":\"dropped\"") == 0, tag + ": the journal shows dropped lines for retried uploads");
         Console.WriteLine($"  O8 {tag}: Hunt attempts {attempts.Count(a => Slow(a))} in 11 min (busiest minute {busiest}), longest wait {longest.TotalSeconds:F0} s, "
             + $"contact lost {sim.LostSpans.Count}x, Hunts caught up {(sim.CaughtUpAt(SyncCategory.Hunt) - to) / 1000.0:F1} s after the link cleared");
     }
