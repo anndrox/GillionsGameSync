@@ -98,6 +98,8 @@ public sealed partial class Plugin : IDisposable {
     internal bool HuntInFlight=>huntInFlight;
     private SyncFailureKind SyncFailed(SyncCategory c,Exception? e,TimeSpan w){Reliability.Add($"failed:{c}:{TransportRetryPolicy.Reason(e)}:{Math.Round(w.TotalSeconds)}");return TransportRetryPolicy.Classify(e);}
     private void SyncSucceeded(SyncCategory c)=>Reliability.Add($"ok:{c}");
+    private void ForgetSyncCategory(SyncCategory c)=>Reliability.Add($"forget:{c}");
+    private void ReportSelfCheck(bool? ok,Exception? e,int? ms)=>Reliability.Add($"selfcheck:{ok}:{(e is null ? JournalReason.None : TransportRetryPolicy.Reason(e))}");
     private void HuntSent(string id,string payload)=>Reliability.Add("sent:"+id);
     private void HuntAcknowledged(string id,string payload,string? receipt,int status,long started){Reliability.Add("acked:"+id);huntRetryLogged=false;huntAttempts=0;SyncSucceeded(SyncCategory.Hunt);}
     private string huntGrantHash="";
@@ -152,6 +154,8 @@ public sealed partial class Plugin : IDisposable {
     internal void Block(PersonalPreparedSnapshot p)=>huntCoverageSync.Block(p);
     internal async Task Send(PersonalPreparedSnapshot p,bool cancel=false) {using var c=new CancellationTokenSource();if(cancel)c.Cancel();await SendPersonalAsync(Permit(),p,c.Token,true);}
     internal void Revoke() {permissionAuthority.Invalidate();ReconcilePermissions(force:true);}
+    internal void LocalHunts(bool on) {configuration.SyncPersonalHunts=on;ReconcilePermissions(force:true);}
+    internal void LocalRetention(bool on)=>configuration.HuntBills.LocalRetentionEnabled=on;
     internal void ChangeCharacter(ulong id) {lifetime.Invalidate();permissionAuthority.Bind("","");permissionTransitions.Clear();permissionFreshFrom.Clear();permissionGranted.Clear();huntCoverageSync.Clear();huntLocal.Coverage.Clear();activeRetainerCharacterContentId=id;}
     internal void ChangeSession() {ChangeCharacter(activeRetainerCharacterContentId);configuration.ActiveSession=PairedSession.Create("https://gillions.app","11111111-1111-4111-8111-111111111111","fixture-token-at-least-twenty-four");}
     internal bool Current(PersonalPreparedSnapshot p)=>CoveragePreparedCurrent(p,Permit());

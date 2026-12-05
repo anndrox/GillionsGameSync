@@ -83,3 +83,54 @@ assert 'Message' not in write and 'ToString()' not in write.replace('ToString("'
 assert 'GetPluginConfigDirectory()' in reliability and 'ExportSyncLog()' in ui
 assert 'Journal.CharacterHash(configuration.SyncJournalSalt, activeRetainerCharacterContentId)' in reliability
 print('Journal PASS: typed fields only, salted character hash, export from Advanced.')
+
+END = '\n    }\n'
+
+# Release A point 3 (plugin half): the dot reads a cached level each frame; text only on hover.
+dot = body(ui, 'private void DrawHealthDot(', END)
+assert 'var level = HealthLevel;' in dot and 'if (ImGui.IsMouseHoveringRect(centre - reach, centre + reach)) ImGui.SetTooltip(HealthTooltip());' in dot
+assert dot.count('HealthTooltip()') == 1 and 'health.' not in dot
+assert 'DrawBranding(42, healthDot: HasPairedSession);' in ui
+tick = body(reliability, 'private void TickReliability(DateTime now)', END)
+assert 'healthLevel = (int)health.Level(contact, behind, clock, siteClock.TooFarAheadSeconds);' in tick
+failed = body(reliability, 'private SyncFailureKind SyncFailed(', END)
+assert 'health.Refused(category, (error as GillionsHttpException)?.ServerCode);' in failed and 'HuntCoverageNotCurrent: true' in failed
+assert 'health.Accepted(category);' in body(reliability, 'private void SyncSucceeded(', END)
+assert 'ClearSyncHealth();' in body(plugin, 'private void FinishDisconnect(', END)
+print('Health dot PASS: cached level per frame, tooltip built only on hover, refusals red, cleared on unlink.')
+
+# Release A point 7: one self-check per session, after the first presence (again once contact returns).
+assert 'ReportSelfCheck(true, null, (int)Stopwatch.GetElapsedTime(permissionRequestStarted).TotalMilliseconds);' in presence
+assert 'ReportSelfCheck(false, error, null);' in catch
+assert 'loginJournalPending = true; selfCheckState = 0; }' in plugin
+report = body(reliability, 'private void ReportSelfCheck(', END)
+assert 'if (selfCheckState == 2 || selfCheckState == 1 && contactOk != true) return;' in report
+assert 'log.Information("{Line}", facts.Line());' in report and 'JournalEvent.SelfCheck) { Check = facts }' in report
+assert 'lastSelfCheck ?? SelfCheckNow(null, null, null)' in body(reliability, 'private void ExportSyncLog(', END)
+facts = body(journal, 'internal sealed record SelfCheckFacts(', '\n}\n')
+parameters = facts.split(') {', 1)[0]
+assert re.findall(r'(string\??|string\[\]|\(string Name, bool On\)\[\]) (\w+)', parameters) == [
+    ('string', 'Plugin'), ('string', 'Channel'), ('string?', 'Game'), ('string[]', 'Supported'), ('string?', 'Dalamud'), ('(string Name, bool On)[]', 'Private')]
+print('Self-check PASS: once per session after the first presence; typed facts only; export header carries it.')
+
+# Reviewer defect 1 / PP 12-05: any Gillions JSON answer is contact; only no answer or a non-Gillions page is lost.
+assert 'if (TransportRetryPolicy.SiteAnswer(error)) ContactProven(now);' in failed
+assert 'ContactProven(now);' in body(reliability, 'private void SyncSucceeded(', END)
+proven = body(reliability, 'private void ContactProven(long now)', END)
+assert 'contact.Succeed(now)' in proven and 'ClearTransportWaits()' in proven
+reader = read('SyncTransportPolicy.cs')
+assert 'if (code == SiteRefusalPolicy.UpstreamUnavailable) siteJson = false;' in reader and reader.count('SiteAnswer = siteJson') == 2
+assert 'SiteAnswer: true }) {' in reader  # only a Gillions 4xx parks a category
+# Reviewer defect 3: every switch to off drops pending counts; a lease lapse keeps them.
+assert 'if (key == "personalHunts") DropHuntOutboxAtOff(identity);' in permissions
+drop = body(reliability, 'private void DropHuntOutboxAtOff(string identity)', END)
+assert 'identity.StartsWith("unavailable", StringComparison.Ordinal) || PersonalEnabled("hunt_bills")) return;' in drop
+assert 'HuntSyncOutboxPolicy.ClearCharacter(' in drop and 'RequestConfigurationSave();' in drop
+# Health condition: a category switched off by permission never colours the dot.
+assert 'if (!PersonalEnabled(resource)) ForgetSyncCategory(' in permissions and 'if (key == "huntRoutingLocation" && !TravelEnabled) ForgetSyncCategory(SyncCategory.Travel);' in permissions
+# P5 condition: acked counts are applied on the framework thread and saved through the ordered writer.
+ack = body(reliability, 'private void HuntAcknowledged(', END)
+assert 'RequestConfigurationSave()' in ack and 'Save()' not in ack.replace('RequestConfigurationSave()', '')
+assert send.index('await framework.RunOnFrameworkThread(() => {', send.index('var receipt = await')) < send.index('HuntAcknowledged(uploadId')
+assert split.index('await framework.RunOnFrameworkThread(() => {', split.index('Invalid Hunt receipt')) < split.index('HuntAcknowledged(uploadId')
+print('Review fixes PASS: Gillions answers are contact; off drops pending counts; off categories stay green; acks save on the framework thread.')

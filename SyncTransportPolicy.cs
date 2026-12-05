@@ -60,8 +60,14 @@ public static class SyncResponsePolicy {
     internal static async Task<GillionsHttpException> ReadFailureAsync(HttpResponseMessage response, CancellationToken cancellation) {
         var code = "";
         var detail = "";
+        var siteJson = false;
         try {
             using var document = JsonDocument.Parse(await SyncResponsePolicy.ReadAsync(response.Content, cancellation));
+            // Gillions answers with a JSON object carrying a code or an error text (ok:false).
+            siteJson = document.RootElement.ValueKind == JsonValueKind.Object
+                && (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind == JsonValueKind.False)
+                && (document.RootElement.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String
+                    || document.RootElement.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String);
             if (document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("code", out var value) && value.ValueKind == JsonValueKind.String)
                 code = value.GetString() ?? "";
@@ -72,6 +78,9 @@ public static class SyncResponsePolicy {
             || error is OperationCanceledException && !cancellation.IsCancellationRequested) { }
         // The Site's text only classifies a refusal; it is never displayed or logged.
         var serverCode = SiteRefusalPolicy.LogCode(code);
+        // Release A defect 1: a proxy, captive portal or nginx page is not an answer from
+        // Gillions, whatever its status; nor is nginx's own JSON "upstream unavailable".
+        if (code == SiteRefusalPolicy.UpstreamUnavailable) siteJson = false;
         var travelBuildRejected = code is "TRAVEL_CLIENT_UNSUPPORTED" or "CLIENT_VERSION_UNSUPPORTED"
             || code == "INVALID_TRAVEL_CONTEXT"
                 && detail is "Travel metadata is unsupported." or "Travel reference is not qualified." or "Travel build metadata is invalid.";
@@ -87,9 +96,9 @@ public static class SyncResponsePolicy {
         };
         if (SiteRefusalPolicy.IsRefusal(status))
             return new GillionsSyncRejectedException(code, message, status, retryAfter) {
-                ServerCode = serverCode, TravelBuildRejected = travelBuildRejected, HuntCoverageNotCurrent = huntCoverageNotCurrent
+                ServerCode = serverCode, TravelBuildRejected = travelBuildRejected, HuntCoverageNotCurrent = huntCoverageNotCurrent, SiteAnswer = siteJson
             };
-        return new GillionsHttpException(code, message, status, retryAfter) { ServerCode = serverCode, TravelBuildRejected = travelBuildRejected };
+        return new GillionsHttpException(code, message, status, retryAfter) { ServerCode = serverCode, TravelBuildRejected = travelBuildRejected, SiteAnswer = siteJson };
     }
 
     private static bool PositiveId(JsonElement id) => id.ValueKind switch {
@@ -151,6 +160,8 @@ public static class SiteRefusalPolicy {
     public const string ProductMismatch = "CLIENT_PRODUCT_MISMATCH";
     public const string CharacterMismatch = "CHARACTER_MISMATCH";
     public const string Rejected = "REJECTED";
+    // Site point 4: nginx's JSON 503 when the app behind it is down. Transport, not an answer.
+    public const string UpstreamUnavailable = "UPSTREAM_UNAVAILABLE";
     // Exact strings of the Sites deployed before these codes existed (Site
     // game-sync.mjs resolveSnapshotCharacter, retainer-ventures.mjs presence).
     private const string CharacterNotLinkedText = "This in-game character is not linked to your Gillions account.";
@@ -176,6 +187,8 @@ public class GillionsHttpException(string code, string message, int status, Time
     internal string ServerCode { get; init; } = SiteRefusalPolicy.Rejected;
     internal bool TravelBuildRejected { get; init; }
     internal bool HuntCoverageNotCurrent { get; init; }
+    // False when the body was not Gillions JSON (proxy, captive portal, nginx page).
+    internal bool SiteAnswer { get; init; } = true;
 }
 
 public sealed class GillionsSyncRejectedException(string code, string message, int status = 0, TimeSpan? retryAfter = null)
@@ -196,16 +209,24 @@ internal sealed class ResourceRetry {
     internal void Failed(long now, object revision, Exception error, bool retryableRefusal = false) {
         var serverDelay = (error as GillionsHttpException)?.RetryAfter?.TotalMilliseconds ?? 0;
         serverUntil = now + (long)Math.Max(0, serverDelay);
-        if (!retryableRefusal && error is GillionsHttpException { Status: >= 400 and < 500 and not 408 and not 429 }) {
+        if (!retryableRefusal && error is GillionsHttpException { Status: >= 400 and < 500 and not 408 and not 429, SiteAnswer: true }) {
             refusedRevision = revision;
             until = now + SlowProbe;
             TransportWait = false;
             return;
         }
         refusedRevision = null;
-        // Retry-After / 429 keep the server's wait (serverUntil above). Everything else
-        // here is transport: 5, 15, 30, 60 s, then the existing 5·2^n schedule (min 60 s).
         var existing = Math.Min(300_000, 5000L << Math.Min(failures, 6)) / 1000d;
+        if (TransportRetryPolicy.Classify(error) != SyncFailureKind.Transport) {
+            // An answer from Gillions (Retry-After, 429, a busy 5xx such as PERSONAL_CAPACITY)
+            // keeps the existing schedule and the server's wait; contact back never skips it.
+            until = now + (long)TransportRetryPolicy.Jittered(existing).TotalMilliseconds;
+            failures++;
+            TransportWait = false;
+            return;
+        }
+        // Transport: 5, 15, 30, 60 s, then the existing 5·2^n schedule (min 60 s). A non-Gillions
+        // page with Retry-After (nginx) still waits at least that long.
         var jittered = TransportRetryPolicy.Jittered(TransportRetryPolicy.Seconds(failures++, existing));
         until = now + (long)jittered.TotalMilliseconds;
         TransportWait = serverDelay <= 0;

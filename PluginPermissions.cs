@@ -145,7 +145,10 @@ public sealed partial class Plugin {
                     RequestConfigurationSave();
             }
             nextPersonalUtc = DateTime.MinValue;
+            if (key == "personalHunts") DropHuntOutboxAtOff(identity);
+            if (!PersonalEnabled(resource)) ForgetSyncCategory(key == "personalHunts" ? SyncCategory.Hunt : SyncCategory.Submarine);
         }
+        if (key == "huntRoutingLocation" && !TravelEnabled) ForgetSyncCategory(SyncCategory.Travel);
 #endif
         permissionTransitions[key] = identity;
         var granted = !identity.StartsWith("unavailable", StringComparison.Ordinal);

@@ -110,7 +110,7 @@ public sealed partial class Plugin {
             activeOwnedState?.LastSyncUtc,IsTesting ? "Testing" : "Public",PluginVersion,game,SectionStatusLines(now));
     }
     private static void Label(string text)=>ImGui.TextWrapped(text);
-    private void DrawBranding(float size) {
+    private void DrawBranding(float size, bool healthDot = false) {
         // A shallow, non-interactive band around the approved coin/Aetheryte
         // asset. Keep its full square aspect ratio at the current font scale.
         // Shared resource loading owns lifetime; no download or new artwork.
@@ -126,8 +126,20 @@ public sealed partial class Plugin {
         }
         ImGui.SetCursorScreenPos(start+new Vector2(band.Y+8*scale,(band.Y-ImGui.GetFontSize())/2));
         ImGui.TextColored(new Vector4(.92f,.78f,.48f,1),"Gillions Game Sync");
+        if (healthDot) DrawHealthDot(ink, start, band, scale);
         ImGui.SetCursorScreenPos(start);
         ImGui.Dummy(band);
+    }
+
+    // Release A point 3: one small dot at the right of the header. The level is cached
+    // once a second; the tooltip lists what isn't green and is built only on hover.
+    private void DrawHealthDot(ImDrawListPtr ink, Vector2 start, Vector2 band, float scale) {
+        var level = HealthLevel;
+        var colour = level switch { SyncHealthLevel.Red => UiRed, SyncHealthLevel.Amber => UiAmber, _ => UiGreen };
+        var centre = start + new Vector2(band.X - 14 * scale, band.Y / 2);
+        ink.AddCircleFilled(centre, 5 * scale, ImGui.GetColorU32(colour));
+        var reach = new Vector2(10 * scale, 10 * scale);
+        if (ImGui.IsMouseHoveringRect(centre - reach, centre + reach)) ImGui.SetTooltip(HealthTooltip());
     }
     private static readonly Vector4 UiGreen = new(.55f,.86f,.67f,1);
     private static readonly Vector4 UiAmber = new(.95f,.77f,.45f,1);
@@ -212,7 +224,7 @@ public sealed partial class Plugin {
             Label("Existing non-TEST pairing is inactive and preserved. Do not copy or reset Public settings.");
 #endif
         var h=publicHealth;
-        DrawBranding(42);
+        DrawBranding(42, healthDot: HasPairedSession);
         DrawConnection(h.Connection);
         if (h.LastSync is { } t) DrawStatus("✓", UiGreen, $"Last sync: {t.ToLocalTime():g}");
         else DrawStatus("?", UiAmber, "Waiting for first sync");

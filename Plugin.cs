@@ -200,7 +200,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
     private static readonly string[] CurrentChangelog = [
 #if GILLIONS_TEST_BUILD
-        "This Testing build keeps Hunt kills syncing through connection drops: retries at 5, 15, 30 and 60 seconds, a quick resend when Gillions finds a sample late, no permission reset on a brief drop, and an \"Export sync log\" button in Advanced.",
+        "This Testing build keeps Hunt kills syncing through connection drops: retries at 5, 15, 30 and 60 seconds, a quick resend when Gillions finds a sample late, no permission reset on a brief drop, and an \"Export sync log\" button in Advanced. A dot in the window header shows sync health; hover it for details.",
         "Testing 0.0.109 tells Gillions when it reads a retainer's market listings again, so unchanged listings show as seen now.",
         "Testing 0.0.108 sends Collections even when one list isn't ready, names what was left out in Sync now and the log, and shows each section's last sync in Advanced.",
         "Testing 0.0.107 sends your glamour dresser contents with your inventory, after you open a dresser.",
@@ -232,7 +232,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         "Testing Party Finder contribution requires fresh Testing pairing with site permission and a separate local opt-in. Public listings go to Gillions HTTPS, not directly to xivpf.com or localhost.",
         "Gillions keeps only an expiring, runtime current-listing cache; the paired token is used only for Gillions Authorization, never listing data. Permission denials stay stopped across logout/reload until fresh pairing.",
 #else
-        "Hunt kills keep syncing through connection drops: retries at 5, 15, 30 and 60 seconds, a quick resend when Gillions finds a sample late, no permission reset on a brief drop, and an \"Export sync log\" button in Advanced for support.",
+        "Hunt kills keep syncing through connection drops: retries at 5, 15, 30 and 60 seconds, a quick resend when Gillions finds a sample late, no permission reset on a brief drop, and an \"Export sync log\" button in Advanced for support. A dot in the window header shows sync health; hover it for details.",
         "Hunt Progress supports the current 7.57 hotfix game version with Dalamud 15.0.3.9. Each Hunt, submarine, routing and FATE reader still checks its own exact compatibility first.",
         "Main, Settings and Pairing are manually resizable with readable minimum widths and scrolling; saved window identities are preserved.",
         "October Hunt/FATE compatibility retains exact source and Site permission guards; unsupported future patches still fail closed.",
@@ -478,6 +478,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         ClearHuntOutbox(); // P5: unlink clears the hunt outbox.
 #endif
+        ClearSyncHealth();
         configuration.ClearDevicePairing();
         RequestConfigurationSave();
         settingsMessage = revoked ? PublicConnectionPresentation.Disconnected : PublicConnectionPresentation.DisconnectedLocally;
@@ -536,6 +537,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0; lastPresenceSuccessUtc = DateTime.UtcNow;
                 presenceBackoff.Clear(); siteClock.Observe(DateTime.UtcNow, response.Headers.Date);
                 SyncSucceeded(SyncCategory.Presence);
+                ReportSelfCheck(true, null, (int)Stopwatch.GetElapsedTime(permissionRequestStarted).TotalMilliseconds);
                 ObserveSyncStatusContract(responseJson);
                 ClearConnectionFailure(presence: true);
                 var permissionsAccepted = ApplyPermissions(responseJson, permit, response, Stopwatch.GetElapsedTime(permissionRequestStarted));
@@ -606,6 +608,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     ? presenceBackoff.Next(60)
                     : RetainerPresencePolicy.FailureDelay(presenceFailureCount, Random.Shared.Next(-5, 6), (error as GillionsHttpException)?.RetryAfter);
                 SyncFailed(SyncCategory.Presence, error, delay);
+                ReportSelfCheck(false, error, null);
                 nextRetainerPresenceUtc = DateTime.UtcNow.Add(delay);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 nextHuntFocusPresenceUtc = nextRetainerPresenceUtc; // Priority cannot bypass existing failure backoff.
@@ -2097,7 +2100,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         gilLedgerDirty = false; inventoryUploads.Reset(); nextGilLedgerUploadUtc = DateTime.MaxValue;
     }
 
-    private void OnLogin() { frameworkTickContentId = null; logoutPending = false; huntProgress.Invalidate(endTerritorySession: true); ResetSessionContext(); loginJournalPending = true; }
+    private void OnLogin() { frameworkTickContentId = null; logoutPending = false; huntProgress.Invalidate(endTerritorySession: true); ResetSessionContext(); loginJournalPending = true; selfCheckState = 0; }
     private bool loginJournalPending;
     private void OnLogout(int type, int code) { frameworkTickContentId = null; logoutPending = true; huntProgress.Invalidate(endTerritorySession: true); ResetSessionContext(); }
     private void ResetSessionContext() => ResetSessionContext(0, samePairing: false);

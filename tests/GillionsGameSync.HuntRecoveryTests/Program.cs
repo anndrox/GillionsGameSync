@@ -140,7 +140,10 @@ await Case("permission decision transition already recovers published sender ind
     var next=p.Prepare(Sample(p))!;Check(next is not null&&!ReferenceEquals(old,next)&&!next.Blocked,"genuine new authority did not clear old cache");
 });
 await Case("failed presence then restored permission already clears published cache",async()=>{
-    using var p=new Plugin();var old=await Rejected(p,legacy);await p.Presence("{}");Check(!p.Enabled,"bad presence retained grant");
+    using var p=new Plugin();var old=await Rejected(p,legacy);await p.Presence("{}");
+    // Release A defect 1: a body that isn't Gillions' schema is not an answer from Gillions, so it is
+    // a blip (P3): the 30 s lease stands until it lapses; it never grants anything new.
+    Check(p.Enabled,"a non-Gillions body revoked the lease like a refusal");p.Revoke();Check(!p.Enabled,"lapsed lease retained grant");
     await p.Presence(Presence(current));var next=p.Prepare(Sample(p))!;
     Check(next is not null&&!ReferenceEquals(old,next)&&!next.Blocked,"restored authority not refreshed");
 });
@@ -212,7 +215,7 @@ await Case("stale revisions and late old response preserve second terminal stop 
 double Wait(Plugin p)=>(p.HuntRetryUtc-DateTime.UtcNow).TotalSeconds;
 await Case("T1 hunt upload timeout retries at 5/15/30/60 s, then the existing schedule, never 120 s first",async()=>{
     using var p=new Plugin();await p.Presence(Presence(current));
-    double[] low={5,15,30,60,120},high={5.6,16.6,33.1,66.1,151};
+    double[] low={5,15,30,60,120},high={6.1,18.1,36.1,72.1,151}; // +0-20% spread (PP 12-05)
     for(int i=0;i<low.Length;i++){
         var prep=p.Prepare(Sample(p));Check(prep is not null,"no preparation "+i);
         p.Handler.Throw=new TaskCanceledException("synthetic stall");await p.Send(prep!);
@@ -229,7 +232,7 @@ await Case("T5 not current re-samples after 1 s up to three times, then the tran
         var prep=p.Prepare(Sample(p))!;await p.Send(prep);
         Check(!prep.Blocked,"not current blocked the lane");
         var w=Wait(p);
-        if(i<3)Check(w>0.5&&w<=1.05,$"try {i}: {w:F2}s, expected 1 s");else Check(w>=4.5&&w<=5.6,$"after 3 quick tries: {w:F2}s, expected 5 s");
+        if(i<3)Check(w>0.5&&w<=1.05,$"try {i}: {w:F2}s, expected 1 s");else Check(w>=4.5&&w<=6.1,$"after 3 quick tries: {w:F2}s, expected 5-6 s");
     }
 });
 await Case("T6 presence blip inside the lease keeps permission, acceptance and fresh-from",async()=>{
@@ -243,6 +246,9 @@ await Case("T6 presence blip inside the lease keeps permission, acceptance and f
     p.PresenceError=null;await p.Renew(Presence(current));Check(p.Enabled&&p.HuntFresh==fresh,"renewal moved fresh-from");
     p.PresenceError=new GillionsHttpException("DEVICE_INVALID","refused",403,null);await p.Renew(Presence(current));
     Check(!p.Enabled,"a refusal from Gillions did not revoke");
+    // Release A point 7: the real presence path reports the self-check on success and on failure.
+    Check(p.Reliability.Contains("selfcheck:True:None")&&p.Reliability.Contains("selfcheck:False:Connection")&&p.Reliability.Contains("selfcheck:False:Timeout"),
+        "presence did not report the self-check: "+string.Join(",",p.Reliability.Where(r=>r.StartsWith("selfcheck"))));
 });
 await Case("T7 lapse and same re-grant keep fresh-from and outbox; off/on or a new grant start over",async()=>{
     using var p=new Plugin();await p.Presence(Presence(current));
@@ -260,6 +266,18 @@ await Case("T7 lapse and same re-grant keep fresh-from and outbox; off/on or a n
     await p.Presence(Presence(current,gen:"33333333-3333-4333-8333-333333333333"));
     Check(p.GrantHash!=hash2&&p.Outbox.Characters.Single().Acked.Count==0,"grant change did not clear the outbox");
     p.ClearOutbox();Check(p.Outbox.Characters.Count==0&&p.GrantHash=="","ClearHuntOutbox left state");
+    // Reviewer defect 3: a legacy decision runs on the local toggle and its identity is the constant
+    // "legacy"; switching the toggle off must still drop the pending counts, and on must start over.
+    using var l=new Plugin();l.LocalRetention(true); // a legacy decision needs local Hunt retention
+    void Legacy(JsonObject root){var h=root["permissionAuthority"]!["permissions"]!["personalHunts"]!.AsObject();h["state"]="legacy";h["enabled"]=null;h["generation"]=null;h["decidedAt"]=null;}
+    await l.Presence(Presence(current,mutate:Legacy));
+    Check(l.Enabled&&l.Outbox.Characters.Count==1,"legacy grant not recorded");
+    var legacyFresh=l.HuntFresh;HuntSyncOutboxPolicy.Acknowledge(l.Outbox,l.Character,l.GrantHash,[new(5,1234,0,3,5)]);
+    l.LocalHunts(false);
+    Check(!l.Enabled&&l.Outbox.Characters.Count==0&&l.Reliability.Contains("forget:Hunt"),"legacy local off kept pending counts or stayed behind");
+    await Task.Delay(20);l.LocalHunts(true);await l.Presence(Presence(current,mutate:Legacy));
+    Check(l.Enabled&&l.HuntFresh>legacyFresh&&l.Floor>legacyFresh&&l.Outbox.Characters.Single().Acked.Count==0,"legacy off-then-on reused the old floor");
+    l.Revoke();Check(l.Outbox.Characters.Count==1,"a lease lapse dropped the outbox");
 });
 await Case("T8/T9 relog or restart mid-queue: the same grant keeps its floor, so a pending kill is sent on the first presence",async()=>{
     using var p=new Plugin();await p.Presence(Presence(current));

@@ -27,6 +27,13 @@ public sealed partial class Plugin {
     private bool huntRetryIsTransport;
     private int huntFailures;
     private string huntGrantHash = "";
+    // Release A: health dot (point 3) and the self-check line (point 7).
+    private readonly SyncHealth health = new();
+    private volatile int healthLevel;
+    private string healthTooltip = "";
+    private long healthTooltipAt = long.MinValue / 2;
+    private int selfCheckState; // 0 none, 1 reported "not yet", 2 reported contact OK
+    private SelfCheckFacts? lastSelfCheck;
 
     private void StartJournal() {
         try {
@@ -46,7 +53,11 @@ public sealed partial class Plugin {
         var now = Environment.TickCount64;
         if (kind == SyncFailureKind.Transport && contact.Fail(now, reason))
             JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Lost) { Reason = reason });
+        // Any Gillions JSON answer, even a refusal or "busy", proves contact (PP 12-05).
+        if (TransportRetryPolicy.SiteAnswer(error)) ContactProven(now);
         if (kind != SyncFailureKind.Local) behind.Pending(category, now, reason);
+        if (kind == SyncFailureKind.Refusal && error is not GillionsHttpException { HuntCoverageNotCurrent: true })
+            health.Refused(category, (error as GillionsHttpException)?.ServerCode);
         JournalAdd(new JournalEntry(DateTime.UtcNow, category, kind == SyncFailureKind.Refusal ? JournalEvent.Dropped : JournalEvent.Retry) {
             Reason = reason, Code = (error as GillionsHttpException)?.ServerCode, Status = (error as GillionsHttpException)?.Status is > 0 and var s ? s : null,
             Wait = wait.TotalSeconds, Next = DateTime.UtcNow + wait,
@@ -57,15 +68,24 @@ public sealed partial class Plugin {
     // Any successful answer from Gillions. Contact back clears every transport wait.
     private void SyncSucceeded(SyncCategory category) {
         var now = Environment.TickCount64;
-        if (contact.Succeed(now) is { } down) {
-            var skipped = ClearTransportWaits();
-            JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Back) {
-                DownSeconds = (int)down.TotalSeconds, Skipped = skipped.Length > 0 ? skipped : null,
-            });
-        }
+        ContactProven(now);
+        health.Accepted(category);
         if (behind.Caught(category, now) is { } episode)
             JournalAdd(new JournalEntry(DateTime.UtcNow, category, JournalEvent.CaughtUp) { Seconds = (int)(episode / 1000) });
     }
+
+    // Contact is back: transport waits end, and the categories are released in order
+    // after a random 0-3 s start.
+    private void ContactProven(long now) {
+        if (contact.Succeed(now) is not { } down) return;
+        var skipped = ClearTransportWaits();
+        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Back) {
+            DownSeconds = (int)down.TotalSeconds, Skipped = skipped.Length > 0 ? skipped : null,
+        });
+    }
+
+    // The user switched a category off: it must not show as behind or refused.
+    private void ForgetSyncCategory(SyncCategory category) { behind.Forget(category); health.Accepted(category); }
 
     // Contact back or Sync now: skip transport waits for every category. Retry-After,
     // 429 and refusals keep their waits.
@@ -126,6 +146,8 @@ public sealed partial class Plugin {
         foreach (var (category, ms) in behind.NewlyBehind(clock).ToArray())
             JournalAdd(new JournalEntry(now, category, JournalEvent.Behind) { Seconds = (int)(ms / 1000) });
         behindLine = behind.Line(clock, NextTry) ?? "";
+        healthLevel = (int)health.Level(contact, behind, clock, siteClock.TooFarAheadSeconds);
+        if (selfCheckState == 0 && !loginJournalPending && !HasPairedSession) ReportSelfCheck(null, null, null);
         journal?.MaybeFlush(clock);
     }
 
@@ -185,6 +207,17 @@ public sealed partial class Plugin {
             if (HuntFloor() is var floor && floor != DateTime.MaxValue) huntLocal.RestampBelowUtc = floor;
             huntReadForced = true; // P4: read now, so the first upload follows the first presence.
         }
+    }
+
+    // Reviewer defect 3: every switch to off (explicit, legacy or the local toggle) drops
+    // this character's pending counts, so off-then-on can't send rows from before the off.
+    // A lease lapse ("unavailable") is the outage case and keeps them.
+    private void DropHuntOutboxAtOff(string identity) {
+        if (identity.StartsWith("unavailable", StringComparison.Ordinal) || PersonalEnabled("hunt_bills")) return;
+        huntGrantHash = ""; huntKills.Clear();
+        if (HasPairedSession && activeOwnedState is not null
+            && HuntSyncOutboxPolicy.ClearCharacter(configuration.HuntSyncOutbox, HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId)))
+            RequestConfigurationSave();
     }
 
     private void ClearHuntOutbox() {
@@ -290,14 +323,56 @@ public sealed partial class Plugin {
     }
 #endif
 
+    // ---- Health dot and self-check (release A) ----
+
+    private SyncHealthLevel HealthLevel => (SyncHealthLevel)healthLevel;
+
+    // Built only while the dot is hovered, at most once a second.
+    private string HealthTooltip() {
+        var clock = Environment.TickCount64;
+        if (clock - healthTooltipAt >= 1000) { healthTooltip = health.Tooltip(contact, behind, clock, NextTry, siteClock.TooFarAheadSeconds); healthTooltipAt = clock; }
+        return healthTooltip;
+    }
+
+    // Unlink: nothing is refused or behind for a device that no longer syncs.
+    private void ClearSyncHealth() { health.Clear(); behind.Clear(); healthLevel = (int)SyncHealthLevel.Green; }
+
+    private static readonly (NativeFamily Family, string Name)[] SelfCheckFamilies =
+        [(NativeFamily.Hunt, "Hunt"), (NativeFamily.Travel, "Travel"), (NativeFamily.Fate, "FATE"), (NativeFamily.Submarine, "Submarine")];
+
+    private static string? DalamudVersion => typeof(Dalamud.Plugin.IDalamudPluginInterface).Assembly.GetName().Version?.ToString();
+    private string? GameBuildVersion => dataManager.GameData.Repositories.TryGetValue("ffxiv", out var repository) ? repository.Version : null;
+
+    private SelfCheckFacts SelfCheckNow(bool? contactOk, Exception? error, int? milliseconds) {
+        var game = GameBuildVersion;
+        string[] supported = [.. SelfCheckFamilies.Where(f => NativeCompatibility.SupportsRuntime(f.Family, game)).Select(f => f.Name)];
+        (string, bool)[] personal = [];
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        if (HasPairedSession) personal = [("Hunts", PersonalEnabled("hunt_bills")), ("Submarines", PersonalEnabled("submarine_personal"))];
+#endif
+        return new(PluginVersion, IsTesting ? "Testing" : "Stable", game, supported, DalamudVersion, HasPairedSession,
+            HasPairedSession ? contactOk : null, milliseconds, error is null ? JournalReason.None : TransportRetryPolicy.Reason(error), personal, journal is not null,
+            siteClock.TooFarAheadSeconds);
+    }
+
+    // One line per session after the first presence (or at login when not paired);
+    // if that first presence failed, once more when contact succeeds.
+    private void ReportSelfCheck(bool? contactOk, Exception? error, int? milliseconds) {
+        if (selfCheckState == 2 || selfCheckState == 1 && contactOk != true) return;
+        selfCheckState = contactOk == true ? 2 : 1;
+        var facts = SelfCheckNow(contactOk, error, milliseconds);
+        lastSelfCheck = facts;
+        log.Information("{Line}", facts.Line());
+        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.SelfCheck) { Check = facts });
+    }
+
     // ---- Export (Settings → Advanced) ----
 
     private void ExportSyncLog(string? folder = null) {
         if (journal is not { } current) { exportStatus = "Sync log is unavailable."; return; }
         var target = folder ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        var game = dataManager.GameData.Repositories.TryGetValue("ffxiv", out var repository) ? repository.Version : null;
-        var header = new JournalHeader(PluginVersion, IsTesting ? "Testing" : "Stable", DateTime.UtcNow, game,
-            typeof(Dalamud.Plugin.IDalamudPluginInterface).Assembly.GetName().Version?.ToString());
+        var header = new JournalHeader(PluginVersion, IsTesting ? "Testing" : "Stable", DateTime.UtcNow, GameBuildVersion, DalamudVersion,
+            lastSelfCheck ?? SelfCheckNow(null, null, null));
         exportStatus = "Exporting sync log…";
         _ = Task.Run(() => {
             try { exportStatus = "Sync log saved: " + current.Export(target, header); }

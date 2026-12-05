@@ -29,35 +29,38 @@ internal static class TransportRetryPolicy {
         transportFailureIndex >= 0 && transportFailureIndex < ShortSeconds.Length ? ShortSeconds[transportFailureIndex]
             : Math.Max(AfterShortFloorSeconds, double.IsFinite(existingSeconds) ? existingSeconds : AfterShortFloorSeconds);
 
-    // Small spread so many players don't retry on the same second; never shortens a step.
-    internal static TimeSpan Jittered(double seconds) => TimeSpan.FromSeconds(seconds * (1 + Random.Shared.NextDouble() / 10));
+    // Spread (PP 12-05, Reviewer defect 2): +0-20% so players cut off by one Site outage
+    // don't retry in lockstep; never shortens a step.
+    internal const double JitterFraction = 0.2;
+    internal static TimeSpan Jittered(double seconds) => TimeSpan.FromSeconds(seconds * (1 + Random.Shared.NextDouble() * JitterFraction));
 
-    // Retry-After and 429 are the server asking for a wait; other 4xx are refusals
-    // (hunt "not current" included: it has its own quick re-sample). Timeouts,
-    // resets, DNS, 5xx without Retry-After and unreadable answers are transport.
+    // Release A defect 1 (Reviewer, PP 12-05): a Gillions JSON answer is never transport,
+    // whatever its status: Retry-After, 429 and a busy 5xx (PERSONAL_CAPACITY) are server
+    // waits; other answers are refusals (hunt "not current" included: it re-samples).
+    // No answer, or anything that isn't Gillions JSON (proxy or captive-portal page, a
+    // redirect, nginx's upstream page, a broken body), is transport, whatever its status.
     internal static SyncFailureKind Classify(Exception? error) => error switch {
         null => SyncFailureKind.Transport,
+        GillionsHttpException { SiteAnswer: false } => SyncFailureKind.Transport,
         GillionsHttpException { Status: 429 } => SyncFailureKind.ServerWait,
         GillionsHttpException { RetryAfter: not null } => SyncFailureKind.ServerWait,
-        GillionsHttpException { Status: >= 500 or 408 } => SyncFailureKind.Transport,
+        GillionsHttpException { Status: >= 500 or 408 } => SyncFailureKind.ServerWait,
         GillionsHttpException => SyncFailureKind.Refusal,
         HttpRequestException or IOException or SocketException or TimeoutException or OperationCanceledException
             or JsonException or InvalidOperationException => SyncFailureKind.Transport,
         _ => SyncFailureKind.Local,
     };
 
-    // Did the request fail to get any answer (timeout, reset, DNS, 5xx/408 without
-    // Retry-After)? A malformed answer or a refusal is an answer, not a blip.
-    internal static bool IsNetwork(Exception? error) => error switch {
-        GillionsHttpException { RetryAfter: null, Status: >= 500 or 408 } => true,
-        GillionsHttpException => false,
-        HttpRequestException or IOException or SocketException or TimeoutException or OperationCanceledException => true,
-        _ => false,
-    };
+    // No answer from Gillions (P3 presence blip): the lease and acceptance are kept.
+    internal static bool IsNetwork(Exception? error) => error is not null && Classify(error) == SyncFailureKind.Transport;
+
+    // Any Gillions JSON answer, success or failure, proves contact (PP 12-05).
+    internal static bool SiteAnswer(Exception? error) => error is GillionsHttpException { SiteAnswer: true };
 
     internal static JournalReason Reason(Exception? error) => error switch {
         null => JournalReason.InvalidResponse,
         GillionsHttpException { HuntCoverageNotCurrent: true } => JournalReason.NotCurrent,
+        GillionsHttpException { SiteAnswer: false } => JournalReason.NotGillions,
         GillionsHttpException { Status: 429 } => JournalReason.RateLimited,
         GillionsHttpException { RetryAfter: not null } => JournalReason.ServerWait,
         GillionsHttpException { Status: >= 500 } => JournalReason.ServerError,
@@ -88,10 +91,15 @@ internal sealed class ContactMonitor {
         return true;
     }
 
+    // A random 0-3 s start before the flush (PP 12-05) so clients cut off together don't
+    // return together; the 250 ms release order runs from that start.
+    internal const long FlushSpreadMilliseconds = 3000;
+
     // Returns how long contact was lost, or null when it wasn't.
-    internal TimeSpan? Succeed(long now) {
+    internal TimeSpan? Succeed(long now, long? spreadMilliseconds = null) {
         if (!Lost) return null;
-        Lost = false; BackAt = now; Epoch++;
+        Lost = false; Epoch++;
+        BackAt = now + Math.Clamp(spreadMilliseconds ?? Random.Shared.NextInt64(0, FlushSpreadMilliseconds + 1), 0, FlushSpreadMilliseconds);
         return TimeSpan.FromMilliseconds(Math.Max(0, now - LostAt));
     }
 
@@ -134,8 +142,14 @@ internal sealed class ClockSkew {
         samples[next] = ahead; next = (next + 1) % samples.Length; count = Math.Min(count + 1, samples.Length);
     }
 
+    internal const double MaximumSeconds = 5;
     internal TimeSpan Offset => count == 0 ? TimeSpan.Zero
-        : TimeSpan.FromSeconds(Math.Clamp(samples.Take(count).Min(), 0, 5));
+        : TimeSpan.FromSeconds(Math.Clamp(samples.Take(count).Min(), 0, MaximumSeconds));
+
+    // Reviewer condition (P6): past the 5 s clamp Hunt samples keep being refused, so the
+    // self-check and the health tooltip name it. Whole seconds, or null when within reach.
+    internal int? TooFarAheadSeconds => count > 0 && samples.Take(count).Min() is var ahead && ahead > MaximumSeconds
+        ? (int)Math.Round(ahead) : null;
 
     internal TimeSpan Hold(DateTime observedUtc, DateTime nowUtc) {
         var offset = Offset;
@@ -173,6 +187,9 @@ internal sealed class BehindTracker {
     }
 
     internal bool Any(long now) => since.Values.Any(start => now - start >= AfterMilliseconds);
+
+    // The user switched the category off: nothing is behind, and nothing is journaled.
+    internal void Forget(SyncCategory category) { since.Remove(category); reported.Remove(category); reasons.Remove(category); }
 
     internal string? Line(long now, Func<SyncCategory, TimeSpan?> nextTry) {
         var behind = since.Where(p => now - p.Value >= AfterMilliseconds).OrderBy(p => p.Key).ToArray();
@@ -268,5 +285,44 @@ internal sealed class RetryOnceHandler(HttpMessageHandler inner) : DelegatingHan
             foreach (var header in request.Content!.Headers) copy.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
         return copy;
+    }
+}
+
+// Release A point 3 (plugin half): one dot in the main window header.
+//  - Green: in contact, nothing behind.
+//  - Amber: a category behind for over 60 s, or contact lost under 2 minutes.
+//  - Red: out of contact for 2 minutes or more, or Gillions refused a category.
+// The level is a few comparisons; the tooltip text is built only on hover.
+internal enum SyncHealthLevel { Green, Amber, Red }
+
+internal sealed class SyncHealth {
+    internal const long RedAfterMilliseconds = 120_000;
+    private readonly SortedDictionary<SyncCategory, string?> refused = [];
+
+    // A Site refusal for a category (never "not current", which re-samples).
+    internal void Refused(SyncCategory category, string? code) => refused[category] = Journal.SafeCode(code);
+    internal bool Accepted(SyncCategory category) => refused.Remove(category);
+    internal void Clear() => refused.Clear();
+    internal bool AnyRefused => refused.Count > 0;
+
+    internal SyncHealthLevel Level(ContactMonitor contact, BehindTracker behind, long now, int? clockAhead = null) =>
+        refused.Count > 0 || contact.Lost && now - contact.LostAt >= RedAfterMilliseconds ? SyncHealthLevel.Red
+        : contact.Lost || behind.Any(now) || clockAhead is not null ? SyncHealthLevel.Amber
+        : SyncHealthLevel.Green;
+
+    // Only the categories that aren't green, with their reason and next try.
+    internal string Tooltip(ContactMonitor contact, BehindTracker behind, long now, Func<SyncCategory, TimeSpan?> nextTry, int? clockAhead = null) {
+        var lines = new List<string>();
+        if (clockAhead is { } ahead) lines.Add($"PC clock {ahead} s ahead of Gillions. Hunt uploads wait until it is corrected.");
+        if (contact.Lost) {
+            var line = "Out of contact with Gillions for " + BehindTracker.Duration(now - contact.LostAt);
+            if (contact.LostReason != JournalReason.None) line += " (" + Journal.ReasonText(contact.LostReason) + ")";
+            if (nextTry(SyncCategory.Presence) is { } wait && wait > TimeSpan.Zero) line += ", retry in " + BehindTracker.Duration((long)wait.TotalMilliseconds);
+            lines.Add(line + ".");
+        }
+        if (behind.Line(now, nextTry) is { } behindLine) lines.Add(behindLine + ".");
+        foreach (var (category, code) in refused)
+            lines.Add(BehindTracker.Label(category) + ": paused by Gillions" + (code is null ? "." : " (" + code + ")."));
+        return lines.Count == 0 ? "In contact with Gillions. Nothing is waiting to sync." : string.Join('\n', lines);
     }
 }

@@ -18,8 +18,8 @@ namespace GillionsGameSync;
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
 // email, IP or exception message can be written. The frame thread only enqueues.
 
-internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started }
-internal enum JournalReason { None, Timeout, Connection, Dns, ServerError, ServerWait, RateLimited, Refused, NotCurrent, InvalidResponse, Canceled, Local, Permission, Capacity, Shown, Unsupported, NoCommand }
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck }
+internal enum JournalReason { None, Timeout, Connection, Dns, ServerError, ServerWait, RateLimited, Refused, NotCurrent, InvalidResponse, Canceled, Local, Permission, Capacity, Shown, Unsupported, NoCommand, NotGillions }
 
 internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category, JournalEvent Event) {
     internal string? Id { get; init; }
@@ -45,6 +45,7 @@ internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category
     internal SyncCategory[]? Skipped { get; init; }
     internal string? Character { get; init; }
     internal int? Seconds { get; init; }
+    internal SelfCheckFacts? Check { get; init; }
 }
 
 internal static class Journal {
@@ -70,20 +71,20 @@ internal static class Journal {
     };
 
     internal static string EventText(JournalEvent e) => e switch {
-        JournalEvent.SyncNow => "syncnow", JournalEvent.CaughtUp => "caughtup", _ => e.ToString().ToLowerInvariant(),
+        JournalEvent.SyncNow => "syncnow", JournalEvent.CaughtUp => "caughtup", JournalEvent.SelfCheck => "selfcheck", _ => e.ToString().ToLowerInvariant(),
     };
 
     internal static string ReasonText(JournalReason r) => r switch {
         JournalReason.ServerError => "server error", JournalReason.ServerWait => "server asked to wait",
         JournalReason.RateLimited => "rate limited", JournalReason.NotCurrent => "not current",
-        JournalReason.InvalidResponse => "invalid response", JournalReason.NoCommand => "no command",
+        JournalReason.InvalidResponse => "invalid response", JournalReason.NoCommand => "no command", JournalReason.NotGillions => "not Gillions",
         _ => r.ToString().ToLowerInvariant(),
     };
 
-    private static string ReasonKey(JournalReason r) => r switch {
+    internal static string ReasonKey(JournalReason r) => r switch {
         JournalReason.ServerError => "server_error", JournalReason.ServerWait => "server_wait",
         JournalReason.RateLimited => "rate_limited", JournalReason.NotCurrent => "not_current",
-        JournalReason.InvalidResponse => "invalid_response", JournalReason.NoCommand => "no_command",
+        JournalReason.InvalidResponse => "invalid_response", JournalReason.NoCommand => "no_command", JournalReason.NotGillions => "not_gillions",
         _ => r.ToString().ToLowerInvariant(),
     };
 
@@ -123,6 +124,25 @@ internal static class Journal {
         }
         if (e.Character is { } character && Regex.IsMatch(character, "^[0-9a-f]{8}$")) w.WriteString("char", character);
         if (e.Seconds is { } seconds) w.WriteNumber("s", seconds);
+        if (e.Check is { } check) {
+            w.WriteStartObject("check");
+            w.WriteString("plugin", SelfCheckFacts.SafeVersion(check.Plugin));
+            w.WriteString("channel", check.SafeChannel);
+            w.WriteString("game", SelfCheckFacts.SafeVersion(check.Game));
+            w.WriteStartArray("supported");
+            foreach (var family in check.SafeSupported) w.WriteStringValue(family);
+            w.WriteEndArray();
+            w.WriteString("dalamud", SelfCheckFacts.SafeVersion(check.Dalamud));
+            w.WriteBoolean("paired", check.Paired);
+            w.WriteString("contact", check.ContactKey);
+            if (check.ContactOk == true && check.ContactMilliseconds is { } contactMs) w.WriteNumber("ms", Math.Clamp(contactMs, 0, 600_000));
+            w.WriteStartObject("private");
+            foreach (var (name, on) in check.SafePrivate) w.WriteBoolean(name, on);
+            w.WriteEndObject();
+            w.WriteBoolean("journal", check.JournalOk);
+            if (check.ClockAheadSeconds is { } ahead) w.WriteNumber("clock_ahead_s", Math.Clamp(ahead, 0, 86_400));
+            w.WriteEndObject();
+        }
         w.WriteEndObject();
     }
 }
@@ -248,7 +268,8 @@ internal sealed class SyncJournal : IDisposable {
 }
 
 // Export header: product facts only. Every value is checked against a narrow pattern.
-internal sealed record JournalHeader(string PluginVersion, string Channel, DateTime ExportedUtc, string? GameVersion, string? DalamudVersion) {
+internal sealed record JournalHeader(string PluginVersion, string Channel, DateTime ExportedUtc, string? GameVersion, string? DalamudVersion,
+    SelfCheckFacts? SelfCheck = null) {
     private static readonly Regex VersionPattern = new("^[0-9A-Za-z.+_-]{1,40}$", RegexOptions.CultureInvariant);
     private static string Safe(string? value) => value is not null && VersionPattern.IsMatch(value) ? value : "unknown";
     internal object Document() => new {
@@ -258,5 +279,43 @@ internal sealed record JournalHeader(string PluginVersion, string Channel, DateT
         exportedUtc = ExportedUtc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture),
         game = Safe(GameVersion),
         dalamud = Safe(DalamudVersion),
+        selfCheck = SelfCheck?.Line() ?? "not yet",
     };
+}
+
+// Release A point 7: one self-check line after the first presence of each session,
+// again once contact succeeds if that first presence failed. Built only from version
+// strings that match a narrow pattern, fixed feature names, booleans and numbers:
+// no names, worlds, ids, hosts or tokens.
+internal sealed record SelfCheckFacts(string Plugin, string Channel, string? Game, string[] Supported, string? Dalamud,
+    bool Paired, bool? ContactOk, int? ContactMilliseconds, JournalReason ContactReason, (string Name, bool On)[] Private, bool JournalOk,
+    int? ClockAheadSeconds = null) {
+    private static readonly Regex VersionPattern = new("^[0-9A-Za-z.+_-]{1,40}$", RegexOptions.CultureInvariant);
+    private static readonly Regex NamePattern = new("^[A-Z][A-Za-z]{1,19}$", RegexOptions.CultureInvariant);
+
+    internal static string SafeVersion(string? value) => value is not null && VersionPattern.IsMatch(value) ? value : "unknown";
+    internal string SafeChannel => Channel is "Stable" or "Testing" ? Channel : "unknown";
+    internal string[] SafeSupported => [.. Supported.Where(name => NamePattern.IsMatch(name)).Distinct()];
+    internal (string Name, bool On)[] SafePrivate => [.. Private.Where(p => NamePattern.IsMatch(p.Name))];
+    internal string ContactKey => ContactOk switch { true => "ok", false => Journal.ReasonKey(ContactReason), null => "pending" };
+
+    internal string Line() {
+        var line = new StringBuilder("Game Sync self-check: ");
+        line.Append(SafeVersion(Plugin)).Append(' ').Append(SafeChannel);
+        var families = SafeSupported;
+        line.Append("; game ").Append(SafeVersion(Game))
+            .Append(families.Length > 0 ? " supported (" + string.Join(", ", families) + ")" : " not supported");
+        line.Append("; Dalamud ").Append(SafeVersion(Dalamud));
+        line.Append(Paired ? "; paired" : "; not paired");
+        if (Paired) line.Append(ContactOk switch {
+            true => "; contact OK" + (ContactMilliseconds is { } ms ? " " + Math.Clamp(ms, 0, 600_000) + " ms" : ""),
+            false => "; contact: not yet (" + Journal.ReasonText(ContactReason) + "), retrying",
+            null => "; contact: not yet",
+        });
+        var personal = SafePrivate;
+        if (personal.Length > 0) line.Append("; private: ").Append(string.Join(", ", personal.Select(p => p.Name + (p.On ? " on" : " off"))));
+        if (ClockAheadSeconds is { } ahead) line.Append("; PC clock ").Append(Math.Clamp(ahead, 0, 86_400)).Append(" s ahead");
+        line.Append(JournalOk ? "; journal OK." : "; journal unavailable.");
+        return line.ToString();
+    }
 }

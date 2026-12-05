@@ -53,6 +53,9 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.SyncReliabilityTes
 if ($LASTEXITCODE -ne 0) { throw 'Sync reliability fixtures failed.' }
 python (Join-Path $root 'tests/sync-reliability-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Sync reliability wiring failed.' }
+# Release A point 5: the outage suite must catch a broken retry schedule and contact gate.
+python (Join-Path $root 'tests/sync-reliability-mutation-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Outage suite mutation check failed.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.PersonalStateTests/GillionsGameSync.PersonalStateTests.csproj') -c Release -- --fixture (Join-Path $root 'artifacts/verification/personal-state/hunt-bills-v1.json')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt/private-state/patch fixtures failed.' }

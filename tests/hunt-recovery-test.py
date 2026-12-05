@@ -46,6 +46,7 @@ methods += [method(reliability, anchor) for anchor in [
     '    private DateTime HuntFloor(',
     '    private void ObserveHuntGrant(',
     '    private void ClearHuntOutbox(',
+    '    private void DropHuntOutboxAtOff(',
 ]]
 (generated / 'PluginPaths.cs').write_text('''// Generated from complete current production methods; do not edit.
 using System; using System.Linq; using System.Net.Http; using System.Text; using System.Text.Json;
