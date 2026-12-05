@@ -38,11 +38,11 @@ internal static class TransportRetryPolicy {
     // capped at the last one (60 s), never the long schedule. A slow uplink can make every sample
     // arrive late for minutes (PP 12-05: the owner's PC link, 10:46-10:57Z); hunts must resume
     // within about a minute of it recovering.
-    // Gillions refusals the category re-samples and sends again instead of parking: the journal
+    // The one Gillions refusal the plugin re-samples on a timer (hunt "not current", P6): the journal
     // writes "retry", never "dropped" (point 8's clean journal), and the health dot stays amber at most.
-    internal static bool Resampled(Exception? error) => error is GillionsHttpException { HuntCoverageNotCurrent: true }
-        or GillionsHttpException { Status: 400, ServerCode: "INVALID_PERSONAL_BODY" }
-        or GillionsHttpException { Status: 409, ServerCode: "OBSERVATION_TIME_CONFLICT" };
+    // Every other refusal that reaches SyncFailed is parked or blocked (PersonalSync.TerminalStatus,
+    // ResourceRetry's per-revision park), so it stays "dropped" and red (Reviewer 12-05, round 3).
+    internal static bool Resampled(Exception? error) => error is GillionsHttpException { HuntCoverageNotCurrent: true };
 
     // The journal event for a failure: "dropped" only for a refusal the category parks.
     internal static JournalEvent FailureEvent(Exception? error) =>

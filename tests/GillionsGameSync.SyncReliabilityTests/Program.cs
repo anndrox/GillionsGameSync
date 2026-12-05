@@ -345,14 +345,15 @@ await Case("T23 what counts as Gillions (Reviewer defect 1): busy 503, captive p
     Check(TransportRetryPolicy.Classify(refusal) == SyncFailureKind.Refusal && TransportRetryPolicy.SiteAnswer(refusal), "refusal");
     var notCurrent = await Read(400, """{"ok":false,"code":"INVALID_HUNT_COVERAGE","error":"Hunt coverage is not current."}""", "application/json");
     Check(notCurrent.HuntCoverageNotCurrent && TransportRetryPolicy.Classify(notCurrent) != SyncFailureKind.Transport, "Hunt not current would mark contact lost");
-    // Re-sampled refusals journal as "retry" (Reviewer 12-05); a real refusal is still "dropped".
+    // Only hunt "not current" is re-sampled, so it alone journals as "retry"; every other refusal is "dropped".
     var badBody = await Read(400, """{"ok":false,"code":"INVALID_PERSONAL_BODY","error":"x"}""", "application/json");
     var timeConflict = await Read(409, """{"ok":false,"code":"OBSERVATION_TIME_CONFLICT","error":"x"}""", "application/json");
-    Check(TransportRetryPolicy.Resampled(notCurrent) && TransportRetryPolicy.Resampled(badBody) && TransportRetryPolicy.Resampled(timeConflict)
+    Check(TransportRetryPolicy.Resampled(notCurrent) && !TransportRetryPolicy.Resampled(badBody) && !TransportRetryPolicy.Resampled(timeConflict)
         && !TransportRetryPolicy.Resampled(refusal) && !TransportRetryPolicy.Resampled(capacity) && !TransportRetryPolicy.Resampled(null), "re-sampled refusals");
     // The event SyncFailed journals (shared helper): a retried "not current" is never "dropped" (PP/Reviewer 12-05).
-    Check(TransportRetryPolicy.FailureEvent(notCurrent) == JournalEvent.Retry && TransportRetryPolicy.FailureEvent(badBody) == JournalEvent.Retry
-        && TransportRetryPolicy.FailureEvent(timeConflict) == JournalEvent.Retry && TransportRetryPolicy.FailureEvent(capacity) == JournalEvent.Retry
+    // Bad body and time conflict are blocked or parked where SyncFailed runs, so they stay "dropped" (Reviewer round 3).
+    Check(TransportRetryPolicy.FailureEvent(notCurrent) == JournalEvent.Retry && TransportRetryPolicy.FailureEvent(badBody) == JournalEvent.Dropped
+        && TransportRetryPolicy.FailureEvent(timeConflict) == JournalEvent.Dropped && TransportRetryPolicy.FailureEvent(capacity) == JournalEvent.Retry
         && TransportRetryPolicy.FailureEvent(new TaskCanceledException()) == JournalEvent.Retry
         && TransportRetryPolicy.FailureEvent(refusal) == JournalEvent.Dropped, "journal event for a failure");
     var html = await Read(503, "<html><body>503 Service Temporarily Unavailable</body></html>", "text/html", 30);
