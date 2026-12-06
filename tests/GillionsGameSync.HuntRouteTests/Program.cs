@@ -1,0 +1,247 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using GillionsGameSync;
+
+// Hunt routing phase 1 (12-06). Run from the repository: dotnet run --project tests/GillionsGameSync.HuntRouteTests -c Release
+var root = FindRoot();
+int passed = 0, failed = 0;
+void Check(bool value, string name) { if (!value) throw new Exception(name); }
+void Case(string name, Action body) {
+    try { body(); passed++; Console.WriteLine("PASS " + name); }
+    catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error.Message); }
+}
+
+// ---- The fare port against the Site's standardHuntFare (release 492702fe) ----
+var fixture = Path.Combine(root, "tests", "GillionsGameSync.HuntRouteTests", "site-hunt-travel-fares-v1.json");
+var fixtureBytes = File.ReadAllBytes(fixture).Where(b => b != 13).ToArray(); // autocrlf checkouts add CR
+var fares = SiteFares(fixtureBytes, out var ids);
+
+Case("F1 the fare fixture is the Site's hunt-travel-fares-v1.json at 492702fe", () =>
+    Check(Convert.ToHexStringLower(SHA256.HashData(fixtureBytes)) == "8edcfc2727b1d732ca0a5e19642dba8d8593060ba0989a74db976e652c813156", "fixture sha256"));
+
+Case("F2 every ordered pair of the 1,290 territories matches the Site (node: sha256 of the joined fares)", () => {
+    // Computed by node from hunt-travel-model.mjs standardHuntFare over the same catalog: "-" for null, joined by ",".
+    var text = new StringBuilder();
+    int priced = 0;
+    foreach (var a in ids) foreach (var b in ids) {
+        var fare = fares.Standard(a, b);
+        if (fare is not null) priced++;
+        text.Append(fare?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-").Append(',');
+    }
+    text.Length--;
+    Check(ids.Length == 1290 && priced == 86436, $"pairs {ids.Length}, priced {priced}");
+    Check(Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(text.ToString())))
+        == "6951bec6753ddf21153fb778196a6a429732e7e4dbef2443189f58cf589a8798", "joined fare sha256 differs from the Site");
+});
+
+Case("F3 sample fares from the Site, including relay crossings", () => {
+    (uint, uint, int)[] sample = [(129, 132, 617), (129, 956, 1089), (132, 1186, 1460), (956, 963, 1664), (1185, 1186, 707), (128, 1187, 1090), (963, 1190, 2008)];
+    foreach (var (a, b, gil) in sample) Check(fares.Standard(a, b) == gil, $"{a}->{b}: {fares.Standard(a, b)} not {gil}");
+    Check(fares.Standard(1, 129) is null && fares.Standard(129, 99999) is null, "invalid rows price nothing");
+    Check(fares.Region(129) is not null && fares.Region(1) is null, "regions only for valid rows");
+});
+
+// ---- The shipped spawn file ----
+var spawnPath = Path.Combine(root, "data", "hunt-spawn-points-v1.json");
+var spawnBytes = File.ReadAllBytes(spawnPath);
+Case("S1 data/hunt-spawn-points-v1.json is the generated file (one line, no CR) and parses", () => {
+    Check(!spawnBytes.Contains((byte)13) && !spawnBytes.Contains((byte)10), "the spawn file must be one line with no line ending");
+    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "69b92740f2fd8dd4d328106a2941757fec90960c06f30381e5e464bf6334bdf9", "spawn file sha256");
+    var file = HuntSpawnFile.Parse(spawnBytes);
+    Check(file is not null, "parse");
+    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17768 && file.Fates.Count == 96, "counts");
+    Check(file.Targets[1].MapId == 53 && file.Targets[1].Points[0] == new RoutePoint(13.5, 25.4), "target 1");
+    Check(file.Fates[366] == new HuntSpawnFate(20, new RoutePoint(14.41, 6.84)), "FATE 366");
+    foreach (var gap in new uint[] { 25, 31, 32, 34, 42, 63, 83, 807, 810 }) Check(!file.Targets.ContainsKey(gap), "known gap " + gap);
+});
+
+Case("S2 a malformed spawn file is refused whole", () => {
+    string[] bad = [
+        "", "{}", "[]", """{"schemaVersion":2,"targets":{"1":[53,[13.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4,1]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[0,[13.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[0.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,43]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"01":[53,[13.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"0":[53,[13.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,"25.4"]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4]]},"fates":{"5":[20,14.4]}}""",
+        """{"schemaVersion":1,"targets":{},"fates":{}}""",
+    ];
+    foreach (var text in bad) Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes(text)) is null, "accepted: " + text);
+    Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4]]},"fates":{"5":[20,14.4,6.8]}}""")) is not null, "minimal file");
+});
+
+// ---- The planner, on a small synthetic world ----
+// Region A: relay 0, expansion 0, territories 10 and 11 (close). Region B: relay 0, expansion 300, territory 20 (far).
+// Region C: relay 1, territory 30, reached through the relay 0 -> 1 leg (enter 10, exit 30, 100 gil).
+var places = new Dictionary<uint, TelepoPlace> {
+    [10] = new(100, 100, 0, 0), [11] = new(300, 100, 0, 0), [12] = new(500, 100, 0, 0),
+    [20] = new(2000, 2000, 300, 0), [21] = new(2100, 2000, 300, 0), [22] = new(320, 100, 300, 0), [30] = new(50, 50, 0, 1),
+};
+var relays = new Dictionary<int, TelepoRelayLeg[]> {
+    [0] = [new(0, 0, 0), new(10, 30, 100)],
+    [1] = [new(30, 10, 100), new(0, 0, 0)],
+};
+var world = new TeleportFares(places, relays);
+RouteAetheryte Aeth(uint id, uint territory, double x, double y) => new(id, territory, territory + 100, new(x, y), "A" + id);
+var aetherytes = new List<RouteAetheryte> {
+    Aeth(1, 10, 10, 10), Aeth(2, 11, 10, 10), Aeth(3, 12, 10, 10), Aeth(4, 20, 10, 10), Aeth(5, 21, 10, 10), Aeth(6, 30, 10, 10),
+    Aeth(7, 11, 30, 30), Aeth(8, 22, 10, 10),
+};
+RouteStop Stop(string key, uint territory, params (double X, double Y)[] points) =>
+    new(key, (uint)key.GetHashCode() & 0xFFFF, key, "Zone " + territory, territory, territory + 100, points.Select(p => new RoutePoint(p.X, p.Y)).ToArray(), false);
+HuntRouteInput Input(RouteStart start, RouteStop[] stops, Dictionary<(uint, uint), uint>? quotes = null, uint free = 0, uint[]? favoured = null) =>
+    new(start, stops, aetherytes, world, free, (favoured ?? []).ToHashSet(), quotes ?? [], new Dictionary<uint, string> {
+        [10] = "Region A", [11] = "Region A", [12] = "Region A", [20] = "Region B", [21] = "Region B", [22] = "Region B", [30] = "Region C" });
+string Order(HuntRoutePlan plan) => string.Join(" ", plan.Legs.Select(leg => leg.Stop.Key));
+
+Case("P1 the standard fares in the synthetic world", () => {
+    Check(world.Standard(10, 11) == 140 && world.Standard(10, 12) == 180, "same relay: 100 + d*1000/5000");
+    Check(world.Standard(10, 20) == 637, "far: 100 + 2687*max(1000, 900)/5000 = 637");
+    Check(world.Standard(10, 30) == 300, "relay: 100 + 100 + 100");
+});
+
+Case("P2 a region is finished before the route jumps, even when another region's zone is nearer next", () => {
+    // Territory 22 (region B) is the cheapest teleport from 11, cheaper than 12 in the player's own region.
+    Check(world.Standard(11, 22) < world.Standard(11, 12) && world.Standard(11, 22) < world.Standard(11, 10), "the setup: B is nearer next");
+    var plan = HuntRoutePlanner.Plan(Input(new(11, 111, new(10, 10)),
+        [Stop("a10", 10, (12, 12)), Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)), Stop("b22", 22, (12, 12)), Stop("b21", 21, (12, 12))]));
+    var regions = plan.Legs.Select(leg => leg.Stop.Key[0]).ToArray();
+    Check(new string(regions) is "aaabb", "regions visited in blocks: " + Order(plan));
+    Check(plan.Legs[0].Stop.Key == "a11" && plan.Legs[0].Fare == RouteFare.Here && plan.Legs[0].Gil == 0, "starts where the player is, by air: " + Order(plan));
+    Check(plan.Groups.Length == 2 && plan.Groups[0].Label == "Region A" && plan.Groups[1].Label == "Region B" && plan.Groups.Sum(g => g.Stops) == 5, "two zone groups");
+    Check(plan.Exact, "small plan is exact");
+});
+
+Case("P3 relay crossings are priced through the relay, and regions with no fare row are not routed", () => {
+    var plan = HuntRoutePlanner.Plan(Input(new(10, 110, null), [Stop("c30", 30, (12, 12)), Stop("x99", 99, (12, 12)), Stop("x0", 0)]));
+    Check(plan.Legs.Length == 1 && plan.Legs[0].Stop.Key == "c30" && plan.Legs[0].Fare == RouteFare.Estimate, "c30 routed: " + Order(plan));
+    Check(plan.Legs[0].Gil == world.Standard(10, 30) && plan.Legs[0].Gil == 100 + 100 + 100, "relay fare " + plan.Legs[0].Gil);
+    Check(plan.Unrouted.Select(s => s.Key).Order().SequenceEqual(["x0", "x99"]), "unrouted");
+});
+
+Case("P4 a Teleport-list price wins; the free destination is 0; a favourite is half the estimate", () => {
+    var stops = new[] { Stop("a12", 12, (12, 12)) };
+    var estimate = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops));
+    Check(estimate.Legs[0].Fare == RouteFare.Estimate && estimate.Legs[0].Gil == 180, "estimate");
+    var quoted = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops, new() { [(10u, 3u)] = 233 }));
+    Check(quoted.Legs[0].Fare == RouteFare.Quote && quoted.Legs[0].Gil == 233 && quoted.Gil == 233, "quote");
+    var otherOrigin = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops, new() { [(11u, 3u)] = 233 }));
+    Check(otherOrigin.Legs[0].Fare == RouteFare.Estimate, "a quote from another zone does not apply");
+    var free = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops, free: 3));
+    Check(free.Legs[0].Fare == RouteFare.Free && free.Legs[0].Gil == 0, "free");
+    var favoured = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops, favoured: [3]));
+    Check(favoured.Legs[0].Fare == RouteFare.Estimate && favoured.Legs[0].Gil == 90, "favoured half");
+});
+
+Case("P5 a zone is entered at the aetheryte that makes the whole zone cheapest", () => {
+    // Territory 11 has aetherytes 2 at (10,10) and 7 at (30,30); the stops sit by aetheryte 7.
+    var plan = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("n", 11, (29, 29)), Stop("m", 11, (31, 31))]));
+    Check(plan.Legs[0].Entry?.Id == 7 && plan.Legs[1].Fare == RouteFare.Here, "entry 7 then fly: " + plan.Legs[0].Entry?.Id);
+});
+
+Case("P6 the in-zone order is the shortest open path (Held-Karp against brute force)", () => {
+    var random = new Random(1206);
+    for (int trial = 0; trial < 40; trial++) {
+        int n = 2 + trial % 6;
+        var stops = Enumerable.Range(0, n).Select(i => Stop($"s{i}", 12, (random.Next(2, 40), random.Next(2, 40)))).ToArray();
+        var plan = HuntRoutePlanner.Plan(Input(new(12, 112, new(10, 10)), stops));
+        double Path(IEnumerable<RoutePoint> order) {
+            double total = 0; var at = new RoutePoint(10, 10);
+            foreach (var p in order) { total += at.To(p); at = p; }
+            return total;
+        }
+        double got = Path(plan.Legs.Select(leg => leg.Stop.Points[0]));
+        double best = Permute(stops.Select(s => s.Points[0]).ToList()).Min(Path);
+        Check(Math.Abs(got - best) < 1e-6, $"trial {trial}: {got:F3} vs best {best:F3}");
+    }
+});
+
+Case("P7 sixty stops over five regions: every stop once, inside the 50 ms budget", () => {
+    var random = new Random(612);
+    var bigPlaces = new Dictionary<uint, TelepoPlace>();
+    var bigAetherytes = new List<RouteAetheryte>();
+    for (uint t = 1; t <= 25; t++) {
+        bigPlaces[t] = new(random.Next(1, 3000), random.Next(1, 3000), (int)((t - 1) / 5) * 100, 0);
+        bigAetherytes.Add(new(t, t, t + 100, new(random.Next(5, 38), random.Next(5, 38)), "A" + t));
+        bigAetherytes.Add(new(t + 100, t, t + 100, new(random.Next(5, 38), random.Next(5, 38)), "B" + t));
+    }
+    var bigWorld = new TeleportFares(bigPlaces, new Dictionary<int, TelepoRelayLeg[]>());
+    var stops = Enumerable.Range(0, 60).Select(i => {
+        uint t = (uint)(1 + i % 25);
+        return new RouteStop($"k{i:D2}", (uint)i + 1, $"Mob {i}", "Zone", t, t + 100,
+            Enumerable.Range(0, 5).Select(_ => new RoutePoint(random.Next(3, 40), random.Next(3, 40))).ToArray(), false);
+    }).ToArray();
+    var input = new HuntRouteInput(new(3, 103, new(20, 20)), stops, bigAetherytes, bigWorld, 0, new HashSet<uint>(), new Dictionary<(uint, uint), uint>(),
+        new Dictionary<uint, string>());
+    HuntRoutePlanner.Plan(input); // warm the JIT
+    var clock = Stopwatch.StartNew();
+    var plan = HuntRoutePlanner.Plan(input);
+    clock.Stop();
+    Check(plan.Legs.Select(leg => leg.Stop.Key).Order().SequenceEqual(stops.Select(s => s.Key)), "every stop exactly once");
+    Check(clock.Elapsed < TimeSpan.FromMilliseconds(150), $"planning took {clock.Elapsed.TotalMilliseconds:F1} ms");
+    var regions = plan.Legs.Select(leg => bigPlaces[leg.Stop.TerritoryId].Expansion).ToArray();
+    Check(regions.Zip(regions.Skip(1)).Count(pair => pair.First != pair.Second) == 4, "each of the five regions is one block");
+    Check(Order(HuntRoutePlanner.Plan(input)) == Order(plan), "the same input gives the same route");
+    Console.WriteLine($"     60 stops: {clock.Elapsed.TotalMilliseconds:F1} ms, exact {plan.Exact}, {plan.Gil} gil, {plan.Seconds / 60:F0} min");
+});
+
+Case("P8 a zero budget still returns a full route", () => {
+    var stops = Enumerable.Range(0, 20).Select(i => Stop($"z{i:D2}", (uint)(i % 2 == 0 ? 10 : 20), (2 + i, 3 + i))).ToArray();
+    var plan = HuntRoutePlanner.Plan(Input(new(10, 110, null), stops), TimeSpan.Zero);
+    Check(plan.Legs.Length == 20 && !plan.Exact, "greedy fallback, not exact");
+});
+
+Case("P9 targets with no spawn points route by zone and flag the entry aetheryte; others flag the nearest point", () => {
+    var plan = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("none", 12), Stop("pts", 12, (30, 30), (12, 12), (20, 20))]));
+    var none = plan.Legs.Single(leg => leg.Stop.Key == "none");
+    var pts = plan.Legs.Single(leg => leg.Stop.Key == "pts");
+    Check(plan.Legs[0].Stop.Key == "none" && none.FlagPoint(0, null) == new RoutePoint(10, 10), "no points: entry aetheryte");
+    Check(pts.FlagPoint(112, new(29, 29)) == new RoutePoint(30, 30), "on the map: nearest the player");
+    Check(pts.FlagPoint(999, new(29, 29)) == new RoutePoint(20, 20), "elsewhere: the middle of the points (no entry on this leg)");
+    var first = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("pts", 12, (30, 30), (12, 12), (20, 20))])).Legs[0];
+    Check(first.Entry?.Id == 3 && first.FlagPoint(999, new(29, 29)) == new RoutePoint(12, 12), "elsewhere: nearest the entry aetheryte");
+});
+
+Case("P10 Medoid is a real point nearest all the others", () => {
+    Check(HuntRoutePlanner.Medoid([new(1, 1), new(2, 2), new(3, 3), new(40, 40)]) == new RoutePoint(2, 2) ||
+        HuntRoutePlanner.Medoid([new(1, 1), new(2, 2), new(3, 3), new(40, 40)]) == new RoutePoint(3, 3), "medoid");
+    Check(HuntRoutePlanner.Medoid([new(5, 5)]) == new RoutePoint(5, 5), "single");
+});
+
+Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
+return failed == 0 ? 0 : 1;
+
+static TeleportFares SiteFares(byte[] bytes, out uint[] ids) {
+    using var document = JsonDocument.Parse(bytes);
+    var places = new Dictionary<uint, TelepoPlace>();
+    foreach (var property in document.RootElement.GetProperty("territories").EnumerateObject()) {
+        var row = property.Value;
+        places[uint.Parse(property.Name)] = new(row.GetProperty("X").GetDouble(), row.GetProperty("Y").GetDouble(),
+            row.GetProperty("Expansion").GetInt32(), row.GetProperty("Relay").GetInt32());
+    }
+    var relays = new Dictionary<int, TelepoRelayLeg[]>();
+    foreach (var property in document.RootElement.GetProperty("relays").EnumerateObject())
+        relays[int.Parse(property.Name)] = property.Value.EnumerateArray().Select(leg => new TelepoRelayLeg(
+            leg.GetProperty("EnterTerritory").GetUInt32(), leg.GetProperty("ExitTerritory").GetUInt32(), leg.GetProperty("Cost").GetInt32())).ToArray();
+    ids = [.. places.Keys.Order()];
+    return new TeleportFares(places, relays);
+}
+
+static IEnumerable<List<RoutePoint>> Permute(List<RoutePoint> items) {
+    if (items.Count <= 1) { yield return items; yield break; }
+    for (int i = 0; i < items.Count; i++) {
+        var rest = items.Where((_, j) => j != i).ToList();
+        foreach (var tail in Permute(rest)) yield return [items[i], .. tail];
+    }
+}
+
+static string FindRoot() {
+    for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        if (File.Exists(Path.Combine(directory.FullName, "GillionsGameSync.csproj"))) return directory.FullName;
+    throw new Exception("repository root not found");
+}

@@ -768,6 +768,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         Observe("Watched FATEs", now, static (plugin, _) => plugin.TickWatchedFates());
         Observe("desynthesis results", now, static (plugin, _) => plugin.TickDesynthesis());
         Observe("Hunt awareness", now, static (plugin, _) => plugin.TickHuntAwareness());
+        Observe("Hunt route", now, static (plugin, at) => plugin.TickHuntRoute(at));
 #endif
         if (now >= nextMarketMaintenanceUtc) {
             nextMarketMaintenanceUtc = now.AddMilliseconds(250);

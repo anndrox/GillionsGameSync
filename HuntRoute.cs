@@ -1,0 +1,472 @@
+#if GILLIONS_TEST_BUILD || GILLIONS_HUNT_ROUTE_TESTS
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+
+namespace GillionsGameSync;
+
+// Hunt routing phase 1 (12-06; handoffs/plugin/DESIGN-LOCAL-HUNT-ROUTING-20261205.md, section 6).
+// A suggested route for the open Hunt bills, shown in the Hunts tab. This file is pure: no game,
+// Dalamud, network or configuration types, so the tests link it directly. Nothing here acts on
+// its own. The only action in phase 1 is the player's "Flag next" click.
+
+internal readonly record struct RoutePoint(double X, double Y) {
+    internal double To(RoutePoint other) => double.Hypot(X - other.X, Y - other.Y);
+}
+
+internal sealed record HuntSpawnTarget(uint MapId, RoutePoint[] Points);
+internal sealed record HuntSpawnFate(uint MapId, RoutePoint Area);
+
+// The community spawn points shipped inside the plugin (data/hunt-spawn-points-v1.json, made by
+// scripts/make-hunt-spawn-points.py from the Site's pinned copy). Points are map coordinates.
+internal sealed class HuntSpawnFile {
+    internal const string ResourceName = "GillionsGameSync.HuntSpawnPoints.json";
+    internal const int MaximumPointsPerTarget = 1024;
+    internal IReadOnlyDictionary<uint, HuntSpawnTarget> Targets { get; }
+    internal IReadOnlyDictionary<uint, HuntSpawnFate> Fates { get; }
+
+    private HuntSpawnFile(IReadOnlyDictionary<uint, HuntSpawnTarget> targets, IReadOnlyDictionary<uint, HuntSpawnFate> fates) {
+        Targets = targets;
+        Fates = fates;
+    }
+
+    internal static bool MapCoordinate(RoutePoint point) =>
+        double.IsFinite(point.X) && double.IsFinite(point.Y) && point.X is >= 1 and <= 42 && point.Y is >= 1 and <= 42;
+
+    // Strict: any shape error refuses the whole file, and the planner then routes by zone only.
+    internal static HuntSpawnFile? Parse(ReadOnlyMemory<byte> bytes) {
+        try {
+            using var document = JsonDocument.Parse(bytes);
+            var root = document.RootElement;
+            if (root.GetProperty("schemaVersion").GetInt32() != 1) return null;
+            var targets = new Dictionary<uint, HuntSpawnTarget>();
+            foreach (var property in root.GetProperty("targets").EnumerateObject()) {
+                var value = property.Value;
+                if (!Id(property.Name, out var id) || value.GetArrayLength() != 2) return null;
+                var map = value[0].GetUInt32();
+                var flat = value[1];
+                int length = flat.GetArrayLength();
+                if (map is 0 or > 65535 || length == 0 || length % 2 != 0 || length > 2 * MaximumPointsPerTarget) return null;
+                var points = new RoutePoint[length / 2];
+                for (int i = 0; i < points.Length; i++) {
+                    points[i] = new(flat[2 * i].GetDouble(), flat[2 * i + 1].GetDouble());
+                    if (!MapCoordinate(points[i])) return null;
+                }
+                targets[id] = new(map, points);
+            }
+            var fates = new Dictionary<uint, HuntSpawnFate>();
+            foreach (var property in root.GetProperty("fates").EnumerateObject()) {
+                var value = property.Value;
+                if (!Id(property.Name, out var id) || value.GetArrayLength() != 3) return null;
+                var map = value[0].GetUInt32();
+                var area = new RoutePoint(value[1].GetDouble(), value[2].GetDouble());
+                if (map is 0 or > 65535 || !MapCoordinate(area)) return null;
+                fates[id] = new(map, area);
+            }
+            return targets.Count > 0 ? new(targets, fates) : null;
+        } catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException
+            or KeyNotFoundException or IndexOutOfRangeException or ArgumentException) {
+            return null;
+        }
+    }
+
+    private static bool Id(string text, out uint id) =>
+        uint.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id > 0 && id.ToString(CultureInfo.InvariantCulture) == text;
+}
+
+// TerritoryTypeTelepo row (X, Y, Expansion, Relay) and TelepoRelay leg, read from the game sheets.
+internal readonly record struct TelepoPlace(double X, double Y, int Expansion, int Relay);
+internal readonly record struct TelepoRelayLeg(uint EnterTerritory, uint ExitTerritory, int Cost);
+
+// The standard teleport fare: the Site's port of the game's formula (hunt-travel-model.mjs standardHuntFare,
+// release 492702fe), with no favourite, free, Free Company or ticket modifier. An estimate, not a charge.
+internal sealed class TeleportFares(IReadOnlyDictionary<uint, TelepoPlace> places, IReadOnlyDictionary<int, TelepoRelayLeg[]> relays) {
+    internal int Territories => places.Count;
+
+    internal static bool Valid(TelepoPlace place) => double.IsFinite(place.X) && double.IsFinite(place.Y)
+        && place.Expansion >= 0 && place.Relay >= 0 && (place.X != 0 || place.Y != 0);
+
+    private static double Raw(TelepoPlace a, TelepoPlace b) =>
+        100 + double.Hypot(a.X - b.X, a.Y - b.Y) * Math.Max(1000, a.Expansion + b.Expansion + 600) / 5000;
+
+    private bool Place(uint territory, out TelepoPlace place) => places.TryGetValue(territory, out place) && Valid(place);
+
+    internal int? Standard(uint fromTerritory, uint toTerritory) {
+        if (!Place(fromTerritory, out var a) || !Place(toTerritory, out var b)) return null;
+        double gil;
+        if (a.Relay == b.Relay) gil = Raw(a, b);
+        else {
+            if (!relays.TryGetValue(a.Relay, out var legs) || b.Relay >= legs.Length) return null;
+            var relay = legs[b.Relay];
+            if (relay.Cost < 0 || !Place(relay.EnterTerritory, out var enter) || !Place(relay.ExitTerritory, out var exit)) return null;
+            gil = Raw(a, enter) + relay.Cost + Raw(exit, b);
+        }
+        return double.IsFinite(gil) ? (int)Math.Floor(gil > 1000 ? 1000 + (gil - 1000) / 2 : gil) : null;
+    }
+
+    // The planner's region: the TerritoryTypeTelepo relay plane and expansion.
+    internal (int Relay, int Expansion)? Region(uint territory) => Place(territory, out var place) ? (place.Relay, place.Expansion) : null;
+}
+
+internal enum RouteFare : byte { Here, Quote, Free, Estimate, Unknown }
+
+// One open bill target. Points are its spawn points (or its FATE area) on MapId; empty when none are known.
+internal sealed record RouteStop(string Key, uint TargetId, string Name, string Zone, uint TerritoryId, uint MapId,
+    RoutePoint[] Points, bool FateArea);
+internal sealed record RouteAetheryte(uint Id, uint TerritoryId, uint MapId, RoutePoint Position, string Name);
+internal sealed record RouteStart(uint TerritoryId, uint MapId, RoutePoint? Position);
+internal sealed record HuntRouteInput(RouteStart Start, RouteStop[] Stops, IReadOnlyList<RouteAetheryte> Aetherytes,
+    TeleportFares Fares, uint FreeAetheryte, IReadOnlySet<uint> Favoured,
+    IReadOnlyDictionary<(uint From, uint Aetheryte), uint> Quotes, // prices seen in the Teleport list this session
+    IReadOnlyDictionary<uint, string> RegionNames);
+
+internal sealed record RouteLeg(RouteStop Stop, int Group, RouteAetheryte? Entry, RouteFare Fare, int? Gil, double Seconds) {
+    // Where "Flag next" puts the flag: the spawn point nearest the player when on that map, else nearest the
+    // entry aetheryte, else the middle of the points. A target with no known points gets its entry aetheryte.
+    internal RoutePoint? FlagPoint(uint playerMap, RoutePoint? player) {
+        var near = playerMap == Stop.MapId && player is not null ? player : Entry?.Position;
+        if (Stop.Points.Length == 0) return Entry?.Position;
+        if (near is not { } from) return HuntRoutePlanner.Medoid(Stop.Points);
+        return Stop.Points.MinBy(point => point.To(from));
+    }
+}
+internal sealed record RouteGroup(string Label, int Gil, int Stops);
+internal sealed record HuntRoutePlan(RouteLeg[] Legs, RouteGroup[] Groups, RouteStop[] Unrouted, int Gil, int UnknownFares,
+    double Seconds, bool Exact) {
+    internal static readonly HuntRoutePlan Empty = new([], [], [], 0, 0, 0, true);
+}
+
+internal static class HuntRoutePlanner {
+    // Design section 2: 1 map unit = 50 yalms, flying ~20 yalms/s, ~18 s per teleport, 10 gil per second,
+    // 200 per region change. Section 3: exact orders up to 12 stops and 10 zones, every region order up to 6.
+    internal const double SecondsPerMapUnit = 2.5;
+    internal const double TeleportSeconds = 18;
+    internal const double GilPerSecond = 10;
+    internal const double RegionChange = 200;
+    internal const int UnknownFareGil = 1000; // scoring only, when no formula row prices a leg
+    internal const int ExactStops = 12, ExactZones = 10, ExactRegions = 6, MaximumStops = 128;
+    internal static readonly TimeSpan Budget = TimeSpan.FromMilliseconds(50);
+
+    internal static RoutePoint Medoid(RoutePoint[] points) {
+        if (points.Length <= 2) return points[0];
+        var best = points[0];
+        double bestSum = double.MaxValue;
+        foreach (var candidate in points) {
+            double sum = 0;
+            foreach (var other in points) sum += candidate.To(other);
+            if (sum < bestSum) { bestSum = sum; best = candidate; }
+        }
+        return best;
+    }
+
+    private sealed class Deadline(TimeSpan budget) {
+        private readonly long end = Stopwatch.GetTimestamp() + (long)(budget.TotalSeconds * Stopwatch.Frequency);
+        internal bool Passed => Stopwatch.GetTimestamp() > end;
+    }
+
+    private sealed record Zone(int Index, uint TerritoryId, uint MapId, RouteStop[] Stops, RoutePoint?[] Anchors,
+        RouteAetheryte[] Entries, (int, int) Region, string RegionName);
+    private sealed record Visit(double Cost, RouteAetheryte? Entry, RouteFare Fare, int? Gil, double Seconds, int[] Order);
+    private sealed record RegionPlan(double Cost, int[] Zones, uint LastTerritory);
+
+    internal static HuntRoutePlan Plan(HuntRouteInput input) => Plan(input, Budget);
+
+    internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {
+        var deadline = new Deadline(budget);
+        var routable = new List<RouteStop>();
+        var unrouted = new List<RouteStop>();
+        foreach (var stop in input.Stops.OrderBy(stop => stop.Key, StringComparer.Ordinal).Take(MaximumStops))
+            (stop.TerritoryId != 0 && stop.MapId != 0 && input.Fares.Region(stop.TerritoryId) is not null ? routable : unrouted).Add(stop);
+        if (routable.Count == 0) return HuntRoutePlan.Empty with { Unrouted = [.. unrouted] };
+        var zones = routable.GroupBy(stop => (stop.TerritoryId, stop.MapId)).OrderBy(group => group.Key.TerritoryId).ThenBy(group => group.Key.MapId)
+            .Select((group, index) => {
+                var stops = group.ToArray();
+                var region = input.Fares.Region(group.Key.TerritoryId)!.Value;
+                return new Zone(index, group.Key.TerritoryId, group.Key.MapId, stops,
+                    stops.Select(stop => stop.Points.Length > 0 ? Medoid(stop.Points) : (RoutePoint?)null).ToArray(),
+                    input.Aetherytes.Where(a => a.TerritoryId == group.Key.TerritoryId && a.MapId == group.Key.MapId
+                        && HuntSpawnFile.MapCoordinate(a.Position)).OrderBy(a => a.Id).ToArray(),
+                    region, input.RegionNames.GetValueOrDefault(group.Key.TerritoryId, ""));
+            }).ToArray();
+        var regions = zones.GroupBy(zone => zone.Region).OrderBy(group => group.Key).Select(group => group.Select(zone => zone.Index).ToArray()).ToArray();
+        var startRegion = input.Fares.Region(input.Start.TerritoryId);
+
+        var visits = new Dictionary<(uint From, bool Start, int Zone), Visit>();
+        var paths = new Dictionary<(int Zone, uint Entry, bool Here), (int[] Order, double Distance)>();
+        var regionPlans = new Dictionary<(int Region, uint From, bool Start), RegionPlan>();
+        bool exact = true;
+
+        (int[] Order, double Distance) ZonePath(Zone zone, RoutePoint? from, uint entryId, bool here) {
+            if (paths.TryGetValue((zone.Index, entryId, here), out var cached)) return cached;
+            var result = OpenPath(from, zone.Anchors, deadline, ref exact);
+            paths[(zone.Index, entryId, here)] = result;
+            return result;
+        }
+
+        (RouteFare Fare, int? Gil) Price(uint from, RouteAetheryte? entry, uint territory) {
+            if (entry is not null && input.Quotes.TryGetValue((from, entry.Id), out var quoted))
+                return (RouteFare.Quote, (int)quoted);
+            if (entry is not null && entry.Id == input.FreeAetheryte) return (RouteFare.Free, 0);
+            if (input.Fares.Standard(from, territory) is not { } gil) return (RouteFare.Unknown, null);
+            return (RouteFare.Estimate, entry is not null && input.Favoured.Contains(entry.Id) ? gil / 2 : gil);
+        }
+
+        Visit ZoneVisit(uint from, bool start, Zone zone) {
+            if (visits.TryGetValue((from, start, zone.Index), out var cached)) return cached;
+            Visit? best = null;
+            void Consider(Visit visit) {
+                if (best is null || visit.Cost < best.Cost - 1e-9) best = visit;
+            }
+            if (start && input.Start.TerritoryId == zone.TerritoryId && input.Start.MapId == zone.MapId) {
+                var (order, distance) = ZonePath(zone, input.Start.Position, 0, true);
+                double seconds = distance * SecondsPerMapUnit;
+                Consider(new(GilPerSecond * seconds, null, RouteFare.Here, 0, seconds, order));
+            }
+            foreach (var entry in zone.Entries) {
+                var (fare, gil) = Price(from, entry, zone.TerritoryId);
+                var (order, distance) = ZonePath(zone, entry.Position, entry.Id, false);
+                double seconds = TeleportSeconds + distance * SecondsPerMapUnit;
+                Consider(new((gil ?? UnknownFareGil) + GilPerSecond * seconds, entry, fare, gil, seconds, order));
+            }
+            if (zone.Entries.Length == 0) {
+                var (fare, gil) = Price(from, null, zone.TerritoryId);
+                var (order, distance) = ZonePath(zone, null, 0, false);
+                double seconds = TeleportSeconds + distance * SecondsPerMapUnit;
+                Consider(new((gil ?? UnknownFareGil) + GilPerSecond * seconds, null, fare, gil, seconds, order));
+            }
+            visits[(from, start, zone.Index)] = best!;
+            return best!;
+        }
+
+        RegionPlan RegionOrder(int region, uint from, bool start) {
+            if (regionPlans.TryGetValue((region, from, start), out var cached)) return cached;
+            var members = regions[region];
+            int n = members.Length;
+            RegionPlan plan;
+            if (n <= ExactZones && !deadline.Passed) {
+                // Held-Karp over the region's zones: an open path from the entry territory, any zone last.
+                var cost = new double[1 << n, n];
+                var parent = new int[1 << n, n];
+                for (int mask = 0; mask < 1 << n; mask++) for (int j = 0; j < n; j++) cost[mask, j] = double.PositiveInfinity;
+                for (int j = 0; j < n; j++) { cost[1 << j, j] = ZoneVisit(from, start, zones[members[j]]).Cost; parent[1 << j, j] = -1; }
+                for (int mask = 1; mask < 1 << n; mask++)
+                    for (int last = 0; last < n; last++) {
+                        if (double.IsPositiveInfinity(cost[mask, last])) continue;
+                        for (int next = 0; next < n; next++) {
+                            if ((mask & (1 << next)) != 0) continue;
+                            double value = cost[mask, last] + ZoneVisit(zones[members[last]].TerritoryId, false, zones[members[next]]).Cost;
+                            int nextMask = mask | (1 << next);
+                            if (value < cost[nextMask, next] - 1e-9) { cost[nextMask, next] = value; parent[nextMask, next] = last; }
+                        }
+                    }
+                int full = (1 << n) - 1, end = 0;
+                for (int j = 1; j < n; j++) if (cost[full, j] < cost[full, end] - 1e-9) end = j;
+                var order = new List<int>();
+                for (int mask = full, at = end; at >= 0;) {
+                    order.Add(members[at]);
+                    int previous = parent[mask, at];
+                    mask &= ~(1 << at);
+                    at = previous;
+                }
+                order.Reverse();
+                plan = new(cost[full, end], [.. order], zones[order[^1]].TerritoryId);
+            } else {
+                exact = false;
+                var left = members.ToList();
+                var order = new List<int>();
+                double total = 0;
+                uint at = from;
+                bool first = start;
+                while (left.Count > 0) {
+                    var next = left.MinBy(index => ZoneVisit(at, first, zones[index]).Cost);
+                    total += ZoneVisit(at, first, zones[next]).Cost;
+                    order.Add(next);
+                    left.Remove(next);
+                    at = zones[next].TerritoryId;
+                    first = false;
+                }
+                plan = new(total, [.. order], at);
+            }
+            regionPlans[(region, from, start)] = plan;
+            return plan;
+        }
+
+        double Penalty((int, int)? previous, int region) => previous == zones[regions[region][0]].Region ? 0 : RegionChange;
+
+        (double Cost, List<RegionPlan> Plans) Walk(IReadOnlyList<int> regionOrder) {
+            double total = 0;
+            var plans = new List<RegionPlan>();
+            uint from = input.Start.TerritoryId;
+            var previous = startRegion;
+            bool start = true;
+            foreach (var region in regionOrder) {
+                var plan = RegionOrder(region, from, start);
+                total += plan.Cost + Penalty(previous, region);
+                plans.Add(plan);
+                from = plan.LastTerritory;
+                previous = zones[regions[region][0]].Region;
+                start = false;
+            }
+            return (total, plans);
+        }
+
+        // Greedy first (always finished), then every region order when there are few enough regions.
+        var greedy = new List<int>();
+        {
+            var left = Enumerable.Range(0, regions.Length).ToList();
+            uint from = input.Start.TerritoryId;
+            var previous = startRegion;
+            bool start = true;
+            while (left.Count > 0) {
+                int pick = left[0];
+                double pickCost = double.PositiveInfinity;
+                foreach (var region in left) {
+                    double cost = RegionOrder(region, from, start).Cost + Penalty(previous, region);
+                    if (cost < pickCost - 1e-9) { pick = region; pickCost = cost; }
+                }
+                greedy.Add(pick);
+                left.Remove(pick);
+                from = RegionOrder(pick, from, start).LastTerritory;
+                previous = zones[regions[pick][0]].Region;
+                start = false;
+            }
+        }
+        var best = Walk(greedy);
+        var bestOrder = greedy;
+        if (regions.Length > 1 && regions.Length <= ExactRegions) {
+            foreach (var order in Permutations(regions.Length)) {
+                if (deadline.Passed) { exact = false; break; }
+                var walked = Walk(order);
+                if (walked.Cost < best.Cost - 1e-9) { best = walked; bestOrder = [.. order]; }
+            }
+        } else if (regions.Length > ExactRegions) exact = false;
+
+        var legs = new List<RouteLeg>();
+        var groups = new List<RouteGroup>();
+        {
+            uint from = input.Start.TerritoryId;
+            bool start = true;
+            for (int r = 0; r < bestOrder.Count; r++) {
+                int groupGil = 0, groupStops = 0;
+                var names = new List<string>();
+                foreach (var zoneIndex in best.Plans[r].Zones) {
+                    var zone = zones[zoneIndex];
+                    var visit = ZoneVisit(from, start, zone);
+                    if (zone.RegionName.Length > 0 && !names.Contains(zone.RegionName)) names.Add(zone.RegionName);
+                    RoutePoint? at = visit.Entry?.Position ?? (visit.Fare == RouteFare.Here ? input.Start.Position : null);
+                    for (int i = 0; i < visit.Order.Length; i++) {
+                        var stopIndex = visit.Order[i];
+                        var anchor = zone.Anchors[stopIndex];
+                        double seconds = at is { } a && anchor is { } b ? a.To(b) * SecondsPerMapUnit : 0;
+                        if (i == 0) {
+                            legs.Add(new(zone.Stops[stopIndex], groups.Count, visit.Entry, visit.Fare, visit.Gil,
+                                (visit.Fare == RouteFare.Here ? 0 : TeleportSeconds) + seconds));
+                            groupGil += visit.Gil ?? 0;
+                        } else legs.Add(new(zone.Stops[stopIndex], groups.Count, null, RouteFare.Here, 0, seconds));
+                        if (anchor is not null) at = anchor;
+                        groupStops++;
+                    }
+                    from = zone.TerritoryId;
+                    start = false;
+                }
+                groups.Add(new(names.Count > 0 ? string.Join(" · ", names) : "Region unknown", groupGil, groupStops));
+            }
+        }
+        return new([.. legs], [.. groups], [.. unrouted], legs.Sum(leg => leg.Gil ?? 0),
+            legs.Count(leg => leg.Fare == RouteFare.Unknown), legs.Sum(leg => leg.Seconds), exact);
+    }
+
+    // An open path through the anchors from a start point (or from any anchor when there is none). Anchors with no
+    // known point cost nothing and are visited first. Exact up to ExactStops, else nearest neighbour and 2-opt.
+    private static (int[] Order, double Distance) OpenPath(RoutePoint? start, RoutePoint?[] anchors, Deadline deadline, ref bool exact) {
+        var unknown = Enumerable.Range(0, anchors.Length).Where(i => anchors[i] is null).ToList();
+        var known = Enumerable.Range(0, anchors.Length).Where(i => anchors[i] is not null).ToArray();
+        int n = known.Length;
+        if (n == 0) return ([.. unknown], 0);
+        var points = known.Select(i => anchors[i]!.Value).ToArray();
+        double From(int j) => start is { } s ? s.To(points[j]) : 0;
+        int[] order;
+        if (n <= ExactStops && !deadline.Passed) {
+            var cost = new double[1 << n, n];
+            var parent = new int[1 << n, n];
+            for (int mask = 0; mask < 1 << n; mask++) for (int j = 0; j < n; j++) cost[mask, j] = double.PositiveInfinity;
+            for (int j = 0; j < n; j++) { cost[1 << j, j] = From(j); parent[1 << j, j] = -1; }
+            for (int mask = 1; mask < 1 << n; mask++)
+                for (int last = 0; last < n; last++) {
+                    if (double.IsPositiveInfinity(cost[mask, last])) continue;
+                    for (int next = 0; next < n; next++) {
+                        if ((mask & (1 << next)) != 0) continue;
+                        double value = cost[mask, last] + points[last].To(points[next]);
+                        int nextMask = mask | (1 << next);
+                        if (value < cost[nextMask, next] - 1e-9) { cost[nextMask, next] = value; parent[nextMask, next] = last; }
+                    }
+                }
+            int full = (1 << n) - 1, end = 0;
+            for (int j = 1; j < n; j++) if (cost[full, j] < cost[full, end] - 1e-9) end = j;
+            var path = new List<int>();
+            for (int mask = full, at = end; at >= 0;) {
+                path.Add(at);
+                int previous = parent[mask, at];
+                mask &= ~(1 << at);
+                at = previous;
+            }
+            path.Reverse();
+            order = [.. path];
+        } else {
+            exact = false;
+            var left = Enumerable.Range(0, n).ToList();
+            var path = new List<int>();
+            int first = start is null ? 0 : left.MinBy(From);
+            path.Add(first);
+            left.Remove(first);
+            while (left.Count > 0) {
+                var last = points[path[^1]];
+                var next = left.MinBy(j => last.To(points[j]));
+                path.Add(next);
+                left.Remove(next);
+            }
+            order = [.. path];
+            TwoOpt(order, points, start, deadline);
+        }
+        double distance = Length(order, points, start);
+        return ([.. unknown, .. order.Select(j => known[j])], distance);
+    }
+
+    private static double Length(int[] order, RoutePoint[] points, RoutePoint? start) {
+        double total = start is { } s ? s.To(points[order[0]]) : 0;
+        for (int i = 1; i < order.Length; i++) total += points[order[i - 1]].To(points[order[i]]);
+        return total;
+    }
+
+    // 2-opt on an open path: reverse any segment that shortens it, until none does or time runs out.
+    private static void TwoOpt(int[] order, RoutePoint[] points, RoutePoint? start, Deadline deadline) {
+        bool improved = true;
+        while (improved && !deadline.Passed) {
+            improved = false;
+            for (int i = 0; i < order.Length - 1; i++)
+                for (int k = i + 1; k < order.Length; k++) {
+                    double before = Length(order, points, start);
+                    Array.Reverse(order, i, k - i + 1);
+                    if (Length(order, points, start) < before - 1e-9) improved = true;
+                    else Array.Reverse(order, i, k - i + 1);
+                }
+        }
+    }
+
+    private static IEnumerable<int[]> Permutations(int n) {
+        var items = Enumerable.Range(0, n).ToArray();
+        IEnumerable<int[]> Recurse(int index) {
+            if (index == n) { yield return (int[])items.Clone(); yield break; }
+            for (int i = index; i < n; i++) {
+                (items[index], items[i]) = (items[i], items[index]);
+                foreach (var permutation in Recurse(index + 1)) yield return permutation;
+                (items[index], items[i]) = (items[i], items[index]);
+            }
+        }
+        return Recurse(0);
+    }
+}
+#endif

@@ -61,6 +61,9 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.FeatureIsolationTe
 if ($LASTEXITCODE -ne 0) { throw 'Feature isolation fixtures failed.' }
 python (Join-Path $root 'tests/feature-isolation-mutation-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Feature isolation mutation check failed.' }
+# Hunt routing phase 1: the fare port against the Site, the shipped spawn file and the planner.
+dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HuntRouteTests/GillionsGameSync.HuntRouteTests.csproj') -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Hunt route fixtures failed.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.PersonalStateTests/GillionsGameSync.PersonalStateTests.csproj') -c Release -- --fixture (Join-Path $root 'artifacts/verification/personal-state/hunt-bills-v1.json')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt/private-state/patch fixtures failed.' }
