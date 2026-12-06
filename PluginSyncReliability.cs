@@ -59,6 +59,8 @@ public sealed partial class Plugin {
         // A refusal the category re-samples (hunt "not current" and the like) is a retry, not a drop (Reviewer 12-05).
         var dropped = TransportRetryPolicy.FailureEvent(error) == JournalEvent.Dropped;
         if (dropped) health.Refused(category, (error as GillionsHttpException)?.ServerCode);
+        // Release B point 6: "this build can't send it" 3 times pauses only the matching lane (any thread).
+        Isolation.Refused(category, (error as GillionsHttpException)?.ServerCode);
         JournalAdd(new JournalEntry(DateTime.UtcNow, category, dropped ? JournalEvent.Dropped : JournalEvent.Retry) {
             Reason = reason, Code = (error as GillionsHttpException)?.ServerCode, Status = (error as GillionsHttpException)?.Status is > 0 and var s ? s : null,
             Wait = wait.TotalSeconds, Next = DateTime.UtcNow + wait,

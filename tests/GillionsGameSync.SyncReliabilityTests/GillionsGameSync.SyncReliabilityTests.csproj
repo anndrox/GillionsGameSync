@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="../../SyncReliability.cs" Link="SyncReliability.cs" />
     <Compile Include="../../SyncJournal.cs" Link="SyncJournal.cs" />
+    <Compile Include="../../FeatureIsolation.cs" Link="FeatureIsolation.cs" />
     <Compile Include="../../HuntSyncOutbox.cs" Link="HuntSyncOutbox.cs" />
     <Compile Include="../../SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
   </ItemGroup>

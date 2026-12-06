@@ -35,7 +35,8 @@ public sealed partial class Plugin {
     }
 
     private void TickHuntSplit(DateTime now) {
-        if (!HuntSplitEnabled || huntSplitInFlight || !ContactReady(SyncCategory.Hunt)) return;
+        // Release B: a Hunt lane paused by repeated "this build can't" refusals sends nothing more this session.
+        if (!HuntSplitEnabled || huntSplitInFlight || !ContactReady(SyncCategory.Hunt) || PrivateLanePaused("hunt_bills")) return;
         var revision = HuntRevision;
         var clock = Environment.TickCount64;
         if (!huntSplitUpload.Due(revision, clock) || !huntSplitRetry.Ready(clock, revision)) return;

@@ -211,10 +211,14 @@ await Case("T18 no secrets in the journal or the export", async () => {
                     foreach (var secret in secrets)
                         journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, e) {
                             Id = secret, Code = secret, Receipt = secret, Character = secret, Carries = [secret, "k1"],
+                            Feature = secret, ErrorType = secret, Lane = PausedLane.Hunt,
                             Reason = TransportRetryPolicy.Reason(error), Status = (error as GillionsHttpException)?.Status,
                         });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Login) { Character = Journal.CharacterHash(salt, contentId) });
             journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Dropped) { Code = "CHARACTER_MISMATCH", Reason = JournalReason.Refused });
+            // Release B: the paused and slow lines carry a registry name, an exception type name and numbers only.
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Paused) { Feature = "Hunt bills", ErrorType = "InvalidOperationException" });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Slow) { Feature = Journal.TotalFeature, LowMicroseconds = 2048, HighMicroseconds = 2436 });
             zipPath = journal.Export(dir, new JournalHeader("1.0.31.20", "Stable", DateTime.UtcNow, "player@example.com", "Bearer zz9xy8wv7"));
         }
         using var zip = ZipFile.OpenRead(zipPath);
@@ -227,6 +231,8 @@ await Case("T18 no secrets in the journal or the export", async () => {
         var journalText = text[text.IndexOf("\n{\"t\"", StringComparison.Ordinal)..];
         Check(!Regex.IsMatch(journalText, @"\b\d{1,3}(\.\d{1,3}){3}\b") && !Regex.IsMatch(journalText, @"\b[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{0,4}){2,7}\b"), "IP pattern in journal");
         Check(text.Contains("\"char\":\"" + Journal.CharacterHash(salt, contentId) + "\"") && text.Contains("\"code\":\"CHARACTER_MISMATCH\""), "allowed fields missing");
+        Check(text.Contains("\"c\":\"feature\",\"e\":\"paused\"") && text.Contains("\"f\":\"Hunt bills\"") && text.Contains("\"error\":\"InvalidOperationException\"")
+            && text.Contains("\"f\":\"all features\"") && text.Contains("\"p95_lo_us\":2048,\"p95_hi_us\":2436"), "release B fields missing");
         using var header = JsonDocument.Parse(new StreamReader(zip.GetEntry("header.json")!.Open()).ReadToEnd());
         Check(header.RootElement.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["channel", "dalamud", "exportedUtc", "game", "plugin", "schema", "selfCheck"]), "header keys");
         Check(header.RootElement.GetProperty("selfCheck").GetString() == "not yet", "header self-check without a check");

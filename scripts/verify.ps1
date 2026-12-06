@@ -56,6 +56,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Sync reliability wiring failed.' }
 # Release A point 5: the outage suite must catch a broken retry schedule and contact gate.
 python (Join-Path $root 'tests/sync-reliability-mutation-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Outage suite mutation check failed.' }
+# Release B points 6 and 9: the breaker, the frame-time budgets and the pre-JIT skips, then their mutation check.
+dotnet run --project (Join-Path $root 'tests/GillionsGameSync.FeatureIsolationTests/GillionsGameSync.FeatureIsolationTests.csproj') -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Feature isolation fixtures failed.' }
+python (Join-Path $root 'tests/feature-isolation-mutation-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Feature isolation mutation check failed.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.PersonalStateTests/GillionsGameSync.PersonalStateTests.csproj') -c Release -- --fixture (Join-Path $root 'artifacts/verification/personal-state/hunt-bills-v1.json')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt/private-state/patch fixtures failed.' }
@@ -88,6 +93,7 @@ if (!$NoFileDeletion) { & (Join-Path $root 'tests/package-manifest-contract-test
 & (Join-Path $root 'tests/folklore-collector-contract-test.ps1')
 & (Join-Path $root 'tests/titles-collector-contract-test.ps1')
 & (Join-Path $root 'tests/performance-contract-test.ps1')
+& (Join-Path $root 'tests/release-b-contract-test.ps1')
 & (Join-Path $root 'tests/audit-orchestration-contract-test.ps1')
 & (Join-Path $root 'tests/stable-readiness-contract-test.ps1')
 & (Join-Path $root 'tests/party-finder-contribution-contract-test.ps1')
@@ -99,6 +105,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Stable-compatible Release build failed.' }
 $testingOutput = Join-Path $root 'artifacts/verification/testing/'
 dotnet build $project -c Release --no-restore -warnaserror -p:GillionsTestBuild=true -p:Version=0.0.0 -p:OutputPath=$testingOutput
 if ($LASTEXITCODE -ne 0) { throw 'Testing-compatible Release build failed.' }
+# Release B item 2(a): every static constructor pre-JIT may run is reviewed (metadata only).
+& (Join-Path $root 'tests/release-b-cctor-test.ps1') -Assemblies @((Join-Path $stableOutput 'GillionsGameSync.dll'), (Join-Path $testingOutput 'GillionsGameSyncTest.dll'))
 
 $configurationTests = Join-Path $root 'tests/GillionsGameSync.ConfigurationTests/GillionsGameSync.ConfigurationTests.csproj'
 $dalamudPath = dotnet msbuild $project -getProperty:DalamudLibPath -nologo
