@@ -58,5 +58,26 @@ internal static class PreJit {
         return new(prepared, failed, total, Elapsed(started), false);
     }
 
+    // 0.0.121 item 4: after the pre-JIT, the same worker loads the sheets the first Hunt read needs. Lumina's sheet cache and
+    // dat reads are safe for concurrent readers on any thread (handoffs\plugin\LUMINA-THREAD-SAFETY-0121.md, from the IL).
+    // Never throws. The token is checked before each step; a canceled run returns at once and reports nothing.
+    internal readonly record struct WarmStep(string Name, Action Load);
+    internal readonly record struct WarmResult(string Steps, long ElapsedMilliseconds, int Failed, bool Canceled);
+
+    internal static WarmResult WarmUp(IReadOnlyList<WarmStep> steps, CancellationToken token) {
+        var started = Stopwatch.GetTimestamp();
+        var parts = new List<string>(steps.Count);
+        var failed = 0;
+        foreach (var step in steps) {
+            if (token.IsCancellationRequested) return new("", Elapsed(started), failed, true);
+            var one = Stopwatch.GetTimestamp();
+            var ok = true;
+            try { step.Load(); } catch (Exception) { ok = false; failed++; }
+            parts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{step.Name} {Elapsed(one)}{(ok ? "" : " failed")}"));
+        }
+        return new(string.Join(", ", parts), Elapsed(started), failed, false);
+    }
+
     private static long Elapsed(long started) => (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 }

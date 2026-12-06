@@ -660,6 +660,37 @@ await Case("O6 client clock 2 s ahead: held samples never reach Gillions from it
     await Task.CompletedTask;
 });
 
+await Case("T24 0.0.121 item 2: a refusal's Site text is logged only in the safe shape, once per minute per line", async () => {
+    static async Task<GillionsHttpException> Read(int status, string body, string type) {
+        using var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, type) };
+        return await SyncResponsePolicy.ReadFailureAsync(response, CancellationToken.None);
+    }
+    // The owner's 12-06 refusal (TEST c498e03a, reproduced offline): the line names the cause.
+    var catalog = await Read(400, """{"ok":false,"code":"INVALID_PERSONAL_OBSERVATION","error":"Hunt target/order catalog differs."}""", "application/json");
+    Check(RefusalLineGate.Line(catalog) == "Gillions did not accept an upload: HTTP 400 INVALID_PERSONAL_OBSERVATION: Hunt target/order catalog differs.",
+        "line: " + RefusalLineGate.Line(catalog));
+    foreach (var (text, want) in new (string?, string)[] {
+        ("Hunt target/order catalog differs.", "Hunt target/order catalog differs."), ("  Unknown current world.  ", "Unknown current world."),
+        (null, ""), ("", ""), ("   ", ""), (new string('a', 160), new string('a', 160)), (new string('a', 161), SiteRefusalPolicy.TextWithheld),
+        ("Character \"Name Surname\" differs.", SiteRefusalPolicy.TextWithheld), ("owner@example.com", SiteRefusalPolicy.TextWithheld),
+        ("{\"token\":\"x\"}", SiteRefusalPolicy.TextWithheld), ("Café", SiteRefusalPolicy.TextWithheld), ("line one\nline two", SiteRefusalPolicy.TextWithheld),
+        ("https://gillions.app/x?token=1", SiteRefusalPolicy.TextWithheld), ("a=b", SiteRefusalPolicy.TextWithheld),
+    }) Check(SiteRefusalPolicy.SafeText(text) == want, $"SafeText({text}) = {SiteRefusalPolicy.SafeText(text)}");
+    var page = await Read(502, "<html><body>nginx private page</body></html>", "text/html");
+    Check(page.SiteText == "" && RefusalLineGate.Line(page).EndsWith(": (no text)", StringComparison.Ordinal), "a non-Gillions page logged text: " + RefusalLineGate.Line(page));
+    var noText = await Read(400, """{"ok":false,"code":"CHARACTER_MISMATCH"}""", "application/json");
+    Check(noText.SiteText == "" && RefusalLineGate.Line(noText).EndsWith("CHARACTER_MISMATCH: (no text)", StringComparison.Ordinal), "no error field");
+    var gate = new RefusalLineGate();
+    Check(gate.Allow(catalog, 1_000) is not null && gate.Allow(catalog, 1_000 + RefusalLineGate.CollapseMilliseconds - 1) is null, "the same line within 60 s was written twice");
+    Check(gate.Allow(noText, 1_500) is not null, "a different line was collapsed");
+    Check(gate.Allow(catalog, 1_000 + RefusalLineGate.CollapseMilliseconds) is not null, "the same line after 60 s was not written again");
+    for (var i = 0; i < 200; i++) gate.Allow(new GillionsSyncRejectedException("X" + i, "x", 400) { ServerCode = "X" + i }, 2_000);
+    var shared = new RefusalLineGate();
+    var allowed = 0;
+    await Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Task.Run(() => { if (shared.Allow(catalog, 5_000) is not null) Interlocked.Increment(ref allowed); })));
+    Check(allowed == 1, $"16 threads wrote the same line {allowed} times");
+});
+
 Console.WriteLine($"Sync reliability fixtures: {cases - failures.Count}/{cases} passed, {assertions} assertions. Synthetic, not live network evidence.");
 return failures.Count == 0 ? 0 : 1;
 

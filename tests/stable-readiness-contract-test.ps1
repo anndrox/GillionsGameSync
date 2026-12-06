@@ -38,7 +38,7 @@ $presenceBody = $plugin.Substring($presenceStart, $presenceEnd - $presenceStart)
 # a renewal is dispatched whenever the lease is no longer fresh.
 $leaseClear = 'if (!permissionAuthority.Fresh(Environment.TickCount64)) ClearRetainerServerAcceptance();'
 if ($presenceBody.IndexOf($leaseClear, [StringComparison]::Ordinal) -lt 0 -or
-    $presenceBody.IndexOf($leaseClear, [StringComparison]::Ordinal) -ge $presenceBody.IndexOf('_ = SendRetainerPresenceAsync', [StringComparison]::Ordinal)) {
+    $presenceBody.IndexOf($leaseClear, [StringComparison]::Ordinal) -ge $presenceBody.IndexOf('_ = Task.Run(() => SendRetainerPresenceAsync(', [StringComparison]::Ordinal)) {
     throw 'Stable Retainer acceptance must clear with an expired lease before heartbeat renewal is dispatched.'
 }
 if ($policy -notmatch '"GillionsGameSync",\s*"stable",\s*true' -or

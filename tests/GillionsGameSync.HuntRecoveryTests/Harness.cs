@@ -91,6 +91,8 @@ public sealed partial class Plugin : IDisposable {
     private string nextPresence="";
     private string responseOrigin="https://gillions.app";
     private bool HuntFocusEligible()=>false;
+    // 0.0.121 item 2: the refused-upload line gate ReadPersonalUploadFailureAsync writes through.
+    private readonly RefusalLineGate refusalLines=new();
     // Hunt sync hotfix boundary: journal/contact hooks are recorded, not written.
     private readonly TransportBackoff presenceBackoff=new();
     private readonly ClockSkew siteClock=new();
@@ -132,7 +134,7 @@ public sealed partial class Plugin : IDisposable {
     internal string Character=>HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId);
     internal SyncRequestPermit Permit()=>lifetime.Capture(SyncRequestMode.Personal,activeRetainerCharacterContentId,configuration.ActiveSession,configuration.ActiveSession!.Origin,"fixture-token-at-least-twenty-four");
     // A renewal as SendCurrentRetainerPresence now sends it: acceptance is cleared only when the lease is not fresh.
-    internal async Task Renew(string json) {nextPresence=json;if(!permissionAuthority.Fresh(Environment.TickCount64))ClearRetainerServerAcceptance();await SendRetainerPresenceAsync(Permit(),new());}
+    internal async Task Renew(string json) {nextPresence=json;if(!permissionAuthority.Fresh(Environment.TickCount64))ClearRetainerServerAcceptance();await SendRetainerPresenceAsync(Permit(),new(),default);}
     internal DateTime HuntFresh=>FreshFrom("personalHunts");
     internal HuntSyncOutbox Outbox=>configuration.HuntSyncOutbox;
     internal string GrantHash=>huntGrantHash;
@@ -140,7 +142,7 @@ public sealed partial class Plugin : IDisposable {
     internal DateTime Floor=>HuntFloor();
     internal void LoadOutbox(HuntSyncOutbox outbox)=>configuration.HuntSyncOutbox=outbox;
     internal PairedSession Session {get=>configuration.ActiveSession!;set=>configuration.ActiveSession=value;}
-    internal async Task Presence(string json,string origin="https://gillions.app") {nextPresence=json;responseOrigin=origin;ClearRetainerServerAcceptance();await SendRetainerPresenceAsync(Permit(),new());}
+    internal async Task Presence(string json,string origin="https://gillions.app") {nextPresence=json;responseOrigin=origin;ClearRetainerServerAcceptance();await SendRetainerPresenceAsync(Permit(),new(),default);}
     internal PersonalPreparedSnapshot? Prepare(string payload) {
         // Same published freshness/permission filter and preparation call as TickPersonalSync.
         if(!PersonalEnabled("hunt_bills")||!huntCoverageAccepted||!personalAccepted.Contains("hunt_bills"))return null;

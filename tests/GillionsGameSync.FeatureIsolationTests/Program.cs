@@ -361,9 +361,14 @@ Case("B10 overhead: Run with 20 features adds under 5 µs per frame and allocate
     void Gated() { iso.BeginFrame(); foreach (var name in names) observation.Run(name, sink, now, tick); iso.EndFrame(); }
     void Direct() { foreach (var _ in names) tick(sink, now); }
     for (var i = 0; i < 2_000; i++) { Gated(); Direct(); }
-    var allocated = GC.GetAllocatedBytesForCurrentThread();
-    for (var i = 0; i < 10_000; i++) Gated();
-    allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+    // 0.0.121: a tiered-JIT promotion inside one window can allocate once (12,336 bytes in about 1 run in 3, only with tiered
+    // PGO on; 0 in every run with it off). A per-frame allocation shows in every window, so the least of three is the measure.
+    var allocated = long.MaxValue;
+    for (var window = 0; window < 3; window++) {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 10_000; i++) Gated();
+        allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
     const int frames = 100_000;
     var added = new double[frames];
     for (var i = 0; i < frames; i++) {
@@ -394,6 +399,108 @@ Case("P1 pre-JIT skips generic, abstract, bodiless and [UnmanagedCallersOnly] me
     Check(stopped.Canceled && stopped.Prepared == 0, "cancel did not stop it");
     var result = PreJit.Run(typeof(FeatureIsolation).Assembly, CancellationToken.None);
     Check(!result.Canceled && result.Prepared > 100 && result.Failed == 0 && result.Prepared == result.Total, $"prepared {result.Prepared}/{result.Total}, failed {result.Failed}");
+});
+
+// ---- 0.0.121 item 4: the load hold, the stagger and the sheet warm-up ----
+
+Case("L1 the hold: held until the warm-up finishes, then released once with the held frame count", () => {
+    var hold = new LoadHold(1_000);
+    var held = 0;
+    for (var t = 1_000L; t < 2_000; t += 16) { Check(hold.Hold(t, out var none) && none is null, "not held before the warm-up finished"); held++; }
+    Check(!hold.Warmed(), "the worker was told the hold had already ended");
+    Check(!hold.Hold(2_000, out var release) && release is { Capped: false } r && r.HeldFrames == held && r.HeldMilliseconds == 1_000,
+        $"release: {release}");
+    for (var t = 2_016L; t < 10_000; t += 16) Check(!hold.Hold(t, out var again) && again is null, "released twice or held again");
+    Check(hold.HeldFrames == held, "frames counted after the release");
+});
+
+Case("L2 the 5 s cap: a hung warm-up still releases, as capped; the worker then writes the late line itself", () => {
+    // Literal times: the cap is the design's 5 s, not whatever the constant says.
+    var hold = new LoadHold(0);
+    Check(hold.Hold(4_999, out _), "released before the cap");
+    Check(!hold.Hold(5_000, out var release) && release is { Capped: true, HeldFrames: 1 }, $"cap release at 5 s: {release}");
+    Check(hold.Warmed(), "the worker finishing after the cap was not told to write the late line");
+    Check(!hold.Hold(5_016, out var again) && again is null, "a second release");
+    var late = new LoadHold(0);
+    Check(!late.Warmed(), "worker told late before any cap");
+    Check(!late.Hold(5_500, out var normal) && normal is { Capped: false }, "warmed before the frame saw the cap: not a normal release");
+});
+
+Case("L3 the cap race: the worker and the frame settle on exactly one outcome line, 2,000 races", () => {
+    for (var i = 0; i < 2_000; i++) {
+        var hold = new LoadHold(0);
+        var workerLate = false;
+        using var go = new ManualResetEventSlim();
+        var worker = Task.Run(() => { go.Wait(); workerLate = hold.Warmed(); });
+        go.Set();
+        hold.Hold(LoadHold.CapMilliseconds, out var release);
+        worker.Wait();
+        Check(release is not null && release.Value.Capped == workerLate,
+            $"race {i}: capped {release?.Capped}, worker late {workerLate} (one line each way, never two or none)");
+    }
+});
+
+Case("L4 the stagger: frame 1 runs all but the Hunt and presence groups; Hunt and its readers on 2; presence senders (private uploads too) on 3", () => {
+    var iso = new FeatureIsolation(() => 0);
+    string[] hunt = ["Hunt observation", "Hunt bills", "Hunt awareness", "dashboard", "Hunts tab", "Hunt progress display"];
+    string[] presence = ["presence", "Hunt focus", "travel upload", "private uploads"];
+    string[] first = ["session context", "sharing permissions", "private permission changes", "Hunt observation reset", "duty state",
+        "FATE observation", "market", "Party Finder", "Retainer ventures", "settings save", "status display"];
+    iso.BeginFrame(); iso.EndFrame(); // a frame before the hold ended (held frames never begin one; this proves an earlier frame is harmless)
+    iso.ReleaseHold();
+    for (var f = 1; f <= 5; f++) {
+        iso.BeginFrame();
+        Check(iso.StaggerFrameNow == (f <= FeatureRegistry.StaggerFrames ? f : 0), $"frame {f}: stagger frame {iso.StaggerFrameNow}");
+        foreach (var name in first) Check(iso.Enter(name, out _) == FeatureIsolation.Gate.Run, $"frame {f}: {name} did not run");
+        foreach (var name in hunt) Check(iso.Enter(name, out _) == (f >= 2 ? FeatureIsolation.Gate.Run : FeatureIsolation.Gate.Deferred), $"frame {f}: {name}");
+        foreach (var name in presence) Check(iso.Enter(name, out _) == (f >= 3 ? FeatureIsolation.Gate.Run : FeatureIsolation.Gate.Deferred), $"frame {f}: {name}");
+        iso.EndFrame();
+    }
+    var fresh = new FeatureIsolation(() => 0);
+    fresh.BeginFrame();
+    Check(fresh.Enter("Hunt observation", out _) == FeatureIsolation.Gate.Run && fresh.Enter("presence", out _) == FeatureIsolation.Gate.Run,
+        "no stagger without a hold release");
+});
+
+Case("L5 the stagger groups: session context and sharing permissions are never staggered; no other core is; every name is registered", () => {
+    Check(!FeatureRegistry.StaggerFrame.ContainsKey("session context") && !FeatureRegistry.StaggerFrame.ContainsKey("sharing permissions"),
+        "session context and sharing permissions must run on frame 1 (Reviewer condition d)");
+    foreach (var (name, frame) in FeatureRegistry.StaggerFrame) {
+        Check(FeatureRegistry.IsRegistered(name), name + " is not a registered component");
+        Check(frame is >= 2 and <= FeatureRegistry.StaggerFrames, name + " has frame " + frame);
+        var spec = FeatureRegistry.Find(name);
+        Check(spec.Kind == ComponentKind.Feature || name == "presence", name + " is core or a container: only presence may be staggered");
+    }
+    Check(FeatureRegistry.StaggerFrame["Hunt observation"] == FeatureRegistry.StaggerFrame.Where(p => p.Value < 3).Min(p => p.Value),
+        "a Hunt reader is staggered before Hunt observation");
+});
+
+Case("L6 a staggered tick is a skip, not a failure: Hunt observation reads unchanged, nothing pauses, no budget charge", () => {
+    var warnings = 0;
+    var iso = new FeatureIsolation(() => 0);
+    var observation = new BackgroundObservation((_, _) => warnings++, iso);
+    iso.ReleaseHold();
+    iso.BeginFrame();
+    var called = 0;
+    Check(!observation.Run("Hunt observation", 0, DateTime.UtcNow, (_, _) => { called++; return true; }, false), "a staggered observation read as changed");
+    Check(observation.Run("presence", 0, DateTime.UtcNow, (_, _) => called++), "a staggered tick read as a failure");
+    Check(called == 0 && warnings == 0 && !iso.IsPaused("Hunt observation") && !iso.IsPaused("presence"), "a staggered tick ran, warned or paused");
+    iso.EndFrame();
+    iso.BeginFrame();
+    Check(observation.Run("Hunt observation", 0, DateTime.UtcNow, (_, _) => { called++; return true; }, false) && called == 1, "frame 2: Hunt observation did not run");
+});
+
+Case("L7 the sheet warm-up: per-step ms, a failing step is counted and named, cancel stops before the next step and reports nothing", () => {
+    var ran = new List<string>();
+    var result = PreJit.WarmUp([
+        new("A", () => ran.Add("A")), new("B", () => throw new InvalidOperationException("fixture")), new("C", () => ran.Add("C")),
+    ], CancellationToken.None);
+    Check(!result.Canceled && result.Failed == 1 && ran.SequenceEqual(["A", "C"]), $"result {result}");
+    Check(System.Text.RegularExpressions.Regex.IsMatch(result.Steps, @"^A \d+, B \d+ failed, C \d+$"), "steps: " + result.Steps);
+    using var cancel = new CancellationTokenSource();
+    ran.Clear();
+    var stopped = PreJit.WarmUp([new("A", () => { ran.Add("A"); cancel.Cancel(); }), new("B", () => ran.Add("B"))], cancel.Token);
+    Check(stopped.Canceled && stopped.Steps == "" && ran.SequenceEqual(["A"]), $"cancel: {stopped}, ran {string.Join(",", ran)}");
 });
 
 Console.WriteLine($"Feature isolation fixtures: {cases - failures.Count}/{cases} passed, {assertions} assertions. Synthetic, fake clock.");

@@ -89,7 +89,8 @@ if (args.Length == 2 && args[0] == "--catalog") {
 var now = new DateTime(2026, 10, 2, 12, 0, 0, DateTimeKind.Utc);
 var key = HuntBillRetentionPolicy.CharacterKey(123456789);
 HuntBillObservation Bill(byte type = 0, int kills = 1, uint order = 1) => new(type, type == 4 ? "weekly" : "daily", 1, order, 2000001,
-    [new(0, 1, 100, 200, 300, 0, 3, kills, 1, 1)], now, "synthetic-game", "0.0.68.0");
+    [new(0, 1, 100, 200, 300, 0, 3, kills, 1, 1)], now, "synthetic-game", HuntBillRetentionPolicy.RunningCollectorVersion);
+// 0.0.121 item 1: exports carry only bills stamped by the running build, so the fixture stamps that version (was "0.0.68.0").
 int checks = 0;
 void Check(bool value, string name) { checks++; if (!value) throw new Exception(name); }
 bool Refused(Func<string> action) { try { action(); return false; } catch (InvalidOperationException) { return true; } }

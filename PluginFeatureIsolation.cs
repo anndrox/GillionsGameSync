@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using Dalamud.Plugin.Services;
 
 namespace GillionsGameSync;
 
@@ -16,6 +17,14 @@ public sealed partial class Plugin {
     private bool firstFrameReported, firstCharacterFrameReported;
     private readonly CancellationTokenSource preJitCancellation = new();
     private Task? preJit;
+    // 0.0.121 item 4: replaced in StartPreJit, so the 5 s cap counts from the worker's start.
+    private LoadHold loadHold = new(Environment.TickCount64);
+    private volatile WarmUpSummary? warmUpSummary;
+
+    private sealed record WarmUpSummary(PreJit.Result Jit, PreJit.WarmResult Sheets) {
+        internal string Text => string.Create(CultureInfo.InvariantCulture,
+            $"pre-JIT {Jit.Prepared} methods {Jit.ElapsedMilliseconds} ms, {Jit.Failed} failed; sheets {Sheets.ElapsedMilliseconds} ms ({Sheets.Steps}), {Sheets.Failed} failed");
+    }
 
     private FeatureIsolation NewFeatureIsolation() => new() {
         Paused = (spec, lane, cause) => pauseNotes.Enqueue((spec, lane, cause)),
@@ -118,12 +127,54 @@ public sealed partial class Plugin {
     private void StartPreJit() {
         var token = preJitCancellation.Token;
         var assembly = typeof(Plugin).Assembly;
+        var hold = loadHold = new LoadHold(Environment.TickCount64);
+        var steps = HuntSheetWarmUp(dataManager);
         preJit = Task.Run(() => {
-            var result = PreJit.Run(assembly, token);
-            if (!result.Canceled)
-                log.Information("Game Sync pre-JIT: {Prepared} methods in {Milliseconds} ms on a worker ({Failed} failed).",
-                    result.Prepared, result.ElapsedMilliseconds, result.Failed);
+            var jit = PreJit.Run(assembly, token);
+            var sheets = jit.Canceled ? default : PreJit.WarmUp(steps, token);
+            // Reviewer (item 4): once Dispose has canceled the token, the worker logs nothing and touches no plugin state.
+            if (token.IsCancellationRequested) return;
+            var summary = new WarmUpSummary(jit, sheets);
+            warmUpSummary = summary;
+            if (hold.Warmed() && !token.IsCancellationRequested)
+                log.Information("Game Sync warm-up finished after the hold: {Summary}.", summary.Text);
         });
+    }
+
+    // The sheets the first Hunt read loads (HuntBillLocalView), in the language that read uses: Dalamud passes no language,
+    // so Lumina's default. Each step also reads a row and starts an enumeration, so the row-reader code is compiled too.
+    private static PreJit.WarmStep[] HuntSheetWarmUp(IDataManager data) => [
+        Sheet<Lumina.Excel.Sheets.MobHuntOrderType>(data), Sheet<Lumina.Excel.Sheets.MobHuntTarget>(data),
+        Sheet<Lumina.Excel.Sheets.BNpcName>(data), Sheet<Lumina.Excel.Sheets.EventItem>(data),
+        Sheet<Lumina.Excel.Sheets.TerritoryType>(data), Sheet<Lumina.Excel.Sheets.Map>(data), Sheet<Lumina.Excel.Sheets.Fate>(data),
+        new("MobHuntOrder", () => {
+            var sheet = data.GetSubrowExcelSheet<Lumina.Excel.Sheets.MobHuntOrder>();
+            _ = sheet.HasRow(1);
+            foreach (var rows in sheet) { _ = rows.RowId; break; }
+        }),
+    ];
+
+    private static PreJit.WarmStep Sheet<T>(IDataManager data) where T : struct, Lumina.Excel.IExcelRow<T> =>
+        new(typeof(T).Name, () => {
+            var sheet = data.GetExcelSheet<T>();
+            _ = sheet.HasRow(1);
+            _ = sheet.GetRowOrDefault(1);
+            foreach (var row in sheet) { _ = row.RowId; break; }
+        });
+
+    // Framework thread, first thing each frame after local consent. True: this frame is held (no component runs).
+    private bool HoldForWarmUp() {
+        if (loadHold.Hold(Environment.TickCount64, out var release)) return true;
+        if (release is not { } ended) return false;
+        Isolation.ReleaseHold();
+        var seconds = (ended.HeldMilliseconds / 1000.0).ToString("0.00", CultureInfo.InvariantCulture);
+        if (ended.Capped)
+            log.Information("Game Sync warm-up: held {Frames} frames, {Seconds} s; still warming at the {Cap} s cap, so features started anyway.",
+                ended.HeldFrames, seconds, LoadHold.CapMilliseconds / 1000);
+        else
+            log.Information("Game Sync warm-up: held {Frames} frames, {Seconds} s ({Summary}).", ended.HeldFrames, seconds,
+                warmUpSummary?.Text ?? "no summary");
+        return false;
     }
 
     // Dispose: cancel, wait at most 250 ms, never hang.

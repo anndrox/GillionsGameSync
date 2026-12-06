@@ -46,6 +46,8 @@ public sealed partial class Plugin {
 
     private void JournalAdd(in JournalEntry entry) => journal?.Add(entry);
 
+    private readonly RefusalLineGate refusalLines = new();
+
     // Any failure that reached (or failed to reach) Gillions. Returns the failure kind.
     private SyncFailureKind SyncFailed(SyncCategory category, Exception? error, TimeSpan wait) {
         var kind = TransportRetryPolicy.Classify(error);
@@ -61,6 +63,10 @@ public sealed partial class Plugin {
         if (dropped) health.Refused(category, (error as GillionsHttpException)?.ServerCode);
         // Release B point 6: "this build can't send it" 3 times pauses only the matching lane (any thread).
         Isolation.Refused(category, (error as GillionsHttpException)?.ServerCode);
+        // 0.0.121 item 2: a refusal read elsewhere (presence, sections, links) gets the same one line; one already
+        // written at its read point within 60 s is not repeated. Never the journal.
+        if (error is GillionsSyncRejectedException refused && refusalLines.Allow(refused, now) is { } line)
+            log.Information("{Line}", line);
         JournalAdd(new JournalEntry(DateTime.UtcNow, category, dropped ? JournalEvent.Dropped : JournalEvent.Retry) {
             Reason = reason, Code = (error as GillionsHttpException)?.ServerCode, Status = (error as GillionsHttpException)?.Status is > 0 and var s ? s : null,
             Wait = wait.TotalSeconds, Next = DateTime.UtcNow + wait,
@@ -183,6 +189,18 @@ public sealed partial class Plugin {
         if (!HasPairedSession || activeOwnedState is null) return freshFrom;
         return HuntSyncOutboxPolicy.Floor(configuration.HuntSyncOutbox, HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId),
             huntGrantHash.Length > 0 ? huntGrantHash : null, freshFrom);
+    }
+
+    // 0.0.121 item 1: one INF line per session for each distinct set of kept bills an upload leaves out because an older
+    // build observed them. Bill numbers and versions only. Called only where a Hunt upload has just been prepared.
+    private string huntSkipNoted = "";
+    private void NoteSkippedHuntBills(string key, DateTime floor) {
+        var skipped = new HuntBillRetentionPolicy(configuration.HuntBills).SkippedForVersion(key, floor);
+        if (skipped.Length == 0) return;
+        var text = string.Join(", ", skipped.Select(s => FormattableString.Invariant($"bill {s.BillTypeId} ({s.CollectorVersion})")));
+        if (text == huntSkipNoted) return;
+        huntSkipNoted = text;
+        log.Information("{Line}", $"Gillions Hunt upload skips bills kept from an older Game Sync: {text}. Gillions can't check them against {HuntBillRetentionPolicy.RunningCollectorVersion}.");
     }
 
     // Called from permission reconciliation (framework thread). Explicit revoke or

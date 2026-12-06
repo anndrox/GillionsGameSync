@@ -49,6 +49,7 @@ public sealed partial class Plugin {
         if (!personalPacer.CanSend(clock, hunt: true)) return;
         var preparation = huntSplitUpload.Prepare(revision, sample, now, clock, () => huntLocal.PrivateBills(key, floor));
         if (preparation is null) return;
+        NoteSkippedHuntBills(key, floor);
         personalPacer.Record(clock);
         var permit = CapturePermit(SyncRequestMode.Personal);
         if (!personalCancellation.TryGetValue("hunt_bills", out var feature)) {
