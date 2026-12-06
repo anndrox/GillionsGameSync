@@ -96,7 +96,11 @@ public sealed partial class Plugin {
         }
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         Observe("market permission", now, static (plugin, _) => plugin.marketContributor.SetEnabled(plugin.MarketEnabled));
-        Observe("travel permission", now, static (plugin, _) => plugin.travelLocal.SetEnabled(plugin.TravelEnabled));
+        Observe("travel permission", now, static (plugin, _) => {
+            plugin.travelLocal.SetEnabled(plugin.TravelEnabled);
+            // Release B: permission off drops the pending travel sample even while travel upload is paused.
+            if (!plugin.TravelEnabled) plugin.ClearTravelPending();
+        });
 #endif
         Observe("Party Finder permission", now, static (plugin, _) => plugin.partyFinderContributor.SetEnabled(plugin.PartyFinderContributionEnabled));
     }

@@ -336,8 +336,22 @@ internal sealed class SyncHealth {
     internal void Clear() => refused.Clear();
     internal bool AnyRefused => refused.Count > 0;
 
+    // Release B point 6: a feature paused for this session. `shown` is its permission; a paused feature whose
+    // permission is off drops out of the level and the tooltip. Kept until reload.
+    private readonly List<(string Label, string Cause, Func<bool>? Shown)> paused = [];
+    internal void Paused(string label, string cause, Func<bool>? shown) {
+        if (!paused.Exists(entry => entry.Label == label)) paused.Add((label, cause, shown));
+    }
+    private bool AnyPausedShown() {
+        foreach (var entry in paused) if (Shown(entry.Shown)) return true;
+        return false;
+    }
+    private static bool Shown(Func<bool>? shown) {
+        try { return shown?.Invoke() ?? true; } catch (Exception) { return true; }
+    }
+
     internal SyncHealthLevel Level(ContactMonitor contact, BehindTracker behind, long now, int? clockAhead = null) =>
-        refused.Count > 0 || contact.Lost && now - contact.LostAt >= RedAfterMilliseconds ? SyncHealthLevel.Red
+        refused.Count > 0 || AnyPausedShown() || contact.Lost && now - contact.LostAt >= RedAfterMilliseconds ? SyncHealthLevel.Red
         : contact.Lost || behind.Any(now) || clockAhead is not null ? SyncHealthLevel.Amber
         : SyncHealthLevel.Green;
 
@@ -354,6 +368,8 @@ internal sealed class SyncHealth {
         if (behind.Line(now, nextTry) is { } behindLine) lines.Add(behindLine + ".");
         foreach (var (category, code) in refused)
             lines.Add(BehindTracker.Label(category) + ": paused by Gillions" + (code is null ? "." : " (" + code + ")."));
+        foreach (var (label, cause, shown) in paused)
+            if (Shown(shown)) lines.Add(label + ": paused for this session (" + cause + ").");
         return lines.Count == 0 ? "In contact with Gillions. Nothing is waiting to sync." : string.Join('\n', lines);
     }
 }

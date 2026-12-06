@@ -18,7 +18,7 @@ namespace GillionsGameSync;
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
 // email, IP or exception message can be written. The frame thread only enqueues.
 
-internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck }
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget }
 internal enum JournalReason { None, Timeout, Connection, Dns, ServerError, ServerWait, RateLimited, Refused, NotCurrent, InvalidResponse, Canceled, Local, Permission, Capacity, Shown, Unsupported, NoCommand, NotGillions }
 
 internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category, JournalEvent Event) {
@@ -46,6 +46,12 @@ internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category
     internal string? Character { get; init; }
     internal int? Seconds { get; init; }
     internal SelfCheckFacts? Check { get; init; }
+    // Release B (points 6 and 9): a registered component name, a private-uploads lane, an exception type name, a p95 range.
+    internal string? Feature { get; init; }
+    internal PausedLane Lane { get; init; }
+    internal string? ErrorType { get; init; }
+    internal int? LowMicroseconds { get; init; }
+    internal int? HighMicroseconds { get; init; }
 }
 
 internal static class Journal {
@@ -54,6 +60,11 @@ internal static class Journal {
 
     internal static string? SafeCode(string? code) => code is not null && CodePattern.IsMatch(code) ? code : null;
     internal static string? SafeId(string? id) => id is not null && IdPattern.IsMatch(id) ? id : null;
+    // Release B: a .NET exception type name only (never a message), and a component name from the registry only.
+    private static readonly Regex ErrorTypePattern = new("^[A-Z][A-Za-z0-9]{0,54}Exception$", RegexOptions.CultureInvariant);
+    internal const string TotalFeature = "all features";
+    internal static string? SafeErrorType(string? name) => name is not null && ErrorTypePattern.IsMatch(name) ? name : null;
+    internal static string? SafeFeature(string? name) => name is not null && (name == TotalFeature || FeatureRegistry.IsRegistered(name)) ? name : null;
 
     // First 8 hex of a server snapshot id (a GUID); anything else is dropped.
     internal static string? ReceiptId(string? snapshotId) =>
@@ -71,7 +82,8 @@ internal static class Journal {
     };
 
     internal static string EventText(JournalEvent e) => e switch {
-        JournalEvent.SyncNow => "syncnow", JournalEvent.CaughtUp => "caughtup", JournalEvent.SelfCheck => "selfcheck", _ => e.ToString().ToLowerInvariant(),
+        JournalEvent.SyncNow => "syncnow", JournalEvent.CaughtUp => "caughtup", JournalEvent.SelfCheck => "selfcheck",
+        JournalEvent.UnderBudget => "underbudget", _ => e.ToString().ToLowerInvariant(),
     };
 
     internal static string ReasonText(JournalReason r) => r switch {
@@ -91,7 +103,8 @@ internal static class Journal {
     internal static void Write(Utf8JsonWriter w, in JournalEntry e) {
         w.WriteStartObject();
         w.WriteString("t", e.At.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
-        w.WriteString("c", e.Category is { } c ? CategoryText(c) : e.Event is JournalEvent.Lost or JournalEvent.Back ? "contact" : "sync");
+        w.WriteString("c", e.Category is { } c ? CategoryText(c) : e.Event is JournalEvent.Lost or JournalEvent.Back ? "contact"
+            : e.Event is JournalEvent.Paused or JournalEvent.Slow or JournalEvent.UnderBudget ? "feature" : "sync");
         w.WriteString("e", EventText(e.Event));
         if (SafeId(e.Id) is { } id) w.WriteString("id", id);
         if (e.Queue is { } q) w.WriteNumber("q", q);
@@ -124,6 +137,11 @@ internal static class Journal {
         }
         if (e.Character is { } character && Regex.IsMatch(character, "^[0-9a-f]{8}$")) w.WriteString("char", character);
         if (e.Seconds is { } seconds) w.WriteNumber("s", seconds);
+        if (SafeFeature(e.Feature) is { } feature) w.WriteString("f", feature);
+        if (e.Lane is PausedLane.Hunt or PausedLane.Submarine) w.WriteString("lane", e.Lane == PausedLane.Hunt ? "hunt" : "submarine");
+        if (SafeErrorType(e.ErrorType) is { } errorType) w.WriteString("error", errorType);
+        if (e.LowMicroseconds is { } low) w.WriteNumber("p95_lo_us", low);
+        if (e.HighMicroseconds is { } high) w.WriteNumber("p95_hi_us", high);
         if (e.Check is { } check) {
             w.WriteStartObject("check");
             w.WriteString("plugin", SelfCheckFacts.SafeVersion(check.Plugin));

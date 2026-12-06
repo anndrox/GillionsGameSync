@@ -295,7 +295,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         this.log = log;
         backgroundObservation = new((component, error) =>
             log.Warning("Gillions background observation failed in {Component} ({ExceptionType}).\n{StackTrace}",
-                component, error.GetType().Name, error.StackTrace ?? ""));
+                component, error.GetType().Name, error.StackTrace ?? ""), NewFeatureIsolation());
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         this.marketConditions = marketConditions;
         playerState = travelPlayerState;
@@ -370,11 +370,15 @@ public sealed partial class Plugin : IDalamudPlugin {
         commands.AddHandler(CommandName, new CommandInfo(OnCommand) { HelpMessage = "Open Gillions Game Sync; 'sync' syncs now and 'pair' opens connection setup." });
         pluginInterface.UiBuilder.Draw += DrawSettings;
         pluginInterface.UiBuilder.OpenConfigUi += OpenSettings;
+        // Release B: Dalamud shows "Open" beside "Settings" only when OpenMainUi is handled.
+        pluginInterface.UiBuilder.OpenMainUi += OpenMain;
         gameInventory.InventoryChangedRaw += OnInventoryChangedRaw;
         unlockState.Unlock += OnProgressionUnlock;
         chatGui.LogMessage += OnLogMessage;
         chatGui.ChatMessage += OnChatMessage;
         StartJournal();
+        // Release B item 2(a): compile the plugin's own code on a worker before the first frame needs it.
+        StartPreJit();
         framework.Update += OnFrameworkUpdate;
     }
 
@@ -398,6 +402,9 @@ public sealed partial class Plugin : IDalamudPlugin {
     }
 
     private void OpenSettings() { publicUi.ShowSettings(); settingsVisible = true; }
+
+    // The installer's "Open" button: the same main window as /gillionssync with no argument.
+    private void OpenMain() { publicUi.ShowMain(); settingsVisible = publicUi.Visible; }
 
     // Pairing code is entered locally by the user in the plugin configuration UI.
     // It is single-use; Gillions returns a revocable per-device credential.
@@ -675,6 +682,8 @@ public sealed partial class Plugin : IDalamudPlugin {
     private void OnFrameworkUpdate(IFramework frameworkInstance) {
         if (disposed) return;
         var now = DateTime.UtcNow;
+        var frameStarted = Stopwatch.GetTimestamp();
+        Isolation.BeginFrame();
         try {
             Observe("sync reliability", now, static (plugin, at) => plugin.TickReliability(at));
             Observe("observation recovery", now, static (plugin, _) => {
@@ -694,6 +703,9 @@ public sealed partial class Plugin : IDalamudPlugin {
             frameworkTickContentId = null;
             Observe("settings save", now, static (plugin, _) => plugin.FlushConfigurationSave());
             Observe("status display", now, static (plugin, _) => plugin.PublishUiState());
+            Isolation.EndFrame();
+            DrainPauseNotes();
+            ReportFirstFrame(frameStarted);
         }
     }
 
@@ -713,12 +725,8 @@ public sealed partial class Plugin : IDalamudPlugin {
             Observe("pairing destination notice", now, static (plugin, _) => plugin.ShowPairingDestinationNotice());
         Observe("sharing permissions", now, static (plugin, _) => plugin.ReconcilePermissions());
         Observe("Party Finder", now, static (plugin, now) => plugin.partyFinderContributor.Tick(now));
-        var huntChanged = false;
-        try {
-            huntChanged = TickHuntObservation(now);
-        } catch (Exception error) {
-            backgroundObservation.Report("Hunt observation", error);
-        }
+        // Release B: registered and counted like the others; a paused, deferred or failed tick reads as unchanged.
+        var huntChanged = backgroundObservation.Run("Hunt observation", this, now, static (plugin, at) => plugin.TickHuntObservation(at), false);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
 #if GILLIONS_TEST_BUILD
         Observe("dashboard", now, static (plugin, at) => plugin.dashboardLocal.Tick(at));
@@ -728,6 +736,9 @@ public sealed partial class Plugin : IDalamudPlugin {
         Observe("travel observation", now, static (plugin, at) => plugin.travelLocal.Tick(at));
         Observe("travel upload", now, static (plugin, at) => plugin.TickTravelSync(at));
 #if GILLIONS_TEST_BUILD
+        Observe("appearance permission", now, static (plugin, at) => {
+            if (!plugin.AppearanceAuthorized(at) && plugin.appearanceGrant is not null) plugin.PauseAppearance();
+        });
         Observe("character appearance", now, static (plugin, at) => plugin.TickAppearance(at));
         Observe("Watched FATEs", now, static (plugin, _) => plugin.TickWatchedFates());
         Observe("desynthesis results", now, static (plugin, _) => plugin.TickDesynthesis());
@@ -751,6 +762,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         Observe("Hunt bills", now, static (plugin, at) => plugin.TickHuntSplit(at));
 #endif
+        Observe("private permission changes", now, static (plugin, _) => plugin.ApplyPrivatePermissionChanges());
         backgroundObservation.Run("private uploads", (Plugin: this, HuntChanged: huntChanged), now,
             static (state, at) => state.Plugin.TickPersonalSync(at, prompt: state.HuntChanged));
         Observe("Hunt focus", now, static (plugin, at) => plugin.TickHuntFocus(at));
@@ -1668,7 +1680,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                         huntLocal.Tick(DateTime.UtcNow, force: true);
                         RecordDiagnostic(huntLocal.LastDiagnostic);
                     }
-                    if (HasPairedSession && activeOwnedState is not null && clientState.IsLoggedIn)
+                    // Release B: Sync now does not resume a paused feature.
+                    if (HasPairedSession && activeOwnedState is not null && clientState.IsLoggedIn && !Isolation.IsPaused("private uploads"))
                         TickPersonalSync(DateTime.UtcNow, prompt: true);
                 }
 #endif
@@ -1710,6 +1723,9 @@ public sealed partial class Plugin : IDalamudPlugin {
                 var permit = captured.Permit;
                 var budget = new NativeRowBudget();
                 (long Inventory, long Unlock, uint Territory, uint Map)? revision = null;
+                // Release B: one summary line per scope, not one INF line per tick while the scan is pending.
+                var collectTicks = 0;
+                double collectTotalMs = 0, collectMaxMs = 0;
                 while (true) {
                     var more = await framework.RunOnTick(() => {
                         RequirePermit(permit);
@@ -1740,14 +1756,19 @@ public sealed partial class Plugin : IDalamudPlugin {
                             withheld.Add(scope + ":" + NativeAvailability.StaleContext);
                             return Array.Empty<GameSnapshot>();
                         } finally {
-                            if (captured.RecordDiagnostics)
-                                RecordDiagnostic($"Native collection [{scope}]: {stopwatch.Elapsed.TotalMilliseconds:N2} ms on framework thread.");
+                            var tickMs = stopwatch.Elapsed.TotalMilliseconds;
+                            collectTicks++;
+                            collectTotalMs += tickMs;
+                            if (tickMs > collectMaxMs) collectMaxMs = tickMs;
+                            if (captured.RecordDiagnostics) log.Debug("[Gillions diagnostics] Native collection [{Scope}] tick {Tick}: {Milliseconds:N2} ms", scope, collectTicks, tickMs);
                         }
                     }, delayTicks: 1, cancellationToken: permit.Cancellation);
                     if (more is null) continue;
                     captured = captured with { Snapshots = [.. captured.Snapshots, .. more] };
                     break;
                 }
+                if (captured.RecordDiagnostics && collectTicks > 0)
+                    RecordDiagnostic(NativeCollectionSummary(scope, collectTicks, collectTotalMs, collectMaxMs));
             }
             var snapshots = captured.Snapshots;
             if (captured.GilEvents.Length > 0 || snapshots.Any(snapshot => snapshot.AcknowledgedEventIds is { Length: > 0 })) {
@@ -2665,20 +2686,16 @@ public sealed partial class Plugin : IDalamudPlugin {
     }
 
     private void TickPersonalSync(DateTime now, bool prompt = false) {
-        foreach (var resource in PersonalSyncPolicy.Resources) {
-            var enabled = PersonalEnabled(resource);
-            if (resource == "hunt_bills" && !enabled) huntCoverageSync.Clear();
-            var before = resource == "hunt_bills" ? observedPersonalHunts : observedPersonalSubmarines;
-            if (before && !enabled && personalCancellation.Remove(resource, out var canceled)) { canceled.Cancel(); canceled.Dispose(); }
-            if (resource == "hunt_bills") observedPersonalHunts = enabled; else observedPersonalSubmarines = enabled;
-        }
+        // Also a core component of its own ("private permission changes"), so it runs while this feature is paused.
+        ApplyPrivatePermissionChanges();
 #if !GILLIONS_TEST_BUILD
-        // P6: Hunts have their own lane, deadline and retry state.
-        TickHuntCoverage(now, prompt);
+        // P6: Hunts have their own lane, deadline and retry state. Release B: a refused lane stays paused.
+        if (!PrivateLanePaused("hunt_bills")) TickHuntCoverage(now, prompt);
 #endif
         if (!ContactReady(SyncCategory.Submarine) && !prompt) return;
         if (!PersonalSyncPolicy.Due(now, nextPersonalUtc, personalRetryUtc, personalInFlight, prompt,
-            PersonalEnabled("hunt_bills") || PersonalEnabled("submarine_personal"))) return;
+            PersonalEnabled("hunt_bills") && !PrivateLanePaused("hunt_bills")
+            || PersonalEnabled("submarine_personal") && !PrivateLanePaused("submarine_personal"))) return;
         nextPersonalUtc = now.AddSeconds(5);
         if (!NativeProduct.TransportOrigin(configuration.ActiveSession!.Origin)) {
             personalStatus = "Private sync requires compatible Gillions HTTPS pairing. No personal data sent. Ordinary sync unchanged."; return;
@@ -2692,7 +2709,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         var owner = PersonalSyncPolicy.Owner(configuration.ActiveSession.Generation, HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId));
         // Alternate the first resource so one that keeps failing cannot starve the other.
         foreach (var resource in PersonalSyncPolicy.Resources.OrderBy(r => r == lastPersonalDispatch ? 1 : 0)) {
-            if (!PersonalEnabled(resource) || !personalAccepted.Contains(resource)) continue;
+            if (!PersonalEnabled(resource) || !personalAccepted.Contains(resource) || PrivateLanePaused(resource)) continue;
             if (resource == "hunt_bills" && huntCoverageAccepted) continue; // The coverage lane has its own deadline.
             string? payload;
             try {
@@ -3029,6 +3046,10 @@ public sealed partial class Plugin : IDalamudPlugin {
         }
     }
 
+    internal static string NativeCollectionSummary(string scope, int ticks, double totalMilliseconds, double maxMilliseconds) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Native collection [{scope}]: {ticks} {(ticks == 1 ? "tick" : "ticks")}, {totalMilliseconds:N2} ms total, max {maxMilliseconds:N2} ms on framework thread.");
+
     private void RecordDiagnostic(string message) {
         if (!IsDiagnosticRecording) return;
         var line = $"{DateTime.Now:HH:mm:ss} {message}";
@@ -3055,6 +3076,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     public void Dispose() {
         if (disposed) return;
+        disposing = true; // Read first by the breaker: an ObjectDisposedException from here on never counts.
+        StopPreJit();
         if (disconnectAttempt is { } attempt) {
             FinishDisconnect(revoked: false);
             attempt.Cancel();
@@ -3100,6 +3123,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
         pluginInterface.UiBuilder.Draw -= DrawSettings;
         pluginInterface.UiBuilder.OpenConfigUi -= OpenSettings;
+        pluginInterface.UiBuilder.OpenMainUi -= OpenMain;
         publicUi.Dispose();
         commands.RemoveHandler(CommandName);
         partyFinderContributor.Dispose();

@@ -16,6 +16,7 @@
     <Compile Include="../../FateSenderState.cs" Link="FateSenderState.cs" />
     <Compile Include="../../SyncReliability.cs" Link="SyncReliability.cs" />
     <Compile Include="../../SyncJournal.cs" Link="SyncJournal.cs" />
+    <Compile Include="../../FeatureIsolation.cs" Link="FeatureIsolation.cs" />
     <Compile Include="../../SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
   </ItemGroup>
   <ItemGroup><Compile Include="../../NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>

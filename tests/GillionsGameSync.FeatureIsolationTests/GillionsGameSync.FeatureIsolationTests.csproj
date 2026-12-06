@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Release B (12-06): points 6 (feature isolation) and 9 (frame-time budgets), design v2 tests; no game or Dalamud types. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../FeatureIsolation.cs" Link="FeatureIsolation.cs" />
+    <Compile Include="../../BackgroundObservation.cs" Link="BackgroundObservation.cs" />
+    <Compile Include="../../PreJit.cs" Link="PreJit.cs" />
+    <Compile Include="../../SyncReliability.cs" Link="SyncReliability.cs" />
+    <Compile Include="../../SyncJournal.cs" Link="SyncJournal.cs" />
+    <Compile Include="../../HuntSyncOutbox.cs" Link="HuntSyncOutbox.cs" />
+    <Compile Include="../../SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
+  </ItemGroup>
+</Project>

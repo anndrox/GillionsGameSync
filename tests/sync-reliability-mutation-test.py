@@ -14,7 +14,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 project = 'GillionsGameSync.SyncReliabilityTests'
-sources = ['SyncReliability.cs', 'SyncJournal.cs', 'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs']
+sources = ['SyncReliability.cs', 'SyncJournal.cs', 'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs', 'FeatureIsolation.cs']
 mutations = [
     ('retry schedule: 60 s step becomes 600 s', 'SyncReliability.cs',
      'internal static readonly int[] ShortSeconds = [5, 15, 30, 60];',

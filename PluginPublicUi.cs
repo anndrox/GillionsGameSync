@@ -403,6 +403,15 @@ public sealed partial class Plugin {
                 if(exported.StartsWith("Sync log saved: ",StringComparison.Ordinal) && ImGui.SmallButton("Open folder"))
                     Util.OpenLink(System.IO.Path.GetDirectoryName(exported["Sync log saved: ".Length..]) ?? "");
             }
+            // Release B point 9: the worst 8 components by last minute's p95, then the total. Empty until a minute has passed.
+            if(Isolation.Report is { Length: > 0 } frameRows && ImGui.CollapsingHeader("Frame time (p95, last minute)")
+                && ImGui.BeginTable("FrameTime",2,ImGuiTableFlags.SizingFixedFit)) {
+                foreach(var row in frameRows) {
+                    ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.TextUnformatted(row.Label);
+                    ImGui.TableNextColumn(); ImGui.TextUnformatted(row.Over ? row.Range+" (over budget)" : row.Range);
+                }
+                ImGui.EndTable();
+            }
             ImGui.Separator(); ImGui.TextDisabled("Data providers");
             ImGui.TextUnformatted("Data provided by"); ImGui.SameLine();
             if(ImGui.SmallButton("xivpf.com")) Util.OpenLink("https://xivpf.com");

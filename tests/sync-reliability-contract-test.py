@@ -76,9 +76,12 @@ print('P7/P10 PASS: Sync now skips transport waits only; Hunt INF lines present;
 # Journal custody: no free-text field can be written.
 entry = body(journal, 'internal readonly record struct JournalEntry(', '\n}\n')
 strings = re.findall(r'internal string\??\[?\]?\?? (\w+)', entry)
-assert sorted(strings) == ['Carries', 'Character', 'Code', 'Id', 'Receipt'], strings
+assert sorted(strings) == ['Carries', 'Character', 'Code', 'ErrorType', 'Feature', 'Id', 'Receipt'], strings
 write = body(journal, 'internal static void Write(Utf8JsonWriter w, in JournalEntry e)', '\n    }\n')
 assert 'SafeId(e.Id)' in write and 'SafeCode(e.Code)' in write and '"^[0-9a-f]{8}$"' in write
+# Release B: a registry component name and an exception type name, each written only through its filter.
+assert 'SafeFeature(e.Feature)' in write and 'SafeErrorType(e.ErrorType)' in write
+assert 'e.Feature' not in write.replace('SafeFeature(e.Feature)', '') and 'e.ErrorType' not in write.replace('SafeErrorType(e.ErrorType)', '')
 assert 'Message' not in write and 'ToString()' not in write.replace('ToString("', '')
 assert 'GetPluginConfigDirectory()' in reliability and 'ExportSyncLog()' in ui
 assert 'Journal.CharacterHash(configuration.SyncJournalSalt, activeRetainerCharacterContentId)' in reliability

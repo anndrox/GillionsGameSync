@@ -18,6 +18,7 @@
     <Compile Include="../../PermissionAuthority.cs" Link="PermissionAuthority.cs" />
     <Compile Include="../../PluginPermissions.cs" Link="PluginPermissions.cs" />
     <Compile Include="../../BackgroundObservation.cs" Link="BackgroundObservation.cs" />
+    <Compile Include="../../FeatureIsolation.cs" Link="FeatureIsolation.cs" />
     <Compile Include="../../SyncReliability.cs" Link="SyncReliability.cs" />
     <Compile Include="../../SyncJournal.cs" Link="SyncJournal.cs" />
     <Compile Include="../../HuntSyncOutbox.cs" Link="HuntSyncOutbox.cs" />
