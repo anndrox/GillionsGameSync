@@ -14,12 +14,14 @@ using Lumina.Excel.Sheets;
 
 namespace GillionsGameSync;
 
-// Hunt routing phases 1 and 2 (12-06, Testing only).
+// Hunt routing (Testing only). Phases 1 and 2 shipped in 0.0.122; 0.0.123 is design v3 (no "Route planner" setting).
 // Phase 1: a suggested route in the Hunts tab, "Flag next", and Teleport-list prices against the formula in the sync journal.
-// Phase 2: with "Route planner: In game" (off by default), the game follows the route itself. It keeps one target with
-// hysteresis (HuntRouteFollower), flags it when it changes and once more on arrival in its zone, and the Site's Hunt map
-// poll stops. Automatic flags need the existing automatic Hunt maps permission (HuntReceivingEnabled).
-// Nothing new is sent to Gillions. No teleport, movement or targeting: a flag is the existing OpenMapWithMapLink call.
+// 0.0.123: the game always follows its route with hysteresis (HuntRouteFollower) and reports each plan change to Gillions
+// (hunt_route_report_v1, PluginHuntRouteReport.cs). While Gillions is reachable the website flags the reported route through
+// the Hunt map poll, and the game adds only the arrival flag at the spawn point nearest you. While contact is lost the game
+// flags its route itself, and hands back after the "contact" report is acknowledged (HuntRouteHandBack, C2).
+// Automatic flags need the existing automatic Hunt maps permission (HuntReceivingEnabled).
+// No teleport, movement or targeting: a flag is the existing OpenMapWithMapLink call.
 // Threading: the framework thread copies plain values (bill rows, territory, map, position, the session's Teleport-list
 // prices, the followed target) and starts a worker. Game sheets are read on the worker (Lumina reads are thread-safe;
 // LUMINA-THREAD-SAFETY-0121). The result is applied on the framework thread, as TickWatchedFates does.
@@ -46,19 +48,22 @@ public sealed partial class Plugin {
     private readonly HuntRouteFollower huntRouteFollower = new();
     private string? huntRouteFlaggedKey; // the target the last automatic or pinned flag was for
     private string? huntRouteArrivalKey; // the target whose arrival flag was placed
+    private (uint Target, uint Map) huntRouteWebsiteFlag; // the target and map of the last website hunt_map shown (D3)
+    private long huntRouteFlaggedTick; // when the followed target last changed
+    private const long HuntRouteWebsiteFlagWaitMs = 15_000; // no website flag by then: the arrival flag goes anyway
     private RouteChange huntRoutePendingTrigger;
     private (uint Territory, uint Map, string Rows, int Quotes) huntRouteLast;
 
-    // In game routing is on and working. After a route error this session (huntRouteBroken) or while isolation has
-    // paused "Hunt route", it is off and the website's Hunt map poll runs again (Reviewer N3).
-    // Also off while the Site's last successful presence said planner "website" (A3).
-    private bool HuntRouteLocal => configuration.HuntRouteInGame && !huntRouteSiteWebsite && !huntRouteBroken && !Isolation.IsPaused("Hunt route");
+    // The game routes, reports and (only while contact is lost) flags. After a route error this session (huntRouteBroken),
+    // while isolation has paused "Hunt route", or while the Site's last successful presence said planner "website" (its
+    // off switch, A3) or refused a report as HUNT_ROUTE_DISABLED, it is off: no reports, no local flags, today's website flow.
+    private bool HuntRouteActive => !huntRouteSiteWebsite && !huntRouteBroken && !Isolation.IsPaused("Hunt route");
     private bool huntRouteBroken;
     private bool huntRouteSiteWebsite;
     private bool HuntRouteBetweenAreas => marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas]
         || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51];
     // The same readiness as Hunt awareness (HuntAwarenessReady) plus the automatic Hunt maps permission.
-    private bool HuntRouteAutoFlags => HuntRouteLocal && HuntReceivingEnabled && clientState.IsLoggedIn
+    private bool HuntRouteAutoFlags => HuntRouteActive && HuntReceivingEnabled && clientState.IsLoggedIn
         && objects.LocalPlayer is not null && !HuntRouteBetweenAreas
         && !marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.LoggingOut]
         && !marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.ReadyingVisitOtherWorld]
@@ -67,9 +72,10 @@ public sealed partial class Plugin {
     private void TickHuntRoute(DateTime now) {
         long tick = Environment.TickCount64;
         bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);
-        bool local = HuntRouteLocal;
+        bool local = HuntRouteActive;
+        TickHuntRouteContact(local);
         if (huntRouteGeography is null) {
-            // Built on first use, not at load: In game routing, the Hunts tab drawn, or Teleport-list prices held.
+            // Built on first use, not at load: routing on, the Hunts tab drawn, or Teleport-list prices held.
             if (!local && !tabOpen && travelLocal.Current(activeRetainerCharacterContentId, now) is not { Destinations.Length: > 0 }) return;
             huntRouteGeography = Task.Run(BuildHuntRouteGeography);
         }
@@ -84,7 +90,8 @@ public sealed partial class Plugin {
             if (request.Signature == huntRouteSignature) ApplyHuntRoute(request.Task.Result, request.Trigger, local);
         }
         if (local) FollowHuntRoute();
-        // Plans while the Hunts tab is drawn, or always with In game routing; the journal lines above do not depend on it.
+        TickHuntRouteReport();
+        // Plans while the Hunts tab is drawn, or always while routing is on; the journal lines above do not depend on it.
         if (!(tabOpen || local) || tick < huntRouteNextCheck) return;
         huntRouteNextCheck = tick + 500; // a changed bill, zone or price shows within half a second
         var capture = CaptureHuntRoute(local);
@@ -123,7 +130,7 @@ public sealed partial class Plugin {
     }
 
     // A failed sheet read or plan stops the route for this session instead of throwing every tick, so isolation
-    // does not pause "Hunt route" and In game routing hands back to the website (Reviewer N3).
+    // does not pause "Hunt route" and routing hands back to the website (Reviewer N3).
     private void StopHuntRoute() {
         if (huntRouteBroken) return;
         huntRouteBroken = true;
@@ -171,6 +178,8 @@ public sealed partial class Plugin {
         if (!local) { huntRoutePlan = result.Fresh; return; }
         var plan = huntRouteFollower.Choose(result.Fresh, result.Kept, trigger, out var change);
         huntRoutePlan = plan;
+        huntRoutePlanned = true;
+        QueueHuntRouteReport(HuntRouteReport.Reason(change, trigger)); // sent only when the plan's signature changed
         if (change == RouteChange.None) return;
         var stop = plan.Legs.FirstOrDefault()?.Stop;
         JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Target) {
@@ -191,7 +200,7 @@ public sealed partial class Plugin {
         _ => RouteChangeWord.Start,
     };
 
-    // Framework thread, every frame with In game routing. Leaving the target's zone after reaching it releases it.
+    // Framework thread, every frame while routing is on. Leaving the target's zone after reaching it releases it.
     // A flag is placed once when the target changes and once more on arrival on its map (at the spawn point nearest you).
     private void FollowHuntRoute() {
         if (HuntRouteBetweenAreas || !clientState.IsLoggedIn) return;
@@ -206,9 +215,22 @@ public sealed partial class Plugin {
         }
         if (current is null || !HuntRouteAutoFlags) return;
         bool arrived = map == current.Stop.MapId;
-        if (huntRouteFlaggedKey == current.Stop.Key && (!arrived || huntRouteArrivalKey == current.Stop.Key)) return;
-        huntRouteFlaggedKey = current.Stop.Key; // once per target and once on arrival, even if the map did not open
-        if (arrived) huntRouteArrivalKey = current.Stop.Key;
+        // Once per target and once on arrival, even if the map did not open. 0.0.123 (design v3, Site agreement point 1):
+        // a new target is flagged here only while contact is lost or the hand-back is not acknowledged; in contact the
+        // website flags it from the report. The arrival flag, at the spawn point nearest you, is always the game's.
+        if (huntRouteFlaggedKey != current.Stop.Key) {
+            huntRouteFlaggedKey = current.Stop.Key;
+            huntRouteFlaggedTick = Environment.TickCount64;
+            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)
+            if (arrived) huntRouteArrivalKey = current.Stop.Key;
+        } else {
+            if (!arrived || huntRouteArrivalKey == current.Stop.Key) return;
+            // Reviewer D3: in contact, the nearest spawn is flagged once the website's flag for this target has been shown,
+            // never before it (that flag would replace ours about 1 s later). If none comes within 15 s, it goes anyway.
+            if (!huntRouteHandBack.LocalFlags && huntRouteWebsiteFlag != (current.Stop.TargetId, current.Stop.MapId)
+                && Environment.TickCount64 - huntRouteFlaggedTick < HuntRouteWebsiteFlagWaitMs) return;
+            huntRouteArrivalKey = current.Stop.Key;
+        }
         if (FlagHuntRouteLeg(current))
             chatGui.Print(arrived ? $"{current.Stop.Name}: nearest spawn point marked on your map." : $"Next Hunt target {current.Stop.Name} marked on your map.", "Gillions");
     }
@@ -255,11 +277,11 @@ public sealed partial class Plugin {
             state = HuntRoutePresence.Parse(document.RootElement);
         } catch (JsonException) { return; }
         if (state is null) return; // a huntRoute this build cannot read keeps what it had
-        bool website = state.Website ?? false;
+        // 0.0.123 reports (hunt_route_report_v1): a successful presence without huntRoute means website (A3, section 1.3).
+        bool website = state.Website ?? true;
         if (website != huntRouteSiteWebsite) {
             huntRouteSiteWebsite = website;
-            ResetHuntRouteFollower();
-            if (HuntRouteLocal) ClearHuntMapRequests(); // back to In game: drop the website's pending Hunt map state
+            ResetHuntRouteFollower(); // the website's own flow carries on unchanged either way; nothing to clear
         }
         if (state.Preferences is not { } preferences) return;
         var change = huntRouteFollower.ApplySite(preferences);
@@ -269,25 +291,16 @@ public sealed partial class Plugin {
         huntRouteNextCheck = 0;
     }
 
-    // The Hunts settings. Turning In game on drops the Site's pending Hunt map state; PollHuntMap stops while it is on.
+    // 0.0.123 (design v3): no "Route planner" setting, only what the route is doing when it is not the normal case.
     private void DrawHuntRouteSettings() {
-        SettingsGroup("Route planner");
-        int mode = configuration.HuntRouteInGame ? 1 : 0;
-        if (ImGui.Combo("Route planner", ref mode, "Website\0In game\0")) {
-            bool on = mode == 1;
-            QueueUiAction(() => {
-                if (configuration.HuntRouteInGame == on) return;
-                configuration.HuntRouteInGame = on;
-                RequestConfigurationSave();
-                ResetHuntRouteFollower();
-                if (on) ClearHuntMapRequests();
-            });
-        }
-        SettingsHelp("Website: gillions.app chooses your next Hunt target, as before. In game: Game Sync orders your bill targets itself, keeps one until it is done or you leave its zone, and flags it on your map when automatic Hunt maps are allowed. The website's Hunt map requests stop while In game is on.");
-        if (configuration.HuntRouteInGame && huntRouteSiteWebsite)
-            ImGui.TextDisabled("Gillions has switched Hunt routing to the website for now. In game routing comes back when it is switched on again.");
-        else if (configuration.HuntRouteInGame && !HuntRouteLocal)
-            ImGui.TextDisabled("In game routing has stopped for this session. The website chooses your Hunt targets until you restart the game.");
+        if (huntRouteSiteWebsite)
+            ImGui.TextDisabled("Gillions has switched Hunt routing to the website for now; the website chooses your Hunt targets.");
+        else if (!HuntRouteActive)
+            ImGui.TextDisabled("Hunt routing in the game has stopped for this session. The website chooses your Hunt targets until you restart the game.");
+        else if (huntRouteHandBack.LocalFlags)
+            ImGui.TextDisabled("Gillions can't be reached: the game is flagging your Hunt route itself until the connection returns.");
+        else if (HuntRouteSharing == false)
+            ImGui.TextDisabled("Hunt bill sharing is off, so your route stays on this PC; the website chooses your Hunt targets.");
     }
 
     // Worker: game sheets and the shipped spawn file, once per load.
@@ -395,7 +408,7 @@ public sealed partial class Plugin {
         var plan = huntRoutePlan;
         var skipped = huntRouteSkipped;
         if (tick >= bills.ExpiresAt || bills.Rows.Length == 0 || plan.Legs.Length + plan.Unrouted.Length + skipped.Length == 0) return;
-        bool local = HuntRouteLocal;
+        bool local = HuntRouteActive;
         DrawHuntTabHeading("Suggested route");
         string unpriced = plan.UnknownFares > 0 ? $" and {plan.UnknownFares} unpriced" : "";
         Label($"{plan.Legs.Length} {(plan.Legs.Length == 1 ? "stop" : "stops")} · about {plan.Gil:N0} gil in teleports{unpriced} · about {Math.Max(1, (int)Math.Ceiling(plan.Seconds / 60))} min");
@@ -407,7 +420,7 @@ public sealed partial class Plugin {
             var next = plan.Legs[0];
             if (ImGui.Button($"Flag next: {next.Stop.Name}##Flag next")) QueueUiAction(() => { FlagHuntRouteLeg(next); });
             if (ImGui.IsItemHovered()) ImGui.SetTooltip(local
-                ? "Puts a flag on your map. With In game routing, the target's flag is also placed for you."
+                ? "Puts a flag on your map now. The route flags each target for you when automatic Hunt maps are allowed."
                 : "Puts a flag on your map. Nothing else happens on its own.");
         }
         int number = 0;
@@ -438,7 +451,7 @@ public sealed partial class Plugin {
                     DrawHuntCellText(HuntRouteFareText(leg));
                     if (ImGui.IsItemHovered() && HuntRouteFareTip(leg) is { } tip) ImGui.SetTooltip(tip);
                     ImGui.TableNextColumn();
-                    // With In game routing a row's flag also makes it the followed target (a pin always wins).
+                    // While routing is on a row's flag also makes it the followed target (a pin always wins).
                     if (DrawFlagButton(false)) QueueUiAction(local ? () => PinHuntRouteLeg(leg) : () => { FlagHuntRouteLeg(leg); });
                     if (local && ImGui.IsItemHovered()) ImGui.SetTooltip("Follow this target next and flag it.");
                     if (local) {

@@ -428,6 +428,178 @@ Case("H12 a new pinStamp or skipStamp applies a repeated /hunts choice over in-g
     Check(follower.ApplySite(new(9, null, ["s"], [], 14, 22)) == RouteChange.Skip && follower.Skipped.SetEquals(["s"]), "after a reset the Site's state is applied again");
 });
 
+// ---- 0.0.123: the plan report, revisions and the hand-back (design v3, C2, Site agreement df90d714) ----
+HuntRoutePlan ReportPlan(params RouteStop[] stops) => new(stops.Select((stop, i) => new RouteLeg(stop, 0, null, RouteFare.Here, 0, 10)).ToArray(),
+    [new("Region A", 120, stops.Length), new("Region B", 0, 0)], [], 120, 0, 64.6, true, 900);
+RouteStop KeyStop(string key, params string[] shared) => new(key, 7, key, "Zone", 956, 695, [new(21.44, 13.05)], false, shared.Length == 0 ? null : [key, .. shared]);
+
+Case("T1 the report body is the Site's exact shape: order with shared keys, skips outside it, estimate, rounded flag", () => {
+    var plan = ReportPlan(KeyStop("6:2:3:1234", "9:0:1:1234"), KeyStop("6:2:4:1240"));
+    var body = HuntRouteReport.Build(1765034567890, HuntRouteReason.Finished, "2026.11.25.0000.0000", plan, false,
+        ["7:1:0:1500", "6:2:4:1240", "7:1:0:1500"], new RoutePoint(21.44, 13.05))!;
+    Check(Encoding.UTF8.GetString(body.Json) == """{"schemaVersion":1,"planRevision":1765034567890,"reason":"finished","gameVersion":"2026.11.25.0000.0000","target":{"key":"6:2:3:1234","territoryId":956,"mapId":695,"mapX":21.4,"mapY":13.1,"pinned":false},"order":["6:2:3:1234","9:0:1:1234","6:2:4:1240"],"skipped":["7:1:0:1500"],"estimate":{"gil":120,"seconds":65,"regionChanges":1}}""",
+        Encoding.UTF8.GetString(body.Json));
+    var again = HuntRouteReport.Build(1765034567891, HuntRouteReason.Bill, "2026.11.25.0000.0000", plan with { Gil = 999 }, false, ["7:1:0:1500"], new RoutePoint(21.44, 13.05))!;
+    Check(again.Signature == body.Signature, "the revision, reason and estimate are not in the signature");
+    var pinned = HuntRouteReport.Build(1765034567892, HuntRouteReason.Pin, "2026.11.25.0000.0000", plan, true, [], new RoutePoint(21.44, 13.05))!;
+    Check(pinned.Signature != body.Signature && Encoding.UTF8.GetString(pinned.Json).Contains("\"pinned\":true") && !Encoding.UTF8.GetString(pinned.Json).Contains("skipped"), "pinned, no skipped field when none");
+    var empty = HuntRouteReport.Build(5, HuntRouteReason.Cleared, "2026.11.25.0000.0000", HuntRoutePlan.Empty, false, [], null)!;
+    Check(Encoding.UTF8.GetString(empty.Json) == """{"schemaVersion":1,"planRevision":5,"reason":"cleared","gameVersion":"2026.11.25.0000.0000","target":null,"order":[]}""", "cleared: no target, empty order");
+    var noFlag = HuntRouteReport.Build(6, HuntRouteReason.Start, "2026.11.25.0000.0000", plan, false, [], null)!;
+    Check(Encoding.UTF8.GetString(noFlag.Json).Contains("\"mapX\":0,\"mapY\":0"), "no flag point: 0, inside the Site's 0-100 range");
+});
+
+Case("T2 a report outside the contract is not built: 111 keys, a zero target id, a bad build, a bad revision; the fullest body fits 8192", () => {
+    var many = Enumerable.Range(1, 111).Select(i => KeyStop($"21:{1000000 - i}:4:{1000000 - i}")).ToArray();
+    Check(HuntRouteReport.Build(1, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(many), false, [], null) is null, "111 order keys");
+    Check(HuntRouteReport.Build(1, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(KeyStop("6:2:3:0")), false, [], null) is null, "targetId 0");
+    Check(HuntRouteReport.Build(1, HuntRouteReason.Start, "2026.11.25", ReportPlan(KeyStop("6:2:3:1")), false, [], null) is null, "bad game version");
+    Check(HuntRouteReport.Build(0, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(KeyStop("6:2:3:1")), false, [], null) is null, "revision 0");
+    var full = HuntRouteReport.Build(HuntRouteReport.MaximumSafeInteger, HuntRouteReason.Finished, "2026.11.25.0000.0000",
+        ReportPlan(many[..110]) with { Gil = 10_000_000, Seconds = 864_000 }, true,
+        Enumerable.Range(1, 110).Select(i => $"21:{1000000 + i}:4:{1000000 + i}"), new RoutePoint(40.9, 40.9));
+    Check(full is not null && full.Json.Length <= HuntRouteReport.MaximumBytes, "fullest body: " + full?.Json.Length);
+});
+
+Case("T3 revisions, reasons and the acknowledgement", () => {
+    Check(HuntRouteReport.NextRevision(0, 1765034567890) == 1765034567890 && HuntRouteReport.NextRevision(1765034567890, 1765034567000) == 1765034567891,
+        "max(previous + 1, Unix ms): a clock step back still rises");
+    Check(HuntRouteReport.Reason(RouteChange.Finished, RouteChange.Bill) == HuntRouteReason.Finished
+        && HuntRouteReport.Reason(RouteChange.None, RouteChange.Quote) == HuntRouteReason.Quote
+        && HuntRouteReport.Reason(RouteChange.None, RouteChange.None) == HuntRouteReason.Bill
+        && HuntRouteReport.Word(HuntRouteReason.Contact) == "contact", "reasons");
+    long? Ack(string json) => HuntRouteReport.Acknowledged(JsonDocument.Parse(json).RootElement);
+    Check(Ack("""{"ok":true,"planRevision":42}""") == 42, "ack");
+    Check(Ack("""{"ok":false,"planRevision":42}""") is null && Ack("""{"ok":true}""") is null && Ack("""{"ok":true,"planRevision":"42"}""") is null
+        && Ack("""{"ok":true,"planRevision":0}""") is null, "not acks");
+});
+
+Case("T4 hand-back: lost flags locally; back holds the poll and applies no hunt_map until the contact report is acked", () => {
+    var hand = new HuntRouteHandBack();
+    hand.Lost();
+    Check(!hand.LocalFlags && hand.Accept(null) && hand.Accept(5), "off: today's website flow");
+    hand.Start();
+    Check(!hand.Accept(10) && hand.Accept(null), "nothing sent yet: no plan's flags, clicks as today");
+    hand.Sent(9, contact: false);
+    hand.Sent(10, contact: false);
+    hand.Acknowledged(10);
+    Check(!hand.LocalFlags && !hand.HoldPoll && hand.Accept(10) && hand.Accept(null) && !hand.Accept(9), "in contact: only the newest acked plan's flags, and clicks");
+    // Reviewer D2: the Site queues R2's hunt_map before answering, so the poll may bring it before the ack is applied.
+    hand.Sent(11, contact: false);
+    Check(hand.Accept(11) && hand.Accept(10) && !hand.Accept(9) && !hand.Accept(12), "R2 sent, not yet acked: its flag is shown; older than acked, or never sent, is not");
+    hand.Acknowledged(11);
+    Check(hand.Accept(11) && !hand.Accept(10), "R2 acked: R1's flag no longer");
+    hand.Lost();
+    Check(hand.LocalFlags && !hand.Accept(11) && !hand.Accept(null), "lost: the plugin flags; no hunt_map");
+    Check(hand.Back() && hand.LocalFlags && hand.HoldPoll && !hand.Accept(null) && !hand.Accept(11), "back: still local, poll held, nothing applied");
+    Check(!hand.Back(), "back only once");
+    hand.Acknowledged(11);
+    Check(hand.HoldPoll, "an ack before the contact report went out does not end the hand-back");
+    hand.Sent(12, contact: true);
+    hand.Acknowledged(11);
+    Check(hand.HoldPoll, "an older ack does not end it");
+    hand.Lost();
+    Check(hand.Back(), "a second drop during the hand-back");
+    hand.Sent(13, contact: true);
+    hand.Acknowledged(13);
+    Check(!hand.LocalFlags && !hand.HoldPoll && hand.Accept(13) && !hand.Accept(12) && !hand.Accept(11) && hand.Accept(null), "acked: the website flags again, newest plan only");
+    hand.Leave();
+    Check(!hand.LocalFlags && hand.Accept(1) && hand.Acked is null, "left (403 HUNT_ROUTE_DISABLED): today's flow");
+});
+
+Case("T5 presence: acceptsReports false or not a boolean is read as website or refused", () => {
+    HuntRouteSiteState? Read(string json) => HuntRoutePresence.Parse(JsonDocument.Parse(json).RootElement);
+    Check(Read("""{"huntRoute":{"schemaVersion":1,"planner":"game","acceptsReports":true}}""")?.Website == false, "game");
+    Check(Read("""{"huntRoute":{"schemaVersion":1,"planner":"game","acceptsReports":false}}""")?.Website == true, "no reports: website");
+    Check(Read("""{"huntRoute":{"schemaVersion":1,"planner":"game","acceptsReports":"yes"}}""") is null, "not a boolean: untrusted");
+    Check(HuntRoutePresence.Capabilities == "hunt_route_follow_v1,hunt_route_report_v1", "both capabilities");
+});
+
+// ---- Fixed route scenarios (PP 2026-12-06): real game geography, so the code review sees the route and the switches ----
+// route-scenarios-v1.json is game data (MobHuntTarget, Map, TerritoryType, Aetheryte, MapMarker) read from client
+// 2026.11.25 by the offline replay harness (build-evidence/hunt-route-replay-20261206). Fares are the pinned Site fixture
+// above, spawn points the shipped file. Stops are built as HuntRouteInputFrom builds them; each step re-plans and chooses
+// as PlanHuntRoute and ApplyHuntRoute do, after the follower's Observe, as FollowHuntRoute does.
+var scenarioRoot = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "tests", "GillionsGameSync.HuntRouteTests", "route-scenarios-v1.json"))).RootElement;
+var scenarioSpawns = HuntSpawnFile.Parse(spawnBytes)!;
+var scenarioAetherytes = scenarioRoot.GetProperty("aetherytes").EnumerateArray().Select(a => new RouteAetheryte(a.GetProperty("id").GetUInt32(),
+    a.GetProperty("territoryId").GetUInt32(), a.GetProperty("mapId").GetUInt32(), new(a.GetProperty("x").GetDouble(), a.GetProperty("y").GetDouble()),
+    a.GetProperty("name").GetString()!)).ToArray();
+HuntRouteInput Scenario(uint territory, uint map, (double X, double Y) at, params string[] keys) {
+    var stops = new List<RouteStop>();
+    var regions = new Dictionary<uint, string>();
+    foreach (var key in keys) {
+        var target = scenarioRoot.GetProperty("targets").GetProperty(key);
+        uint targetId = uint.Parse(key.Split(':')[3]), mapId = target.GetProperty("mapId").GetUInt32();
+        uint territoryId = target.GetProperty("territoryId").GetUInt32(), fateId = target.GetProperty("fateId").GetUInt32();
+        regions[territoryId] = target.GetProperty("region").GetString()!;
+        RoutePoint[] points = [];
+        bool fateArea = false;
+        if (fateId != 0 && scenarioSpawns.Fates.GetValueOrDefault(fateId) is { } fate && fate.MapId == mapId) { points = [fate.Area]; fateArea = true; }
+        else if (scenarioSpawns.Targets.GetValueOrDefault(targetId) is { } spawn && spawn.MapId == mapId) points = spawn.Points;
+        stops.Add(new(key, targetId, target.GetProperty("name").GetString()!, target.GetProperty("zone").GetString()!, territoryId, mapId, points, fateArea));
+    }
+    return new(new(territory, map, new(at.X, at.Y)), [.. stops], scenarioAetherytes, fares, 0, new HashSet<uint>(), new Dictionary<(uint, uint), uint>(), regions);
+}
+HuntRoutePlan Follow(HuntRouteFollower follower, HuntRouteInput input, RouteChange trigger, out RouteChange change) {
+    var fresh = HuntRoutePlanner.Plan(input, TimeSpan.FromSeconds(1));
+    var kept = (follower.Pinned ?? follower.Current) is { } key ? HuntRoutePlanner.PlanFrom(input, key, TimeSpan.FromSeconds(1)) : null;
+    return follower.Choose(fresh, kept, trigger, out change);
+}
+string Route(HuntRoutePlan plan) => string.Join(" > ", plan.Legs.Select(leg => $"{leg.Stop.Name} ({leg.Stop.Zone}, {leg.Fare} {leg.Gil})"));
+
+Case("R1 the 12-06 19:08Z case: in Coerthas with Klythios open the route keeps Klythios; at Iq Br'aax it moves to Yak T'el and stays", () => {
+    // From the owner's screenshots (14:08-14:10 local) and journal: Klythios (a FATE target) 1 left in Coerthas Central
+    // Highlands at X 19.7 Y 26.0; Yak T'el open: Vawtsaral Br'aax 0/1, Killer Piranha 0/2, Ty'aitya 0/3. In Website mode the
+    // website flagged Ty'aitya while the owner was still in Coerthas, then Vawtsaral Br'aax at the Iq Br'aax aetheryte.
+    const string klythios = "0:30:4:150", piranha = "19:285:0:734", tyaitya = "19:285:1:727", vawtsaral = "20:293:1:732";
+    var follower = new HuntRouteFollower();
+    var plan = Follow(follower, Scenario(155, 53, (19.7, 26.0), klythios, piranha, tyaitya, vawtsaral), RouteChange.None, out var change);
+    Console.WriteLine("  R1 in Coerthas: " + Route(plan));
+    Check(follower.Current == klythios && change == RouteChange.Start && plan.Legs[0].Fare == RouteFare.Here, "Klythios first, by air: " + Route(plan));
+    Check(plan.Legs.Skip(1).All(leg => leg.Stop.TerritoryId == 1189) && plan.Groups.Select(g => g.Label).SequenceEqual(["Coerthas", "Yok Tural"]),
+        "then Yak T'el in one block: " + Route(plan));
+    Check(!follower.Observe(53, 53), "on Klythios's map: arrived");
+    // The owner teleports to Iq Br'aax with Klythios still open (its FATE was not up).
+    Check(follower.Observe(859, 53) && follower.Current is null, "leaving Klythios's map after arriving releases it");
+    var yakTel = Scenario(1189, 859, (15.8, 12.5), klythios, piranha, tyaitya, vawtsaral);
+    plan = Follow(follower, yakTel, RouteChange.Zone, out change);
+    Console.WriteLine("  R1 at Iq Br'aax: " + Route(plan));
+    Check(change == RouteChange.Zone && plan.Legs[0].Stop.TerritoryId == 1189 && plan.Legs[0].Fare == RouteFare.Here, "a Yak T'el target, by air: " + Route(plan));
+    Check(plan.Legs[^1].Stop.Key == klythios, "Klythios last: " + Route(plan));
+    var first = follower.Current;
+    Check(!follower.Observe(859, 859), "arrived");
+    plan = Follow(follower, yakTel with { Start = new(1189, 859, new(18.0, 14.0)) }, RouteChange.None, out change);
+    Check(follower.Current == first && change == RouteChange.None, "flying on does not switch the target: " + Route(plan));
+    var left = new[] { klythios, piranha, tyaitya, vawtsaral }.Where(key => key != first).ToArray();
+    plan = Follow(follower, Scenario(1189, 859, (18.0, 14.0), left), RouteChange.Bill, out change);
+    Check(change == RouteChange.Finished && plan.Legs[0].Stop.TerritoryId == 1189, "the next target is in Yak T'el, not Coerthas: " + Route(plan));
+});
+
+Case("R2 cross-region bills from Thavnair: Ilsabard is finished before the jump to Yanxia (the Namai teleport)", () => {
+    // The design's example (DESIGN-LOCAL-HUNT-ROUTING 12-05): the old picker sent the owner from Thavnair to Namai for a
+    // 617-gil teleport with hunts still open nearby.
+    const string pisaca = "14:218:1:588", kacchapa = "14:219:1:589", almasty = "14:218:4:605", bear = "14:219:4:606";
+    const string minobi = "7:128:0:424", beetle = "7:129:0:425";
+    var all = new[] { pisaca, kacchapa, almasty, bear, minobi, beetle };
+    var follower = new HuntRouteFollower();
+    var plan = Follow(follower, Scenario(957, 696, (10.97, 22.22), all), RouteChange.None, out var change);
+    Console.WriteLine("  R2 at The Great Work: " + Route(plan));
+    Check(change == RouteChange.Start && plan.Legs[0].Stop.TerritoryId == 957 && plan.Legs[0].Fare == RouteFare.Here, "a Thavnair target first, by air: " + Route(plan));
+    Check(plan.Legs.Select(leg => leg.Stop.TerritoryId).SequenceEqual([957u, 957u, 958u, 958u, 614u, 614u]), "Thavnair, Garlemald, then Yanxia: " + Route(plan));
+    Check(plan.Groups.Select(g => g.Label).SequenceEqual(["Ilsabard", "Othard"]), "two region blocks: " + string.Join(", ", plan.Groups.Select(g => g.Label)));
+    Check(plan.Legs.Count(leg => leg.Stop.Zone == "Yanxia" && leg.Entry is not null) == 1, "one teleport into Yanxia");
+    var first = follower.Current!;
+    Check(!follower.Observe(696, 696), "arrived");
+    var left = all.Where(key => key != first).ToArray();
+    plan = Follow(follower, Scenario(957, 696, (20.0, 20.0), left), RouteChange.Bill, out change);
+    Check(change == RouteChange.Finished && plan.Legs[0].Stop.TerritoryId == 957, "the other Thavnair target next: " + Route(plan));
+    left = [almasty, bear, minobi, beetle];
+    plan = Follow(follower, Scenario(957, 696, (20.0, 20.0), left), RouteChange.Bill, out change);
+    Console.WriteLine("  R2 Thavnair done: " + Route(plan));
+    Check(change == RouteChange.Finished && plan.Legs[0].Stop.TerritoryId == 958, "Garlemald next, not Yanxia: " + Route(plan));
+});
+
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 

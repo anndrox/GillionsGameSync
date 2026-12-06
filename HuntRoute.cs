@@ -114,8 +114,9 @@ internal sealed class TeleportFares(IReadOnlyDictionary<uint, TelepoPlace> place
 internal enum RouteFare : byte { Here, Quote, Free, Estimate, Unknown }
 
 // One open bill target. Points are its spawn points (or its FATE area) on MapId; empty when none are known.
+// Keys (0.0.123): every open bill key that shares this stop (two bills, one mob, one map), Key first; null means Key alone.
 internal sealed record RouteStop(string Key, uint TargetId, string Name, string Zone, uint TerritoryId, uint MapId,
-    RoutePoint[] Points, bool FateArea);
+    RoutePoint[] Points, bool FateArea, string[]? Keys = null);
 internal sealed record RouteAetheryte(uint Id, uint TerritoryId, uint MapId, RoutePoint Position, string Name);
 internal sealed record RouteStart(uint TerritoryId, uint MapId, RoutePoint? Position);
 internal sealed record HuntRouteInput(RouteStart Start, RouteStop[] Stops, IReadOnlyList<RouteAetheryte> Aetherytes,
@@ -630,6 +631,10 @@ internal sealed record HuntRouteSiteState(bool? Website, HuntRoutePreferences? P
 internal static class HuntRoutePresence {
     internal const string Header = "x-gillions-hunt-route-capability";
     internal const string Follow = "hunt_route_follow_v1";
+    internal const string Report = "hunt_route_report_v1";
+    // 0.0.123 (REQUEST-SHAPE-v2 section 1.1): both values; and the plan the plugin holds now, left out when it holds none.
+    internal const string Capabilities = Follow + "," + Report;
+    internal const string RevisionHeader = "x-gillions-hunt-route-revision";
     internal const int MaximumKeys = 110; // 22 bills x 5 targets (Reviewer R2)
     internal const long MaximumRevision = (1L << 52) - 1;
 
@@ -652,6 +657,12 @@ internal static class HuntRoutePresence {
             || !schema.TryGetInt32(out var version) || version != 1) return null;
         if (!route.TryGetProperty("planner", out var planner) || planner.ValueKind != JsonValueKind.String) return null;
         bool website = planner.GetString() switch { "website" => true, "game" => false, _ => true }; // unknown: the safe side
+        // acceptsReports is false exactly when the planner is website (section 1.2); a Site that says otherwise is not
+        // trusted to take reports, so it counts as website too (0.0.123 reports only when both say game).
+        if (route.TryGetProperty("acceptsReports", out var accepts)) {
+            if (accepts.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
+            website |= !accepts.GetBoolean();
+        }
         HuntRoutePreferences? preferences = null;
         // REQUEST-SHAPE-v2 (0064252c) section 1.2: "preferences", its revision a whole number 0 to 2^52-1 (13 hex digits
         // of a sha256 over the Site's save stamp and the three values). Null when the Site could not read them: keep the last.
@@ -690,6 +701,187 @@ internal static class HuntRoutePresence {
         }
         return [.. keys];
     }
+}
+
+// 0.0.123 (design v3; REQUEST-SHAPE-v2 section 2; Site agreement df90d714): the plan report the plugin sends on every plan
+// change, and "contact", sent first when contact returns. Pure: the plugin passes the plan, follower state and clock.
+internal enum HuntRouteReason : byte { Start, Finished, Zone, Bill, Pin, Skip, Defer, Quote, Cleared, Contact }
+
+internal sealed record HuntRouteReportBody(long PlanRevision, HuntRouteReason Reason, byte[] Json, string Signature);
+
+internal static class HuntRouteReport {
+    internal const string Path = "/api/game-sync/hunt-route/report";
+    internal const int MaximumBytes = 8192;
+    internal const long MaximumSafeInteger = (1L << 53) - 1;
+
+    internal static string Word(HuntRouteReason reason) => reason switch {
+        HuntRouteReason.Start => "start", HuntRouteReason.Finished => "finished", HuntRouteReason.Zone => "zone",
+        HuntRouteReason.Bill => "bill", HuntRouteReason.Pin => "pin", HuntRouteReason.Skip => "skip",
+        HuntRouteReason.Defer => "defer", HuntRouteReason.Quote => "quote", HuntRouteReason.Cleared => "cleared",
+        _ => "contact",
+    };
+
+    // A re-plan with the same target (RouteChange.None) still reports when the order changed: its reason is the trigger.
+    internal static HuntRouteReason Reason(RouteChange change, RouteChange trigger) => (change == RouteChange.None ? trigger : change) switch {
+        RouteChange.Start => HuntRouteReason.Start, RouteChange.Finished => HuntRouteReason.Finished, RouteChange.Zone => HuntRouteReason.Zone,
+        RouteChange.Pin => HuntRouteReason.Pin, RouteChange.Skip => HuntRouteReason.Skip, RouteChange.Defer => HuntRouteReason.Defer,
+        RouteChange.Quote => HuntRouteReason.Quote, RouteChange.Cleared => HuntRouteReason.Cleared,
+        _ => HuntRouteReason.Bill,
+    };
+
+    // A1: max(previous + 1, Unix ms), so a restarted plugin's first plan is higher anyway.
+    internal static long NextRevision(long previous, long unixMilliseconds) =>
+        Math.Min(MaximumSafeInteger, Math.Max(previous + 1, Math.Max(1, unixMilliseconds)));
+
+    // The Site's key rule (hunt-route-plans.mjs KEY at Site 145471e9): the presence rule plus targetId at least 1.
+    internal static bool Key(string key) => HuntRoutePresence.Key(key) && key[(key.LastIndexOf(':') + 1)..] != "0";
+
+    private static double Coordinate(RoutePoint? point, bool x) =>
+        point is { } p && HuntSpawnFile.MapCoordinate(p) ? Math.Round(x ? p.X : p.Y, 1, MidpointRounding.AwayFromZero) : 0;
+
+    // The order: every open key in plan order, keys sharing a stop side by side, then stops the planner could not route.
+    // Null when the plan cannot be sent within the contract (more than 110 keys, a bad key, over 8192 bytes): then the
+    // plugin sends nothing and the website keeps its own picker, as with no plan. The signature leaves out the revision
+    // and the estimate, so an unchanged plan is not sent again.
+    internal static HuntRouteReportBody? Build(long planRevision, HuntRouteReason reason, string gameVersion, HuntRoutePlan plan,
+        bool pinned, IEnumerable<string> skipped, RoutePoint? flag) {
+        if (planRevision is < 1 or > MaximumSafeInteger || !GameVersion(gameVersion)) return null;
+        var order = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var stop in plan.Legs.Select(leg => leg.Stop).Concat(plan.Unrouted))
+            foreach (var key in stop.Keys ?? [stop.Key])
+                if (seen.Add(key)) order.Add(key);
+        var skips = skipped.Where(key => !seen.Contains(key)).Distinct(StringComparer.Ordinal).ToList();
+        if (order.Count > HuntRoutePresence.MaximumKeys || skips.Count > HuntRoutePresence.MaximumKeys
+            || !order.All(Key) || !skips.All(Key)) return null;
+        var first = plan.Legs.FirstOrDefault()?.Stop;
+        if (first is not null && (first.TerritoryId is 0 or > int.MaxValue || first.MapId is 0 or > int.MaxValue)) return null;
+        if (first is null) order.Clear(); // only unrouted stops left: no target, so the order is empty (Site rule)
+        using var stream = new System.IO.MemoryStream();
+        using (var json = new Utf8JsonWriter(stream)) {
+            json.WriteStartObject();
+            json.WriteNumber("schemaVersion", 1);
+            json.WriteNumber("planRevision", planRevision);
+            json.WriteString("reason", Word(reason));
+            json.WriteString("gameVersion", gameVersion);
+            if (first is null) json.WriteNull("target");
+            else {
+                json.WriteStartObject("target");
+                json.WriteString("key", first.Key);
+                json.WriteNumber("territoryId", first.TerritoryId);
+                json.WriteNumber("mapId", first.MapId);
+                json.WriteNumber("mapX", Coordinate(flag, true));
+                json.WriteNumber("mapY", Coordinate(flag, false));
+                json.WriteBoolean("pinned", pinned);
+                json.WriteEndObject();
+            }
+            json.WriteStartArray("order");
+            foreach (var key in order) json.WriteStringValue(key);
+            json.WriteEndArray();
+            if (skips.Count > 0) {
+                json.WriteStartArray("skipped");
+                foreach (var key in skips) json.WriteStringValue(key);
+                json.WriteEndArray();
+            }
+            if (first is not null) {
+                json.WriteStartObject("estimate");
+                json.WriteNumber("gil", Math.Clamp(plan.Gil, 0, 10_000_000));
+                json.WriteNumber("seconds", (int)Math.Clamp(Math.Round(plan.Seconds), 0, 864_000));
+                json.WriteNumber("regionChanges", Math.Clamp(plan.Groups.Length - 1, 0, 1000));
+                json.WriteEndObject();
+            }
+            json.WriteEndObject();
+        }
+        var bytes = stream.ToArray();
+        if (bytes.Length > MaximumBytes) return null;
+        string signature = $"{first?.Key}|{(first is null ? "" : $"{first.TerritoryId}|{first.MapId}|{Coordinate(flag, true)}|{Coordinate(flag, false)}")}|{pinned}|"
+            + string.Join(',', order) + "|" + string.Join(',', skips);
+        return new(planRevision, reason, bytes, signature);
+    }
+
+    internal static bool GameVersion(string? version) =>
+        version is { Length: 20 } v && v.Select((c, i) => i is 4 or 7 or 10 or 15 ? c == '.' : char.IsAsciiDigit(c)).All(ok => ok);
+
+    // The 200 answer: {"ok": true, "planRevision": n}. Only that is an acknowledgement (C2).
+    internal static long? Acknowledged(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True
+        && root.TryGetProperty("planRevision", out var revision) && revision.ValueKind == JsonValueKind.Number
+        && revision.TryGetInt64(out var number) && number is >= 1 and <= MaximumSafeInteger ? number : null;
+}
+
+// Design v3 "Who flags" with C2 and the Site agreement: who places Hunt flags, and which website flags the game applies.
+// - In contact: the website flags from the reported route (hunt-map poll); the plugin does not flag on its own.
+// - Contact lost: the plugin follows its own plan and flags it.
+// - Contact back: the plugin sends its newest plan as "contact" first and keeps flagging on its own; the hunt-map poll is
+//   held and no hunt_map is applied until that report is acknowledged (Reviewer: hold the poll).
+// - After the acknowledgement: a hunt_map that carries a planRevision is applied only if it is the newest acknowledged
+//   revision; one without (an explicit "Show in FFXIV" click or the Site's own picker) is applied as today.
+// - Off (the Site's planner "website", a 403 HUNT_ROUTE_DISABLED, or a route error): none of this; the website's flags as today.
+// Pure and single-threaded (framework thread).
+internal sealed class HuntRouteHandBack {
+    private long contactRevision; // the "contact" report the hand-back waits for; 0 when none is waiting
+    private long firstSent, newestSent; // this flow's reports sent: the oldest and the newest revision (0: none yet)
+    internal bool On { get; private set; }
+    internal bool ContactLost { get; private set; }
+    internal bool AwaitingAck { get; private set; }
+    internal long? Acked { get; private set; }
+
+    internal bool LocalFlags => On && (ContactLost || AwaitingAck);
+    internal bool HoldPoll => On && AwaitingAck;
+
+    internal void Start() => On = true;
+
+    internal void Leave() {
+        On = ContactLost = AwaitingAck = false;
+        Acked = null;
+        contactRevision = firstSent = newestSent = 0;
+    }
+
+    internal void Lost() {
+        if (On) ContactLost = true;
+    }
+
+    // True when contact came back while on: the caller then sends its newest plan as "contact".
+    internal bool Back() {
+        if (!On || !ContactLost) return false;
+        ContactLost = false;
+        AwaitingAck = true;
+        contactRevision = 0;
+        return true;
+    }
+
+    // No plan can be reported (none made yet, or the Site refused the contact report's shape with a 400): the hand-back
+    // ends without one, so the website's flags are not held back for good. Nothing was flagged from a plan the Site lacks.
+    internal void NoPlan() {
+        AwaitingAck = false;
+        contactRevision = 0;
+    }
+
+    // A report went out with this revision (a resend after 409 or 429 uses a new one); a "contact" one is what the
+    // hand-back waits for.
+    internal void Sent(long revision, bool contact) {
+        if (!On) return;
+        if (firstSent == 0) firstSent = revision;
+        if (revision > newestSent) newestSent = revision;
+        if (contact && AwaitingAck) contactRevision = revision;
+    }
+
+    internal void Acknowledged(long revision) {
+        if (!On) return;
+        if (Acked is null || revision > Acked) Acked = revision;
+        if (AwaitingAck && contactRevision != 0 && revision >= contactRevision) {
+            AwaitingAck = false;
+            contactRevision = 0;
+        }
+    }
+
+    // A hunt_map with a planRevision is shown only when it comes from a plan of this flow no older than the newest acked
+    // one: from Acked (before any ack, the first sent) up to the newest sent. The Site queues the new target's hunt_map
+    // before it answers the report, so the 1 s poll can bring it before the ack is applied (Reviewer D2); an older plan's
+    // (one from before contact was lost) is never shown. No planRevision: an explicit click or the Site's picker, as today.
+    internal bool Accept(long? planRevision) =>
+        !On || (!ContactLost && !AwaitingAck && (planRevision is null
+            || (Acked ?? (firstSent == 0 ? (long?)null : firstSent)) is { } floor && planRevision >= floor && planRevision <= newestSent));
 }
 
 #endif

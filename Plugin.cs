@@ -521,7 +521,9 @@ public sealed partial class Plugin : IDalamudPlugin {
                 request.Headers.Add("X-Gillions-Desynthesis-Capability", DesynthesisResults.Capability);
                 request.Headers.Add(HuntDeferHeader, "hunt_defer_v1");
                 request.Headers.Add(TrackedFatesHeader, "tracked_fates_v1");
-                request.Headers.Add(HuntRoutePresence.Header, HuntRoutePresence.Follow); // Hunt routing phase 2 (R1, A3)
+                request.Headers.Add(HuntRoutePresence.Header, HuntRoutePresence.Capabilities); // 0.0.123: follow and report
+                if (HuntRoutePresenceRevision is { } heldPlan) // the plan held now (REQUEST-SHAPE-v2 1.1); none when not routing
+                    request.Headers.Add(HuntRoutePresence.RevisionHeader, heldPlan.ToString(System.Globalization.CultureInfo.InvariantCulture));
 #endif
             }
 #endif
@@ -865,7 +867,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         huntLocal.ProgressRequested = configuration.ShowHuntProgress
             || Environment.TickCount64 < Volatile.Read(ref huntTabRequestedUntil);
 #if GILLIONS_TEST_BUILD
-        if (HuntRouteLocal) huntLocal.ProgressRequested = true; // In game routing reads the bills it follows
+        if (HuntRouteActive) huntLocal.ProgressRequested = true; // the route reads the bills it follows (0.0.123: always)
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         var huntRevision = huntLocal.SemanticRevision;
@@ -1087,7 +1089,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void PollHuntMap(DateTime now) {
 #if GILLIONS_TEST_BUILD
-        if (HuntRouteLocal) return; // Hunt routing phase 2: the game follows its own route; the website's again if routing stops
+        if (huntRouteHandBack.HoldPoll) return; // 0.0.123 C2: no hunt-map poll between contact return and the "contact" ack
 #endif
         if (HuntReceivingEnabled && NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin)
             && !huntMapPollInFlight && ContactReady(SyncCategory.HuntMap) && huntMapPoll.TryBegin(now, HuntFocusActive(now)))
@@ -1212,6 +1214,15 @@ public sealed partial class Plugin : IDalamudPlugin {
                 async r => { timing.ConsumeStarted(); try { return await ConsumeHuntMapAsync(permit, r, cancellation, commandClock, timing); } finally { timing.ConsumeFinished(); } },
                 r => framework.RunOnFrameworkThread(() => {
                     if (!HuntMapPermitted(permit, cancellation) || !HuntMapPolicy.Valid(r, commandClock.UtcNow)) return false;
+#if GILLIONS_TEST_BUILD
+                    // 0.0.123 C2 and the Site agreement: a flag from a followed plan only when it is the newest acknowledged
+                    // plan, and none at all between contact return and the "contact" ack. Clicks (no planRevision) as today.
+                    if (!huntRouteHandBack.Accept(r.PlanRevision)) {
+                        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntMap, JournalEvent.Result) { Reason = JournalReason.Stale });
+                        RecordDiagnostic($"Hunt map: command {r.RequestId[..8]} not shown; it was built from an older Hunt route plan, or the hand-back after a lost connection is not acknowledged yet.");
+                        return false;
+                    }
+#endif
                     // Supported public API, human-readable map XY. No native
                     // offsets, callbacks, teleport, movement or targeting.
                     timing.MapStarted();
@@ -1225,6 +1236,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (opened) {
 #if GILLIONS_TEST_BUILD
                         var tabPoint = exact;
+                        huntRouteWebsiteFlag = (r.TargetId, r.MapId); // the route's arrival flag may follow it (Reviewer D3)
 #else
                         MapLinkPayload? tabPoint = null;
 #endif
@@ -2631,6 +2643,11 @@ public sealed partial class Plugin : IDalamudPlugin {
         var admitted = TravelAdmitted();
         var binding = travelBinding;
         var due = travelSync.Maintain(binding,admitted,now);
+#if GILLIONS_TEST_BUILD
+        // 0.0.123 C1: while route reports flow the website follows the game's plan, so the location goes every 60 s. When
+        // they stop (contact, a stale plan, the Site's switch, a route error) this gate is gone and the usual 15 s applies.
+        if (now < travelRouteNextUtc && HuntRouteReportsFlowing) due = false;
+#endif
         if (!sharing) return;
         if (HasPairedSession && activeOwnedState is not null && NativeProduct.TransportOrigin(configuration.ActiveSession!.Origin)
             && !presenceInFlight && now >= nextRetainerPresenceUtc)
@@ -2648,10 +2665,16 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (binding != TravelBinding(permit)) { ClearTravelPending(); return; }
         var featureToken = prepared.Lifetime.Token;
         travelSync.Dispatched(now); travelInFlight = true; personalPacer.Record(Environment.TickCount64);
+#if GILLIONS_TEST_BUILD
+        travelRouteNextUtc = now.AddSeconds(HuntRouteLocationSeconds);
+#endif
         _ = Task.Run(() => SendTravelAsync(permit, prepared, featureToken, revision));
     }
 
     private DateTime travelRevisionAt;
+#if GILLIONS_TEST_BUILD
+    private DateTime travelRouteNextUtc; // C1: the next location upload while hunt route reports flow
+#endif
     private string travelRevision = "";
     private string TravelUploadRevision(TravelObservation observation) {
         if (observation.ObservedAtUtc != travelRevisionAt) {
@@ -3244,8 +3267,8 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public bool TrackedFateAlertSound { get; set; } = true;
     public int TrackedFateChatTab { get; set; }
     public bool UseSonarChatMessages { get; set; }
-    // Hunt routing phase 2: "Route planner: In game". Off (Website) by default.
-    public bool HuntRouteInGame { get; set; }
+    // 0.0.123 (design v3): no "Route planner" setting. A HuntRouteInGame value saved by 0.0.122 is not read, and the next
+    // configuration save drops it, with no message.
 #endif
     public bool EnablePartyFinderContributions { get; set; } = false;
     public bool EnableGillionsPartyFinderContributions { get; set; } = false;

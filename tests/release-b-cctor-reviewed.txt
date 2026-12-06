@@ -65,6 +65,7 @@ GillionsGameSync.HuntProgressState+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntRoutePlan	0.0.122: static fields: HuntRoutePlan (the empty plan); no Dalamud service or game memory
 GillionsGameSync.HuntRoutePlanner	0.0.122: static fields: TimeSpan (the 50 ms planning budget)
 GillionsGameSync.HuntRoutePlanner+<>c	static fields: <>c and lambda caches
+GillionsGameSync.HuntRouteReport+<>c	static fields: <>c,Func`2,Func`3 (lambda cache; reads no service or game memory)
 GillionsGameSync.HuntSessionProgress+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntSplitUpload+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntSyncOutboxPolicy+<>c	static fields: <>c,Func`2
