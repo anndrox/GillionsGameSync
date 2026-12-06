@@ -38,7 +38,13 @@ public sealed partial class Plugin {
     private long huntRouteNextCheck;
 
     private void TickHuntRoute(DateTime now) {
-        huntRouteGeography ??= Task.Run(BuildHuntRouteGeography);
+        long tick = Environment.TickCount64;
+        bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);
+        if (huntRouteGeography is null) {
+            // Built on first use, not at load: when the Hunts tab is drawn or the travel reader has Teleport-list prices.
+            if (!tabOpen && travelLocal.Current(activeRetainerCharacterContentId, now) is not { Destinations.Length: > 0 }) return;
+            huntRouteGeography = Task.Run(BuildHuntRouteGeography);
+        }
         if (!huntRouteGeography.IsCompleted) return;
         var geography = huntRouteGeography.GetAwaiter().GetResult();
         RecordHuntRouteQuotes(geography, now);
@@ -49,8 +55,7 @@ public sealed partial class Plugin {
             if (request.Signature == huntRouteSignature) huntRoutePlan = plan;
         }
         // Plans only while the Hunts tab is drawn; the journal lines above do not depend on it.
-        long tick = Environment.TickCount64;
-        if (tick >= Volatile.Read(ref huntTabRequestedUntil) || tick < huntRouteNextCheck) return;
+        if (!tabOpen || tick < huntRouteNextCheck) return;
         huntRouteNextCheck = tick + 500; // a changed bill, zone or price shows within half a second
         var capture = CaptureHuntRoute();
         if (capture is null) {
