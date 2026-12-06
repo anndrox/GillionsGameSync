@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 1,
+  "meaning": "Route scenario fixture: hunt targets and map aetherytes read from the game sheets (MobHuntTarget, Map, TerritoryType, Aetheryte, MapMarker), as the plugin reads them.",
+  "gameVersion": "2026.11.25.0000.0000",
+  "targets": {
+    "0:30:4:150": {
+      "name": "Klythios",
+      "mapId": 53,
+      "territoryId": 155,
+      "zone": "Coerthas Central Highlands",
+      "region": "Coerthas",
+      "fateId": 490
+    },
+    "14:218:1:588": {
+      "name": "Pisaca",
+      "mapId": 696,
+      "territoryId": 957,
+      "zone": "Thavnair",
+      "region": "Ilsabard",
+      "fateId": 0
+    },
+    "14:218:4:605": {
+      "name": "Almasty",
+      "mapId": 697,
+      "territoryId": 958,
+      "zone": "Garlemald",
+      "region": "Ilsabard",
+      "fateId": 0
+    },
+    "14:219:1:589": {
+      "name": "Kacchapa",
+      "mapId": 696,
+      "territoryId": 957,
+      "zone": "Thavnair",
+      "region": "Ilsabard",
+      "fateId": 0
+    },
+    "14:219:4:606": {
+      "name": "Eblan Bear",
+      "mapId": 697,
+      "territoryId": 958,
+      "zone": "Garlemald",
+      "region": "Ilsabard",
+      "fateId": 0
+    },
+    "19:285:0:734": {
+      "name": "Killer Piranha",
+      "mapId": 859,
+      "territoryId": 1189,
+      "zone": "Yak T\u0027el",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "19:285:1:727": {
+      "name": "Ty\u0027aitya",
+      "mapId": 859,
+      "territoryId": 1189,
+      "zone": "Yak T\u0027el",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "20:293:1:732": {
+      "name": "Vawtsaral Br\u0027aax",
+      "mapId": 859,
+      "territoryId": 1189,
+      "zone": "Yak T\u0027el",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "7:128:0:424": {
+      "name": "Minobi",
+      "mapId": 354,
+      "territoryId": 614,
+      "zone": "Yanxia",
+      "region": "Othard",
+      "fateId": 0
+    },
+    "7:129:0:425": {
+      "name": "Rhino Beetle",
+      "mapId": 354,
+      "territoryId": 614,
+      "zone": "Yanxia",
+      "region": "Othard",
+      "fateId": 0
+    }
+  },
+  "zones": {
+    "155": "Coerthas Central Highlands",
+    "614": "Yanxia",
+    "957": "Thavnair",
+    "958": "Garlemald",
+    "1189": "Yak T\u0027el"
+  },
+  "aetherytes": [
+    {
+      "id": 23,
+      "territoryId": 155,
+      "mapId": 53,
+      "x": 25.9644,
+      "y": 16.7954,
+      "name": "Camp Dragonhead"
+    },
+    {
+      "id": 107,
+      "territoryId": 614,
+      "mapId": 354,
+      "x": 30.1685,
+      "y": 19.6782,
+      "name": "Namai"
+    },
+    {
+      "id": 108,
+      "territoryId": 614,
+      "mapId": 354,
+      "x": 26.4048,
+      "y": 13.4121,
+      "name": "The House of the Fierce"
+    },
+    {
+      "id": 169,
+      "territoryId": 957,
+      "mapId": 696,
+      "x": 25.4238,
+      "y": 34.0723,
+      "name": "Yedlihmad"
+    },
+    {
+      "id": 170,
+      "territoryId": 957,
+      "mapId": 696,
+      "x": 10.9697,
+      "y": 22.2207,
+      "name": "The Great Work"
+    },
+    {
+      "id": 171,
+      "territoryId": 957,
+      "mapId": 696,
+      "x": 29.5879,
+      "y": 16.5552,
+      "name": "Palaka\u0027s Stand"
+    },
+    {
+      "id": 172,
+      "territoryId": 958,
+      "mapId": 697,
+      "x": 13.332,
+      "y": 31.1094,
+      "name": "Camp Broken Glass"
+    },
+    {
+      "id": 173,
+      "territoryId": 958,
+      "mapId": 697,
+      "x": 31.8701,
+      "y": 17.9165,
+      "name": "Tertium"
+    },
+    {
+      "id": 205,
+      "territoryId": 1189,
+      "mapId": 859,
+      "x": 13.5322,
+      "y": 12.8516,
+      "name": "Iq Br\u0027aax"
+    },
+    {
+      "id": 206,
+      "territoryId": 1189,
+      "mapId": 859,
+      "x": 35.9341,
+      "y": 32.0303,
+      "name": "Mamook"
+    }
+  ]
+}
