@@ -331,6 +331,45 @@ Case("H7 PlanFrom starts with the given target and routes the rest from there", 
     Check(fresh.Score > 0, "plans carry their score");
 });
 
+HuntRouteSiteState? Presence(string json) { using var document = System.Text.Json.JsonDocument.Parse(json); return HuntRoutePresence.Parse(document.RootElement); }
+
+Case("H9 presence huntRoute: the switch and the /hunts preferences are read strictly (Reviewer R1, A3)", () => {
+    var absent = Presence("{\"ok\":true}")!;
+    Check(absent.Website is null && absent.Preferences is null, "no huntRoute: no switch (0.0.122 keeps the member's setting)");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"website\"}}")!.Website == true, "website");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\"}}")!.Website == false, "game");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"other\"}}")!.Website == true, "an unknown planner is the safe side, website");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":2,\"planner\":\"game\"}}") is null, "another schema: unread, keep what we had");
+    Check(Presence("{\"huntRoute\":{\"planner\":\"game\"}}") is null && Presence("{\"huntRoute\":7}") is null, "malformed: unread");
+    var full = Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":42,\"pin\":\"6:2:3:1234\","
+        + "\"skipped\":[\"9:1:0:2001\",\"9:1:0:2001\"],\"deferred\":[\"21:1000000:4:1000000\"]}}}")!;
+    Check(full.Preferences is { Revision: 42, Pin: "6:2:3:1234" } p && p.Skipped.SequenceEqual(["9:1:0:2001"]) && p.Deferred.SequenceEqual(["21:1000000:4:1000000"]), "preferences, duplicates dropped");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"pin\":null}}}")!.Preferences is { Pin: null, Skipped.Length: 0 }, "no pin, no lists");
+    foreach (var bad in new[] { "\"6:2:5:1\"", "\"6:02:3:1\"", "\"6:2:3\"", "\"a:2:3:1\"", "\"6:2:3:12345678901\"", "7" })
+        Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"skipped\":[" + bad + "]}}}") is null, "bad key " + bad);
+    var many = string.Join(",", Enumerable.Range(1, 111).Select(i => $"\"1:{i}:0:1\""));
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"skipped\":[" + many + "]}}}") is null, "over 110 keys: unread");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":-1}}}") is null, "negative revision");
+});
+
+Case("H10 the /hunts preferences reach the follower when their revision changes; the latest of game and Site holds", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    int version = follower.Version;
+    Check(follower.ApplySite(new(5, null, [], [])) == RouteChange.None && follower.Version == version, "the same state (first presence): nothing to do");
+    Check(follower.ApplySite(new(6, "z", [], [])) == RouteChange.Pin && follower.Pinned == "z" && follower.Version > version, "a /hunts pin");
+    Check(follower.ApplySite(new(6, null, ["z"], [])) == RouteChange.None && follower.Pinned == "z", "the same revision is not applied twice");
+    Check(follower.ApplySite(new(7, null, ["b"], ["c"])) == RouteChange.Defer && follower.Pinned is null
+        && follower.Skipped.SetEquals(["b", "c"]), "unpinned; skipped and deferred left out");
+    Check(follower.ApplySite(new(8, null, ["b", "d"], ["c"])) == RouteChange.Skip && follower.Skipped.SetEquals(["b", "c", "d"]), "a /hunts skip");
+    follower.Skip("e");
+    Check(follower.Skipped.Contains("e"), "an in-game skip");
+    Check(follower.ApplySite(new(9, null, ["b"], [])) == RouteChange.Defer && follower.Skipped.SetEquals(["b"]), "the Site's next revision replaces it; c and d come back");
+    follower.Reset();
+    Check(follower.ApplySite(new(9, "q", [], [])) == RouteChange.Pin, "after a reset the Site's state is applied again");
+    Check(follower.ApplySite(new(10, "q", ["q"], [])) == RouteChange.None && !follower.Skipped.Contains("q"), "a pinned key is never also skipped");
+});
+
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 

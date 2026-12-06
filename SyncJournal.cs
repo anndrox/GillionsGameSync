@@ -27,12 +27,12 @@ internal abstract record JournalRouteFact;
 internal sealed record JournalFare(int From, int To, int Aetheryte, int Quote, int? Estimate, int? Adjusted, JournalDiscount Discount) : JournalRouteFact;
 // Phase 2: the followed target changed ("In game" routing). Target is the MobHuntTarget row; Territory and Map are the target's.
 internal sealed record JournalRouteTarget(int Target, int Territory, int Map, RouteChangeWord Reason, int Stops) : JournalRouteFact;
-internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared }
+internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
         RouteChangeWord.Finished => "finished", RouteChangeWord.Zone => "zone", RouteChangeWord.Bill => "bill",
         RouteChangeWord.Pin => "pin", RouteChangeWord.Skip => "skip", RouteChangeWord.Quote => "quote",
-        RouteChangeWord.Cleared => "cleared", _ => "start",
+        RouteChangeWord.Cleared => "cleared", RouteChangeWord.Defer => "defer", _ => "start",
     };
 }
 internal enum JournalReason { None, Timeout, Connection, Dns, ServerError, ServerWait, RateLimited, Refused, NotCurrent, InvalidResponse, Canceled, Local, Permission, Capacity, Shown, Unsupported, NoCommand, NotGillions }

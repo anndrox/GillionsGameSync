@@ -41,7 +41,15 @@ def check(files):
     poll = between(plugin, 'private void PollHuntMap(DateTime now) {\n', '\n    }\n')
     need(poll.startswith('#if GILLIONS_TEST_BUILD\n        if (HuntRouteLocal) return;'), 'PollHuntMap returns first with In game routing')
     # In game routing is off again after a route error or an isolation pause, so the website's poll comes back (N3).
-    need('private bool HuntRouteLocal => configuration.HuntRouteInGame && !huntRouteBroken && !Isolation.IsPaused("Hunt route");' in glue, 'routing errors hand back to the website')
+    need('private bool HuntRouteLocal => configuration.HuntRouteInGame && !huntRouteSiteWebsite && !huntRouteBroken && !Isolation.IsPaused("Hunt route");' in glue, 'routing errors and the Site switch hand back to the website')
+    # R1/A3: the follow capability is a Testing presence header; huntRoute is applied only from a successful, current,
+    # same-origin presence (inside the success commit, never from the failure path), so a drop keeps routing.
+    need(re.search(r'#if GILLIONS_TEST_BUILD\n(?:(?!#endif)[^\n]*\n)*?                request\.Headers\.Add\(HuntRoutePresence\.Header, HuntRoutePresence\.Follow\);', plugin) is not None, 'the follow capability is sent by Testing only')
+    need(plugin.count('ApplyHuntRoutePresence(') == 1 and 'if (permissionsAccepted && request.Headers.Contains(HuntRoutePresence.Header)\n                    && response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority) == permit.Origin)\n                    ApplyHuntRoutePresence(responseJson);' in plugin, 'huntRoute is applied from an accepted presence only')
+    success = between(plugin, 'await EnsureSuccessfulResponse(response, responseCancellation);', '} catch (Exception error) {')
+    need('ApplyHuntRoutePresence(responseJson);' in success, 'only after a successful response')
+    apply = between(glue, 'private void ApplyHuntRoutePresence(string json) {', '\n    }\n')
+    need('if (state is null) return;' in apply and 'bool website = state.Website ?? false;' in apply, 'unreadable keeps; absent keeps the member setting (follow_v1)')
     tick = between(glue, 'private void TickHuntRoute(DateTime now) {', '\n    }\n')
     need('GetAwaiter().GetResult()' not in tick and tick.count('StopHuntRoute();') == 2, 'a failed sheet read or plan stops the route instead of throwing')
     # A kill that does not finish a target does not re-plan (Reviewer N1).
@@ -83,6 +91,9 @@ mutants = {
     'poll guard removed': ('Plugin.cs', "        if (HuntRouteLocal) return; // Hunt routing phase 2: the game follows its own route; the website's again if routing stops\n", ''),
     'kill counts re-plan': ('PluginHuntRoute.cs', 'text.Append(row.Target.Key).Append(row.Target.Complete ? "+;" : "-;");', 'text.Append(row.Target.Key).Append(row.Target.Current);'),
     'error keeps the poll off': ('PluginHuntRoute.cs', ' && !huntRouteBroken && !Isolation.IsPaused("Hunt route");', ';'),
+    'Site switch ignored': ('PluginHuntRoute.cs', 'configuration.HuntRouteInGame && !huntRouteSiteWebsite && ', 'configuration.HuntRouteInGame && '),
+    'unchecked presence': ('Plugin.cs', 'if (permissionsAccepted && request.Headers.Contains(HuntRoutePresence.Header)', 'if (request.Headers.Contains(HuntRoutePresence.Header)'),
+    'absent turns off': ('PluginHuntRoute.cs', 'bool website = state.Website ?? false;', 'bool website = state.Website ?? true;'),
     'permission dropped': ('PluginHuntRoute.cs', 'HuntRouteLocal && HuntReceivingEnabled && clientState.IsLoggedIn', 'HuntRouteLocal && clientState.IsLoggedIn'),
     'ungated flag': ('PluginHuntRoute.cs', 'if (current is null || !HuntRouteAutoFlags) return;', 'if (current is null) return;'),
     'resource in Stable': ('GillionsGameSync.csproj', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt', '<EmbeddedResource Include="data/hunt'),

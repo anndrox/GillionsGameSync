@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
@@ -50,8 +51,10 @@ public sealed partial class Plugin {
 
     // In game routing is on and working. After a route error this session (huntRouteBroken) or while isolation has
     // paused "Hunt route", it is off and the website's Hunt map poll runs again (Reviewer N3).
-    private bool HuntRouteLocal => configuration.HuntRouteInGame && !huntRouteBroken && !Isolation.IsPaused("Hunt route");
+    // Also off while the Site's last successful presence said planner "website" (A3).
+    private bool HuntRouteLocal => configuration.HuntRouteInGame && !huntRouteSiteWebsite && !huntRouteBroken && !Isolation.IsPaused("Hunt route");
     private bool huntRouteBroken;
+    private bool huntRouteSiteWebsite;
     private bool HuntRouteBetweenAreas => marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas]
         || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51];
     // The same readiness as Hunt awareness (HuntAwarenessReady) plus the automatic Hunt maps permission.
@@ -184,6 +187,7 @@ public sealed partial class Plugin {
         RouteChange.Skip => RouteChangeWord.Skip,
         RouteChange.Quote => RouteChangeWord.Quote,
         RouteChange.Cleared => RouteChangeWord.Cleared,
+        RouteChange.Defer => RouteChangeWord.Defer,
         _ => RouteChangeWord.Start,
     };
 
@@ -241,6 +245,30 @@ public sealed partial class Plugin {
         huntRouteNextCheck = 0;
     }
 
+    // Framework thread, from a successful presence response only (Reviewer A3: a failed or missing response changes
+    // nothing, so routing carries on through a connection drop). With hunt_route_follow_v1 alone, a response without
+    // huntRoute keeps the member's own setting: Sites before the route interface do not send it.
+    private void ApplyHuntRoutePresence(string json) {
+        HuntRouteSiteState? state;
+        try {
+            using var document = JsonDocument.Parse(json);
+            state = HuntRoutePresence.Parse(document.RootElement);
+        } catch (JsonException) { return; }
+        if (state is null) return; // a huntRoute this build cannot read keeps what it had
+        bool website = state.Website ?? false;
+        if (website != huntRouteSiteWebsite) {
+            huntRouteSiteWebsite = website;
+            ResetHuntRouteFollower();
+            if (HuntRouteLocal) ClearHuntMapRequests(); // back to In game: drop the website's pending Hunt map state
+        }
+        if (state.Preferences is not { } preferences) return;
+        var change = huntRouteFollower.ApplySite(preferences);
+        if (change == RouteChange.None) return;
+        huntRoutePendingTrigger = change;
+        huntRouteSignature = "";
+        huntRouteNextCheck = 0;
+    }
+
     // The Hunts settings. Turning In game on drops the Site's pending Hunt map state; PollHuntMap stops while it is on.
     private void DrawHuntRouteSettings() {
         SettingsGroup("Route planner");
@@ -256,7 +284,9 @@ public sealed partial class Plugin {
             });
         }
         SettingsHelp("Website: gillions.app chooses your next Hunt target, as before. In game: Game Sync orders your bill targets itself, keeps one until it is done or you leave its zone, and flags it on your map when automatic Hunt maps are allowed. The website's Hunt map requests stop while In game is on.");
-        if (configuration.HuntRouteInGame && !HuntRouteLocal)
+        if (configuration.HuntRouteInGame && huntRouteSiteWebsite)
+            ImGui.TextDisabled("Gillions has switched Hunt routing to the website for now. In game routing comes back when it is switched on again.");
+        else if (configuration.HuntRouteInGame && !HuntRouteLocal)
             ImGui.TextDisabled("In game routing has stopped for this session. The website chooses your Hunt targets until you restart the game.");
     }
 

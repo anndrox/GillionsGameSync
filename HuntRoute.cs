@@ -495,7 +495,7 @@ internal static class HuntRoutePlanner {
     }
 }
 
-internal enum RouteChange : byte { None, Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared }
+internal enum RouteChange : byte { None, Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer }
 
 // Phase 2 (design section 3, "Hysteresis"): which target the game follows. The current target is kept until it is
 // finished, the player leaves its zone after reaching it, the player pins or skips, or a fresh plan is clearly better:
@@ -526,6 +526,25 @@ internal sealed class HuntRouteFollower {
         Version++;
     }
 
+    // The Site's preferences (Reviewer R1), applied when their revision changes; the latest of game and Site holds.
+    // Returns the reason for the re-plan, or None when nothing changed.
+    private long? siteRevision;
+    private string[] siteDeferred = [];
+    internal RouteChange ApplySite(HuntRoutePreferences preferences) {
+        if (siteRevision == preferences.Revision) return RouteChange.None;
+        siteRevision = preferences.Revision;
+        bool pinChanged = Pinned != preferences.Pin;
+        bool deferChanged = !siteDeferred.SequenceEqual(preferences.Deferred);
+        var next = preferences.Skipped.Concat(preferences.Deferred).Where(key => key != preferences.Pin).ToHashSet(StringComparer.Ordinal);
+        siteDeferred = preferences.Deferred;
+        if (!pinChanged && next.SetEquals(skipped)) return RouteChange.None; // the same state (for example the first presence)
+        Pinned = preferences.Pin;
+        skipped.Clear();
+        skipped.UnionWith(next);
+        Version++;
+        return pinChanged && Pinned is not null ? RouteChange.Pin : deferChanged ? RouteChange.Defer : RouteChange.Skip;
+    }
+
     internal void RestoreSkipped() {
         if (skipped.Count == 0) return;
         skipped.Clear();
@@ -534,6 +553,8 @@ internal sealed class HuntRouteFollower {
 
     internal void Reset() {
         skipped.Clear();
+        siteRevision = null;
+        siteDeferred = [];
         Current = Pinned = null;
         arrived = false;
         Version++;
@@ -563,10 +584,67 @@ internal sealed class HuntRouteFollower {
         if (Current == before) { change = RouteChange.None; return chosen; }
         arrived = false;
         change = Current is null ? RouteChange.Cleared
-            : before is null ? (trigger is RouteChange.Pin or RouteChange.Skip or RouteChange.Zone ? trigger : RouteChange.Start)
-            : keptKey is null && trigger is not (RouteChange.Pin or RouteChange.Skip) ? RouteChange.Finished
+            : before is null ? (trigger is RouteChange.Pin or RouteChange.Skip or RouteChange.Defer or RouteChange.Zone ? trigger : RouteChange.Start)
+            : keptKey is null && trigger is not (RouteChange.Pin or RouteChange.Skip or RouteChange.Defer) ? RouteChange.Finished
             : trigger == RouteChange.None ? RouteChange.Bill : trigger;
         return chosen;
     }
 }
+// Phase 2, Reviewer R1 and A3 (DESIGN v2 section 4; REQUEST-SHAPE-v2): what a successful presence response says
+// about routing. Planner: true = the Site forces Website, false = game, null = no huntRoute in the response.
+// Preferences: the member's /hunts pin, skips and defers, as huntTargetKeys, applied when Revision changes.
+internal sealed record HuntRoutePreferences(long Revision, string? Pin, string[] Skipped, string[] Deferred);
+internal sealed record HuntRouteSiteState(bool? Website, HuntRoutePreferences? Preferences);
+
+internal static class HuntRoutePresence {
+    internal const string Header = "x-gillions-hunt-route-capability";
+    internal const string Follow = "hunt_route_follow_v1";
+    internal const int MaximumKeys = 110; // 22 bills x 5 targets (Reviewer R2)
+
+    // billTypeId:orderId:targetIndex:targetId, as HuntBillLocalView builds it and the Site's huntTargetKey reads it.
+    internal static bool Key(string? key) {
+        if (key is null || key.Length is 0 or > 40) return false;
+        var parts = key.Split(':');
+        if (parts.Length != 4) return false;
+        foreach (var part in parts)
+            if (part.Length is 0 or > 10 || !part.All(char.IsAsciiDigit) || (part.Length > 1 && part[0] == '0')) return false;
+        return parts[2].Length == 1 && parts[2][0] <= '4';
+    }
+
+    // Null when the response is not one this parser trusts: the caller then keeps what it had (A3: never "absent").
+    internal static HuntRouteSiteState? Parse(JsonElement root) {
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        if (!root.TryGetProperty("huntRoute", out var route) || route.ValueKind == JsonValueKind.Null) return new(null, null);
+        if (route.ValueKind != JsonValueKind.Object) return null;
+        if (!route.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.Number
+            || !schema.TryGetInt32(out var version) || version != 1) return null;
+        if (!route.TryGetProperty("planner", out var planner) || planner.ValueKind != JsonValueKind.String) return null;
+        bool website = planner.GetString() switch { "website" => true, "game" => false, _ => true }; // unknown: the safe side
+        HuntRoutePreferences? preferences = null;
+        if (route.TryGetProperty("preferences", out var given) && given.ValueKind != JsonValueKind.Null) {
+            if (given.ValueKind != JsonValueKind.Object || !given.TryGetProperty("revision", out var revision)
+                || revision.ValueKind != JsonValueKind.Number || !revision.TryGetInt64(out var number) || number < 0) return null;
+            string? pin = null;
+            if (given.TryGetProperty("pin", out var pinned) && pinned.ValueKind != JsonValueKind.Null) {
+                if (pinned.ValueKind != JsonValueKind.String || !Key(pinned.GetString())) return null;
+                pin = pinned.GetString();
+            }
+            if (Keys(given, "skipped") is not { } skipped || Keys(given, "deferred") is not { } deferred) return null;
+            preferences = new(number, pin, skipped, deferred);
+        }
+        return new(website, preferences);
+    }
+
+    private static string[]? Keys(JsonElement owner, string name) {
+        if (!owner.TryGetProperty(name, out var list) || list.ValueKind == JsonValueKind.Null) return [];
+        if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > MaximumKeys) return null;
+        var keys = new List<string>();
+        foreach (var item in list.EnumerateArray()) {
+            if (item.ValueKind != JsonValueKind.String || !Key(item.GetString())) return null;
+            if (!keys.Contains(item.GetString()!)) keys.Add(item.GetString()!);
+        }
+        return [.. keys];
+    }
+}
+
 #endif

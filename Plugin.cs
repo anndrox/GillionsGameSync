@@ -520,6 +520,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 request.Headers.Add("X-Gillions-Desynthesis-Capability", DesynthesisResults.Capability);
                 request.Headers.Add(HuntDeferHeader, "hunt_defer_v1");
                 request.Headers.Add(TrackedFatesHeader, "tracked_fates_v1");
+                request.Headers.Add(HuntRoutePresence.Header, HuntRoutePresence.Follow); // Hunt routing phase 2 (R1, A3)
 #endif
             }
 #endif
@@ -575,6 +576,9 @@ public sealed partial class Plugin : IDalamudPlugin {
                     && response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority) == permit.Origin)
                     ApplyHuntAwareness(responseJson, awarenessPresenceWorld);
                 else if (!permissionAuthority.Fresh(Environment.TickCount64)) SuspendHuntAwareness();
+                if (permissionsAccepted && request.Headers.Contains(HuntRoutePresence.Header)
+                    && response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority) == permit.Origin)
+                    ApplyHuntRoutePresence(responseJson);
 #endif
                 if (requestFocus && focusClock is not null) huntFocus.Apply(responseJson, focusClock.UtcNow, HuntFocusEligible() && personalAccepted.Contains("hunt_bills"), DateTime.UtcNow);
                 else huntFocus.Clear();
