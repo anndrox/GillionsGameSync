@@ -507,6 +507,58 @@ Case("T4 hand-back: lost flags locally; back holds the poll and applies no hunt_
     Check(!hand.LocalFlags && hand.Accept(1) && hand.Acked is null, "left (403 HUNT_ROUTE_DISABLED): today's flow");
 });
 
+// 0.0.124: 0.0.123 TEST step 10 (12-06 21:32Z). The last presence answered about 13 s before the drop, and the kill came
+// about 45 s into it: the 30 s permission lease had lapsed, so the game placed no flag of its own. Clocks are milliseconds
+// from that presence. The game's route flags (PluginHuntRoute.cs HuntRouteFlagsAllowed) read AutomaticHuntRouteFlags with
+// held = the hand-back's LocalFlags.
+Case("T6 a kill 45 s into a drop: the game still flags its route on the last decision received (0.0.123 step 10)", () => {
+    var issued = new DateTime(2026, 12, 6, 21, 32, 3, DateTimeKind.Utc);
+    PermissionAuthority Authority(string? automatic, long clock) {
+        var permissions = new System.Text.Json.Nodes.JsonObject();
+        foreach (var key in PermissionAuthority.Keys) permissions[key] = new System.Text.Json.Nodes.JsonObject {
+            ["scope"] = key == "marketContribution" ? "account" : "device", ["state"] = automatic is null ? "legacy" : "explicit",
+            ["enabled"] = automatic is null ? null : System.Text.Json.Nodes.JsonValue.Create(key != "automaticHuntMaps" || automatic == "on"),
+            ["generation"] = automatic is null ? null : "00000000-0000-4000-8000-000000000002",
+            ["decidedAt"] = automatic is null ? null : issued.AddSeconds(-1).ToString("O") };
+        var json = new System.Text.Json.Nodes.JsonObject { ["ok"] = true, ["permissionAuthority"] = new System.Text.Json.Nodes.JsonObject {
+            ["revision"] = 1, ["deviceBinding"] = new System.Text.Json.Nodes.JsonObject { ["deviceId"] = "00000000-0000-4000-8000-000000000001",
+                ["pairedAt"] = issued.AddDays(-1).ToString("O"), ["characterId"] = 100 },
+            ["issuedAt"] = issued.ToString("O"), ["expiresAt"] = issued.AddSeconds(30).ToString("O"), ["permissions"] = permissions } };
+        var authority = new PermissionAuthority();
+        authority.Bind("paired-session:1", "00000000-0000-4000-8000-000000000001");
+        Check(authority.Apply(json.ToJsonString(), issued, clock), "presence applied");
+        return authority;
+    }
+    const long drop = 13_000, kill = 58_000;
+    var on = Authority("on", 0);
+    var hand = new HuntRouteHandBack();
+    hand.Start();
+    hand.Sent(1, contact: false);
+    hand.Acknowledged(1);
+    Check(on.AutomaticHuntRouteFlags(false, hand.LocalFlags, drop) && on.HuntReceiving(false, drop), "in contact, lease fresh: allowed");
+    hand.Lost();
+    Check(!on.Fresh(kill) && !on.HuntReceiving(false, kill), "the 0.0.123 gate at the kill: lease lapsed, no flag (the TEST failure)");
+    Check(on.AutomaticHuntRouteFlags(false, hand.LocalFlags, kill), "0.0.124: contact lost, the last decision received allows the flag");
+    Check(on.AutomaticHuntRouteFlags(false, hand.LocalFlags, kill + 600_000), "and through a long drop");
+    Check(hand.Back() && on.AutomaticHuntRouteFlags(false, hand.LocalFlags, kill + 1), "contact back, before the new presence: still allowed while the hand-back waits");
+    on.Invalidate();
+    Check(!on.AutomaticHuntRouteFlags(false, hand.LocalFlags, kill + 2), "an answer from Gillions (refusal or bad response) ends it");
+    var renewed = Authority("on", kill + 3);
+    hand.Sent(2, contact: true);
+    hand.Acknowledged(2);
+    Check(!hand.LocalFlags && renewed.AutomaticHuntRouteFlags(false, hand.LocalFlags, kill + 4), "hand-back done: the fresh lease");
+    Check(!renewed.AutomaticHuntRouteFlags(false, hand.LocalFlags, kill + 3 + 30_000), "in contact a lapsed lease still closes it (not held)");
+    var rebound = Authority("on", 0);
+    rebound.Bind("paired-session:2", "00000000-0000-4000-8000-000000000001");
+    Check(!rebound.AutomaticHuntRouteFlags(false, true, 1), "a new pairing or character ends it");
+    var off = Authority("off", 0);
+    Check(off.HuntReceiving(false, 1) && !off.AutomaticHuntRouteFlags(true, false, 1) && !off.AutomaticHuntRouteFlags(true, true, kill),
+        "explicit OFF: \"Show in FFXIV\" clicks still arrive, but the game never flags on its own (0.0.123 did)");
+    var legacy = Authority(null, 0);
+    Check(legacy.AutomaticHuntRouteFlags(true, true, kill) && !legacy.AutomaticHuntRouteFlags(false, true, kill)
+        && !legacy.AutomaticHuntRouteFlags(true, false, kill), "legacy: the old setting decides; held only while the hand-back flags");
+});
+
 Case("T5 presence: acceptsReports false or not a boolean is read as website or refused", () => {
     HuntRouteSiteState? Read(string json) => HuntRoutePresence.Parse(JsonDocument.Parse(json).RootElement);
     Check(Read("""{"huntRoute":{"schemaVersion":1,"planner":"game","acceptsReports":true}}""")?.Website == false, "game");

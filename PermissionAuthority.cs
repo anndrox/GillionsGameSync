@@ -43,9 +43,16 @@ internal sealed class PermissionAuthority {
     internal bool Fresh(long clock) => valid && clock < expiresClock;
     internal bool ExplicitSeen(string key) => explicitSeen.Contains(key);
     internal bool Explicit(string key, long clock) => Fresh(clock) && decisions.TryGetValue(key, out var p) && p.State == "explicit";
-    internal bool Allows(string key, bool historical, long clock) => Fresh(clock) && decisions.TryGetValue(key, out var p)
+    internal bool Allows(string key, bool historical, long clock) => Fresh(clock) && Decided(key, historical);
+    private bool Decided(string key, bool historical) => decisions.TryGetValue(key, out var p)
         && (p.State == "explicit" ? p.Enabled == true
             : key != DesynthesisPermission && p.State == "legacy" && !explicitSeen.Contains(key) && historical);
+    // 0.0.124: the game's own Hunt route flags (map flags on this PC; nothing is sent). Unlike HuntReceiving, an explicit
+    // OFF closes them: no Site filters them. held (contact lost, or the hand-back waiting for its ack): the last decision
+    // received still counts after its 30 s lease lapses, because a dropped connection is exactly when the game flags on
+    // its own. A network failure keeps it; an answer from Gillions (Invalidate), a new pairing or character (Bind) ends it.
+    internal bool AutomaticHuntRouteFlags(bool historicalAutomatic, bool held, long clock) =>
+        (held ? valid : Fresh(clock)) && Decided("automaticHuntMaps", historicalAutomatic);
     internal string Identity(string key, long clock) => !Fresh(clock) || !decisions.TryGetValue(key, out var p) ? "unavailable"
         : p.Identity;
     // Denial custody is not authorization. Keep the last known decision identity

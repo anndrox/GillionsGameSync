@@ -20,7 +20,10 @@ namespace GillionsGameSync;
 // (hunt_route_report_v1, PluginHuntRouteReport.cs). While Gillions is reachable the website flags the reported route through
 // the Hunt map poll, and the game adds only the arrival flag at the spawn point nearest you. While contact is lost the game
 // flags its route itself, and hands back after the "contact" report is acknowledged (HuntRouteHandBack, C2).
-// Automatic flags need the existing automatic Hunt maps permission (HuntReceivingEnabled).
+// Automatic flags need the existing automatic Hunt maps permission allowed (HuntRouteFlagsAllowed). 0.0.124: while contact
+// is lost or the hand-back waits, the last decision received counts after its 30 s lease (0.0.123 step 10 found no flag
+// for a kill 45 s into a drop), and an explicit OFF closes them (0.0.123 read HuntReceivingEnabled, which an OFF keeps open
+// for explicit "Show in FFXIV" clicks).
 // No teleport, movement or targeting: a flag is the existing OpenMapWithMapLink call.
 // Threading: the framework thread copies plain values (bill rows, territory, map, position, the session's Teleport-list
 // prices, the followed target) and starts a worker. Game sheets are read on the worker (Lumina reads are thread-safe;
@@ -62,8 +65,10 @@ public sealed partial class Plugin {
     private bool huntRouteSiteWebsite;
     private bool HuntRouteBetweenAreas => marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas]
         || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51];
-    // The same readiness as Hunt awareness (HuntAwarenessReady) plus the automatic Hunt maps permission.
-    private bool HuntRouteAutoFlags => HuntRouteActive && HuntReceivingEnabled && clientState.IsLoggedIn
+    // The same readiness as Hunt awareness (HuntAwarenessReady) plus the automatic Hunt maps permission allowed.
+    private bool HuntRouteFlagsAllowed => !inDuty && SitePermissionOrigin && HasPairedSession && activeOwnedState is not null
+        && permissionAuthority.AutomaticHuntRouteFlags(configuration.AutomaticallyShowHuntMap, huntRouteHandBack.LocalFlags, Environment.TickCount64);
+    private bool HuntRouteAutoFlags => HuntRouteActive && HuntRouteFlagsAllowed && clientState.IsLoggedIn
         && objects.LocalPlayer is not null && !HuntRouteBetweenAreas
         && !marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.LoggingOut]
         && !marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.ReadyingVisitOtherWorld]
