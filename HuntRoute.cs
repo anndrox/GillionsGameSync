@@ -189,6 +189,30 @@ internal static class HuntRoutePlanner {
         var after = first.Points.Length > 0 ? Medoid(first.Points) : head.Legs[0].Entry?.Position;
         var rest = Plan(input with { Start = new(first.TerritoryId, first.MapId, after),
             Stops = input.Stops.Where(stop => stop.Key != firstKey).ToArray() }, budget / 2);
+        return Join(head, rest);
+    }
+
+    // 0.0.125 (owner 12-06: "it told me to go to another zone rather than kill what is currently in the zone"): the open
+    // targets on the player's own map come first, from where the player stands; the rest is planned from the last of them.
+    // PlanAll visits each teleport region once, as one block, and the player's zone is "Here" only when its whole region
+    // goes first, so a far region of its own could be put ahead of the targets the player is standing among.
+    // Another floor (same territory, another map) is not "here". Each part is the unchanged planner (PlanAll).
+    internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {
+        var here = input.Stops.Where(stop => OnPlayerMap(stop, input.Start)).Select(stop => stop.Key).ToHashSet(StringComparer.Ordinal);
+        if (here.Count == 0 || here.Count == input.Stops.Length) return PlanAll(input, budget);
+        var head = PlanAll(input with { Stops = input.Stops.Where(stop => here.Contains(stop.Key)).ToArray() }, budget / 2);
+        if (head.Legs.Length == 0) return PlanAll(input, budget); // the player's zone is not routable: plan as before
+        var last = head.Legs[^1].Stop;
+        var rest = PlanAll(input with { Start = input.Start with { Position = last.Points.Length > 0 ? Medoid(last.Points) : input.Start.Position },
+            Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);
+        return Join(head, rest);
+    }
+
+    internal static bool OnPlayerMap(RouteStop stop, RouteStart start) =>
+        stop.TerritoryId != 0 && stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;
+
+    // One plan from a head and the rest planned after it (PlanFrom, Plan): groups with the same label meet as one.
+    private static HuntRoutePlan Join(HuntRoutePlan head, HuntRoutePlan rest) {
         bool join = rest.Groups.Length > 0 && rest.Groups[0].Label == head.Groups[0].Label;
         int offset = join ? 0 : 1;
         var legs = head.Legs.Concat(rest.Legs.Select(leg => leg with { Group = leg.Group + offset })).ToArray();
@@ -199,7 +223,9 @@ internal static class HuntRoutePlanner {
             head.Seconds + rest.Seconds, head.Exact && rest.Exact, head.Score + rest.Score);
     }
 
-    internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {
+    // Every region order over every open stop (phase 1). Plan calls it for the player's map and for the rest.
+    // Internal for the tests: the planner as it was before 0.0.125.
+    internal static HuntRoutePlan PlanAll(HuntRouteInput input, TimeSpan budget) {
         var deadline = new Deadline(budget);
         var routable = new List<RouteStop>();
         var unrouted = new List<RouteStop>();
@@ -497,6 +523,22 @@ internal static class HuntRoutePlanner {
 }
 
 internal enum RouteChange : byte { None, Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer }
+
+// 0.0.125 (PP ruling 3, Reviewer R3): what a Hunt Progress row click does. A target in the current plan: that leg, pinned
+// and flagged as the Hunts tab's flag does. A skipped target the planner can route: its stop key, pinned (the pin restores
+// it and the next plan starts with it). Anything else (finished, unroutable, unknown): nothing, so no pin is left behind.
+// A key shared by two bills (RouteStop.Keys) finds its stop, and the stop's own key is pinned.
+internal static class HuntProgressChoice {
+    internal static (RouteLeg? Leg, string? Pin) Choose(HuntRoutePlan plan, RouteStop[] skipped, TeleportFares? fares, string key) {
+        var leg = plan.Legs.FirstOrDefault(leg => Matches(leg.Stop, key));
+        if (leg is not null) return (leg, leg.Stop.Key);
+        var stop = skipped.FirstOrDefault(stop => Matches(stop, key));
+        return stop is not null && fares is not null && stop.TerritoryId != 0 && stop.MapId != 0 && fares.Region(stop.TerritoryId) is not null
+            ? (null, stop.Key) : (null, null);
+    }
+
+    private static bool Matches(RouteStop stop, string key) => stop.Key == key || (stop.Keys?.Contains(key) ?? false);
+}
 
 // Phase 2 (design section 3, "Hysteresis"): which target the game follows. The current target is kept until it is
 // finished, the player leaves its zone after reaching it, the player pins or skips, or a fresh plan is clearly better:

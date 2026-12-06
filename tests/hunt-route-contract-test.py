@@ -91,8 +91,51 @@ def check(files):
     need('HuntReceivingEnabled' not in allowed and 'permissionAuthority.AutomaticHuntRouteFlags(configuration.AutomaticallyShowHuntMap, huntRouteHandBack.LocalFlags, Environment.TickCount64)' in allowed,
          'route flags read the held decision while the hand-back flags')
     authority = files['PermissionAuthority.cs']
-    need('(held ? valid : Fresh(clock)) && Decided("automaticHuntMaps", historicalAutomatic);' in authority, 'held means received and not revoked')
+    need('AllowsHeld("automaticHuntMaps", historicalAutomatic, held, clock);' in authority
+         and 'internal bool AllowsHeld(string key, bool historical, bool held, long clock) => (held ? valid : Fresh(clock)) && Decided(key, historical);' in authority,
+         'held means received and not revoked')
+    need('ExplicitHeld' not in authority, 'no held explicit decision (Reviewer C2 withdrawn: retention keeps the lease)')
     need('internal bool Allows(string key, bool historical, long clock) => Fresh(clock) && Decided(key, historical);' in authority, 'other permissions keep the lease')
+    need('internal bool Explicit(string key, long clock) => Fresh(clock) && decisions.TryGetValue(key, out var p) && p.State == "explicit";' in authority,
+         'uploads keep the lease')
+    # 0.0.125 (PP ruling 2): the Hunt journal's queued line is the only held personal gate; its permission half is held,
+    # its retention half keeps the lease (as retention does), and every other hunt_bills read (forced read, uploads) is not.
+    reliability = files['PluginSyncReliability.cs']
+    journal_gate = between(reliability, 'private bool HuntJournalEnabled => ', ';\n')
+    need(journal_gate == '!SitePermissionOrigin ? PersonalEnabled("hunt_bills")\n'
+         '        : HasPairedSession && activeOwnedState is not null\n'
+         '            && permissionAuthority.AllowsHeld("personalHunts", configuration.SyncPersonalHunts, contact.Lost, Environment.TickCount64)\n'
+         '            && (configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts"))', 'the journal gate is PersonalEnabled with the held permission')
+    need(plugin.count('HuntJournalEnabled') == 1 and 'if (huntLocal.SemanticRevision != huntRevision && HuntJournalEnabled)' in plugin
+         and reliability.count('HuntJournalEnabled') == 1, 'the held gate is used for the queued line only')
+    need('var forced = huntReadForced && PersonalEnabled("hunt_bills");' in plugin, 'the forced read keeps the lease')
+    need('AllowsHeld' not in plugin and reliability.count('AllowsHeld') == 1, 'no other held personal gate')
+    # 0.0.125 (owner 12-06): the targets on the player's map first, from where the player stands; the rest from the last
+    # of them; PlanFrom's rest goes through Plan, so after a pin that map is finished first. Another floor is not here.
+    plan = between(route, 'internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {', '\n    }\n')
+    need('var here = input.Stops.Where(stop => OnPlayerMap(stop, input.Start))' in plan
+         and 'if (here.Count == 0 || here.Count == input.Stops.Length) return PlanAll(input, budget);' in plan
+         and 'var head = PlanAll(input with { Stops = input.Stops.Where(stop => here.Contains(stop.Key)).ToArray() }, budget / 2);' in plan
+         and 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);' in plan
+         and plan.rstrip().endswith('return Join(head, rest);'), 'own map first, then the rest')
+    need('stop.TerritoryId != 0 && stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;' in route, 'another floor is not here')
+    plan_from = between(route, 'internal static HuntRoutePlan? PlanFrom(', '\n    }\n')
+    need('var head = Plan(input with { Stops = [first] }, budget / 2);' in plan_from and 'var rest = Plan(input with { Start = new(first.TerritoryId' in plan_from
+         and plan_from.rstrip().endswith('return Join(head, rest);'), 'PlanFrom plans its rest through Plan')
+    # 0.0.125 (PP ruling 3): Hunt Progress rows choose a target in Testing only; the click is queued, never a map call in Draw.
+    progress = between(ui, 'private void DrawHuntProgress() {', '\n    }\n')
+    need('#if GILLIONS_TEST_BUILD\n            if(!row.Complete && HuntRouteActive) { DrawHuntProgressChoice(row.Key,$"{row.Name} · {progress}"); continue; }\n#endif' in progress,
+         'rows choose only in Testing, while routing, and only open rows')
+    outer = between(ui, 'private void DrawHuntProgressChoice(string key,string text) {', '\n    }\n')
+    need('ImGui.PushID(key);' in outer and 'finally { ImGui.PopID(); }' in outer, 'an id per bill key (R2)')
+    choice = between(ui, 'private void DrawHuntProgressChoiceRow(string key,string text) {', '\n    }\n')
+    need('if(ImGui.IsMouseClicked(ImGuiMouseButton.Left)) QueueUiAction(()=>ChooseHuntProgressRow(key));' in choice and 'OpenMapWithMapLink' not in ui
+         and 'Label(text);' in choice and 'ImGui.Selectable' not in choice, 'the click is queued; the row is drawn as before, wrapped (R1)')
+    choose = between(glue, 'private void ChooseHuntProgressRow(string key) {', '\n    }\n')
+    need('if (!HuntRouteActive || huntProgress.Display.Rows.FirstOrDefault(row => row.Key == key && !row.Complete) is not { } row) return;' in choose
+         and 'var (leg, pin) = HuntProgressChoice.Choose(huntRoutePlan, huntRouteSkipped, fares, key);' in choose
+         and 'if (leg is not null) { PinHuntRouteLeg(leg); return; }' in choose and choose.find('if (pin is null) {') < choose.find('huntRouteFollower.Pin(pin);')
+         and 'huntRoutePendingTrigger = RouteChange.Pin;' in choose, 'a row click re-checks, then pins as the Hunts tab does; no pin when unroutable (R3)')
     need('!HuntRouteBetweenAreas' in gate, 'no automatic flag between areas')
     follow = between(glue, 'private void FollowHuntRoute() {', '\n    }\n')
     gated = follow.find('if (current is null || !HuntRouteAutoFlags) return;')
@@ -158,7 +201,7 @@ def check(files):
 
 
 names = ['HuntRoute.cs', 'PluginHuntRoute.cs', 'PluginHuntRouteReport.cs', 'Plugin.cs', 'PluginPublicUi.cs', 'GillionsGameSync.csproj',
-         'SyncJournal.cs', 'PermissionAuthority.cs']
+         'SyncJournal.cs', 'PermissionAuthority.cs', 'PluginSyncReliability.cs']
 files = {name: read(name) for name in names}
 failed = check(files)
 assert not failed, failed
@@ -177,6 +220,21 @@ mutants = {
     'lease only while lost (0.0.124)': ('PluginHuntRoute.cs', 'huntRouteHandBack.LocalFlags, Environment.TickCount64);', 'false, Environment.TickCount64);'),
     'explicit OFF flags (0.0.124)': ('PluginHuntRoute.cs', 'permissionAuthority.AutomaticHuntRouteFlags(configuration.AutomaticallyShowHuntMap, huntRouteHandBack.LocalFlags, Environment.TickCount64)', 'permissionAuthority.HuntReceiving(configuration.AutomaticallyShowHuntMap, Environment.TickCount64)'),
     'held after a refusal (0.0.124)': ('PermissionAuthority.cs', '(held ? valid : Fresh(clock)) && Decided(', '(held || Fresh(clock)) && Decided('),
+    'journal not held (0.0.125)': ('Plugin.cs', 'if (huntLocal.SemanticRevision != huntRevision && HuntJournalEnabled)', 'if (huntLocal.SemanticRevision != huntRevision && PersonalEnabled("hunt_bills"))'),
+    'journal held on contact back (0.0.125)': ('PluginSyncReliability.cs', 'configuration.SyncPersonalHunts, contact.Lost, Environment.TickCount64)', 'configuration.SyncPersonalHunts, true, Environment.TickCount64)'),
+    'retention half held (0.0.125)': ('PluginSyncReliability.cs', '(configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts"))', '(true)'),
+    'shared row ids (0.0.125 R2)': ('PluginPublicUi.cs', '        ImGui.PushID(key);\n', ''),
+    'click not re-checked (0.0.125 R3)': ('PluginHuntRoute.cs', 'if (!HuntRouteActive || huntProgress.Display.Rows.FirstOrDefault(row => row.Key == key && !row.Complete) is not { } row) return;', 'var row = huntProgress.Display.Rows.First(row => row.Key == key);'),
+    'unroutable pinned (0.0.125 R3)': ('PluginHuntRoute.cs', 'huntRouteFollower.Pin(pin);', 'huntRouteFollower.Pin(key);'),
+    'held gate leaks to the forced read (0.0.125)': ('Plugin.cs', 'var forced = huntReadForced && PersonalEnabled("hunt_bills");', 'var forced = huntReadForced && HuntJournalEnabled;'),
+    'held uploads (0.0.125)': ('PermissionAuthority.cs', 'internal bool Explicit(string key, long clock) => Fresh(clock) && decisions', 'internal bool Explicit(string key, long clock) => valid && decisions'),
+    'here-first split removed (0.0.125)': ('HuntRoute.cs', 'if (here.Count == 0 || here.Count == input.Stops.Length) return PlanAll(input, budget);', 'return PlanAll(input, budget);'),
+    'head and rest swapped (0.0.125 C1)': ('HuntRoute.cs', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);\n        return Join(head, rest);', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);\n        return Join(rest, head);'),
+    "PlanFrom's rest calls PlanAll (0.0.125 C1)": ('HuntRoute.cs', 'var rest = Plan(input with { Start = new(first.TerritoryId', 'var rest = PlanAll(input with { Start = new(first.TerritoryId'),
+    'another floor counted as here (0.0.125)': ('HuntRoute.cs', 'stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;', 'stop.TerritoryId == start.TerritoryId;'),
+    'row click maps in Draw (0.0.125)': ('PluginPublicUi.cs', 'QueueUiAction(()=>ChooseHuntProgressRow(key));', 'ChooseHuntProgressRow(key);'),
+    'rows clickable in Stable (0.0.125)': ('PluginPublicUi.cs', '#if GILLIONS_TEST_BUILD\n            if(!row.Complete && HuntRouteActive)', '            if(!row.Complete && HuntRouteActive)'),
+    'complete rows clickable (0.0.125)': ('PluginPublicUi.cs', 'if(!row.Complete && HuntRouteActive) {', 'if(HuntRouteActive) {'),
     'held for every permission (0.0.124)': ('PermissionAuthority.cs', '=> Fresh(clock) && Decided(key, historical);', '=> valid && Decided(key, historical);'),
     'ungated flag': ('PluginHuntRoute.cs', 'if (current is null || !HuntRouteAutoFlags) return;', 'if (current is null) return;'),
     'plugin flags in contact': ('PluginHuntRoute.cs', '            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)\n', ''),

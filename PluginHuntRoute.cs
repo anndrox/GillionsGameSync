@@ -251,6 +251,23 @@ public sealed partial class Plugin {
         huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;
     }
 
+    // Framework thread (QueueUiAction). 0.0.125: a Hunt Progress row click (HuntProgressChoice). Reviewer R3: the route and
+    // the row are checked again here, when the click runs, not only when it was drawn; an unroutable target leaves no pin.
+    private void ChooseHuntProgressRow(string key) {
+        if (!HuntRouteActive || huntProgress.Display.Rows.FirstOrDefault(row => row.Key == key && !row.Complete) is not { } row) return;
+        var fares = huntRouteGeography is { IsCompletedSuccessfully: true } geography ? geography.Result.Fares : null;
+        var (leg, pin) = HuntProgressChoice.Choose(huntRoutePlan, huntRouteSkipped, fares, key);
+        if (leg is not null) { PinHuntRouteLeg(leg); return; }
+        if (pin is null) {
+            chatGui.Print($"{row.Name}: not in the route right now (its zone can't be routed). Search the zone.", "Gillions");
+            return;
+        }
+        huntRouteFollower.Pin(pin);
+        huntRoutePendingTrigger = RouteChange.Pin;
+        huntRouteSignature = "";
+        huntRouteNextCheck = 0;
+    }
+
     private void SkipHuntRoute(string key) {
         huntRouteFollower.Skip(key);
         huntRoutePendingTrigger = RouteChange.Skip;

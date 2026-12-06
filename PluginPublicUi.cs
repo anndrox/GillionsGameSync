@@ -457,7 +457,37 @@ public sealed partial class Plugin {
         foreach(var row in display.Rows) {
             ImGui.Separator();
             var progress = row.Complete ? "✓ Complete" : $"{row.Remaining} left ({row.Current}/{row.Required})";
+#if GILLIONS_TEST_BUILD
+            if(!row.Complete && HuntRouteActive) { DrawHuntProgressChoice(row.Key,$"{row.Name} · {progress}"); continue; }
+#endif
             Label($"{row.Name} · {progress}");
         }
     }
+#if GILLIONS_TEST_BUILD
+    // 0.0.125 (owner 12-06, PP ruling 3): an open row chooses that target, as the Hunts tab's flag does. The row is drawn
+    // exactly as before (wrapped text); hovering adds the header highlight behind it and a tooltip; a click is queued.
+    private void DrawHuntProgressChoice(string key,string text) {
+        // Reviewer R2: an id per bill key, so rows with the same text never share one.
+        ImGui.PushID(key);
+        try { DrawHuntProgressChoiceRow(key,text); } finally { ImGui.PopID(); }
+    }
+    private void DrawHuntProgressChoiceRow(string key,string text) {
+        var draw=ImGui.GetWindowDrawList();
+        draw.ChannelsSplit(2);
+        draw.ChannelsSetCurrent(1);
+        Label(text);
+        // The whole row width, as a Selectable spans it; the window must be the hovered one (nothing over it).
+        var spacing=ImGui.GetStyle().ItemSpacing*0.5f;
+        var min=new System.Numerics.Vector2(ImGui.GetWindowPos().X+ImGui.GetWindowContentRegionMin().X,ImGui.GetItemRectMin().Y)-spacing;
+        var max=new System.Numerics.Vector2(ImGui.GetWindowPos().X+ImGui.GetWindowContentRegionMax().X,ImGui.GetItemRectMax().Y)+spacing;
+        bool hovered=ImGui.IsWindowHovered()&&ImGui.IsMouseHoveringRect(min,max);
+        draw.ChannelsSetCurrent(0);
+        if(hovered) draw.AddRectFilled(min,max,ImGui.GetColorU32(ImGui.IsMouseDown(ImGuiMouseButton.Left)?ImGuiCol.HeaderActive:ImGuiCol.HeaderHovered));
+        draw.ChannelsMerge();
+        if(!hovered) return;
+        ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+        ImGui.SetTooltip("Follow this target next and flag it.");
+        if(ImGui.IsMouseClicked(ImGuiMouseButton.Left)) QueueUiAction(()=>ChooseHuntProgressRow(key));
+    }
+#endif
 }

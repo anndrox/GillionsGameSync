@@ -185,8 +185,11 @@ Case("P7 ninety stops over five regions: every stop once, inside the 50 ms budge
     clock.Stop();
     Check(plan.Legs.Select(leg => leg.Stop.Key).Order().SequenceEqual(stops.Select(s => s.Key)), "every stop exactly once");
     Check(clock.Elapsed < TimeSpan.FromMilliseconds(150), $"planning took {clock.Elapsed.TotalMilliseconds:F1} ms");
-    var regions = plan.Legs.Select(leg => bigPlaces[leg.Stop.TerritoryId].Expansion).ToArray();
-    Check(regions.Zip(regions.Skip(1)).Count(pair => pair.First != pair.Second) == 4, "each of the five regions is one block");
+    // 0.0.125: the stops on the player's map (territory 3, map 103) come first; after them each region is one block.
+    int here = plan.Legs.TakeWhile(leg => leg.Stop.TerritoryId == 3 && leg.Stop.MapId == 103).Count();
+    Check(here == stops.Count(s => s.TerritoryId == 3) && here > 0, $"the {here} stops on the player's map come first");
+    var regions = plan.Legs.Skip(here).Select(leg => bigPlaces[leg.Stop.TerritoryId].Expansion).ToArray();
+    Check(regions.Zip(regions.Skip(1)).Count(pair => pair.First != pair.Second) == 4, "after them, each of the five regions is one block");
     Check(Order(HuntRoutePlanner.Plan(input)) == Order(plan), "the same input gives the same route");
     Console.WriteLine($"     90 stops: {clock.Elapsed.TotalMilliseconds:F1} ms, exact {plan.Exact}, {plan.Gil} gil, {plan.Seconds / 60:F0} min");
 });
@@ -557,6 +560,25 @@ Case("T6 a kill 45 s into a drop: the game still flags its route on the last dec
     var legacy = Authority(null, 0);
     Check(legacy.AutomaticHuntRouteFlags(true, true, kill) && !legacy.AutomaticHuntRouteFlags(false, true, kill)
         && !legacy.AutomaticHuntRouteFlags(true, false, kill), "legacy: the old setting decides; held only while the hand-back flags");
+    // 0.0.125 (PP ruling 2): the Hunt journal's queued line. Plugin.HuntJournalEnabled: AllowsHeld("personalHunts") &&
+    // (LocalRetentionEnabled || Explicit("personalHunts")); the retention half keeps the fresh lease, as retention does.
+    bool Journal(PermissionAuthority a, bool retention, bool held, long clock) =>
+        a.AllowsHeld("personalHunts", false, held, clock) && (retention || a.Explicit("personalHunts", clock));
+    bool Upload(PermissionAuthority a, bool retention, long clock) =>
+        a.Allows("personalHunts", false, clock) && (retention || a.Explicit("personalHunts", clock));
+    var hunts = Authority("on", 0);
+    Check(Journal(hunts, false, false, drop) && Upload(hunts, false, drop), "in contact: journalled and uploaded");
+    Check(!Journal(hunts, false, false, kill) && !Journal(hunts, true, false, kill), "0.0.124: a kill 58 s into a drop wrote no queued line");
+    Check(Journal(hunts, true, true, kill), "0.0.125: held, with local retention on, the queued line is written");
+    Check(!Journal(hunts, false, true, kill), "with local retention off nothing is kept offline, so no line (retention keeps the lease)");
+    Check(!Upload(hunts, false, kill) && !Upload(hunts, true, kill), "uploads unchanged: a lapsed lease sends nothing");
+    hunts.Invalidate();
+    Check(!Journal(hunts, true, true, kill + 1) && !hunts.AllowsHeld("personalHunts", false, true, kill + 1), "an answer from Gillions ends it");
+    var huntsRebound = Authority("on", 0);
+    huntsRebound.Bind("paired-session:2", "00000000-0000-4000-8000-000000000001");
+    Check(!Journal(huntsRebound, true, true, 1), "a new pairing or character ends it");
+    var legacyHunts = Authority(null, 0);
+    Check(!Journal(legacyHunts, true, true, kill), "legacy with the old setting off: nothing, held or not");
 });
 
 Case("T5 presence: acceptsReports false or not a boolean is read as website or refused", () => {
@@ -650,6 +672,92 @@ Case("R2 cross-region bills from Thavnair: Ilsabard is finished before the jump 
     plan = Follow(follower, Scenario(957, 696, (20.0, 20.0), left), RouteChange.Bill, out change);
     Console.WriteLine("  R2 Thavnair done: " + Route(plan));
     Check(change == RouteChange.Finished && plan.Legs[0].Stop.TerritoryId == 958, "Garlemald next, not Yanxia: " + Route(plan));
+});
+
+Case("R3 the 12-06 23:02Z case: Lesser Apollyon finished in Kozama'uka; the next target is in Kozama'uka, not Living Memory", () => {
+    // From the owner's journal and bill cache: 16 open targets after Lesser Apollyon 3/3, Heavy Matamata and Turali Morbol in
+    // Kozama'uka. 0.0.124 chose Brownie (Living Memory, its own region) because each region was one block and Kozama'uka
+    // was "Here" only if its whole region went first (build-evidence/hunt-route-finish-0124-20261206).
+    const string apollyon = "20:295:0:704", matamata = "18:277:3:713", morbol = "18:277:4:723", brownie = "20:295:4:785";
+    string[] open = ["20:295:1:734", "20:295:3:768", brownie, "0:30:1:147", "0:30:3:149", "0:30:4:150", "18:277:0:693", "18:277:1:703",
+        "18:277:2:688", matamata, morbol, "19:283:0:732", "19:283:1:742", "19:283:3:749", "19:283:4:759", "21:311:0:801"];
+    (double, double)[] places = [(18.10, 11.91), (32.33, 25.58), (11.93, 27.73), (37.28, 16.78), (10, 10), (20, 20), (30, 30), (25, 12), (14, 33), (35, 35)];
+    foreach (var at in places) {
+        var input = Scenario(1188, 858, at, open);
+        var before = HuntRoutePlanner.PlanAll(input, TimeSpan.FromSeconds(1));
+        var plan = HuntRoutePlanner.Plan(input, TimeSpan.FromSeconds(1));
+        Check(plan.Legs.Take(2).All(leg => leg.Stop.TerritoryId == 1188) && plan.Legs.Skip(2).All(leg => leg.Stop.TerritoryId != 1188),
+            $"at {at}: both Kozama'uka targets first: " + Route(plan));
+        Check(plan.Legs[1].Fare == RouteFare.Here && plan.Legs[0].Fare is RouteFare.Here or RouteFare.Estimate
+            && (plan.Legs[0].Fare == RouteFare.Here || plan.Legs[0].Entry?.TerritoryId == 1188), $"at {at}: by air or an in-zone aetheryte: " + Route(plan));
+        Check(plan.Legs.Select(leg => leg.Stop.Key).Order().SequenceEqual(open.Order()), $"at {at}: every target once");
+        // Reviewer C3: for this fixture only; here-first is not cheaper in general.
+        Check(plan.Score <= before.Score + 1e-6, $"at {at}: no dearer than before ({plan.Score:F1} against {before.Score:F1})");
+    }
+    var old = HuntRoutePlanner.PlanAll(Scenario(1188, 858, (32.33, 25.58), open), TimeSpan.FromSeconds(1));
+    Console.WriteLine("  R3 0.0.124 at Many Fires: " + Route(old));
+    Console.WriteLine("  R3 0.0.125 at Many Fires: " + Route(HuntRoutePlanner.Plan(Scenario(1188, 858, (32.33, 25.58), open), TimeSpan.FromSeconds(1))));
+    Check(old.Legs[0].Stop.Key == brownie, "the fixture reproduces 0.0.124's choice: " + Route(old));
+    // The finish itself, through the follower: Lesser Apollyon pinned, then 3/3.
+    var follower = new HuntRouteFollower();
+    follower.Pin(apollyon);
+    var plan2 = Follow(follower, Scenario(1188, 858, (32.33, 25.58), [apollyon, .. open]), RouteChange.Pin, out var change);
+    Check(follower.Current == apollyon && change == RouteChange.Pin, "pinned first");
+    // While pinned, the plan after Lesser Apollyon finishes Kozama'uka before leaving (PlanFrom's rest is Plan).
+    Check(plan2.Legs.Skip(1).Take(2).All(leg => leg.Stop.TerritoryId == 1188), "after the pin, Kozama'uka next: " + Route(plan2));
+    plan2 = Follow(follower, Scenario(1188, 858, (32.33, 25.58), open), RouteChange.Bill, out change);
+    Check(change == RouteChange.Finished && plan2.Legs[0].Stop.TerritoryId == 1188 && follower.Pinned is null,
+        "finished: the next target is in Kozama'uka: " + Route(plan2));
+});
+
+Case("P12 a Hunt Progress row click: a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3)", () => {
+    var places = new Dictionary<uint, TelepoPlace> { [1] = new(100, 100, 0, 0), [2] = new(200, 100, 0, 0) };
+    var world = new TeleportFares(places, new Dictionary<int, TelepoRelayLeg[]>());
+    RouteAetheryte[] gates = [new(11, 1, 101, new(20, 20), "One"), new(21, 2, 201, new(10, 10), "Two")];
+    var shared = new RouteStop("1:10:0:5", 5, "Shared", "Zone 1", 1, 101, [new(30, 30)], false, ["1:10:0:5", "2:20:1:5"]);
+    var other = new RouteStop("1:10:1:6", 6, "Other", "Zone 2", 2, 201, [new(12, 12)], false);
+    var plan = HuntRoutePlanner.Plan(new HuntRouteInput(new(1, 101, new(20, 20)), [shared, other], gates, world, 0, new HashSet<uint>(),
+        new Dictionary<(uint, uint), uint>(), new Dictionary<uint, string>()));
+    var skippedHere = new RouteStop("1:10:2:7", 7, "Skipped", "Zone 2", 2, 201, [new(14, 14)], false);
+    var skippedNowhere = new RouteStop("1:10:3:8", 8, "Nowhere", "Zone 9", 9, 901, [new(14, 14)], false);
+    var floorless = new RouteStop("1:10:4:9", 9, "No map", "Zone 2", 2, 0, [], false);
+    RouteStop[] skipped = [skippedHere, skippedNowhere, floorless];
+    var byKey = HuntProgressChoice.Choose(plan, skipped, world, "1:10:1:6");
+    Check(byKey.Leg?.Stop == other && byKey.Pin == "1:10:1:6", "a planned target: its leg");
+    var bySharedKey = HuntProgressChoice.Choose(plan, skipped, world, "2:20:1:5");
+    Check(bySharedKey.Leg?.Stop == shared && bySharedKey.Pin == "1:10:0:5", "a key shared by two bills: the stop, pinned by its own key");
+    Check(HuntProgressChoice.Choose(plan, skipped, world, "1:10:2:7") is { Leg: null, Pin: "1:10:2:7" }, "a routable skipped target: pinned");
+    Check(HuntProgressChoice.Choose(plan, skipped, world, "1:10:3:8") is { Leg: null, Pin: null }, "a skipped target the fares can't route: no pin");
+    Check(HuntProgressChoice.Choose(plan, skipped, world, "1:10:4:9") is { Leg: null, Pin: null }, "a skipped target with no map: no pin");
+    Check(HuntProgressChoice.Choose(plan, skipped, null, "1:10:2:7") is { Leg: null, Pin: null }, "geography not loaded yet: no pin");
+    Check(HuntProgressChoice.Choose(plan, skipped, world, "1:10:9:99") is { Leg: null, Pin: null }, "an unknown key: no pin");
+    Check(HuntProgressChoice.Choose(HuntRoutePlan.Empty, [], world, "1:10:1:6") is { Leg: null, Pin: null }, "no plan: no pin");
+});
+
+Case("P11 own map first: none or all here plan as before; another floor of the same territory is not here", () => {
+    var places = new Dictionary<uint, TelepoPlace> { [1] = new(100, 100, 0, 0), [2] = new(200, 100, 0, 0), [3] = new(2900, 2900, 100, 0) };
+    var world = new TeleportFares(places, new Dictionary<int, TelepoRelayLeg[]>());
+    RouteAetheryte[] gates = [new(11, 1, 101, new(20, 20), "One"), new(12, 1, 102, new(20, 20), "One B"), new(21, 2, 201, new(10, 10), "Two"),
+        new(31, 3, 301, new(10, 10), "Three")];
+    RouteStop Stop(string key, uint territory, uint map, double x, double y) => new(key, 1, key, "Zone " + territory, territory, map, [new(x, y)], false);
+    HuntRouteInput At(uint territory, uint map, params RouteStop[] stops) => new(new(territory, map, new(20, 20)), stops, gates, world, 0,
+        new HashSet<uint>(), new Dictionary<(uint, uint), uint>(), new Dictionary<uint, string>());
+    string Keys(HuntRoutePlan plan) => string.Join(",", plan.Legs.Select(leg => leg.Stop.Key));
+    var floor = Stop("a-floor", 1, 102, 38, 38);
+    var near = Stop("b-near", 2, 201, 11, 11);
+    var far = Stop("c-far", 3, 301, 11, 11);
+    var none = At(1, 101, floor, near, far);
+    Check(Keys(HuntRoutePlanner.Plan(none)) == Keys(HuntRoutePlanner.PlanAll(none, HuntRoutePlanner.Budget)), "no stop on the player's map: as before");
+    Check(!HuntRoutePlanner.OnPlayerMap(floor, none.Start) && HuntRoutePlanner.OnPlayerMap(Stop("a-here", 1, 101, 5, 5), none.Start)
+        && !HuntRoutePlanner.OnPlayerMap(Stop("zero", 0, 101, 5, 5), new(0, 101, null)), "another floor of the territory is not here; a zero territory never is");
+    var all = At(2, 201, near, Stop("b-two", 2, 201, 30, 30));
+    Check(Keys(HuntRoutePlanner.Plan(all)) == Keys(HuntRoutePlanner.PlanAll(all, HuntRoutePlanner.Budget)), "every stop on the player's map: as before");
+    var mixed = HuntRoutePlanner.Plan(At(2, 201, far, near, floor));
+    Check(mixed.Legs[0].Stop.Key == "b-near" && (mixed.Legs[0].Fare == RouteFare.Here || mixed.Legs[0].Entry?.TerritoryId == 2),
+        "the stop here first, by air or an in-zone aetheryte: " + Keys(mixed));
+    var unrouted = At(9, 901, Stop("z-here", 9, 901, 5, 5), near);
+    Check(Keys(HuntRoutePlanner.Plan(unrouted)) == Keys(HuntRoutePlanner.PlanAll(unrouted, HuntRoutePlanner.Budget))
+        && HuntRoutePlanner.Plan(unrouted).Unrouted.Single().Key == "z-here", "a zone the fares can't route: as before, listed unrouted");
 });
 
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
