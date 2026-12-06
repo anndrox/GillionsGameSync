@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.20 (Stable candidate)
+
+Hunt kills reach Gillions straight after login and catch up on their own after a connection drop, with a sync health dot and a sync log you can export. See the [release notes](releases/v1.0.31.20.md).
+
 ## 1.0.31.19 (Stable candidate)
 
 Game Sync works with the 2026.11.25 game update: Hunts, Travel, FATEs and submarines read the game again. See the [release notes](releases/v1.0.31.19.md).
