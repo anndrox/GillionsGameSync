@@ -1236,6 +1236,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (opened) {
 #if GILLIONS_TEST_BUILD
                         var tabPoint = exact;
+                        huntRouteWebsiteFlag = (r.TargetId, r.MapId); // the route's arrival flag may follow it (Reviewer D3)
 #else
                         MapLinkPayload? tabPoint = null;
 #endif

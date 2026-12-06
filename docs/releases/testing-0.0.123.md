@@ -3,7 +3,7 @@
 ## What's new
 
 - **No Route planner setting.** Game Sync always works out your Hunt route in game, and gillions.app follows it. The "Website / In game" choice from 0.0.122 is gone. A value saved by 0.0.122 is ignored without a message.
-- **The website flags your route.** Each time the route changes, Game Sync tells gillions.app the new order. /hunts shows the same first target, and the website places its map flag, as Hunt maps always have. The game itself places only one flag: the spawn point nearest you when you arrive on the target's map.
+- **The website flags your route.** Each time the route changes, Game Sync tells gillions.app the new order. /hunts shows the same first target, and the website places its map flag, as Hunt maps always have. The game itself places only one flag: the spawn point nearest you on the target's map. It goes when you arrive, or, if you are already there, right after the website's flag for that target.
 - **When Gillions can't be reached, the game flags its own route.** If the connection to Gillions drops, Game Sync flags each new target itself, as 0.0.122's In game mode did. When the connection comes back, Game Sync first sends its current route. Website flags wait until gillions.app has that route, so an older website choice never replaces the game's target.
 - **Pins and skips both ways, as in 0.0.122.** A row's flag button pins that target; "Skip" leaves it out. Pins, skips and defers made on /hunts reach the game with the next sync. Whichever you set last holds.
 - **Gillions can still switch routing back to the website** (its own picker, as before 0.0.122) without an update. The switch arrives only on a sync that reaches Gillions.

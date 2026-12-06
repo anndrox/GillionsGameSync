@@ -63,6 +63,7 @@ public sealed partial class Plugin {
     // Off: the Site's switch, 403 HUNT_ROUTE_DISABLED, a route error or isolation. The website's flow as today.
     private void LeaveHuntRouteFlow() {
         huntRouteHandBack.Leave();
+        ForgetSyncCategory(SyncCategory.HuntRoute); // nothing more is sent, so nothing may stay "behind" or red (Reviewer D1)
         huntRouteReportSlot = null;
         huntRouteReportSignature = "";
         huntRouteReportFailures = 0;
@@ -109,6 +110,7 @@ public sealed partial class Plugin {
             // Not shared: nothing is sent, and a hand-back waiting on "contact" ends so the website's flags are not held.
             if (huntRouteReportSlot is { Reason: HuntRouteReason.Contact }) huntRouteHandBack.NoPlan();
             huntRouteReportSlot = null;
+            if (!huntRouteReportWithheld) ForgetSyncCategory(SyncCategory.HuntRoute); // switched off: not behind, not red (D1)
             huntRouteReportWithheld = true;
             return;
         }
@@ -124,7 +126,7 @@ public sealed partial class Plugin {
         try { permit = CapturePermit(SyncRequestMode.Personal); }
         catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { return; }
         huntRouteReportSlot = null;
-        if (body.Reason == HuntRouteReason.Contact) huntRouteHandBack.ContactSent(body.PlanRevision);
+        huntRouteHandBack.Sent(body.PlanRevision, body.Reason == HuntRouteReason.Contact);
         JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Sent) {
             Route = new JournalRouteReport(body.PlanRevision, RouteWord(body.Reason)),
         });
@@ -170,6 +172,19 @@ public sealed partial class Plugin {
         }
     }
 
+    // A known Site answer that is not a failure: it proves contact and is journalled, but is never a refusal in sync health.
+    // With a wait it is a server wait (as a 503 is): the category is "behind" until the resend is acked.
+    private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null) {
+        var now = Environment.TickCount64;
+        ContactProven(now);
+        if (wait is not null) behind.Pending(SyncCategory.HuntRoute, now, TransportRetryPolicy.Reason(reply.Error));
+        var http = reply.Error as GillionsHttpException;
+        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, journalEvent) {
+            Reason = TransportRetryPolicy.Reason(reply.Error), Code = http?.ServerCode, Status = reply.Status > 0 ? reply.Status : null,
+            Wait = wait?.TotalSeconds, Next = wait is { } after ? DateTime.UtcNow + after : null,
+        });
+    }
+
     private void ApplyHuntRouteReportReply(HuntRouteReportReply reply) {
         var body = reply.Body;
         if (reply.Acked is { } acked) {
@@ -184,16 +199,18 @@ public sealed partial class Plugin {
         var http = reply.Error as GillionsHttpException;
         var code = http?.ServerCode;
         if (http?.Status == 403 && code == "HUNT_ROUTE_DISABLED") {
-            // The Site's switch (or this build is not admitted): leave the flow until a presence says "game" again.
-            SyncFailed(SyncCategory.HuntRoute, reply.Error, TimeSpan.Zero);
+            // The Site's switch (or this build is not admitted): leave the flow until a presence says "game" again. A switch,
+            // not a failure: journalled, never a refusal in sync health (Reviewer D1).
+            HuntRouteReportOutcome(reply, JournalEvent.Dropped);
             huntRouteSiteWebsite = true;
             ResetHuntRouteFollower();
             LeaveHuntRouteFlow();
             return;
         }
         if (http?.Status == 409 && code == "HUNT_ROUTE_STALE") {
-            // The Site holds a fresher revision: resend this plan with a higher one (latest wins over it if newer).
-            SyncFailed(SyncCategory.HuntRoute, reply.Error, TimeSpan.Zero);
+            // The Site holds a fresher revision: resend this plan with a higher one (latest wins over it if newer). An
+            // expected outcome, not a failure: health stays as it is until the resend's ack (Reviewer D1).
+            HuntRouteReportOutcome(reply, JournalEvent.Retry);
             if (huntRouteReportSlot is null) QueueHuntRouteReport(body.Reason, force: true);
             return;
         }
@@ -208,7 +225,9 @@ public sealed partial class Plugin {
         var wait = http?.RetryAfter is { } after && after > TimeSpan.Zero ? after
             : TimeSpan.FromSeconds(TransportRetryPolicy.ShortSeconds[Math.Min(huntRouteReportFailures, TransportRetryPolicy.ShortSeconds.Length - 1)]);
         huntRouteReportFailures++;
-        SyncFailed(SyncCategory.HuntRoute, reply.Error, wait);
+        // Any other 403 (the Site's owner-unavailable answer: no ack, its old plan put back) is a wait, not a refusal (D1).
+        if (http?.Status == 403) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);
+        else SyncFailed(SyncCategory.HuntRoute, reply.Error, wait);
         huntRouteReportNotBefore = Environment.TickCount64 + (long)wait.TotalMilliseconds;
         huntRouteReportSlot ??= body;
     }

@@ -48,6 +48,9 @@ public sealed partial class Plugin {
     private readonly HuntRouteFollower huntRouteFollower = new();
     private string? huntRouteFlaggedKey; // the target the last automatic or pinned flag was for
     private string? huntRouteArrivalKey; // the target whose arrival flag was placed
+    private (uint Target, uint Map) huntRouteWebsiteFlag; // the target and map of the last website hunt_map shown (D3)
+    private long huntRouteFlaggedTick; // when the followed target last changed
+    private const long HuntRouteWebsiteFlagWaitMs = 15_000; // no website flag by then: the arrival flag goes anyway
     private RouteChange huntRoutePendingTrigger;
     private (uint Territory, uint Map, string Rows, int Quotes) huntRouteLast;
 
@@ -217,10 +220,15 @@ public sealed partial class Plugin {
         // website flags it from the report. The arrival flag, at the spawn point nearest you, is always the game's.
         if (huntRouteFlaggedKey != current.Stop.Key) {
             huntRouteFlaggedKey = current.Stop.Key;
+            huntRouteFlaggedTick = Environment.TickCount64;
+            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)
             if (arrived) huntRouteArrivalKey = current.Stop.Key;
-            if (!huntRouteHandBack.LocalFlags) return;
         } else {
             if (!arrived || huntRouteArrivalKey == current.Stop.Key) return;
+            // Reviewer D3: in contact, the nearest spawn is flagged once the website's flag for this target has been shown,
+            // never before it (that flag would replace ours about 1 s later). If none comes within 15 s, it goes anyway.
+            if (!huntRouteHandBack.LocalFlags && huntRouteWebsiteFlag != (current.Stop.TargetId, current.Stop.MapId)
+                && Environment.TickCount64 - huntRouteFlaggedTick < HuntRouteWebsiteFlagWaitMs) return;
             huntRouteArrivalKey = current.Stop.Key;
         }
         if (FlagHuntRouteLeg(current))

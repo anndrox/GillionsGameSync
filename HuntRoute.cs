@@ -820,6 +820,7 @@ internal static class HuntRouteReport {
 // Pure and single-threaded (framework thread).
 internal sealed class HuntRouteHandBack {
     private long contactRevision; // the "contact" report the hand-back waits for; 0 when none is waiting
+    private long firstSent, newestSent; // this flow's reports sent: the oldest and the newest revision (0: none yet)
     internal bool On { get; private set; }
     internal bool ContactLost { get; private set; }
     internal bool AwaitingAck { get; private set; }
@@ -833,7 +834,7 @@ internal sealed class HuntRouteHandBack {
     internal void Leave() {
         On = ContactLost = AwaitingAck = false;
         Acked = null;
-        contactRevision = 0;
+        contactRevision = firstSent = newestSent = 0;
     }
 
     internal void Lost() {
@@ -856,9 +857,13 @@ internal sealed class HuntRouteHandBack {
         contactRevision = 0;
     }
 
-    // A "contact" report went out with this revision (a resend after 409 or 429 uses a new one).
-    internal void ContactSent(long revision) {
-        if (AwaitingAck) contactRevision = revision;
+    // A report went out with this revision (a resend after 409 or 429 uses a new one); a "contact" one is what the
+    // hand-back waits for.
+    internal void Sent(long revision, bool contact) {
+        if (!On) return;
+        if (firstSent == 0) firstSent = revision;
+        if (revision > newestSent) newestSent = revision;
+        if (contact && AwaitingAck) contactRevision = revision;
     }
 
     internal void Acknowledged(long revision) {
@@ -870,8 +875,13 @@ internal sealed class HuntRouteHandBack {
         }
     }
 
+    // A hunt_map with a planRevision is shown only when it comes from a plan of this flow no older than the newest acked
+    // one: from Acked (before any ack, the first sent) up to the newest sent. The Site queues the new target's hunt_map
+    // before it answers the report, so the 1 s poll can bring it before the ack is applied (Reviewer D2); an older plan's
+    // (one from before contact was lost) is never shown. No planRevision: an explicit click or the Site's picker, as today.
     internal bool Accept(long? planRevision) =>
-        !On || (!ContactLost && !AwaitingAck && (planRevision is null || planRevision == Acked));
+        !On || (!ContactLost && !AwaitingAck && (planRevision is null
+            || (Acked ?? (firstSent == 0 ? (long?)null : firstSent)) is { } floor && planRevision >= floor && planRevision <= newestSent));
 }
 
 #endif

@@ -91,6 +91,16 @@ def check(files):
     need(follow.count('FlagHuntRouteLeg(') == 1 and 0 <= gated < follow.find('FlagHuntRouteLeg('), 'the automatic flag is behind the gate')
     fresh = between(follow, 'if (huntRouteFlaggedKey != current.Stop.Key) {', '} else {')
     need('if (!huntRouteHandBack.LocalFlags) return;' in fresh, 'in contact the website flags a new target')
+    # Reviewer D3: in contact a same-map target's arrival flag is not used up at the target change; it follows the
+    # website's flag for that target (or a 15 s wait), never before it.
+    need(0 <= fresh.find('if (!huntRouteHandBack.LocalFlags) return;') < fresh.find('if (arrived) huntRouteArrivalKey = current.Stop.Key;'),
+         'the arrival flag is not used up by a target change in contact')
+    arrival = follow[follow.find('} else {'):]
+    need('if (!huntRouteHandBack.LocalFlags && huntRouteWebsiteFlag != (current.Stop.TargetId, current.Stop.MapId)\n'
+         '                && Environment.TickCount64 - huntRouteFlaggedTick < HuntRouteWebsiteFlagWaitMs) return;' in arrival,
+         'in contact the arrival flag waits for the website flag')
+    need(0 <= plugin.find('if (!huntRouteHandBack.Accept(r.PlanRevision)) {') < plugin.find('huntRouteWebsiteFlag = (r.TargetId, r.MapId);')
+         < plugin.find('return opened;'), 'a shown website flag is remembered after the C2 check')
     need(glue.count('FlagHuntRouteLeg(') == 5, 'flags: definition, automatic, pin, Flag next and the row button')
     # The hand-back: contact back queues the newest plan as "contact" at once; every plan change is queued for reporting.
     contact = between(report, 'private void TickHuntRouteContact(bool active) {', '\n    }\n')
@@ -104,10 +114,20 @@ def check(files):
     need('if (sharing == false) {' in send and 'huntRouteReportSlot = null;' in between(send, 'if (sharing == false) {', '\n        }\n')
          and send.find('if (sharing == false) {') < send.find('SendHuntRouteReportAsync('), 'no consent: nothing sent')
     need('HuntRouteSharing == true' in between(report, 'private long? HuntRoutePresenceRevision => ', ';\n'), 'no consent: no revision in presence')
-    need('if (body.Reason == HuntRouteReason.Contact) huntRouteHandBack.ContactSent(body.PlanRevision);' in send, 'the hand-back waits for the contact report sent')
+    need('huntRouteHandBack.Sent(body.PlanRevision, body.Reason == HuntRouteReason.Contact);' in send, 'the hand-back waits for the contact report sent')
     reply = between(report, 'private void ApplyHuntRouteReportReply(HuntRouteReportReply reply) {', '\n    }\n')
     need('huntRouteHandBack.Acknowledged(acked);' in reply and reply.find('huntRouteHandBack.Acknowledged(acked);') < reply.find('var http = '), 'only an ack acknowledges')
     need('code == "HUNT_ROUTE_DISABLED"' in reply and 'LeaveHuntRouteFlow();' in reply, '403 HUNT_ROUTE_DISABLED leaves the flow')
+    # Reviewer D1: the Site's switch and a 409 are outcomes, not failures; leaving the flow or the consent forgets the category.
+    disabled = between(reply, 'code == "HUNT_ROUTE_DISABLED") {', 'return;') if 'code == "HUNT_ROUTE_DISABLED") {' in reply else ''
+    stale = between(reply, 'code == "HUNT_ROUTE_STALE") {', 'return;') if 'code == "HUNT_ROUTE_STALE") {' in reply else ''
+    need('SyncFailed(' not in disabled and 'HuntRouteReportOutcome(reply, JournalEvent.Dropped);' in disabled, 'the switch is never a refusal')
+    need('SyncFailed(' not in stale and 'HuntRouteReportOutcome(reply, JournalEvent.Retry);' in stale, 'a 409 is never a failure')
+    outcome = between(report, 'private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null) {', '\n    }\n')
+    need('health.' not in outcome and 'Isolation.' not in outcome and 'behind.Forget' not in outcome, 'outcomes are never a refusal')
+    need('if (http?.Status == 403) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);' in reply, 'another 403 (owner unavailable) is a wait')
+    need('ForgetSyncCategory(SyncCategory.HuntRoute);' in between(report, 'private void LeaveHuntRouteFlow() {', '\n    }\n'), 'leaving forgets the category')
+    need('if (!huntRouteReportWithheld) ForgetSyncCategory(SyncCategory.HuntRoute);' in send, 'consent off forgets the category')
     # C1: the 60 s location cadence only while reports flow; it ends at once when they stop.
     need('internal const int HuntRouteLocationSeconds = 60;' in report, 'C1 cadence')
     travel = between(plugin, 'private void TickTravelSync(DateTime now) {', '\n    }\n')
@@ -147,7 +167,12 @@ mutants = {
     'follow only': ('Plugin.cs', 'request.Headers.Add(HuntRoutePresence.Header, HuntRoutePresence.Capabilities);', 'request.Headers.Add(HuntRoutePresence.Header, HuntRoutePresence.Follow);'),
     'permission dropped': ('PluginHuntRoute.cs', 'HuntRouteActive && HuntReceivingEnabled && clientState.IsLoggedIn', 'HuntRouteActive && clientState.IsLoggedIn'),
     'ungated flag': ('PluginHuntRoute.cs', 'if (current is null || !HuntRouteAutoFlags) return;', 'if (current is null) return;'),
-    'plugin flags in contact': ('PluginHuntRoute.cs', '            if (!huntRouteHandBack.LocalFlags) return;\n', ''),
+    'plugin flags in contact': ('PluginHuntRoute.cs', '            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)\n', ''),
+    'arrival used up in contact (D3)': ('PluginHuntRoute.cs', '            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)\n            if (arrived) huntRouteArrivalKey = current.Stop.Key;\n', '            if (arrived) huntRouteArrivalKey = current.Stop.Key;\n            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)\n'),
+    'arrival before the website flag (D3)': ('PluginHuntRoute.cs', 'if (!huntRouteHandBack.LocalFlags && huntRouteWebsiteFlag != (current.Stop.TargetId, current.Stop.MapId)', 'if (false && huntRouteWebsiteFlag != (current.Stop.TargetId, current.Stop.MapId)'),
+    'switch turns health red (D1)': ('PluginHuntRouteReport.cs', 'HuntRouteReportOutcome(reply, JournalEvent.Dropped);', 'SyncFailed(SyncCategory.HuntRoute, reply.Error, TimeSpan.Zero);'),
+    'owner-unavailable 403 red (D1)': ('PluginHuntRouteReport.cs', 'if (http?.Status == 403) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);', 'if (false) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);'),
+    'leaving keeps red (D1)': ('PluginHuntRouteReport.cs', '        ForgetSyncCategory(SyncCategory.HuntRoute); // nothing more is sent', '        // nothing more is sent'),
     'no contact report': ('PluginHuntRouteReport.cs', 'else if (huntRouteHandBack.Back()) QueueHuntRouteReport(HuntRouteReason.Contact, force: true);', 'else huntRouteHandBack.Back();'),
     'report while lost': ('PluginHuntRouteReport.cs', 'if (sharing is null || contact.Lost ||', 'if (sharing is null ||'),
     'report on a stale lease': ('PluginHuntRouteReport.cs', 'if (sharing is null || contact.Lost ||', 'if (contact.Lost ||'),
