@@ -220,7 +220,8 @@ await Case("T18 no secrets in the journal or the export", async () => {
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Paused) { Feature = "Hunt bills", ErrorType = "InvalidOperationException" });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Slow) { Feature = Journal.TotalFeature, LowMicroseconds = 2048, HighMicroseconds = 2436 });
             // Hunt routing phase 1: a Teleport-list price beside the formula, sheet row ids and gil only.
-            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Fare) { Fare = new(1185, 1186, 216, 354, 707, 353, JournalDiscount.Favoured) });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Fare) { Route = new JournalFare(1185, 1186, 216, 354, 707, 353, JournalDiscount.Favoured) });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Target) { Route = new JournalRouteTarget(1234, 956, 695, RouteChangeWord.Finished, 7) });
             zipPath = journal.Export(dir, new JournalHeader("1.0.31.20", "Stable", DateTime.UtcNow, "player@example.com", "Bearer zz9xy8wv7"));
         }
         using var zip = ZipFile.OpenRead(zipPath);
@@ -236,6 +237,7 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(text.Contains("\"c\":\"feature\",\"e\":\"paused\"") && text.Contains("\"f\":\"Hunt bills\"") && text.Contains("\"error\":\"InvalidOperationException\"")
             && text.Contains("\"f\":\"all features\"") && text.Contains("\"p95_lo_us\":2048,\"p95_hi_us\":2436"), "release B fields missing");
         Check(text.Contains("\"c\":\"route\",\"e\":\"fare\",\"from\":1185,\"to\":1186,\"aeth\":216,\"quote\":354,\"est\":707,\"adj\":353,\"discount\":\"favoured\"}"), "fare line missing");
+        Check(text.Contains("\"c\":\"route\",\"e\":\"target\",\"mob\":1234,\"terr\":956,\"map\":695,\"why\":\"finished\",\"stops\":7}"), "route target line missing");
         using var header = JsonDocument.Parse(new StreamReader(zip.GetEntry("header.json")!.Open()).ReadToEnd());
         Check(header.RootElement.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["channel", "dalamud", "exportedUtc", "game", "plugin", "schema", "selfCheck"]), "header keys");
         Check(header.RootElement.GetProperty("selfCheck").GetString() == "not yet", "header self-check without a check");

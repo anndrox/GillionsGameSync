@@ -18,11 +18,23 @@ namespace GillionsGameSync;
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
 // email, IP or exception message can be written. The frame thread only enqueues.
 
-internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare }
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
-// One Teleport-list price against the formula: game sheet row ids and gil only. A reference, so the queued entry stays small.
-internal sealed record JournalFare(int From, int To, int Aetheryte, int Quote, int? Estimate, int? Adjusted, JournalDiscount Discount);
+// Hunt routing facts: game sheet row ids, gil and fixed words only. One reference field, so the queued entry stays small.
+internal abstract record JournalRouteFact;
+// Phase 1: one Teleport-list price against the formula.
+internal sealed record JournalFare(int From, int To, int Aetheryte, int Quote, int? Estimate, int? Adjusted, JournalDiscount Discount) : JournalRouteFact;
+// Phase 2: the followed target changed ("In game" routing). Target is the MobHuntTarget row; Territory and Map are the target's.
+internal sealed record JournalRouteTarget(int Target, int Territory, int Map, RouteChangeWord Reason, int Stops) : JournalRouteFact;
+internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared }
+internal static class RouteChangeWords {
+    internal static string Text(RouteChangeWord word) => word switch {
+        RouteChangeWord.Finished => "finished", RouteChangeWord.Zone => "zone", RouteChangeWord.Bill => "bill",
+        RouteChangeWord.Pin => "pin", RouteChangeWord.Skip => "skip", RouteChangeWord.Quote => "quote",
+        RouteChangeWord.Cleared => "cleared", _ => "start",
+    };
+}
 internal enum JournalReason { None, Timeout, Connection, Dns, ServerError, ServerWait, RateLimited, Refused, NotCurrent, InvalidResponse, Canceled, Local, Permission, Capacity, Shown, Unsupported, NoCommand, NotGillions }
 
 internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category, JournalEvent Event) {
@@ -56,8 +68,8 @@ internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category
     internal string? ErrorType { get; init; }
     internal int? LowMicroseconds { get; init; }
     internal int? HighMicroseconds { get; init; }
-    // Hunt routing phase 1 (12-06): one Teleport-list price against the formula.
-    internal JournalFare? Fare { get; init; }
+    // Hunt routing (12-06): a Teleport-list price against the formula, or a change of the followed target.
+    internal JournalRouteFact? Route { get; init; }
 }
 
 internal static class Journal {
@@ -111,7 +123,7 @@ internal static class Journal {
         w.WriteString("t", e.At.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
         w.WriteString("c", e.Category is { } c ? CategoryText(c) : e.Event is JournalEvent.Lost or JournalEvent.Back ? "contact"
             : e.Event is JournalEvent.Paused or JournalEvent.Slow or JournalEvent.UnderBudget ? "feature"
-            : e.Event is JournalEvent.Fare ? "route" : "sync");
+            : e.Event is JournalEvent.Fare or JournalEvent.Target ? "route" : "sync");
         w.WriteString("e", EventText(e.Event));
         if (SafeId(e.Id) is { } id) w.WriteString("id", id);
         if (e.Queue is { } q) w.WriteNumber("q", q);
@@ -149,7 +161,14 @@ internal static class Journal {
         if (SafeErrorType(e.ErrorType) is { } errorType) w.WriteString("error", errorType);
         if (e.LowMicroseconds is { } low) w.WriteNumber("p95_lo_us", low);
         if (e.HighMicroseconds is { } high) w.WriteNumber("p95_hi_us", high);
-        if (e.Fare is { } fare) {
+        if (e.Route is JournalRouteTarget chosen) {
+            w.WriteNumber("mob", chosen.Target);
+            w.WriteNumber("terr", chosen.Territory);
+            w.WriteNumber("map", chosen.Map);
+            w.WriteString("why", RouteChangeWords.Text(chosen.Reason));
+            w.WriteNumber("stops", chosen.Stops);
+        }
+        if (e.Route is JournalFare fare) {
             w.WriteNumber("from", fare.From);
             w.WriteNumber("to", fare.To);
             w.WriteNumber("aeth", fare.Aetheryte);

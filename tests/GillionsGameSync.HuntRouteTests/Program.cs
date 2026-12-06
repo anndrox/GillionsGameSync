@@ -213,6 +213,99 @@ Case("P10 Medoid is a real point nearest all the others", () => {
     Check(HuntRoutePlanner.Medoid([new(5, 5)]) == new RoutePoint(5, 5), "single");
 });
 
+// ---- Phase 2: following one target (hysteresis) ----
+HuntRoutePlan Scored(string key, double score) =>
+    new([new(Stop(key, 10, (12, 12)), 0, null, RouteFare.Here, 0, 0)], [new("Region A", 0, 1)], [], 0, 0, 0, true, score);
+
+Case("H1 a fresh plan replaces the kept one only when it is at least 20% and 300 cheaper", () => {
+    Check(HuntRouteFollower.ClearlyBetter(Scored("f", 1600), Scored("k", 2000)), "20% and 400: better");
+    Check(!HuntRouteFollower.ClearlyBetter(Scored("f", 1601), Scored("k", 2000)), "just under 20%: kept");
+    Check(!HuntRouteFollower.ClearlyBetter(Scored("f", 790), Scored("k", 1000)), "21% but only 210: kept");
+    Check(!HuntRouteFollower.ClearlyBetter(Scored("f", 2500), Scored("k", 3000)), "500 but under 20%: kept");
+    Check(HuntRouteFollower.ClearlyBetter(Scored("f", 2400), Scored("k", 3000)), "600 and exactly 20%: better");
+});
+
+Case("H2 the first plan starts following; a small gain keeps the target; a clear gain switches it", () => {
+    var follower = new HuntRouteFollower();
+    var plan = follower.Choose(Scored("a", 1000), null, RouteChange.None, out var change);
+    Check(follower.Current == "a" && change == RouteChange.Start && plan.Legs[0].Stop.Key == "a", "start: " + change);
+    plan = follower.Choose(Scored("b", 900), Scored("a", 1000), RouteChange.Zone, out change);
+    Check(follower.Current == "a" && change == RouteChange.None && plan.Legs[0].Stop.Key == "a", "kept on a small gain");
+    plan = follower.Choose(Scored("b", 500), Scored("a", 1000), RouteChange.Quote, out change);
+    Check(follower.Current == "b" && change == RouteChange.Quote && plan.Legs[0].Stop.Key == "b", "switched on a clear gain: " + change);
+    plan = follower.Choose(Scored("b", 500), Scored("b", 500), RouteChange.Bill, out change);
+    Check(follower.Current == "b" && change == RouteChange.None, "the same target is no change");
+});
+
+Case("H3 a finished target moves on; an empty bill clears", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    follower.Choose(Scored("c", 1000), null, RouteChange.Bill, out var change);
+    Check(follower.Current == "c" && change == RouteChange.Finished, "finished: " + change);
+    follower.Choose(HuntRoutePlan.Empty, null, RouteChange.Bill, out change);
+    Check(follower.Current is null && change == RouteChange.Cleared, "cleared: " + change);
+});
+
+Case("H4 a pin always wins, and lapses when that target is done", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    int version = follower.Version;
+    follower.Pin("z");
+    Check(follower.Pinned == "z" && follower.Version > version, "pinned");
+    follower.Choose(Scored("a", 100), Scored("z", 5000), RouteChange.Pin, out var change);
+    Check(follower.Current == "z" && change == RouteChange.Pin, "a pin beats a much cheaper plan: " + change);
+    follower.Choose(Scored("a", 100), Scored("z", 5000), RouteChange.Quote, out change);
+    Check(follower.Current == "z" && change == RouteChange.None, "the pin holds on later plans");
+    follower.Choose(Scored("a", 100), null, RouteChange.Bill, out change);
+    Check(follower.Current == "a" && follower.Pinned is null && change == RouteChange.Finished, "the pin lapses when done: " + change);
+});
+
+Case("H5 a skip drops the target; a skip clears a pin on it; restore brings skipped targets back", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    follower.Pin("a");
+    follower.Skip("a");
+    Check(follower.Pinned is null && follower.Skipped.Contains("a"), "skipped and unpinned");
+    follower.Choose(Scored("b", 1000), null, RouteChange.Skip, out var change);
+    Check(follower.Current == "b" && change == RouteChange.Skip, "moved on by the skip: " + change);
+    int version = follower.Version;
+    follower.RestoreSkipped();
+    Check(follower.Skipped.Count == 0 && follower.Version > version, "restored");
+    version = follower.Version;
+    follower.RestoreSkipped();
+    Check(follower.Version == version, "restoring nothing changes nothing");
+});
+
+Case("H6 leaving the target's map after reaching it releases the target; leaving before does not", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    Check(!follower.Observe(200, 110) && follower.Current == "a", "not there yet");
+    Check(!follower.Observe(110, 110), "arrived");
+    Check(!follower.Observe(0, 110) && follower.Current == "a", "no map (between areas) is not leaving");
+    int version = follower.Version;
+    Check(follower.Observe(300, 110) && follower.Current is null && follower.Version > version, "left after arriving: released");
+    follower.Choose(Scored("a", 1000), null, RouteChange.Zone, out var change);
+    Check(follower.Current == "a" && change == RouteChange.Zone, "the next plan starts afresh: " + change);
+    Check(!follower.Observe(300, 110), "a new target needs a new arrival");
+    follower.Reset();
+    Check(follower.Current is null && follower.Pinned is null && follower.Skipped.Count == 0, "reset");
+});
+
+Case("H7 PlanFrom starts with the given target and routes the rest from there", () => {
+    var stops = new[] { Stop("a10", 10, (12, 12)), Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)), Stop("b22", 22, (12, 12)), Stop("b21", 21, (12, 12)) };
+    var input = Input(new(11, 111, new(10, 10)), stops);
+    var fresh = HuntRoutePlanner.Plan(input);
+    var same = HuntRoutePlanner.PlanFrom(input, fresh.Legs[0].Stop.Key, HuntRoutePlanner.Budget)!;
+    Check(Order(same) == Order(fresh) && Math.Abs(same.Score - fresh.Score) < 1e-6, $"from the best first stop: the same route ({same.Score:F1} vs {fresh.Score:F1})");
+    Check(same.Groups.Length == fresh.Groups.Length && same.Groups.Sum(g => g.Stops) == 5, "groups joined");
+    var pinned = HuntRoutePlanner.PlanFrom(input, "b21", HuntRoutePlanner.Budget)!;
+    Check(pinned.Legs[0].Stop.Key == "b21" && pinned.Legs.Select(l => l.Stop.Key).Order().SequenceEqual(stops.Select(s => s.Key).Order()), "b21 first, every stop once: " + Order(pinned));
+    Check(pinned.Score > fresh.Score, "a worse start costs more");
+    Check(HuntRoutePlanner.PlanFrom(input, "gone", HuntRoutePlanner.Budget) is null, "an unknown target has no plan");
+    Check(HuntRoutePlanner.PlanFrom(Input(new(10, 110, null), [Stop("x99", 99, (12, 12)), Stop("a12", 12, (12, 12))]), "x99", HuntRoutePlanner.Budget) is null, "an unroutable target has no plan");
+    Check(fresh.Score > 0, "plans carry their score");
+});
+
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 

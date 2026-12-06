@@ -45,6 +45,7 @@ if (args.Length == 4 && args[3] is "--upgrade-write" or "--upgrade-check" or "--
 var configurationType = pluginAssembly.GetType("GillionsGameSync.PluginConfiguration", throwOnError: true)!;
 var awarenessSettings = new Dictionary<string, object> {
     ["TrackedFateAlerts"] = true, ["TrackedFateAlertSound"] = true, ["TrackedFateChatTab"] = 0, ["UseSonarChatMessages"] = false,
+    ["HuntRouteInGame"] = false, // Hunt routing phase 2: Website by default
 };
 foreach (var (name, defaultValue) in awarenessSettings) {
     var property = configurationType.GetProperty(name);

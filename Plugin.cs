@@ -859,6 +859,9 @@ public sealed partial class Plugin : IDalamudPlugin {
     private bool TickHuntObservation(DateTime now) {
         huntLocal.ProgressRequested = configuration.ShowHuntProgress
             || Environment.TickCount64 < Volatile.Read(ref huntTabRequestedUntil);
+#if GILLIONS_TEST_BUILD
+        if (configuration.HuntRouteInGame) huntLocal.ProgressRequested = true; // In game routing reads the bills it follows
+#endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         var huntRevision = huntLocal.SemanticRevision;
         var coverageRevision = huntLocal.CoverageRevision;
@@ -1078,6 +1081,9 @@ public sealed partial class Plugin : IDalamudPlugin {
     }
 
     private void PollHuntMap(DateTime now) {
+#if GILLIONS_TEST_BUILD
+        if (configuration.HuntRouteInGame) return; // Hunt routing phase 2: the game follows its own route
+#endif
         if (HuntReceivingEnabled && NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin)
             && !huntMapPollInFlight && ContactReady(SyncCategory.HuntMap) && huntMapPoll.TryBegin(now, HuntFocusActive(now)))
             _ = PollHuntMapRequestAsync();
@@ -3233,6 +3239,8 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public bool TrackedFateAlertSound { get; set; } = true;
     public int TrackedFateChatTab { get; set; }
     public bool UseSonarChatMessages { get; set; }
+    // Hunt routing phase 2: "Route planner: In game". Off (Website) by default.
+    public bool HuntRouteInGame { get; set; }
 #endif
     public bool EnablePartyFinderContributions { get; set; } = false;
     public bool EnableGillionsPartyFinderContributions { get; set; } = false;

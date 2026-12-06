@@ -134,8 +134,9 @@ internal sealed record RouteLeg(RouteStop Stop, int Group, RouteAetheryte? Entry
     }
 }
 internal sealed record RouteGroup(string Label, int Gil, int Stops);
+// Score is the planner's own total (gil + 10 per second + region changes), used to compare plans (phase 2 hysteresis).
 internal sealed record HuntRoutePlan(RouteLeg[] Legs, RouteGroup[] Groups, RouteStop[] Unrouted, int Gil, int UnknownFares,
-    double Seconds, bool Exact) {
+    double Seconds, bool Exact, double Score = 0) {
     internal static readonly HuntRoutePlan Empty = new([], [], [], 0, 0, 0, true);
 }
 
@@ -173,6 +174,26 @@ internal static class HuntRoutePlanner {
     private sealed record RegionPlan(double Cost, int[] Zones, uint LastTerritory);
 
     internal static HuntRoutePlan Plan(HuntRouteInput input) => Plan(input, Budget);
+
+    // Phase 2: the best route that starts with one given stop (the target being followed, or a pinned one).
+    // The first stop is planned alone from the start; the rest from that stop's middle point. Null when it is not routable.
+    internal static HuntRoutePlan? PlanFrom(HuntRouteInput input, string firstKey, TimeSpan budget) {
+        var first = input.Stops.FirstOrDefault(stop => stop.Key == firstKey);
+        if (first is null) return null;
+        var head = Plan(input with { Stops = [first] }, budget / 2);
+        if (head.Legs.Length != 1) return null;
+        var after = first.Points.Length > 0 ? Medoid(first.Points) : head.Legs[0].Entry?.Position;
+        var rest = Plan(input with { Start = new(first.TerritoryId, first.MapId, after),
+            Stops = input.Stops.Where(stop => stop.Key != firstKey).ToArray() }, budget / 2);
+        bool join = rest.Groups.Length > 0 && rest.Groups[0].Label == head.Groups[0].Label;
+        int offset = join ? 0 : 1;
+        var legs = head.Legs.Concat(rest.Legs.Select(leg => leg with { Group = leg.Group + offset })).ToArray();
+        var groups = join
+            ? [head.Groups[0] with { Gil = head.Groups[0].Gil + rest.Groups[0].Gil, Stops = head.Groups[0].Stops + rest.Groups[0].Stops }, .. rest.Groups.Skip(1)]
+            : head.Groups.Concat(rest.Groups).ToArray();
+        return new(legs, groups, [.. head.Unrouted, .. rest.Unrouted], head.Gil + rest.Gil, head.UnknownFares + rest.UnknownFares,
+            head.Seconds + rest.Seconds, head.Exact && rest.Exact, head.Score + rest.Score);
+    }
 
     internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {
         var deadline = new Deadline(budget);
@@ -376,7 +397,7 @@ internal static class HuntRoutePlanner {
             }
         }
         return new([.. legs], [.. groups], [.. unrouted], legs.Sum(leg => leg.Gil ?? 0),
-            legs.Count(leg => leg.Fare == RouteFare.Unknown), legs.Sum(leg => leg.Seconds), exact);
+            legs.Count(leg => leg.Fare == RouteFare.Unknown), legs.Sum(leg => leg.Seconds), exact, best.Cost);
     }
 
     // An open path through the anchors from a start point (or from any anchor when there is none). Anchors with no
@@ -467,6 +488,81 @@ internal static class HuntRoutePlanner {
             }
         }
         return Recurse(0);
+    }
+}
+
+internal enum RouteChange : byte { None, Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared }
+
+// Phase 2 (design section 3, "Hysteresis"): which target the game follows. The current target is kept until it is
+// finished, the player leaves its zone after reaching it, the player pins or skips, or a fresh plan is clearly better:
+// at least 20% and at least 300 gil-equivalents cheaper than keeping it. A pinned target always wins.
+// Framework thread only. Pure: the plugin feeds it plans and the player's map.
+internal sealed class HuntRouteFollower {
+    internal const double MinimumGainShare = 0.2, MinimumGain = 300;
+    private readonly HashSet<string> skipped = new(StringComparer.Ordinal);
+    private bool arrived;
+    internal string? Current { get; private set; }
+    internal string? Pinned { get; private set; }
+    internal IReadOnlySet<string> Skipped => skipped;
+    // Changes whenever a pin, skip, release or reset changes what the next plan must start from.
+    internal int Version { get; private set; }
+
+    internal static bool ClearlyBetter(HuntRoutePlan fresh, HuntRoutePlan kept) =>
+        fresh.Score <= kept.Score * (1 - MinimumGainShare) && kept.Score - fresh.Score >= MinimumGain;
+
+    internal void Pin(string key) {
+        Pinned = key;
+        skipped.Remove(key);
+        Version++;
+    }
+
+    internal void Skip(string key) {
+        skipped.Add(key);
+        if (Pinned == key) Pinned = null;
+        Version++;
+    }
+
+    internal void RestoreSkipped() {
+        if (skipped.Count == 0) return;
+        skipped.Clear();
+        Version++;
+    }
+
+    internal void Reset() {
+        skipped.Clear();
+        Current = Pinned = null;
+        arrived = false;
+        Version++;
+    }
+
+    // Called every frame with the player's map. Reaching the target's map counts as arriving; leaving it afterwards
+    // releases the target (the next plan starts afresh). Returns true when it released.
+    internal bool Observe(uint playerMap, uint currentMap) {
+        if (Current is null || currentMap == 0 || playerMap == 0) return false;
+        if (playerMap == currentMap) { arrived = true; return false; }
+        if (!arrived) return false;
+        arrived = false;
+        if (Pinned == Current) Pinned = null;
+        Current = null;
+        Version++;
+        return true;
+    }
+
+    // fresh: the best plan over the open, unskipped stops. kept: the best plan starting with Pinned (or else Current),
+    // planned from the same inputs; null when that target is finished, skipped or no longer routable.
+    internal HuntRoutePlan Choose(HuntRoutePlan fresh, HuntRoutePlan? kept, RouteChange trigger, out RouteChange change) {
+        var before = Current;
+        string? keptKey = kept?.Legs.FirstOrDefault()?.Stop.Key;
+        if (Pinned is not null && keptKey != Pinned) Pinned = null; // the pin is finished or gone
+        var chosen = kept is not null && (Pinned is not null || !ClearlyBetter(fresh, kept)) ? kept : fresh;
+        Current = chosen.Legs.FirstOrDefault()?.Stop.Key;
+        if (Current == before) { change = RouteChange.None; return chosen; }
+        arrived = false;
+        change = Current is null ? RouteChange.Cleared
+            : before is null ? (trigger is RouteChange.Pin or RouteChange.Skip or RouteChange.Zone ? trigger : RouteChange.Start)
+            : keptKey is null && trigger is not (RouteChange.Pin or RouteChange.Skip) ? RouteChange.Finished
+            : trigger == RouteChange.None ? RouteChange.Bill : trigger;
+        return chosen;
     }
 }
 #endif
