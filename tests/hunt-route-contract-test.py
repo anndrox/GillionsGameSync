@@ -84,7 +84,15 @@ def check(files):
     # Automatic flags need routing and the existing automatic Hunt maps permission; a new target is flagged by the game
     # only while contact is lost or the hand-back is not acknowledged; the arrival flag is always the game's.
     gate = between(glue, 'private bool HuntRouteAutoFlags => ', ';\n')
-    need(gate.startswith('HuntRouteActive && HuntReceivingEnabled && clientState.IsLoggedIn'), 'automatic flags need the Hunt maps permission')
+    need(gate.startswith('HuntRouteActive && HuntRouteFlagsAllowed && clientState.IsLoggedIn'), 'automatic flags need the Hunt maps permission')
+    # 0.0.124 (0.0.123 TEST step 10): the permission is allowed (explicit OFF closes it), and while the hand-back flags
+    # locally the last decision received counts after its 30 s lease; an answer from Gillions or a new pairing ends it.
+    allowed = between(glue, 'private bool HuntRouteFlagsAllowed => ', ';\n')
+    need('HuntReceivingEnabled' not in allowed and 'permissionAuthority.AutomaticHuntRouteFlags(configuration.AutomaticallyShowHuntMap, huntRouteHandBack.LocalFlags, Environment.TickCount64)' in allowed,
+         'route flags read the held decision while the hand-back flags')
+    authority = files['PermissionAuthority.cs']
+    need('(held ? valid : Fresh(clock)) && Decided("automaticHuntMaps", historicalAutomatic);' in authority, 'held means received and not revoked')
+    need('internal bool Allows(string key, bool historical, long clock) => Fresh(clock) && Decided(key, historical);' in authority, 'other permissions keep the lease')
     need('!HuntRouteBetweenAreas' in gate, 'no automatic flag between areas')
     follow = between(glue, 'private void FollowHuntRoute() {', '\n    }\n')
     gated = follow.find('if (current is null || !HuntRouteAutoFlags) return;')
@@ -150,7 +158,7 @@ def check(files):
 
 
 names = ['HuntRoute.cs', 'PluginHuntRoute.cs', 'PluginHuntRouteReport.cs', 'Plugin.cs', 'PluginPublicUi.cs', 'GillionsGameSync.csproj',
-         'SyncJournal.cs']
+         'SyncJournal.cs', 'PermissionAuthority.cs']
 files = {name: read(name) for name in names}
 failed = check(files)
 assert not failed, failed
@@ -165,7 +173,11 @@ mutants = {
     'unchecked presence': ('Plugin.cs', 'if (permissionsAccepted && request.Headers.Contains(HuntRoutePresence.Header)', 'if (request.Headers.Contains(HuntRoutePresence.Header)'),
     'absent keeps game': ('PluginHuntRoute.cs', 'bool website = state.Website ?? true;', 'bool website = state.Website ?? false;'),
     'follow only': ('Plugin.cs', 'request.Headers.Add(HuntRoutePresence.Header, HuntRoutePresence.Capabilities);', 'request.Headers.Add(HuntRoutePresence.Header, HuntRoutePresence.Follow);'),
-    'permission dropped': ('PluginHuntRoute.cs', 'HuntRouteActive && HuntReceivingEnabled && clientState.IsLoggedIn', 'HuntRouteActive && clientState.IsLoggedIn'),
+    'permission dropped': ('PluginHuntRoute.cs', 'HuntRouteActive && HuntRouteFlagsAllowed && clientState.IsLoggedIn', 'HuntRouteActive && clientState.IsLoggedIn'),
+    'lease only while lost (0.0.124)': ('PluginHuntRoute.cs', 'huntRouteHandBack.LocalFlags, Environment.TickCount64);', 'false, Environment.TickCount64);'),
+    'explicit OFF flags (0.0.124)': ('PluginHuntRoute.cs', 'permissionAuthority.AutomaticHuntRouteFlags(configuration.AutomaticallyShowHuntMap, huntRouteHandBack.LocalFlags, Environment.TickCount64)', 'permissionAuthority.HuntReceiving(configuration.AutomaticallyShowHuntMap, Environment.TickCount64)'),
+    'held after a refusal (0.0.124)': ('PermissionAuthority.cs', '(held ? valid : Fresh(clock)) && Decided(', '(held || Fresh(clock)) && Decided('),
+    'held for every permission (0.0.124)': ('PermissionAuthority.cs', '=> Fresh(clock) && Decided(key, historical);', '=> valid && Decided(key, historical);'),
     'ungated flag': ('PluginHuntRoute.cs', 'if (current is null || !HuntRouteAutoFlags) return;', 'if (current is null) return;'),
     'plugin flags in contact': ('PluginHuntRoute.cs', '            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)\n', ''),
     'arrival used up in contact (D3)': ('PluginHuntRoute.cs', '            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)\n            if (arrived) huntRouteArrivalKey = current.Stop.Key;\n', '            if (arrived) huntRouteArrivalKey = current.Stop.Key;\n            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)\n'),
