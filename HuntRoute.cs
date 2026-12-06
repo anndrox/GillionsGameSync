@@ -528,7 +528,7 @@ internal sealed class HuntRouteFollower {
 
     // The Site's preferences (Reviewer R1), applied when their revision changes; the latest of game and Site holds.
     // Returns the reason for the re-plan, or None when nothing changed.
-    private long? siteRevision;
+    private string? siteRevision;
     private string[] siteDeferred = [];
     internal RouteChange ApplySite(HuntRoutePreferences preferences) {
         if (siteRevision == preferences.Revision) return RouteChange.None;
@@ -593,7 +593,7 @@ internal sealed class HuntRouteFollower {
 // Phase 2, Reviewer R1 and A3 (DESIGN v2 section 4; REQUEST-SHAPE-v2): what a successful presence response says
 // about routing. Planner: true = the Site forces Website, false = game, null = no huntRoute in the response.
 // Preferences: the member's /hunts pin, skips and defers, as huntTargetKeys, applied when Revision changes.
-internal sealed record HuntRoutePreferences(long Revision, string? Pin, string[] Skipped, string[] Deferred);
+internal sealed record HuntRoutePreferences(string Revision, string? Pin, string[] Skipped, string[] Deferred);
 internal sealed record HuntRouteSiteState(bool? Website, HuntRoutePreferences? Preferences);
 
 internal static class HuntRoutePresence {
@@ -621,9 +621,11 @@ internal static class HuntRoutePresence {
         if (!route.TryGetProperty("planner", out var planner) || planner.ValueKind != JsonValueKind.String) return null;
         bool website = planner.GetString() switch { "website" => true, "game" => false, _ => true }; // unknown: the safe side
         HuntRoutePreferences? preferences = null;
-        if (route.TryGetProperty("preferences", out var given) && given.ValueKind != JsonValueKind.Null) {
+        // REQUEST-SHAPE-v2 point 3: "preference", its revision a 16-hex hash of pin, skipped and deferred.
+        if (route.TryGetProperty("preference", out var given) && given.ValueKind != JsonValueKind.Null) {
             if (given.ValueKind != JsonValueKind.Object || !given.TryGetProperty("revision", out var revision)
-                || revision.ValueKind != JsonValueKind.Number || !revision.TryGetInt64(out var number) || number < 0) return null;
+                || revision.ValueKind != JsonValueKind.String || revision.GetString() is not { Length: 16 } number
+                || !number.All(char.IsAsciiHexDigit)) return null;
             string? pin = null;
             if (given.TryGetProperty("pin", out var pinned) && pinned.ValueKind != JsonValueKind.Null) {
                 if (pinned.ValueKind != JsonValueKind.String || !Key(pinned.GetString())) return null;
