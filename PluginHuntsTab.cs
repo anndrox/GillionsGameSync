@@ -92,6 +92,9 @@ public sealed partial class Plugin {
         long tick = Environment.TickCount64;
         ImGui.PushStyleColor(ImGuiCol.PlotHistogram, new Vector4(.28f, .41f, .55f, 1));
         DrawBillTargets(view, fates, tick);
+#if GILLIONS_TEST_BUILD
+        DrawHuntRoute(view.Bills, tick);
+#endif
         DrawBRankMarks(view.Marks);
         DrawFatesHere(fates, tick);
         ImGui.PopStyleColor();

@@ -520,6 +520,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 request.Headers.Add("X-Gillions-Desynthesis-Capability", DesynthesisResults.Capability);
                 request.Headers.Add(HuntDeferHeader, "hunt_defer_v1");
                 request.Headers.Add(TrackedFatesHeader, "tracked_fates_v1");
+                request.Headers.Add(HuntRoutePresence.Header, HuntRoutePresence.Follow); // Hunt routing phase 2 (R1, A3)
 #endif
             }
 #endif
@@ -575,6 +576,9 @@ public sealed partial class Plugin : IDalamudPlugin {
                     && response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority) == permit.Origin)
                     ApplyHuntAwareness(responseJson, awarenessPresenceWorld);
                 else if (!permissionAuthority.Fresh(Environment.TickCount64)) SuspendHuntAwareness();
+                if (permissionsAccepted && request.Headers.Contains(HuntRoutePresence.Header)
+                    && response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority) == permit.Origin)
+                    ApplyHuntRoutePresence(responseJson);
 #endif
                 if (requestFocus && focusClock is not null) huntFocus.Apply(responseJson, focusClock.UtcNow, HuntFocusEligible() && personalAccepted.Contains("hunt_bills"), DateTime.UtcNow);
                 else huntFocus.Clear();
@@ -768,6 +772,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         Observe("Watched FATEs", now, static (plugin, _) => plugin.TickWatchedFates());
         Observe("desynthesis results", now, static (plugin, _) => plugin.TickDesynthesis());
         Observe("Hunt awareness", now, static (plugin, _) => plugin.TickHuntAwareness());
+        Observe("Hunt route", now, static (plugin, at) => plugin.TickHuntRoute(at));
 #endif
         if (now >= nextMarketMaintenanceUtc) {
             nextMarketMaintenanceUtc = now.AddMilliseconds(250);
@@ -858,6 +863,9 @@ public sealed partial class Plugin : IDalamudPlugin {
     private bool TickHuntObservation(DateTime now) {
         huntLocal.ProgressRequested = configuration.ShowHuntProgress
             || Environment.TickCount64 < Volatile.Read(ref huntTabRequestedUntil);
+#if GILLIONS_TEST_BUILD
+        if (HuntRouteLocal) huntLocal.ProgressRequested = true; // In game routing reads the bills it follows
+#endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         var huntRevision = huntLocal.SemanticRevision;
         var coverageRevision = huntLocal.CoverageRevision;
@@ -1077,6 +1085,9 @@ public sealed partial class Plugin : IDalamudPlugin {
     }
 
     private void PollHuntMap(DateTime now) {
+#if GILLIONS_TEST_BUILD
+        if (HuntRouteLocal) return; // Hunt routing phase 2: the game follows its own route; the website's again if routing stops
+#endif
         if (HuntReceivingEnabled && NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin)
             && !huntMapPollInFlight && ContactReady(SyncCategory.HuntMap) && huntMapPoll.TryBegin(now, HuntFocusActive(now)))
             _ = PollHuntMapRequestAsync();
@@ -3232,6 +3243,8 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public bool TrackedFateAlertSound { get; set; } = true;
     public int TrackedFateChatTab { get; set; }
     public bool UseSonarChatMessages { get; set; }
+    // Hunt routing phase 2: "Route planner: In game". Off (Website) by default.
+    public bool HuntRouteInGame { get; set; }
 #endif
     public bool EnablePartyFinderContributions { get; set; } = false;
     public bool EnableGillionsPartyFinderContributions { get; set; } = false;

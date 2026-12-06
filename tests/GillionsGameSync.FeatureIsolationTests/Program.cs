@@ -112,7 +112,7 @@ Case("C2 an unregistered name is core at runtime; registry names are unique and 
     Check(spec.Kind == ComponentKind.Core && !spec.Deferrable, "unregistered fallback is not core and never deferred");
     Check(FeatureRegistry.All.Select(s => s.Name).Distinct(StringComparer.Ordinal).Count() == FeatureRegistry.All.Length && FeatureRegistry.All.Length >= 52, "registry");
     string[] deferrable = ["presence", "FATE observation", "Watched FATEs", "Hunt awareness", "dashboard", "market", "Hunt map requests", "website links",
-        "website item links", "Hunts tab", "Hunt progress display", "appearance status"];
+        "website item links", "Hunts tab", "Hunt progress display", "appearance status", "Hunt route"];
     Check(FeatureRegistry.All.Where(s => s.Deferrable).Select(s => s.Name).Order(StringComparer.Ordinal).SequenceEqual(deferrable.Order(StringComparer.Ordinal)), "deferrable set");
     Check(FeatureRegistry.Find("presence").Kind == ComponentKind.Core, "presence must stay core");
 });
@@ -442,7 +442,7 @@ Case("L3 the cap race: the worker and the frame settle on exactly one outcome li
 
 Case("L4 the stagger: frame 1 runs all but the Hunt and presence groups; Hunt and its readers on 2; presence senders (private uploads too) on 3", () => {
     var iso = new FeatureIsolation(() => 0);
-    string[] hunt = ["Hunt observation", "Hunt bills", "Hunt awareness", "dashboard", "Hunts tab", "Hunt progress display"];
+    string[] hunt = ["Hunt observation", "Hunt bills", "Hunt awareness", "dashboard", "Hunts tab", "Hunt progress display", "Hunt route"];
     string[] presence = ["presence", "Hunt focus", "travel upload", "private uploads"];
     string[] first = ["session context", "sharing permissions", "private permission changes", "Hunt observation reset", "duty state",
         "FATE observation", "market", "Party Finder", "Retainer ventures", "settings save", "status display"];
