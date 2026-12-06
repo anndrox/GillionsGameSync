@@ -446,6 +446,7 @@ public sealed partial class Plugin {
         if(show && ImGui.Button("Open Hunt Progress")) QueueUiAction(()=>huntProgress.Open());
 #if GILLIONS_TEST_BUILD
         DrawHuntAwarenessSettings();
+        DrawHuntRouteSettings();
 #endif
     }
 

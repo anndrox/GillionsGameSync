@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Hunt routing phase 1 (12-06): the fare port, the shipped spawn file and the planner; no game or Dalamud types. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NuGetAudit>false</NuGetAudit>
+    <DefineConstants>$(DefineConstants);GILLIONS_HUNT_ROUTE_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../HuntRoute.cs" Link="HuntRoute.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,462 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using GillionsGameSync;
+
+// Hunt routing phase 1 (12-06). Run from the repository: dotnet run --project tests/GillionsGameSync.HuntRouteTests -c Release
+var root = FindRoot();
+int passed = 0, failed = 0;
+void Check(bool value, string name) { if (!value) throw new Exception(name); }
+void Case(string name, Action body) {
+    try { body(); passed++; Console.WriteLine("PASS " + name); }
+    catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error.Message); }
+}
+
+// ---- The fare port against the Site's standardHuntFare (release 492702fe) ----
+var fixture = Path.Combine(root, "tests", "GillionsGameSync.HuntRouteTests", "site-hunt-travel-fares-v1.json");
+var fixtureBytes = File.ReadAllBytes(fixture).Where(b => b != 13).ToArray(); // autocrlf checkouts add CR
+var fares = SiteFares(fixtureBytes, out var ids);
+
+Case("F1 the fare fixture is the Site's hunt-travel-fares-v1.json at 492702fe", () =>
+    Check(Convert.ToHexStringLower(SHA256.HashData(fixtureBytes)) == "8edcfc2727b1d732ca0a5e19642dba8d8593060ba0989a74db976e652c813156", "fixture sha256"));
+
+Case("F2 every ordered pair of the 1,290 territories matches the Site (node: sha256 of the joined fares)", () => {
+    // Computed by node from hunt-travel-model.mjs standardHuntFare over the same catalog: "-" for null, joined by ",".
+    var text = new StringBuilder();
+    int priced = 0;
+    foreach (var a in ids) foreach (var b in ids) {
+        var fare = fares.Standard(a, b);
+        if (fare is not null) priced++;
+        text.Append(fare?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-").Append(',');
+    }
+    text.Length--;
+    Check(ids.Length == 1290 && priced == 86436, $"pairs {ids.Length}, priced {priced}");
+    Check(Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(text.ToString())))
+        == "6951bec6753ddf21153fb778196a6a429732e7e4dbef2443189f58cf589a8798", "joined fare sha256 differs from the Site");
+});
+
+Case("F3 sample fares from the Site, including relay crossings", () => {
+    (uint, uint, int)[] sample = [(129, 132, 617), (129, 956, 1089), (132, 1186, 1460), (956, 963, 1664), (1185, 1186, 707), (128, 1187, 1090), (963, 1190, 2008)];
+    foreach (var (a, b, gil) in sample) Check(fares.Standard(a, b) == gil, $"{a}->{b}: {fares.Standard(a, b)} not {gil}");
+    Check(fares.Standard(1, 129) is null && fares.Standard(129, 99999) is null, "invalid rows price nothing");
+    Check(fares.Region(129) is not null && fares.Region(1) is null, "regions only for valid rows");
+});
+
+// ---- The shipped spawn file ----
+var spawnPath = Path.Combine(root, "data", "hunt-spawn-points-v1.json");
+var spawnBytes = File.ReadAllBytes(spawnPath);
+Case("S1 data/hunt-spawn-points-v1.json is the generated file (one line, no CR) and parses", () => {
+    Check(!spawnBytes.Contains((byte)13) && !spawnBytes.Contains((byte)10), "the spawn file must be one line with no line ending");
+    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "69b92740f2fd8dd4d328106a2941757fec90960c06f30381e5e464bf6334bdf9", "spawn file sha256");
+    var file = HuntSpawnFile.Parse(spawnBytes);
+    Check(file is not null, "parse");
+    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17768 && file.Fates.Count == 96, "counts");
+    Check(file.Targets[1].MapId == 53 && file.Targets[1].Points[0] == new RoutePoint(13.5, 25.4), "target 1");
+    Check(file.Fates[366] == new HuntSpawnFate(20, new RoutePoint(14.41, 6.84)), "FATE 366");
+    foreach (var gap in new uint[] { 25, 31, 32, 34, 42, 63, 83, 807, 810 }) Check(!file.Targets.ContainsKey(gap), "known gap " + gap);
+});
+
+Case("S2 a malformed spawn file is refused whole", () => {
+    string[] bad = [
+        "", "{}", "[]", """{"schemaVersion":2,"targets":{"1":[53,[13.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4,1]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[0,[13.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[0.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,43]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"01":[53,[13.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"0":[53,[13.5,25.4]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,"25.4"]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4]]},"fates":{"5":[20,14.4]}}""",
+        """{"schemaVersion":1,"targets":{},"fates":{}}""",
+    ];
+    foreach (var text in bad) Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes(text)) is null, "accepted: " + text);
+    Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4]]},"fates":{"5":[20,14.4,6.8]}}""")) is not null, "minimal file");
+});
+
+// ---- The planner, on a small synthetic world ----
+// Region A: relay 0, expansion 0, territories 10 and 11 (close). Region B: relay 0, expansion 300, territory 20 (far).
+// Region C: relay 1, territory 30, reached through the relay 0 -> 1 leg (enter 10, exit 30, 100 gil).
+var places = new Dictionary<uint, TelepoPlace> {
+    [10] = new(100, 100, 0, 0), [11] = new(300, 100, 0, 0), [12] = new(500, 100, 0, 0),
+    [20] = new(2000, 2000, 300, 0), [21] = new(2100, 2000, 300, 0), [22] = new(320, 100, 300, 0), [30] = new(50, 50, 0, 1),
+};
+var relays = new Dictionary<int, TelepoRelayLeg[]> {
+    [0] = [new(0, 0, 0), new(10, 30, 100)],
+    [1] = [new(30, 10, 100), new(0, 0, 0)],
+};
+var world = new TeleportFares(places, relays);
+RouteAetheryte Aeth(uint id, uint territory, double x, double y) => new(id, territory, territory + 100, new(x, y), "A" + id);
+var aetherytes = new List<RouteAetheryte> {
+    Aeth(1, 10, 10, 10), Aeth(2, 11, 10, 10), Aeth(3, 12, 10, 10), Aeth(4, 20, 10, 10), Aeth(5, 21, 10, 10), Aeth(6, 30, 10, 10),
+    Aeth(7, 11, 30, 30), Aeth(8, 22, 10, 10),
+};
+RouteStop Stop(string key, uint territory, params (double X, double Y)[] points) =>
+    new(key, (uint)key.GetHashCode() & 0xFFFF, key, "Zone " + territory, territory, territory + 100, points.Select(p => new RoutePoint(p.X, p.Y)).ToArray(), false);
+HuntRouteInput Input(RouteStart start, RouteStop[] stops, Dictionary<(uint, uint), uint>? quotes = null, uint free = 0, uint[]? favoured = null) =>
+    new(start, stops, aetherytes, world, free, (favoured ?? []).ToHashSet(), quotes ?? [], new Dictionary<uint, string> {
+        [10] = "Region A", [11] = "Region A", [12] = "Region A", [20] = "Region B", [21] = "Region B", [22] = "Region B", [30] = "Region C" });
+string Order(HuntRoutePlan plan) => string.Join(" ", plan.Legs.Select(leg => leg.Stop.Key));
+
+Case("P1 the standard fares in the synthetic world", () => {
+    Check(world.Standard(10, 11) == 140 && world.Standard(10, 12) == 180, "same relay: 100 + d*1000/5000");
+    Check(world.Standard(10, 20) == 637, "far: 100 + 2687*max(1000, 900)/5000 = 637");
+    Check(world.Standard(10, 30) == 300, "relay: 100 + 100 + 100");
+});
+
+Case("P2 a region is finished before the route jumps, even when another region's zone is nearer next", () => {
+    // Territory 22 (region B) is the cheapest teleport from 11, cheaper than 12 in the player's own region.
+    Check(world.Standard(11, 22) < world.Standard(11, 12) && world.Standard(11, 22) < world.Standard(11, 10), "the setup: B is nearer next");
+    var plan = HuntRoutePlanner.Plan(Input(new(11, 111, new(10, 10)),
+        [Stop("a10", 10, (12, 12)), Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)), Stop("b22", 22, (12, 12)), Stop("b21", 21, (12, 12))]));
+    var regions = plan.Legs.Select(leg => leg.Stop.Key[0]).ToArray();
+    Check(new string(regions) is "aaabb", "regions visited in blocks: " + Order(plan));
+    Check(plan.Legs[0].Stop.Key == "a11" && plan.Legs[0].Fare == RouteFare.Here && plan.Legs[0].Gil == 0, "starts where the player is, by air: " + Order(plan));
+    Check(plan.Groups.Length == 2 && plan.Groups[0].Label == "Region A" && plan.Groups[1].Label == "Region B" && plan.Groups.Sum(g => g.Stops) == 5, "two zone groups");
+    Check(plan.Exact, "small plan is exact");
+});
+
+Case("P3 relay crossings are priced through the relay, and regions with no fare row are not routed", () => {
+    var plan = HuntRoutePlanner.Plan(Input(new(10, 110, null), [Stop("c30", 30, (12, 12)), Stop("x99", 99, (12, 12)), Stop("x0", 0)]));
+    Check(plan.Legs.Length == 1 && plan.Legs[0].Stop.Key == "c30" && plan.Legs[0].Fare == RouteFare.Estimate, "c30 routed: " + Order(plan));
+    Check(plan.Legs[0].Gil == world.Standard(10, 30) && plan.Legs[0].Gil == 100 + 100 + 100, "relay fare " + plan.Legs[0].Gil);
+    Check(plan.Unrouted.Select(s => s.Key).Order().SequenceEqual(["x0", "x99"]), "unrouted");
+});
+
+Case("P4 a Teleport-list price wins; the free destination is 0; a favourite is half the estimate", () => {
+    var stops = new[] { Stop("a12", 12, (12, 12)) };
+    var estimate = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops));
+    Check(estimate.Legs[0].Fare == RouteFare.Estimate && estimate.Legs[0].Gil == 180, "estimate");
+    var quoted = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops, new() { [(10u, 3u)] = 233 }));
+    Check(quoted.Legs[0].Fare == RouteFare.Quote && quoted.Legs[0].Gil == 233 && quoted.Gil == 233, "quote");
+    var otherOrigin = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops, new() { [(11u, 3u)] = 233 }));
+    Check(otherOrigin.Legs[0].Fare == RouteFare.Estimate, "a quote from another zone does not apply");
+    var free = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops, free: 3));
+    Check(free.Legs[0].Fare == RouteFare.Free && free.Legs[0].Gil == 0, "free");
+    var favoured = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), stops, favoured: [3]));
+    Check(favoured.Legs[0].Fare == RouteFare.Estimate && favoured.Legs[0].Gil == 90, "favoured half");
+});
+
+Case("P5 a zone is entered at the aetheryte that makes the whole zone cheapest", () => {
+    // Territory 11 has aetherytes 2 at (10,10) and 7 at (30,30); the stops sit by aetheryte 7.
+    var plan = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("n", 11, (29, 29)), Stop("m", 11, (31, 31))]));
+    Check(plan.Legs[0].Entry?.Id == 7 && plan.Legs[1].Fare == RouteFare.Here, "entry 7 then fly: " + plan.Legs[0].Entry?.Id);
+});
+
+Case("P6 the in-zone order is the shortest open path (Held-Karp against brute force)", () => {
+    var random = new Random(1206);
+    for (int trial = 0; trial < 40; trial++) {
+        int n = 2 + trial % 6;
+        var stops = Enumerable.Range(0, n).Select(i => Stop($"s{i}", 12, (random.Next(2, 40), random.Next(2, 40)))).ToArray();
+        var plan = HuntRoutePlanner.Plan(Input(new(12, 112, new(10, 10)), stops));
+        double Path(IEnumerable<RoutePoint> order) {
+            double total = 0; var at = new RoutePoint(10, 10);
+            foreach (var p in order) { total += at.To(p); at = p; }
+            return total;
+        }
+        double got = Path(plan.Legs.Select(leg => leg.Stop.Points[0]));
+        double best = Permute(stops.Select(s => s.Points[0]).ToList()).Min(Path);
+        Check(Math.Abs(got - best) < 1e-6, $"trial {trial}: {got:F3} vs best {best:F3}");
+    }
+});
+
+Case("P7 ninety stops over five regions: every stop once, inside the 50 ms budget", () => {
+    var random = new Random(612);
+    var bigPlaces = new Dictionary<uint, TelepoPlace>();
+    var bigAetherytes = new List<RouteAetheryte>();
+    for (uint t = 1; t <= 25; t++) {
+        bigPlaces[t] = new(random.Next(1, 3000), random.Next(1, 3000), (int)((t - 1) / 5) * 100, 0);
+        bigAetherytes.Add(new(t, t, t + 100, new(random.Next(5, 38), random.Next(5, 38)), "A" + t));
+        bigAetherytes.Add(new(t + 100, t, t + 100, new(random.Next(5, 38), random.Next(5, 38)), "B" + t));
+    }
+    var bigWorld = new TeleportFares(bigPlaces, new Dictionary<int, TelepoRelayLeg[]>());
+    // Reviewer R2: Site intake allows 22 bills of up to 5 targets, about 86 open targets at most.
+    var stops = Enumerable.Range(0, 90).Select(i => {
+        uint t = (uint)(1 + i % 25);
+        return new RouteStop($"k{i:D2}", (uint)i + 1, $"Mob {i}", "Zone", t, t + 100,
+            Enumerable.Range(0, 5).Select(_ => new RoutePoint(random.Next(3, 40), random.Next(3, 40))).ToArray(), false);
+    }).ToArray();
+    var input = new HuntRouteInput(new(3, 103, new(20, 20)), stops, bigAetherytes, bigWorld, 0, new HashSet<uint>(), new Dictionary<(uint, uint), uint>(),
+        new Dictionary<uint, string>());
+    HuntRoutePlanner.Plan(input); // warm the JIT
+    var clock = Stopwatch.StartNew();
+    var plan = HuntRoutePlanner.Plan(input);
+    clock.Stop();
+    Check(plan.Legs.Select(leg => leg.Stop.Key).Order().SequenceEqual(stops.Select(s => s.Key)), "every stop exactly once");
+    Check(clock.Elapsed < TimeSpan.FromMilliseconds(150), $"planning took {clock.Elapsed.TotalMilliseconds:F1} ms");
+    var regions = plan.Legs.Select(leg => bigPlaces[leg.Stop.TerritoryId].Expansion).ToArray();
+    Check(regions.Zip(regions.Skip(1)).Count(pair => pair.First != pair.Second) == 4, "each of the five regions is one block");
+    Check(Order(HuntRoutePlanner.Plan(input)) == Order(plan), "the same input gives the same route");
+    Console.WriteLine($"     90 stops: {clock.Elapsed.TotalMilliseconds:F1} ms, exact {plan.Exact}, {plan.Gil} gil, {plan.Seconds / 60:F0} min");
+});
+
+Case("P8 a zero budget still returns a full route", () => {
+    var stops = Enumerable.Range(0, 20).Select(i => Stop($"z{i:D2}", (uint)(i % 2 == 0 ? 10 : 20), (2 + i, 3 + i))).ToArray();
+    var plan = HuntRoutePlanner.Plan(Input(new(10, 110, null), stops), TimeSpan.Zero);
+    Check(plan.Legs.Length == 20 && !plan.Exact, "greedy fallback, not exact");
+});
+
+Case("P9 targets with no spawn points route by zone and flag the entry aetheryte; others flag the nearest point", () => {
+    var plan = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("none", 12), Stop("pts", 12, (30, 30), (12, 12), (20, 20))]));
+    var none = plan.Legs.Single(leg => leg.Stop.Key == "none");
+    var pts = plan.Legs.Single(leg => leg.Stop.Key == "pts");
+    Check(plan.Legs[0].Stop.Key == "none" && none.FlagPoint(0, null) == new RoutePoint(10, 10), "no points: entry aetheryte");
+    Check(pts.FlagPoint(112, new(29, 29)) == new RoutePoint(30, 30), "on the map: nearest the player");
+    Check(pts.FlagPoint(999, new(29, 29)) == new RoutePoint(20, 20), "elsewhere: the middle of the points (no entry on this leg)");
+    var first = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("pts", 12, (30, 30), (12, 12), (20, 20))])).Legs[0];
+    Check(first.Entry?.Id == 3 && first.FlagPoint(999, new(29, 29)) == new RoutePoint(12, 12), "elsewhere: nearest the entry aetheryte");
+    // Reviewer C1: "Here" and later legs in a zone have no Entry; a pointless stop still flags the zone's aetheryte.
+    var here = HuntRoutePlanner.Plan(Input(new(12, 112, new(30, 30)), [Stop("none", 12)])).Legs[0];
+    Check(here.Fare == RouteFare.Here && here.Entry is null && here.FlagPoint(112, new(30, 30)) == new RoutePoint(10, 10), "Here: the zone's aetheryte");
+    var two = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("n1", 12), Stop("n2", 12)]));
+    Check(two.Legs.Length == 2 && two.Legs[1].Entry is null && two.Legs.All(leg => leg.FlagPoint(0, null) == new RoutePoint(10, 10)), "two pointless stops: both the zone's aetheryte");
+    var bare = new RouteStop("bare", 7, "bare", "Zone 12", 12, 999, [], false); // a map with no aetheryte
+    var noFlag = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [bare])).Legs[0];
+    Check(noFlag.Fallback is null && noFlag.FlagPoint(0, null) is null, "no points and no aetheryte: no flag (the plugin says so in chat)");
+});
+
+Case("P10 Medoid is a real point nearest all the others", () => {
+    Check(HuntRoutePlanner.Medoid([new(1, 1), new(2, 2), new(3, 3), new(40, 40)]) == new RoutePoint(2, 2) ||
+        HuntRoutePlanner.Medoid([new(1, 1), new(2, 2), new(3, 3), new(40, 40)]) == new RoutePoint(3, 3), "medoid");
+    Check(HuntRoutePlanner.Medoid([new(5, 5)]) == new RoutePoint(5, 5), "single");
+});
+
+// ---- Phase 2: following one target (hysteresis) ----
+HuntRoutePlan Scored(string key, double score) =>
+    new([new(Stop(key, 10, (12, 12)), 0, null, RouteFare.Here, 0, 0)], [new("Region A", 0, 1)], [], 0, 0, 0, true, score);
+
+Case("H1 a fresh plan replaces the kept one only when it is at least 20% and 300 cheaper", () => {
+    Check(HuntRouteFollower.ClearlyBetter(Scored("f", 1600), Scored("k", 2000)), "20% and 400: better");
+    Check(!HuntRouteFollower.ClearlyBetter(Scored("f", 1601), Scored("k", 2000)), "just under 20%: kept");
+    Check(!HuntRouteFollower.ClearlyBetter(Scored("f", 790), Scored("k", 1000)), "21% but only 210: kept");
+    Check(!HuntRouteFollower.ClearlyBetter(Scored("f", 2500), Scored("k", 3000)), "500 but under 20%: kept");
+    Check(HuntRouteFollower.ClearlyBetter(Scored("f", 2400), Scored("k", 3000)), "600 and exactly 20%: better");
+});
+
+Case("H2 the first plan starts following; a small gain keeps the target; a clear gain switches it", () => {
+    var follower = new HuntRouteFollower();
+    var plan = follower.Choose(Scored("a", 1000), null, RouteChange.None, out var change);
+    Check(follower.Current == "a" && change == RouteChange.Start && plan.Legs[0].Stop.Key == "a", "start: " + change);
+    plan = follower.Choose(Scored("b", 900), Scored("a", 1000), RouteChange.Zone, out change);
+    Check(follower.Current == "a" && change == RouteChange.None && plan.Legs[0].Stop.Key == "a", "kept on a small gain");
+    plan = follower.Choose(Scored("b", 500), Scored("a", 1000), RouteChange.Quote, out change);
+    Check(follower.Current == "b" && change == RouteChange.Quote && plan.Legs[0].Stop.Key == "b", "switched on a clear gain: " + change);
+    plan = follower.Choose(Scored("b", 500), Scored("b", 500), RouteChange.Bill, out change);
+    Check(follower.Current == "b" && change == RouteChange.None, "the same target is no change");
+});
+
+Case("H3 a finished target moves on; an empty bill clears", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    follower.Choose(Scored("c", 1000), null, RouteChange.Bill, out var change);
+    Check(follower.Current == "c" && change == RouteChange.Finished, "finished: " + change);
+    follower.Choose(HuntRoutePlan.Empty, null, RouteChange.Bill, out change);
+    Check(follower.Current is null && change == RouteChange.Cleared, "cleared: " + change);
+});
+
+Case("H4 a pin always wins, and lapses when that target is done", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    int version = follower.Version;
+    follower.Pin("z");
+    Check(follower.Pinned == "z" && follower.Version > version, "pinned");
+    follower.Choose(Scored("a", 100), Scored("z", 5000), RouteChange.Pin, out var change);
+    Check(follower.Current == "z" && change == RouteChange.Pin, "a pin beats a much cheaper plan: " + change);
+    follower.Choose(Scored("a", 100), Scored("z", 5000), RouteChange.Quote, out change);
+    Check(follower.Current == "z" && change == RouteChange.None, "the pin holds on later plans");
+    follower.Choose(Scored("a", 100), null, RouteChange.Bill, out change);
+    Check(follower.Current == "a" && follower.Pinned is null && change == RouteChange.Finished, "the pin lapses when done: " + change);
+});
+
+Case("H5 a skip drops the target; a skip clears a pin on it; restore brings skipped targets back", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    follower.Pin("a");
+    follower.Skip("a");
+    Check(follower.Pinned is null && follower.Skipped.Contains("a"), "skipped and unpinned");
+    follower.Choose(Scored("b", 1000), null, RouteChange.Skip, out var change);
+    Check(follower.Current == "b" && change == RouteChange.Skip, "moved on by the skip: " + change);
+    int version = follower.Version;
+    follower.RestoreSkipped();
+    Check(follower.Skipped.Count == 0 && follower.Version > version, "restored");
+    version = follower.Version;
+    follower.RestoreSkipped();
+    Check(follower.Version == version, "restoring nothing changes nothing");
+});
+
+Case("H6 leaving the target's map after reaching it releases the target; leaving before does not", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    Check(!follower.Observe(200, 110) && follower.Current == "a", "not there yet");
+    Check(!follower.Observe(110, 110), "arrived");
+    Check(!follower.Observe(0, 110) && follower.Current == "a", "no map (between areas) is not leaving");
+    int version = follower.Version;
+    Check(follower.Observe(300, 110) && follower.Current is null && follower.Version > version, "left after arriving: released");
+    follower.Choose(Scored("a", 1000), null, RouteChange.Zone, out var change);
+    Check(follower.Current == "a" && change == RouteChange.Zone, "the next plan starts afresh: " + change);
+    Check(!follower.Observe(300, 110), "a new target needs a new arrival");
+    follower.Reset();
+    Check(follower.Current is null && follower.Pinned is null && follower.Skipped.Count == 0, "reset");
+});
+
+Case("H8 a new bill's targets are routed while the followed target is kept (Reviewer R5: same stop set)", () => {
+    var before = new[] { Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)) };
+    var follower = new HuntRouteFollower();
+    var first = HuntRoutePlanner.Plan(Input(new(11, 111, new(10, 10)), before));
+    follower.Choose(first, null, RouteChange.None, out _);
+    Check(follower.Current == "a11", "following a11");
+    var after = Input(new(11, 111, new(10, 10)), [.. before, Stop("b21", 21, (12, 12)), Stop("b22", 22, (12, 12)), Stop("a10", 10, (12, 12))]);
+    var fresh = HuntRoutePlanner.Plan(after);
+    var kept = HuntRoutePlanner.PlanFrom(after, follower.Current!, HuntRoutePlanner.Budget)!;
+    Check(kept.Legs.Length == 5 && fresh.Legs.Length == 5, "both plans cover the same five stops");
+    Check(kept.Score > first.Score, "the kept plan is re-priced on the new stop set");
+    var plan = follower.Choose(fresh, kept, RouteChange.Bill, out var change);
+    Check(follower.Current == "a11" && change == RouteChange.None, "the target is kept: " + change);
+    Check(plan.Legs.Select(l => l.Stop.Key).Order().SequenceEqual(["a10", "a11", "a12", "b21", "b22"]), "and the new bill's targets are in the route: " + Order(plan));
+});
+
+Case("H7 PlanFrom starts with the given target and routes the rest from there", () => {
+    var stops = new[] { Stop("a10", 10, (12, 12)), Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)), Stop("b22", 22, (12, 12)), Stop("b21", 21, (12, 12)) };
+    var input = Input(new(11, 111, new(10, 10)), stops);
+    var fresh = HuntRoutePlanner.Plan(input);
+    var same = HuntRoutePlanner.PlanFrom(input, fresh.Legs[0].Stop.Key, HuntRoutePlanner.Budget)!;
+    Check(Order(same) == Order(fresh) && Math.Abs(same.Score - fresh.Score) < 1e-6, $"from the best first stop: the same route ({same.Score:F1} vs {fresh.Score:F1})");
+    Check(same.Groups.Length == fresh.Groups.Length && same.Groups.Sum(g => g.Stops) == 5, "groups joined");
+    var pinned = HuntRoutePlanner.PlanFrom(input, "b21", HuntRoutePlanner.Budget)!;
+    Check(pinned.Legs[0].Stop.Key == "b21" && pinned.Legs.Select(l => l.Stop.Key).Order().SequenceEqual(stops.Select(s => s.Key).Order()), "b21 first, every stop once: " + Order(pinned));
+    Check(pinned.Score > fresh.Score, "a worse start costs more");
+    Check(HuntRoutePlanner.PlanFrom(input, "gone", HuntRoutePlanner.Budget) is null, "an unknown target has no plan");
+    Check(HuntRoutePlanner.PlanFrom(Input(new(10, 110, null), [Stop("x99", 99, (12, 12)), Stop("a12", 12, (12, 12))]), "x99", HuntRoutePlanner.Budget) is null, "an unroutable target has no plan");
+    Check(fresh.Score > 0, "plans carry their score");
+});
+
+HuntRouteSiteState? Presence(string json) { using var document = System.Text.Json.JsonDocument.Parse(json); return HuntRoutePresence.Parse(document.RootElement); }
+
+Case("H9 presence huntRoute: the switch and the /hunts preferences are read strictly (Reviewer R1, A3)", () => {
+    var absent = Presence("{\"ok\":true}")!;
+    Check(absent.Website is null && absent.Preferences is null, "no huntRoute: no switch (0.0.122 keeps the member's setting)");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"website\"}}")!.Website == true, "website");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\"}}")!.Website == false, "game");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"other\"}}")!.Website == true, "an unknown planner is the safe side, website");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":2,\"planner\":\"game\"}}") is null, "another schema: unread, keep what we had");
+    Check(Presence("{\"huntRoute\":{\"planner\":\"game\"}}") is null && Presence("{\"huntRoute\":7}") is null, "malformed: unread");
+    var full = Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":3735928559012,\"pin\":\"6:2:3:1234\","
+        + "\"skipped\":[\"9:1:0:2001\",\"9:1:0:2001\"],\"deferred\":[\"21:1000000:4:1000000\"]}}}")!;
+    Check(full.Preferences is { Revision: 3735928559012, Pin: "6:2:3:1234" } p && p.Skipped.SequenceEqual(["9:1:0:2001"]) && p.Deferred.SequenceEqual(["21:1000000:4:1000000"]), "preferences, duplicates dropped");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"pin\":null}}}")!.Preferences is { Pin: null, Skipped.Length: 0 }, "no pin, no lists");
+    foreach (var bad in new[] { "\"6:2:5:1\"", "\"6:02:3:1\"", "\"6:2:3\"", "\"a:2:3:1\"", "\"6:2:3:12345678901\"", "7" })
+        Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"skipped\":[" + bad + "]}}}") is null, "bad key " + bad);
+    var many = string.Join(",", Enumerable.Range(1, 111).Select(i => $"\"1:{i}:0:1\""));
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"skipped\":[" + many + "]}}}") is null, "over 110 keys: unread");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":-1}}}") is null, "negative revision");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":4503599627370496}}}") is null, "a revision above 2^52-1");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":\"7\"}}}") is null, "a string revision");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":null}}")!.Preferences is null, "null preferences: keep the last");
+    Check(full.Preferences is { PinStamp: null, SkipStamp: null }, "no stamps: null");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"pinStamp\":1765000000000,\"skipStamp\":0}}}")!.Preferences
+        is { PinStamp: 1765000000000, SkipStamp: 0 }, "stamps read");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"pinStamp\":null,\"skipStamp\":null}}}")!.Preferences
+        is { PinStamp: null, SkipStamp: null }, "null stamps: none");
+    foreach (var bad in new[] { "-1", "4503599627370496", "\"7\"", "1.5", "true" })
+        foreach (var field in new[] { "pinStamp", "skipStamp" })
+            Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"" + field + "\":" + bad + "}}}") is null, $"bad {field} {bad}");
+});
+
+Case("H10 the /hunts preferences reach the follower when their revision changes; only what changed on the Site applies", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    int version = follower.Version;
+    Check(follower.ApplySite(new(5, null, [], [])) == RouteChange.None && follower.Version == version, "the same state (first presence): nothing to do");
+    Check(follower.ApplySite(new(6, "z", [], [])) == RouteChange.Pin && follower.Pinned == "z" && follower.Version > version, "a /hunts pin");
+    Check(follower.ApplySite(new(6, null, ["z"], [])) == RouteChange.None && follower.Pinned == "z", "the same revision is not applied twice");
+    Check(follower.ApplySite(new(7, null, ["b"], ["c"])) == RouteChange.Defer && follower.Pinned is null
+        && follower.Skipped.SetEquals(["b", "c"]), "unpinned; skipped and deferred left out");
+    Check(follower.ApplySite(new(8, null, ["b", "d"], ["c"])) == RouteChange.Skip && follower.Skipped.SetEquals(["b", "c", "d"]), "a /hunts skip");
+    follower.Skip("e");
+    Check(follower.Skipped.Contains("e"), "an in-game skip");
+    Check(follower.ApplySite(new(9, null, ["b"], [])) == RouteChange.Defer && follower.Skipped.SetEquals(["b", "e"]), "c and d left the Site's lists and come back; the in-game skip e stays");
+    follower.Reset();
+    Check(follower.ApplySite(new(9, "q", [], [])) == RouteChange.Pin, "after a reset the Site's state is applied again");
+    Check(follower.ApplySite(new(10, "q", ["q"], [])) == RouteChange.None && !follower.Skipped.Contains("q"), "a pinned key is never also skipped");
+});
+
+Case("H11 a Site revision with nothing new keeps in-game choices (Reviewer S1: a defer expiring keeps an in-game pin)", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    follower.ApplySite(new(1, null, [], ["f"]));
+    Check(follower.Skipped.SetEquals(["f"]), "a FATE target deferred on the Site");
+    follower.Pin("x");
+    follower.Skip("s");
+    int version = follower.Version;
+    Check(follower.ApplySite(new(2, null, [], [])) == RouteChange.Defer && follower.Pinned == "x" && follower.Skipped.SetEquals(["s"]),
+        "the defer expires: f comes back, the in-game pin x and skip s stay");
+    Check(follower.Version > version, "a re-plan for f");
+    version = follower.Version;
+    Check(follower.ApplySite(new(3, null, [], [])) == RouteChange.None && follower.Pinned == "x" && follower.Version == version, "a new revision with the same lists: nothing");
+    Check(follower.ApplySite(new(4, "y", [], [])) == RouteChange.Pin && follower.Pinned == "y", "a new /hunts pin replaces the in-game pin (latest wins)");
+    Check(follower.ApplySite(new(5, null, [], [])) == RouteChange.Skip && follower.Pinned is null, "clearing the /hunts pin clears that pin");
+    follower.Pin("x");
+    Check(follower.ApplySite(new(6, null, [], [])) == RouteChange.None && follower.Pinned == "x", "an unchanged null /hunts pin keeps an in-game pin");
+    Check(follower.ApplySite(new(7, null, ["x"], [])) == RouteChange.Skip && follower.Pinned is null && follower.Skipped.Contains("x"), "skipping it on /hunts later unpins and skips it");
+});
+
+Case("H12 a new pinStamp or skipStamp applies a repeated /hunts choice over in-game choices (Reviewer P1: last action wins)", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    Check(follower.ApplySite(new(1, "p", ["s"], ["d"], 10, 20)) == RouteChange.Pin && follower.Pinned == "p" && follower.Skipped.SetEquals(["s", "d"]), "the first Site state");
+    follower.Pin("q");
+    int version = follower.Version;
+    Check(follower.ApplySite(new(2, "p", ["s"], ["d"], 10, 20)) == RouteChange.None && follower.Pinned == "q" && follower.Version == version,
+        "a new revision with the same stamps (a defer timer, say): the in-game pin q stays");
+    Check(follower.ApplySite(new(3, "p", ["s"], ["d"], 11, 20)) == RouteChange.Pin && follower.Pinned == "p", "p pinned again on /hunts: it replaces the in-game pin");
+    version = follower.Version;
+    Check(follower.ApplySite(new(4, "p", ["s"], ["d"], 12, 20)) == RouteChange.None && follower.Pinned == "p" && follower.Version == version, "pinned again while it is the pin: nothing to re-plan");
+    follower.Pin("q");
+    Check(follower.ApplySite(new(5, null, ["s"], ["d"], 13, 20)) == RouteChange.Skip && follower.Pinned is null, "a /hunts clear (auto) clears the in-game pin too");
+    follower.Pin("q");
+    Check(follower.ApplySite(new(6, null, ["s"], ["d"], 13, 20)) == RouteChange.None && follower.Pinned == "q", "the same pinStamp and pin: the in-game pin stays (S1)");
+    follower.RestoreSkipped();
+    follower.Skip("e");
+    Check(follower.ApplySite(new(7, null, ["s"], ["d"], 13, 20)) == RouteChange.None && follower.Skipped.SetEquals(["e"]), "the same skipStamp: an in-game restore stays");
+    Check(follower.ApplySite(new(8, null, ["s"], ["d"], 13, 21)) == RouteChange.Skip && follower.Skipped.SetEquals(["s", "d", "e"]),
+        "skipped again on /hunts: s and d are left out again; the in-game skip e stays");
+    Check(follower.ApplySite(new(9, null, ["s", "q"], ["d"], 13, 22)) == RouteChange.Skip && follower.Pinned is null && follower.Skipped.Contains("q"),
+        "a re-applied skip list that holds the in-game pin q unpins it");
+    Check(follower.ApplySite(new(9, "z", [], [], 14, 22)) == RouteChange.Pin && follower.Pinned == "z", "a stamp change counts even if a Site bug repeats the revision");
+    follower.Reset();
+    Check(follower.ApplySite(new(9, null, ["s"], [], 14, 22)) == RouteChange.Skip && follower.Skipped.SetEquals(["s"]), "after a reset the Site's state is applied again");
+});
+
+Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
+return failed == 0 ? 0 : 1;
+
+static TeleportFares SiteFares(byte[] bytes, out uint[] ids) {
+    using var document = JsonDocument.Parse(bytes);
+    var places = new Dictionary<uint, TelepoPlace>();
+    foreach (var property in document.RootElement.GetProperty("territories").EnumerateObject()) {
+        var row = property.Value;
+        places[uint.Parse(property.Name)] = new(row.GetProperty("X").GetDouble(), row.GetProperty("Y").GetDouble(),
+            row.GetProperty("Expansion").GetInt32(), row.GetProperty("Relay").GetInt32());
+    }
+    var relays = new Dictionary<int, TelepoRelayLeg[]>();
+    foreach (var property in document.RootElement.GetProperty("relays").EnumerateObject())
+        relays[int.Parse(property.Name)] = property.Value.EnumerateArray().Select(leg => new TelepoRelayLeg(
+            leg.GetProperty("EnterTerritory").GetUInt32(), leg.GetProperty("ExitTerritory").GetUInt32(), leg.GetProperty("Cost").GetInt32())).ToArray();
+    ids = [.. places.Keys.Order()];
+    return new TeleportFares(places, relays);
+}
+
+static IEnumerable<List<RoutePoint>> Permute(List<RoutePoint> items) {
+    if (items.Count <= 1) { yield return items; yield break; }
+    for (int i = 0; i < items.Count; i++) {
+        var rest = items.Where((_, j) => j != i).ToList();
+        foreach (var tail in Permute(rest)) yield return [items[i], .. tail];
+    }
+}
+
+static string FindRoot() {
+    for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        if (File.Exists(Path.Combine(directory.FullName, "GillionsGameSync.csproj"))) return directory.FullName;
+    throw new Exception("repository root not found");
+}

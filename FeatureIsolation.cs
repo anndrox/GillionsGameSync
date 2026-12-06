@@ -62,6 +62,7 @@ internal static class FeatureRegistry {
         Feature("website links", "Website links", deferrable: true),
         Feature("website item links", "Website item links", deferrable: true),
         Feature("Hunts tab", "Hunts tab", deferrable: true),
+        Feature("Hunt route", "Hunt route", deferrable: true),
         Feature("Hunt progress display", "Hunt progress display", deferrable: true),
         Feature("appearance status", "Appearance status", deferrable: true),
     ];
@@ -74,7 +75,7 @@ internal static class FeatureRegistry {
     internal const int StaggerFrames = 3;
     internal static readonly IReadOnlyDictionary<string, int> StaggerFrame = new Dictionary<string, int>(StringComparer.Ordinal) {
         ["Hunt observation"] = 2, ["Hunt bills"] = 2, ["Hunt awareness"] = 2, ["dashboard"] = 2,
-        ["Hunts tab"] = 2, ["Hunt progress display"] = 2,
+        ["Hunts tab"] = 2, ["Hunt progress display"] = 2, ["Hunt route"] = 2,
         ["presence"] = 3, ["Hunt focus"] = 3, ["travel upload"] = 3, ["private uploads"] = 3,
     };
 
