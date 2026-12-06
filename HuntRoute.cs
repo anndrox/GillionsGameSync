@@ -526,23 +526,41 @@ internal sealed class HuntRouteFollower {
         Version++;
     }
 
-    // The Site's preferences (Reviewer R1), applied when their revision changes; the latest of game and Site holds.
+    // The Site's preferences (Reviewer R1), applied when their revision changes. Reviewer S1: only what changed on the
+    // Site since the last Site state applied is applied, so a revision change with nothing new for this choice (for
+    // example a defer expiring) keeps an in-game pin or skip. A /hunts change made later replaces it: latest wins.
     // Returns the reason for the re-plan, or None when nothing changed.
     private long? siteRevision;
-    private string[] siteDeferred = [];
+    private string? sitePin;
+    private HashSet<string> siteSkipped = new(StringComparer.Ordinal), siteDeferred = new(StringComparer.Ordinal);
     internal RouteChange ApplySite(HuntRoutePreferences preferences) {
         if (siteRevision == preferences.Revision) return RouteChange.None;
         siteRevision = preferences.Revision;
-        bool pinChanged = Pinned != preferences.Pin;
-        bool deferChanged = !siteDeferred.SequenceEqual(preferences.Deferred);
-        var next = preferences.Skipped.Concat(preferences.Deferred).Where(key => key != preferences.Pin).ToHashSet(StringComparer.Ordinal);
-        siteDeferred = preferences.Deferred;
-        if (!pinChanged && next.SetEquals(skipped)) return RouteChange.None; // the same state (for example the first presence)
-        Pinned = preferences.Pin;
-        skipped.Clear();
-        skipped.UnionWith(next);
+        var nextSkipped = preferences.Skipped.ToHashSet(StringComparer.Ordinal);
+        var nextDeferred = preferences.Deferred.ToHashSet(StringComparer.Ordinal);
+        var pinBefore = Pinned;
+        var skippedBefore = skipped.ToHashSet(StringComparer.Ordinal);
+        if (preferences.Pin != sitePin) {
+            if (preferences.Pin is not null) Pinned = preferences.Pin; // a new /hunts pin
+            else if (Pinned == sitePin) Pinned = null;                  // the /hunts pin was cleared; an in-game pin stays
+        }
+        foreach (var key in siteSkipped.Concat(siteDeferred)) // keys that left the Site's lists come back
+            if (!nextSkipped.Contains(key) && !nextDeferred.Contains(key)) skipped.Remove(key);
+        bool deferEntered = false;
+        foreach (var key in nextSkipped.Concat(nextDeferred)) { // keys that entered them are left out
+            if (siteSkipped.Contains(key) || siteDeferred.Contains(key)) continue;
+            deferEntered |= nextDeferred.Contains(key);
+            skipped.Add(key);
+            if (Pinned == key && preferences.Pin != key) Pinned = null;
+        }
+        bool deferLeft = siteDeferred.Any(key => !nextDeferred.Contains(key));
+        if (Pinned is not null) skipped.Remove(Pinned);
+        sitePin = preferences.Pin;
+        siteSkipped = nextSkipped;
+        siteDeferred = nextDeferred;
+        if (Pinned == pinBefore && skipped.SetEquals(skippedBefore)) return RouteChange.None;
         Version++;
-        return pinChanged && Pinned is not null ? RouteChange.Pin : deferChanged ? RouteChange.Defer : RouteChange.Skip;
+        return Pinned != pinBefore && Pinned is not null ? RouteChange.Pin : deferEntered || deferLeft ? RouteChange.Defer : RouteChange.Skip;
     }
 
     internal void RestoreSkipped() {
@@ -554,7 +572,9 @@ internal sealed class HuntRouteFollower {
     internal void Reset() {
         skipped.Clear();
         siteRevision = null;
-        siteDeferred = [];
+        sitePin = null;
+        siteSkipped = new(StringComparer.Ordinal);
+        siteDeferred = new(StringComparer.Ordinal);
         Current = Pinned = null;
         arrived = false;
         Version++;
