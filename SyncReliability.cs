@@ -17,7 +17,8 @@ internal enum SyncFailureKind { Transport, ServerWait, Refusal, Local }
 
 // Categories that report into contact, pacing and the behind marker. The order is
 // the flush priority after contact returns: hunts first, FATE and polls last.
-internal enum SyncCategory { Hunt, Submarine, Travel, Retainer, Gil, Inventory, Sections, Fate, Presence, HuntMap, ItemLink }
+// HuntRoute (0.0.123, appended): the hunt route plan report. It is sent as soon as contact returns, not by this order.
+internal enum SyncCategory { Hunt, Submarine, Travel, Retainer, Gil, Inventory, Sections, Fate, Presence, HuntMap, ItemLink, HuntRoute }
 
 internal static class TransportRetryPolicy {
     // Owner rule: transport failures retry at 5, 15, 30 and 60 s, then the category's
@@ -240,7 +241,7 @@ internal sealed class BehindTracker {
         SyncCategory.Hunt => "Hunts", SyncCategory.Submarine => "Submarines", SyncCategory.Travel => "Routing location",
         SyncCategory.Retainer => "Retainers", SyncCategory.Gil => "Gil", SyncCategory.Inventory => "Inventory",
         SyncCategory.Sections => "Sync", SyncCategory.Fate => "FATEs", SyncCategory.Presence => "Connection",
-        SyncCategory.HuntMap => "Hunt maps", SyncCategory.ItemLink => "Item links", _ => "Sync",
+        SyncCategory.HuntMap => "Hunt maps", SyncCategory.ItemLink => "Item links", SyncCategory.HuntRoute => "Hunt route", _ => "Sync",
     };
 
     internal static string Duration(long milliseconds) {

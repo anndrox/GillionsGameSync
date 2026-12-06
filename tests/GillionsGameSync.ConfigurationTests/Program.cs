@@ -45,8 +45,15 @@ if (args.Length == 4 && args[3] is "--upgrade-write" or "--upgrade-check" or "--
 var configurationType = pluginAssembly.GetType("GillionsGameSync.PluginConfiguration", throwOnError: true)!;
 var awarenessSettings = new Dictionary<string, object> {
     ["TrackedFateAlerts"] = true, ["TrackedFateAlertSound"] = true, ["TrackedFateChatTab"] = 0, ["UseSonarChatMessages"] = false,
-    ["HuntRouteInGame"] = false, // Hunt routing phase 2: Website by default
 };
+// 0.0.123 (design v3): no Route planner setting in either build. A 0.0.122 configuration that saved HuntRouteInGame still
+// loads, and the next save drops it.
+Assert(configurationType.GetProperty("HuntRouteInGame") is null, "No build exposes the removed Route planner setting.");
+{
+    var upgraded = JsonConvert.DeserializeObject("{\"AutomaticSync\":true,\"HuntRouteInGame\":true}", configurationType);
+    Assert(upgraded is not null && !JsonConvert.SerializeObject(upgraded).Contains("HuntRouteInGame"),
+        "A saved 0.0.122 Route planner value loads and is dropped on the next save.");
+}
 foreach (var (name, defaultValue) in awarenessSettings) {
     var property = configurationType.GetProperty(name);
     if (pluginAssembly.GetName().Name == "GillionsGameSyncTest") {

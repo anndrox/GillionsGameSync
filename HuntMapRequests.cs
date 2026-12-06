@@ -35,6 +35,9 @@ internal sealed class HuntMapRequest {
     internal bool CandidateSetTruncated { get; init; }
     internal uint? RecommendedAetheryteId { get; init; }
     internal string? RecommendedAetheryteName { get; init; }
+    // 0.0.123 hunt routing (Site agreement df90d714): the followed plan this flag was built from; null for an explicit
+    // "Show in FFXIV" click or the Site's own picker. Sent only to clients that report plans (hunt_route_report_v1).
+    internal long? PlanRevision { get; init; }
     internal string Capability => ContractVersion == 2 ? HuntMapPolicy.CapabilityV2 : HuntMapPolicy.Capability;
     internal string Guidance {
         get {
@@ -134,6 +137,12 @@ internal static class HuntMapPolicy {
             if (r.ValueKind == JsonValueKind.Null) return true;
             string[] fields = ["requestType", "requestId", "claimToken", "huntTargetId", "huntTargetName", "availability",
                 "territoryId", "mapId", "mapX", "mapY", "candidateId", "revision", "candidateIndex", "candidateCount", "expiresAt"];
+            long? planRevision = null;
+            if (r.TryGetProperty("planRevision", out var plan)) { // optional (0.0.123); a whole number 1 to 2^53-1
+                if (plan.ValueKind != JsonValueKind.Number || !plan.TryGetInt64(out var number) || number is < 1 or > (1L << 53) - 1) return false;
+                planRevision = number;
+                fields = [.. fields, "planRevision"];
+            }
             if (!Exact(r, v2 ? [..fields, "contractVersion", "candidateKind", "walkExpiresAt", "candidateSetTruncated", "recommendedAetheryte"] : fields)
                 || r.GetProperty("requestType").GetString() != RequestType) return false;
             var a = r.GetProperty("availability");
@@ -167,6 +176,7 @@ internal static class HuntMapPolicy {
                 WalkExpiresAtUtc = walkExpiry,
                 CandidateSetTruncated = v2 && r.GetProperty("candidateSetTruncated").GetBoolean(),
                 RecommendedAetheryteId = recommendedId, RecommendedAetheryteName = recommendedName,
+                PlanRevision = planRevision,
             };
             if (!Valid(result, now)) return false;
             request = result; return true;

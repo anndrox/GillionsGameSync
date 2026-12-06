@@ -27,15 +27,17 @@ internal abstract record JournalRouteFact;
 internal sealed record JournalFare(int From, int To, int Aetheryte, int Quote, int? Estimate, int? Adjusted, JournalDiscount Discount) : JournalRouteFact;
 // Phase 2: the followed target changed ("In game" routing). Target is the MobHuntTarget row; Territory and Map are the target's.
 internal sealed record JournalRouteTarget(int Target, int Territory, int Map, RouteChangeWord Reason, int Stops) : JournalRouteFact;
-internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer }
+// 0.0.123: one plan report sent or acknowledged (category huntroute): its planRevision and reason; Contact is the hand-back.
+internal sealed record JournalRouteReport(long Revision, RouteChangeWord Reason) : JournalRouteFact;
+internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
         RouteChangeWord.Finished => "finished", RouteChangeWord.Zone => "zone", RouteChangeWord.Bill => "bill",
         RouteChangeWord.Pin => "pin", RouteChangeWord.Skip => "skip", RouteChangeWord.Quote => "quote",
-        RouteChangeWord.Cleared => "cleared", RouteChangeWord.Defer => "defer", _ => "start",
+        RouteChangeWord.Cleared => "cleared", RouteChangeWord.Defer => "defer", RouteChangeWord.Contact => "contact", _ => "start",
     };
 }
-internal enum JournalReason { None, Timeout, Connection, Dns, ServerError, ServerWait, RateLimited, Refused, NotCurrent, InvalidResponse, Canceled, Local, Permission, Capacity, Shown, Unsupported, NoCommand, NotGillions }
+internal enum JournalReason { None, Timeout, Connection, Dns, ServerError, ServerWait, RateLimited, Refused, NotCurrent, InvalidResponse, Canceled, Local, Permission, Capacity, Shown, Unsupported, NoCommand, NotGillions, Stale }
 
 internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category, JournalEvent Event) {
     internal string? Id { get; init; }
@@ -96,7 +98,8 @@ internal static class Journal {
     internal static string NewSalt() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
 
     internal static string CategoryText(SyncCategory category) => category switch {
-        SyncCategory.HuntMap => "huntmap", SyncCategory.ItemLink => "itemlink", _ => category.ToString().ToLowerInvariant(),
+        SyncCategory.HuntMap => "huntmap", SyncCategory.ItemLink => "itemlink", SyncCategory.HuntRoute => "huntroute",
+        _ => category.ToString().ToLowerInvariant(),
     };
 
     internal static string EventText(JournalEvent e) => e switch {
@@ -167,6 +170,10 @@ internal static class Journal {
             w.WriteNumber("map", chosen.Map);
             w.WriteString("why", RouteChangeWords.Text(chosen.Reason));
             w.WriteNumber("stops", chosen.Stops);
+        }
+        if (e.Route is JournalRouteReport report) {
+            w.WriteNumber("rev", report.Revision);
+            w.WriteString("why", RouteChangeWords.Text(report.Reason));
         }
         if (e.Route is JournalFare fare) {
             w.WriteNumber("from", fare.From);

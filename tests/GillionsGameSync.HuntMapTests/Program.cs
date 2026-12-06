@@ -212,6 +212,16 @@ Check(HuntMapPolicy.Parse(V2().ToJsonString(), now) is null, "V1 never accepts r
 Check(Parse2(Fixture()) is null, "V2 never reconstructs missing V1 fields");
 Check(HuntMapPolicy.TryPoll("{\"ok\":true,\"request\":null,\"progression\":null}",now,HuntMapPolicy.CapabilityV2,out var none2) && none2 is null, "new Site valid empty V2 negotiation");
 Check(!HuntMapPolicy.TryPoll(V2().ToJsonString(),now,"arbitrary_capability",out _), "unsupported capability");
+// 0.0.123: the Site names the reported plan a flag came from (planRevision, report_v1 clients only). Optional; when sent
+// it must be a whole number 1 to 2^53-1, in V1 and V2 alike. Absent (an explicit click, the Site's picker) reads as null.
+JsonObject WithPlan(JsonObject x, JsonNode? value) { x["request"]!["planRevision"] = value; return x; }
+Check(Parse(Fixture())!.PlanRevision is null && Parse2(V2())!.PlanRevision is null, "planRevision absent: null");
+Check(Parse(WithPlan(Fixture(), 1))!.PlanRevision == 1 && Parse2(WithPlan(V2(), 1765051200123L))!.PlanRevision == 1765051200123L
+    && Parse2(WithPlan(V2(), 9007199254740991L))!.PlanRevision == 9007199254740991L, "planRevision 1..2^53-1 kept, V1 and V2");
+foreach (var bad in new JsonNode?[] { 0, -1, 9007199254740992L, 1.5, "1765051200123", true, null, new JsonArray() }) {
+    Check(Parse(WithPlan(Fixture(), bad?.DeepClone())) is null && Parse2(WithPlan(V2(), bad?.DeepClone())) is null,
+        "planRevision refused: " + (bad?.ToJsonString() ?? "null"));
+}
 foreach (var field in V2()["request"]!.AsObject().Select(p => p.Key)) {
     var x = V2(); x["request"]!.AsObject().Remove(field); Check(Parse2(x) is null,"missing V2 " + field);
 }
