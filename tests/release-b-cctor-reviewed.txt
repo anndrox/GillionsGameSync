@@ -38,7 +38,7 @@ GillionsGameSync.FatePolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.FateTransportPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.FeatureIsolation	release B: BuildRefusalCodes HashSet of constant strings
 GillionsGameSync.FeatureIsolation+<>c	release B: lambda singleton
-GillionsGameSync.FeatureRegistry	release B: the registry array of constant records and its dictionary
+GillionsGameSync.FeatureRegistry	release B: the registry array of constant records and its dictionary; 0.0.121: the stagger-frame dictionary of constants
 GillionsGameSync.FeatureRegistry+<>c	release B: lambda singleton
 GillionsGameSync.GilLedgerPolicy	static fields: Regex,HashSet`1
 GillionsGameSync.GilLedgerPolicy+<>c	static fields: <>c,Func`2
@@ -55,6 +55,7 @@ GillionsGameSync.HuntBillItemCoverage	static fields: TimeSpan,UInt32[],JsonSeria
 GillionsGameSync.HuntBillItemCoverage+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntBillItemSync+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntBillLocalView+<>c	static fields: <>c,Func`2
+GillionsGameSync.HuntBillRetentionPolicy	0.0.121: RunningCollectorVersion, from its own assembly name (AssemblyName.Version); no Dalamud service or game memory
 GillionsGameSync.HuntBillRetentionPolicy+<>c	static fields: <>c,Func`1,Func`2
 GillionsGameSync.HuntKillLedger+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntMapPolicy+<>c	static fields: <>c,Func`2
