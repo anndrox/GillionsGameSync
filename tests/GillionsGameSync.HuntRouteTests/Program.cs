@@ -161,7 +161,7 @@ Case("P6 the in-zone order is the shortest open path (Held-Karp against brute fo
     }
 });
 
-Case("P7 sixty stops over five regions: every stop once, inside the 50 ms budget", () => {
+Case("P7 ninety stops over five regions: every stop once, inside the 50 ms budget", () => {
     var random = new Random(612);
     var bigPlaces = new Dictionary<uint, TelepoPlace>();
     var bigAetherytes = new List<RouteAetheryte>();
@@ -171,7 +171,8 @@ Case("P7 sixty stops over five regions: every stop once, inside the 50 ms budget
         bigAetherytes.Add(new(t + 100, t, t + 100, new(random.Next(5, 38), random.Next(5, 38)), "B" + t));
     }
     var bigWorld = new TeleportFares(bigPlaces, new Dictionary<int, TelepoRelayLeg[]>());
-    var stops = Enumerable.Range(0, 60).Select(i => {
+    // Reviewer R2: Site intake allows 22 bills of up to 5 targets, about 86 open targets at most.
+    var stops = Enumerable.Range(0, 90).Select(i => {
         uint t = (uint)(1 + i % 25);
         return new RouteStop($"k{i:D2}", (uint)i + 1, $"Mob {i}", "Zone", t, t + 100,
             Enumerable.Range(0, 5).Select(_ => new RoutePoint(random.Next(3, 40), random.Next(3, 40))).ToArray(), false);
@@ -187,7 +188,7 @@ Case("P7 sixty stops over five regions: every stop once, inside the 50 ms budget
     var regions = plan.Legs.Select(leg => bigPlaces[leg.Stop.TerritoryId].Expansion).ToArray();
     Check(regions.Zip(regions.Skip(1)).Count(pair => pair.First != pair.Second) == 4, "each of the five regions is one block");
     Check(Order(HuntRoutePlanner.Plan(input)) == Order(plan), "the same input gives the same route");
-    Console.WriteLine($"     60 stops: {clock.Elapsed.TotalMilliseconds:F1} ms, exact {plan.Exact}, {plan.Gil} gil, {plan.Seconds / 60:F0} min");
+    Console.WriteLine($"     90 stops: {clock.Elapsed.TotalMilliseconds:F1} ms, exact {plan.Exact}, {plan.Gil} gil, {plan.Seconds / 60:F0} min");
 });
 
 Case("P8 a zero budget still returns a full route", () => {
@@ -205,6 +206,14 @@ Case("P9 targets with no spawn points route by zone and flag the entry aetheryte
     Check(pts.FlagPoint(999, new(29, 29)) == new RoutePoint(20, 20), "elsewhere: the middle of the points (no entry on this leg)");
     var first = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("pts", 12, (30, 30), (12, 12), (20, 20))])).Legs[0];
     Check(first.Entry?.Id == 3 && first.FlagPoint(999, new(29, 29)) == new RoutePoint(12, 12), "elsewhere: nearest the entry aetheryte");
+    // Reviewer C1: "Here" and later legs in a zone have no Entry; a pointless stop still flags the zone's aetheryte.
+    var here = HuntRoutePlanner.Plan(Input(new(12, 112, new(30, 30)), [Stop("none", 12)])).Legs[0];
+    Check(here.Fare == RouteFare.Here && here.Entry is null && here.FlagPoint(112, new(30, 30)) == new RoutePoint(10, 10), "Here: the zone's aetheryte");
+    var two = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("n1", 12), Stop("n2", 12)]));
+    Check(two.Legs.Length == 2 && two.Legs[1].Entry is null && two.Legs.All(leg => leg.FlagPoint(0, null) == new RoutePoint(10, 10)), "two pointless stops: both the zone's aetheryte");
+    var bare = new RouteStop("bare", 7, "bare", "Zone 12", 12, 999, [], false); // a map with no aetheryte
+    var noFlag = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [bare])).Legs[0];
+    Check(noFlag.Fallback is null && noFlag.FlagPoint(0, null) is null, "no points and no aetheryte: no flag (the plugin says so in chat)");
 });
 
 Case("P10 Medoid is a real point nearest all the others", () => {
@@ -289,6 +298,22 @@ Case("H6 leaving the target's map after reaching it releases the target; leaving
     Check(!follower.Observe(300, 110), "a new target needs a new arrival");
     follower.Reset();
     Check(follower.Current is null && follower.Pinned is null && follower.Skipped.Count == 0, "reset");
+});
+
+Case("H8 a new bill's targets are routed while the followed target is kept (Reviewer R5: same stop set)", () => {
+    var before = new[] { Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)) };
+    var follower = new HuntRouteFollower();
+    var first = HuntRoutePlanner.Plan(Input(new(11, 111, new(10, 10)), before));
+    follower.Choose(first, null, RouteChange.None, out _);
+    Check(follower.Current == "a11", "following a11");
+    var after = Input(new(11, 111, new(10, 10)), [.. before, Stop("b21", 21, (12, 12)), Stop("b22", 22, (12, 12)), Stop("a10", 10, (12, 12))]);
+    var fresh = HuntRoutePlanner.Plan(after);
+    var kept = HuntRoutePlanner.PlanFrom(after, follower.Current!, HuntRoutePlanner.Budget)!;
+    Check(kept.Legs.Length == 5 && fresh.Legs.Length == 5, "both plans cover the same five stops");
+    Check(kept.Score > first.Score, "the kept plan is re-priced on the new stop set");
+    var plan = follower.Choose(fresh, kept, RouteChange.Bill, out var change);
+    Check(follower.Current == "a11" && change == RouteChange.None, "the target is kept: " + change);
+    Check(plan.Legs.Select(l => l.Stop.Key).Order().SequenceEqual(["a10", "a11", "a12", "b21", "b22"]), "and the new bill's targets are in the route: " + Order(plan));
 });
 
 Case("H7 PlanFrom starts with the given target and routes the rest from there", () => {

@@ -860,7 +860,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         huntLocal.ProgressRequested = configuration.ShowHuntProgress
             || Environment.TickCount64 < Volatile.Read(ref huntTabRequestedUntil);
 #if GILLIONS_TEST_BUILD
-        if (configuration.HuntRouteInGame) huntLocal.ProgressRequested = true; // In game routing reads the bills it follows
+        if (HuntRouteLocal) huntLocal.ProgressRequested = true; // In game routing reads the bills it follows
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         var huntRevision = huntLocal.SemanticRevision;
@@ -1082,7 +1082,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void PollHuntMap(DateTime now) {
 #if GILLIONS_TEST_BUILD
-        if (configuration.HuntRouteInGame) return; // Hunt routing phase 2: the game follows its own route
+        if (HuntRouteLocal) return; // Hunt routing phase 2: the game follows its own route; the website's again if routing stops
 #endif
         if (HuntReceivingEnabled && NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin)
             && !huntMapPollInFlight && ContactReady(SyncCategory.HuntMap) && huntMapPoll.TryBegin(now, HuntFocusActive(now)))

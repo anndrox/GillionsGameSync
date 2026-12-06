@@ -39,7 +39,14 @@ def check(files):
     need(glue.count('OpenMapWithMapLink(') == 1, 'one map call, in FlagHuntRouteLeg')
     # The Site's Hunt map poll stops while In game routing is on.
     poll = between(plugin, 'private void PollHuntMap(DateTime now) {\n', '\n    }\n')
-    need(poll.startswith('#if GILLIONS_TEST_BUILD\n        if (configuration.HuntRouteInGame) return;'), 'PollHuntMap returns first with In game routing')
+    need(poll.startswith('#if GILLIONS_TEST_BUILD\n        if (HuntRouteLocal) return;'), 'PollHuntMap returns first with In game routing')
+    # In game routing is off again after a route error or an isolation pause, so the website's poll comes back (N3).
+    need('private bool HuntRouteLocal => configuration.HuntRouteInGame && !huntRouteBroken && !Isolation.IsPaused("Hunt route");' in glue, 'routing errors hand back to the website')
+    tick = between(glue, 'private void TickHuntRoute(DateTime now) {', '\n    }\n')
+    need('GetAwaiter().GetResult()' not in tick and tick.count('StopHuntRoute();') == 2, 'a failed sheet read or plan stops the route instead of throwing')
+    # A kill that does not finish a target does not re-plan (Reviewer N1).
+    rows = between(glue, 'private static string HuntRouteRows(HuntRouteCapture capture) {', '\n    }\n')
+    need('Current' not in rows and 'Required' not in rows and 'Complete' in rows, 'the signature holds open/finished, not kill counts')
     need('!huntMapPollInFlight && ContactReady(SyncCategory.HuntMap) && huntMapPoll.TryBegin(now, HuntFocusActive(now))' in poll, 'the poll itself is unchanged')
     # The setting: Testing only, off by default; turning it on drops the Site's pending Hunt map state.
     setting = re.search(r'#if GILLIONS_TEST_BUILD\n(?:(?!#endif)[^\n]*\n)*?    public bool HuntRouteInGame \{ get; set; \}\n', plugin)
@@ -47,7 +54,7 @@ def check(files):
     need(re.search(r'#if GILLIONS_TEST_BUILD\n        DrawHuntAwarenessSettings\(\);\n        DrawHuntRouteSettings\(\);\n#endif', ui) is not None, 'the setting is drawn in Testing only')
     settings = between(glue, 'private void DrawHuntRouteSettings() {', '\n    }\n')
     need('if (on) ClearHuntMapRequests();' in settings and 'ResetHuntRouteFollower();' in settings, 'turning it on clears Hunt map requests')
-    need(re.search(r'#if GILLIONS_TEST_BUILD\n        if \(configuration\.HuntRouteInGame\) huntLocal\.ProgressRequested = true;', plugin) is not None, 'bills are read for In game routing, Testing only')
+    need(re.search(r'#if GILLIONS_TEST_BUILD\n        if \(HuntRouteLocal\) huntLocal\.ProgressRequested = true;', plugin) is not None, 'bills are read for In game routing, Testing only')
     # Automatic flags need In game routing and the existing automatic Hunt maps permission.
     gate = between(glue, 'private bool HuntRouteAutoFlags => ', ';\n')
     need(gate.startswith('HuntRouteLocal && HuntReceivingEnabled && clientState.IsLoggedIn'), 'automatic flags need the Hunt maps permission')
@@ -73,7 +80,9 @@ assert not failed, failed
 
 # The checks catch the changes they exist for.
 mutants = {
-    'poll guard removed': ('Plugin.cs', '        if (configuration.HuntRouteInGame) return; // Hunt routing phase 2: the game follows its own route\n', ''),
+    'poll guard removed': ('Plugin.cs', "        if (HuntRouteLocal) return; // Hunt routing phase 2: the game follows its own route; the website's again if routing stops\n", ''),
+    'kill counts re-plan': ('PluginHuntRoute.cs', 'text.Append(row.Target.Key).Append(row.Target.Complete ? "+;" : "-;");', 'text.Append(row.Target.Key).Append(row.Target.Current);'),
+    'error keeps the poll off': ('PluginHuntRoute.cs', ' && !huntRouteBroken && !Isolation.IsPaused("Hunt route");', ';'),
     'permission dropped': ('PluginHuntRoute.cs', 'HuntRouteLocal && HuntReceivingEnabled && clientState.IsLoggedIn', 'HuntRouteLocal && clientState.IsLoggedIn'),
     'ungated flag': ('PluginHuntRoute.cs', 'if (current is null || !HuntRouteAutoFlags) return;', 'if (current is null) return;'),
     'resource in Stable': ('GillionsGameSync.csproj', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt', '<EmbeddedResource Include="data/hunt'),

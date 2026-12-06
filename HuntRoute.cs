@@ -123,12 +123,15 @@ internal sealed record HuntRouteInput(RouteStart Start, RouteStop[] Stops, IRead
     IReadOnlyDictionary<(uint From, uint Aetheryte), uint> Quotes, // prices seen in the Teleport list this session
     IReadOnlyDictionary<uint, string> RegionNames);
 
-internal sealed record RouteLeg(RouteStop Stop, int Group, RouteAetheryte? Entry, RouteFare Fare, int? Gil, double Seconds) {
+// Fallback: the zone's best entry aetheryte, on every leg in the zone (also "Here" and later legs, whose Entry is null).
+internal sealed record RouteLeg(RouteStop Stop, int Group, RouteAetheryte? Entry, RouteFare Fare, int? Gil, double Seconds,
+    RouteAetheryte? Fallback = null) {
     // Where "Flag next" puts the flag: the spawn point nearest the player when on that map, else nearest the
-    // entry aetheryte, else the middle of the points. A target with no known points gets its entry aetheryte.
+    // entry aetheryte, else the middle of the points. A target with no known points gets the zone's aetheryte,
+    // or no flag when the zone has none.
     internal RoutePoint? FlagPoint(uint playerMap, RoutePoint? player) {
         var near = playerMap == Stop.MapId && player is not null ? player : Entry?.Position;
-        if (Stop.Points.Length == 0) return Entry?.Position;
+        if (Stop.Points.Length == 0) return (Entry ?? Fallback)?.Position;
         if (near is not { } from) return HuntRoutePlanner.Medoid(Stop.Points);
         return Stop.Points.MinBy(point => point.To(from));
     }
@@ -378,15 +381,16 @@ internal static class HuntRoutePlanner {
                     var visit = ZoneVisit(from, start, zone);
                     if (zone.RegionName.Length > 0 && !names.Contains(zone.RegionName)) names.Add(zone.RegionName);
                     RoutePoint? at = visit.Entry?.Position ?? (visit.Fare == RouteFare.Here ? input.Start.Position : null);
+                    var fallback = visit.Entry ?? ZoneVisit(from, false, zone).Entry; // the best teleport into this zone
                     for (int i = 0; i < visit.Order.Length; i++) {
                         var stopIndex = visit.Order[i];
                         var anchor = zone.Anchors[stopIndex];
                         double seconds = at is { } a && anchor is { } b ? a.To(b) * SecondsPerMapUnit : 0;
                         if (i == 0) {
                             legs.Add(new(zone.Stops[stopIndex], groups.Count, visit.Entry, visit.Fare, visit.Gil,
-                                (visit.Fare == RouteFare.Here ? 0 : TeleportSeconds) + seconds));
+                                (visit.Fare == RouteFare.Here ? 0 : TeleportSeconds) + seconds, fallback));
                             groupGil += visit.Gil ?? 0;
-                        } else legs.Add(new(zone.Stops[stopIndex], groups.Count, null, RouteFare.Here, 0, seconds));
+                        } else legs.Add(new(zone.Stops[stopIndex], groups.Count, null, RouteFare.Here, 0, seconds, fallback));
                         if (anchor is not null) at = anchor;
                         groupStops++;
                     }

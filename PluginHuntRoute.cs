@@ -48,7 +48,10 @@ public sealed partial class Plugin {
     private RouteChange huntRoutePendingTrigger;
     private (uint Territory, uint Map, string Rows, int Quotes) huntRouteLast;
 
-    private bool HuntRouteLocal => configuration.HuntRouteInGame;
+    // In game routing is on and working. After a route error this session (huntRouteBroken) or while isolation has
+    // paused "Hunt route", it is off and the website's Hunt map poll runs again (Reviewer N3).
+    private bool HuntRouteLocal => configuration.HuntRouteInGame && !huntRouteBroken && !Isolation.IsPaused("Hunt route");
+    private bool huntRouteBroken;
     private bool HuntRouteBetweenAreas => marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas]
         || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51];
     // The same readiness as Hunt awareness (HuntAwarenessReady) plus the automatic Hunt maps permission.
@@ -68,13 +71,14 @@ public sealed partial class Plugin {
             huntRouteGeography = Task.Run(BuildHuntRouteGeography);
         }
         if (!huntRouteGeography.IsCompleted) return;
-        var geography = huntRouteGeography.GetAwaiter().GetResult();
+        if (!huntRouteGeography.IsCompletedSuccessfully) { StopHuntRoute(); return; }
+        var geography = huntRouteGeography.Result;
         RecordHuntRouteQuotes(geography, now);
         if (huntRouteRequest is { } request) {
             if (!request.Task.IsCompleted) return;
             huntRouteRequest = null;
-            var result = request.Task.GetAwaiter().GetResult();
-            if (request.Signature == huntRouteSignature) ApplyHuntRoute(result, request.Trigger, local);
+            if (!request.Task.IsCompletedSuccessfully) { StopHuntRoute(); return; }
+            if (request.Signature == huntRouteSignature) ApplyHuntRoute(request.Task.Result, request.Trigger, local);
         }
         if (local) FollowHuntRoute();
         // Plans while the Hunts tab is drawn, or always with In game routing; the journal lines above do not depend on it.
@@ -107,11 +111,23 @@ public sealed partial class Plugin {
             local ? [.. huntRouteFollower.Skipped] : []);
     }
 
+    // Open targets only: a kill that does not finish a target does not re-plan (Reviewer N1; design section 3).
     private static string HuntRouteRows(HuntRouteCapture capture) {
         var text = new StringBuilder();
         foreach (var row in capture.Rows.OrderBy(row => row.Target.Key, StringComparer.Ordinal))
-            text.Append(row.Target.Key).Append(':').Append(row.Target.Current).Append('/').Append(row.Target.Required).Append(';');
+            text.Append(row.Target.Key).Append(row.Target.Complete ? "+;" : "-;");
         return text.ToString();
+    }
+
+    // A failed sheet read or plan stops the route for this session instead of throwing every tick, so isolation
+    // does not pause "Hunt route" and In game routing hands back to the website (Reviewer N3).
+    private void StopHuntRoute() {
+        if (huntRouteBroken) return;
+        huntRouteBroken = true;
+        ResetHuntRouteFollower();
+        huntRoutePlan = HuntRoutePlan.Empty;
+        huntRouteSkipped = [];
+        RecordDiagnostic("Hunt route stopped after an error this session; the website plans Hunt targets again.");
     }
 
     private string HuntRouteSignature(HuntRouteCapture capture) =>
@@ -240,6 +256,8 @@ public sealed partial class Plugin {
             });
         }
         SettingsHelp("Website: gillions.app chooses your next Hunt target, as before. In game: Game Sync orders your bill targets itself, keeps one until it is done or you leave its zone, and flags it on your map when automatic Hunt maps are allowed. The website's Hunt map requests stop while In game is on.");
+        if (configuration.HuntRouteInGame && !HuntRouteLocal)
+            ImGui.TextDisabled("In game routing has stopped for this session. The website chooses your Hunt targets until you restart the game.");
     }
 
     // Worker: game sheets and the shipped spawn file, once per load.
@@ -452,7 +470,11 @@ public sealed partial class Plugin {
             var mapped = MapUtil.WorldToMap(new Vector2(position.X, position.Z), map.Value);
             player = new(mapped.X, mapped.Y);
         }
-        if (leg.FlagPoint(clientState.MapId, player) is not { } point || !HuntSpawnFile.MapCoordinate(point)) return false;
+        if (leg.FlagPoint(clientState.MapId, player) is not { } point || !HuntSpawnFile.MapCoordinate(point)) {
+            // Reviewer C1: never do nothing silently. Only a target with no points in a zone with no aetheryte gets here.
+            chatGui.Print($"{leg.Stop.Name}: no known spawn point or aetheryte in {leg.Stop.Zone}. Search the zone.", "Gillions");
+            return false;
+        }
         return huntMapGui.OpenMapWithMapLink(new MapLinkPayload(leg.Stop.TerritoryId, leg.Stop.MapId, (float)point.X, (float)point.Y));
     }
 }
