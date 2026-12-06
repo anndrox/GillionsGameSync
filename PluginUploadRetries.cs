@@ -30,6 +30,8 @@ public sealed partial class Plugin {
             return true;
         }
         var error = await SyncResponsePolicy.ReadFailureAsync(response, permit.Cancellation);
+        // 0.0.121 item 2: the same one line as the personal uploads.
+        if (refusalLines.Allow(error, Environment.TickCount64) is { } line) log.Information("{Line}", line);
         if (IsAccountAccessBlocked(error.Code) || CharacterRefusalBackoff.Counts(error.Code)) throw error;
         await framework.RunOnFrameworkThread(() => {
             RequirePermit(permit);

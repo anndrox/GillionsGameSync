@@ -38,6 +38,25 @@ mutations = [
      'internal const double BackUnderFraction = 0.8;', 'internal const double BackUnderFraction = 1.0;', ['B8']),
     ('D4: a deferred feature counts zero in the frame total', F,
      '            frameTotal += slot.LastCost;\n', '', ['B6']),
+    # 0.0.121: B10 now takes the least of three allocation windows (a one-off tiered-JIT allocation); it must still catch
+    # an allocation on every gate call.
+    ('0.0.121: the gate allocates on every call', F,
+     'internal Gate Enter(string component, out object handle) {', 'internal Gate Enter(string component, out object handle) { GC.KeepAlive(new object());', ['B10']),
+    # 0.0.121 item 4: the load hold, its cap, the stagger and the warm-up.
+    ('0.0.121: no load hold', F,
+     'if (now - startedMilliseconds < CapMilliseconds) { HeldFrames++; return true; }', 'if (HeldFrames < 0) { HeldFrames++; return true; }', ['L1']),
+    ('0.0.121: no 5 s cap', F,
+     'internal const long CapMilliseconds = 5_000;', 'internal const long CapMilliseconds = long.MaxValue / 4;', ['L2']),
+    ('0.0.121: no stagger', F,
+     'frame - staggerFirst + 1 < slot.StaggerFrame) return Gate.Deferred;', 'slot.StaggerFrame < 0) return Gate.Deferred;', ['L4', 'L6']),
+    ('0.0.121: the stagger never ends', F,
+     '        if (staggerFirst > 0 && frame - staggerFirst >= FeatureRegistry.StaggerFrames) staggerFirst = 0;\n', '', ['L4']),
+    ('0.0.121: session context staggered (Reviewer condition d)', F,
+     '["Hunt observation"] = 2, ["Hunt bills"] = 2,', '["session context"] = 2, ["Hunt observation"] = 2, ["Hunt bills"] = 2,', ['L4', 'L5']),
+    ('0.0.121: a Hunt reader before the first observation', F,
+     '["Hunt observation"] = 2, ["Hunt bills"] = 2,', '["Hunt observation"] = 2, ["Hunt bills"] = 1,', ['L4']),
+    ('0.0.121: the warm-up ignores cancel', 'PreJit.cs',
+     '            if (token.IsCancellationRequested) return new("", Elapsed(started), failed, true);\n', '', ['L7']),
 ]
 
 
@@ -86,6 +105,20 @@ contract_mutations = [
     ('D2: Sync now runs a paused Hunt read', 'Plugin.cs',
      'if (PersonalEnabled("hunt_bills") && !Isolation.IsPaused("Hunt observation")) {', 'if (PersonalEnabled("hunt_bills")) {',
      'Sync now must not run a paused Hunt read.'),
+    # 0.0.121 wiring (Reviewer conditions on items 3 and 4).
+    ('0.0.121 (c): local consent skipped on held frames', 'Plugin.cs',
+     '        try { NoteLocalConsent(); } catch (Exception error) { backgroundObservation.Report("sharing permissions", error); }\n', '',
+     'Local consent must be noted on every frame, before the load hold'),
+    ('0.0.121: the load hold dropped', 'Plugin.cs',
+     '        if (HoldForWarmUp()) return;\n', '', 'One load hold, in OnFrameworkUpdate.'),
+    ('0.0.121: the warm-up worker logs after cancel', 'PluginFeatureIsolation.cs',
+     '            if (token.IsCancellationRequested) return;\n', '', 'The warm-up worker must check cancellation'),
+    ('0.0.121: presence built on the frame again', 'Plugin.cs',
+     '_ = Task.Run(() => SendRetainerPresenceAsync(permit, presence, frame));', '_ = SendRetainerPresenceAsync(permit, presence, frame);',
+     'Presence must build and send on a worker.'),
+    ('0.0.121: the presence worker reads frame state', 'Plugin.cs',
+     'var requestFocus = frame.RequestFocus;', 'var requestFocus = HuntFocusEligible();',
+     'must not read HuntFocusEligible('),
 ]
 
 
@@ -115,4 +148,4 @@ with tempfile.TemporaryDirectory(prefix='gillions-contract-mutation-') as temp:
         if code == 0 or expected not in output:
             raise SystemExit(f'Release B contract missed the mutation "{label}":\n' + output[-1500:])
         print(f'Mutation caught: {label} -> contract "{expected}"')
-print('Feature isolation mutation check PASS: every breaker and budget mutation in design v2, and the D1/D2 wiring, is caught.')
+print('Feature isolation mutation check PASS: every breaker and budget mutation in design v2, the D1/D2 wiring, and the 0.0.121 hold, stagger and presence wiring, is caught.')

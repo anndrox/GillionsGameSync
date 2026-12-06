@@ -127,4 +127,74 @@ if ($pluginSource.IndexOf("disposing = true;", $disposeStart, [StringComparison]
 Assert-Contains $pluginSource "StopPreJit();" "Dispose must stop the pre-JIT worker."
 Assert-Contains $isolationPartial "!worker.Wait(250)" "Dispose waits at most 250 ms for the pre-JIT worker."
 
+# ---- 0.0.121 (handoffs\plugin\DESIGN-TESTING-0121-20261206.md, Reviewer PASS 418119f8 with conditions) ----
+# Item 4 (c): local consent is noted on every frame, before the load hold; the hold comes before BeginFrame and every component.
+Assert-Count $pluginSource "if (HoldForWarmUp()) return;" 1 "One load hold, in OnFrameworkUpdate."
+$disposedAt = $frame.IndexOf("if (disposed) return;", [StringComparison]::Ordinal)
+$consentAt = $frame.IndexOf("try { NoteLocalConsent(); }", [StringComparison]::Ordinal)
+$holdAt = $frame.IndexOf("if (HoldForWarmUp()) return;", [StringComparison]::Ordinal)
+if ($consentAt -lt 0 -or $consentAt -lt $disposedAt -or $holdAt -lt $consentAt) { throw "Local consent must be noted on every frame, before the load hold (Reviewer condition c)." }
+if ($holdAt -gt $frame.IndexOf("Isolation.BeginFrame();", [StringComparison]::Ordinal)) { throw "The load hold must come before BeginFrame and every component." }
+Assert-Count $isolationPartial "Isolation.ReleaseHold();" 1 "The stagger starts once, when the hold ends."
+# Item 4: once Dispose has canceled it, the warm-up worker logs and stores nothing.
+$worker = $isolationPartial.Substring($isolationPartial.IndexOf("private void StartPreJit() {", [StringComparison]::Ordinal))
+$worker = $worker.Substring(0, $worker.IndexOf("private static PreJit.WarmStep[] HuntSheetWarmUp", [StringComparison]::Ordinal))
+$canceledAt = $worker.IndexOf("if (token.IsCancellationRequested) return;", [StringComparison]::Ordinal)
+if ($canceledAt -lt 0 -or $worker.IndexOf("warmUpSummary = summary;", [StringComparison]::Ordinal) -lt $canceledAt -or $worker.IndexOf("log.Information(", [StringComparison]::Ordinal) -lt $canceledAt) {
+  throw "The warm-up worker must check cancellation before it stores or logs anything (Reviewer, item 4)."
+}
+if ($worker -match 'log\.(Information|Warning|Error|Debug|Verbose)\(' -and $worker -notmatch '&& !token\.IsCancellationRequested\)\s*\r?\n\s*log\.Information\(') { throw "The warm-up worker's late line must be guarded by the token." }
+# Item 4: the sheets are warmed in the language the Hunt read uses (no language argument, as HuntBillLocalView calls them).
+if ($isolationPartial -match 'Get(Subrow)?ExcelSheet<[^>]+>\(\s*[^)\s]') { throw "The warm-up must load the sheets with no language argument, as the Hunt read does." }
+# Item 3: presence reads the game on the frame, builds and sends on a worker, and charges its frame-side dispatch to Presence.
+Assert-Count $pluginSource "_ = Task.Run(() => SendRetainerPresenceAsync(permit, presence, frame));" 1 "Presence must build and send on a worker."
+$presenceAsync = $pluginSource.Substring($pluginSource.IndexOf("private async Task SendRetainerPresenceAsync(", [StringComparison]::Ordinal))
+$presenceAsync = $presenceAsync.Substring(0, $presenceAsync.IndexOf("private PresenceLocalPreferences? LocalPreferences()", [StringComparison]::Ordinal))
+# Its framework.RunOnFrameworkThread(() => { ... }) and CommitAsync(permit, _ => { ... }) callbacks run on the frame
+# (CommitAsync wraps RunOnFrameworkThread); only the rest runs on the worker.
+Assert-Contains $pluginSource "await framework.RunOnFrameworkThread(() => { RequirePermit(permit); change(CurrentState); });" "CommitAsync must apply its change on the frame."
+function Remove-FrameCallbacks([string]$Text) {
+  while ($true) {
+    $at = -1; $open = ""
+    foreach ($candidate in @("framework.RunOnFrameworkThread(() => {", "CommitAsync(permit, _ => {")) {
+      $found = $Text.IndexOf($candidate, [StringComparison]::Ordinal)
+      if ($found -ge 0 -and ($at -lt 0 -or $found -lt $at)) { $at = $found; $open = $candidate }
+    }
+    if ($at -lt 0) { break }
+    $depth = 0; $end = -1
+    for ($i = $at + $open.Length - 1; $i -lt $Text.Length; $i++) {
+      if ($Text[$i] -eq '{') { $depth++ } elseif ($Text[$i] -eq '}') { $depth--; if ($depth -eq 0) { $end = $i; break } }
+    }
+    if ($end -lt 0) { throw "Unbalanced frame callback in SendRetainerPresenceAsync." }
+    $Text = $Text.Remove($at, $end - $at + 1)
+  }
+  return $Text
+}
+$presenceWorker = Remove-FrameCallbacks $presenceAsync
+if ($presenceWorker.Length -ge $presenceAsync.Length) { throw "SendRetainerPresenceAsync no longer applies its answer on the frame." }
+foreach ($frameOnly in @("HuntFocusEligible(", "AwarenessWorld(", "clientState.", "objects.", "CurrentState", "dataManager.")) {
+  if ($presenceWorker.IndexOf($frameOnly, [StringComparison]::Ordinal) -ge 0) { throw "SendRetainerPresenceAsync runs on a worker and must not read $frameOnly (capture it on the frame)." }
+}
+Assert-Contains $pluginSource 'Isolation.Charge("presence", Stopwatch.GetTimestamp() - started);' "Presence's frame-side dispatch must be charged to the Presence row (Reviewer item 3a)."
+# Item 3 (b): the presence document a worker reads holds no live mutable collection. Its arrays are fresh ([]) or
+# RetainerCapabilities.Client, and its fingerprints NativeFingerprints.ByFamily; nothing in the plugin writes into those.
+$allSource = (Get-ChildItem -LiteralPath $pluginRoot -Filter *.cs | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
+if ($allSource -match 'RetainerCapabilities\.Client\s*\[|NativeFingerprints\.ByFamily\s*\[|\.Capabilities\s*\[[^\]]*\]\s*=|\.AppliedPlans\s*\[[^\]]*\]\s*=') { throw "Nothing may write into the presence document's shared arrays or dictionary." }
+$presenceDoc = Get-Content -LiteralPath (Join-Path $pluginRoot "RetainerPresence.cs") -Raw
+if ($presenceDoc -match '(?s)record RetainerPresenceDocument\(.*?\);' -and $Matches[0] -match '\b(List|Dictionary|HashSet|Queue|Stack)<') { throw "RetainerPresenceDocument must hold no mutable collection type." }
+if ($pluginSource -notmatch 'presence = presence with \{ NativeFingerprints = NativeFingerprints\.ByFamily \};') { throw "The only change to the presence document is the generated fingerprint map." }
+# Item 2: the refused-upload line is written where each response is read and in SyncFailed, through one gate.
+$retriesSource = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginUploadRetries.cs") -Raw
+Assert-Contains $pluginSource 'if (refusalLines.Allow(failure, Environment.TickCount64) is { } line) log.Information("{Line}", line);' "Personal uploads must write the refused-upload line."
+Assert-Contains $retriesSource 'if (refusalLines.Allow(error, Environment.TickCount64) is { } line) log.Information("{Line}", line);' "Snapshot uploads must write the refused-upload line."
+Assert-Contains $reliabilitySource 'refusalLines.Allow(refused, now) is { } line' "SyncFailed must write the refused-upload line for the other categories."
+if ($allSource -match 'JournalAdd\([^;]*SiteText') { throw "The Site's text must never reach the journal." }
+# Item 1: every Hunt upload lane notes the bills it leaves out (coverage, legacy personal, split).
+Assert-Count ($pluginSource + $huntSplitAll) "NoteSkippedHuntBills(" 3 "Each Hunt upload lane must note skipped bills."
+# Item 1: the filter's version is the stamp's version (same expression, same assembly); the packaged test pins it to the User-Agent.
+$billsSource = Get-Content -LiteralPath (Join-Path $pluginRoot "HuntBills.cs") -Raw
+$localView = Get-Content -LiteralPath (Join-Path $pluginRoot "HuntBillLocalView.cs") -Raw
+Assert-Contains $localView 'private readonly string collectorVersion = typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "unavailable";' "The Hunt bill stamp changed; recheck RunningCollectorVersion."
+Assert-Contains $billsSource 'internal static readonly string RunningCollectorVersion = typeof(HuntBillRetentionPolicy).Assembly.GetName().Version?.ToString() ?? "unavailable";' "The upload filter must use the stamp's version expression."
+
 Write-Output "Release B contract test passed."

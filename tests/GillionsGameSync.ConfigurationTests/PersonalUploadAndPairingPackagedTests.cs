@@ -58,12 +58,13 @@ internal static class PersonalUploadAndPairingPackagedTests {
         var log = DispatchProxy.Create<IPluginLog, CollectibleServiceProxy>();
         var messages = new List<string>();
         ((CollectibleServiceProxy)log).Handler = (method, args) => {
-            Check(method.Name == "Information" && args is ["{Code}", object[] { Length: 1 } values] && values[0] is string,
-                "personal upload logs have exactly one code and use Information");
+            Check(method.Name == "Information" && args is ["{Line}", object[] { Length: 1 } values] && values[0] is string,
+                "personal upload logs are one line at Information");
             messages.Add((string)((object[])args![1]!)[0]);
             return null;
         };
         pluginType.GetField("log", instance)!.SetValue(plugin, log);
+        pluginType.GetField("refusalLines", instance)!.SetValue(plugin, Activator.CreateInstance(TypeOf("RefusalLineGate"), true));
         var read = pluginType.GetMethod("ReadPersonalUploadFailureAsync", instance)!;
         async Task<Exception?> Receive(HttpStatusCode status, string body) {
             using var response = new HttpResponseMessage(status) { Content = new StringContent(body) };
@@ -73,12 +74,34 @@ internal static class PersonalUploadAndPairingPackagedTests {
         }
 
         var rejected = await Receive(HttpStatusCode.BadRequest, """{"code":"INVALID_TRAVEL_CONTEXT","error":"Travel metadata is unsupported.","location":"private coordinates","token":"fixture-only secret"}""");
-        Check(messages.SequenceEqual(["INVALID_TRAVEL_CONTEXT"]), "one rejection logs one server code and excludes all other fields");
+        // 0.0.121 item 2: the code and the Site's own short text; never any other field of the answer.
+        const string Refused = "Gillions did not accept an upload: HTTP 400 ";
+        Check(messages.SequenceEqual([Refused + "INVALID_TRAVEL_CONTEXT: Travel metadata is unsupported."])
+            && !messages[0].Contains("private coordinates", StringComparison.Ordinal) && !messages[0].Contains("fixture-only", StringComparison.Ordinal),
+            "one rejection logs one line with the code and the Site text, and excludes all other fields");
         Check(await Receive(HttpStatusCode.OK, """{"ok":true}""") is null && messages.Count == 1, "successful uploads produce no Information diagnostics");
         var other = await Receive(HttpStatusCode.BadRequest, """{"code":"INVALID_TRAVEL_CONTEXT","error":"Unknown current world."}""");
         await Receive(HttpStatusCode.BadRequest, """{"code":"raw detail with spaces","error":"private"}""");
-        Check(messages.SequenceEqual(["INVALID_TRAVEL_CONTEXT", "INVALID_TRAVEL_CONTEXT", "REJECTED"]),
+        Check(messages.SequenceEqual([Refused + "INVALID_TRAVEL_CONTEXT: Travel metadata is unsupported.",
+                Refused + "INVALID_TRAVEL_CONTEXT: Unknown current world.", Refused + "REJECTED: private"]),
             "each rejected response logs once and unstructured codes are withheld");
+        await Receive(HttpStatusCode.BadRequest, """{"code":"INVALID_TRAVEL_CONTEXT","error":"Unknown current world."}""");
+        Check(messages.Count == 3, "the same line within 60 s is written once");
+        await Receive(HttpStatusCode.BadRequest, """{"code":"INVALID_TRAVEL_CONTEXT","error":"Character owner@example.com is \"Name Surname\"."}""");
+        Check(messages.Count == 4 && messages[3] == Refused + "INVALID_TRAVEL_CONTEXT: (text withheld)",
+            "Site text outside the safe shape is withheld whole: " + messages[^1]);
+        await Receive(HttpStatusCode.BadGateway, "<html><body>nginx private page</body></html>");
+        Check(messages.Count == 5 && messages[4].EndsWith(": (no text)", StringComparison.Ordinal) && !messages[4].Contains("nginx", StringComparison.Ordinal),
+            "a non-Gillions answer logs no text: " + messages[^1]);
+
+        // 0.0.121 item 1 (Reviewer): the version a bill must carry to upload is exactly the version the User-Agent sends,
+        // which is the device version Gillions checks bills against. The stamp uses Version.ToString(), the User-Agent
+        // ToString(4); in the packaged plugin they must be the same string.
+        var running = (string)TypeOf("HuntBillRetentionPolicy").GetField("RunningCollectorVersion", methods)!.GetValue(null)!;
+        var userAgentVersion = (string)pluginType.GetField("PluginVersion", methods)!.GetValue(null)!;
+        Check(running == userAgentVersion && running == pluginType.Assembly.GetName().Version!.ToString(4)
+            && TypeOf("HuntBillRetentionPolicy").Assembly == pluginType.Assembly && running.Split('.').Length == 4,
+            $"the Hunt upload's running version ({running}) must equal the User-Agent version ({userAgentVersion})");
 
         var location = TypeOf("LocationUploadPresentation");
         var label = location.GetMethod("Label", methods)!;

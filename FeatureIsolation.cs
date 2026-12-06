@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 
 namespace GillionsGameSync;
 
@@ -65,6 +66,17 @@ internal static class FeatureRegistry {
         Feature("appearance status", "Appearance status", deferrable: true),
     ];
 
+    // 0.0.121 item 4, the stagger: the first frame after the load hold on which a component may run (1 for every other name).
+    // Frame 2: Hunt observation and every component that reads it, in today's order, so no Hunt reader runs before the
+    // session's first observation (Reviewer condition). Frame 3: everything that can send presence.
+    // Session context and sharing permissions are in no group: they always run on frame 1 (condition d; a test locks it).
+    internal const int StaggerFrames = 3;
+    internal static readonly IReadOnlyDictionary<string, int> StaggerFrame = new Dictionary<string, int>(StringComparer.Ordinal) {
+        ["Hunt observation"] = 2, ["Hunt bills"] = 2, ["private uploads"] = 2, ["Hunt awareness"] = 2, ["dashboard"] = 2,
+        ["Hunts tab"] = 2, ["Hunt progress display"] = 2,
+        ["presence"] = 3, ["Hunt focus"] = 3, ["travel upload"] = 3,
+    };
+
     private static readonly Dictionary<string, ComponentSpec> ByName = All.ToDictionary(spec => spec.Name, StringComparer.Ordinal);
     internal static bool IsRegistered(string name) => ByName.ContainsKey(name);
     // Runtime fallback only: an unregistered name is core and never deferred.
@@ -99,6 +111,7 @@ internal sealed class FeatureIsolation {
     private sealed class Slot(ComponentSpec spec, int index) {
         internal readonly ComponentSpec Spec = spec;
         internal readonly int Index = index;
+        internal readonly int StaggerFrame = FeatureRegistry.StaggerFrame.GetValueOrDefault(spec.Name, 1);
         // Episodes.
         internal bool InEpisode;
         internal long EpisodeStart, LastEpisodeEnd = long.MinValue / 2;
@@ -129,6 +142,8 @@ internal sealed class FeatureIsolation {
     private int totalUnderStreak;
     private int totalLastP95Bucket = -1;
     private long frame;
+    // 0.0.121 item 4: the frame number of the first frame after the load hold; 0 once the stagger is over (or never started).
+    private long staggerFirst;
     private long frameTotal;
     private bool inFrame;
     private long minuteStart;
@@ -177,12 +192,21 @@ internal sealed class FeatureIsolation {
         var slot = SlotFor(component);
         handle = slot;
         if (slot.Paused) return Gate.Paused;
+        // The stagger: not yet this component's frame. Not a deferral for budgets, so nothing is added to the frame total.
+        if (staggerFirst > 0 && inFrame && OnFrameThread && frame - staggerFirst + 1 < slot.StaggerFrame) return Gate.Deferred;
         if (slot.Spec.Deferrable && inFrame && OnFrameThread && (slot.Over || totalOver) && ((frame + slot.Index) & 1) == 1) {
             // Counted at its last cost, so deferral can't lower the measured total (D4).
             frameTotal += slot.LastCost;
             return Gate.Deferred;
         }
         return Gate.Run;
+    }
+
+    // 0.0.121 item 3: frame-thread work a component does outside its Run (presence's send callback) is charged to its row,
+    // so its p95 shows the whole frame cost. Framework thread only; never gates, defers or pauses.
+    internal void Charge(string component, long elapsedTicks) {
+        if (!OnFrameThread || !registered.TryGetValue(component, out var slot)) return;
+        Record(slot, elapsedTicks);
     }
 
     internal void Succeeded(object handle, long elapsedTicks) {
@@ -263,7 +287,16 @@ internal sealed class FeatureIsolation {
 
     // ---- point 9: frames, minutes and the report ----
 
-    internal void BeginFrame() { frameThread = Environment.CurrentManagedThreadId; frame++; frameTotal = 0; inFrame = true; }
+    internal void BeginFrame() {
+        frameThread = Environment.CurrentManagedThreadId; frame++; frameTotal = 0; inFrame = true;
+        if (staggerFirst > 0 && frame - staggerFirst >= FeatureRegistry.StaggerFrames) staggerFirst = 0;
+    }
+
+    // 0.0.121 item 4: called on the frame the load hold ends, before that frame's BeginFrame. That frame is stagger frame 1.
+    internal void ReleaseHold() => staggerFirst = frame + 1;
+
+    // Stagger frame number of the current frame (1-based), or 0 when no stagger is running. For tests and the contract.
+    internal int StaggerFrameNow => staggerFirst > 0 && inFrame ? (int)(frame - staggerFirst + 1) : 0;
 
     internal void EndFrame() {
         if (!inFrame) return;
@@ -342,6 +375,41 @@ internal sealed class FeatureIsolation {
     internal string FrameBreakdown(int top) => string.Join(", ", ordered.Where(slot => slot.FrameId == frame && slot.FrameCost > 0)
         .OrderByDescending(slot => slot.FrameCost).Take(top)
         .Select(slot => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{slot.Spec.Name} {Histogram.Milliseconds(slot.FrameCost):0.0} ms")));
+}
+
+// 0.0.121 item 4, the load hold (handoffs\plugin\DESIGN-TESTING-0121-20261206.md, Reviewer PASS 418119f8 with conditions).
+// From StartPreJit until the worker's pre-JIT and sheet warm-up finish, or CapMilliseconds, no component runs; local consent
+// is still noted every frame (condition c, in Plugin.OnFrameworkUpdate). The worker and the frame race only at the cap; the
+// state word settles it, so exactly one side writes the outcome line.
+internal sealed class LoadHold(long startedMilliseconds) {
+    internal const long CapMilliseconds = 5_000;
+    private const int Holding = 0, WarmedState = 1, CappedState = 2;
+    private int state;
+    private bool released;
+
+    internal readonly record struct Release(int HeldFrames, long HeldMilliseconds, bool Capped);
+
+    internal int HeldFrames { get; private set; }
+    internal bool Released => released;
+
+    // The worker, when the warm-up is done. True: the hold already ended at the cap, so the worker writes the late line itself.
+    internal bool Warmed() => Interlocked.CompareExchange(ref state, WarmedState, Holding) == CappedState;
+
+    // Framework thread, once per frame before any component. True: hold this frame. On the frame the hold ends, `release`
+    // is set (once); from then on it returns false with no release.
+    internal bool Hold(long now, out Release? release) {
+        release = null;
+        if (released) return false;
+        var warmed = Volatile.Read(ref state) == WarmedState;
+        if (!warmed) {
+            if (now - startedMilliseconds < CapMilliseconds) { HeldFrames++; return true; }
+            // At the cap: if the worker finished in between, this is a normal release.
+            warmed = Interlocked.CompareExchange(ref state, CappedState, Holding) == WarmedState;
+        }
+        released = true;
+        release = new Release(HeldFrames, now - startedMilliseconds, !warmed);
+        return false;
+    }
 }
 
 // Quarter-octave buckets: edges at 2^(k/4) µs, k = 0..64 (1 µs to 65.5 ms). Bucket 0 is under 1 µs, bucket 65 is 65.5 ms or more.

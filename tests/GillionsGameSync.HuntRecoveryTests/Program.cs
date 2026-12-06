@@ -31,7 +31,7 @@ string Sample(Plugin plugin,int counter=0) {
     var history=new HuntBillRetention{LocalRetentionEnabled=false};
     var policy=new HuntBillRetentionPolicy(history){SiteRetentionAuthorized=()=>plugin.Enabled};
     var rows=targets.Select(t=>t with{ObservedKills=counter}).ToArray();
-    Check(policy.Observe(key,[new((byte)input["billTypeId"]!.GetValue<int>(),"daily",1,input["orderId"]!.GetValue<uint>(),ids[18],rows,now,NativeCompatibility.November.GameBuild,"1.0.31.7"){SourceEvidence=HuntObservationAdmission.KeyItemEvidence}]),"actual retention refused permitted fixture");
+    Check(policy.Observe(key,[new((byte)input["billTypeId"]!.GetValue<int>(),"daily",1,input["orderId"]!.GetValue<uint>(),ids[18],rows,now,NativeCompatibility.November.GameBuild,HuntBillRetentionPolicy.RunningCollectorVersion){SourceEvidence=HuntObservationAdmission.KeyItemEvidence}]),"actual retention refused permitted fixture");
     coverage=new();coverage.SetCatalog(ids.Select((id,i)=>new HuntBillItemDomain((byte)i,id,1,1,1000)).ToArray());
     HuntKeyItemSlot[] slots=[new(0,2004,false,ids[18],1),new(1,2004,false,0,0)];
     coverage.Observe(key,key,true,true,2004,slots.Length,slots,true,now,mono,NativeCompatibility.November.GameBuild,"1.0.31.7",NativeCompatibility.November.ClientStructsVersion);
@@ -360,6 +360,31 @@ await Case("T10 login reads before the first presence are re-stamped at the floo
     policy.RestampBelowUtc=t0.AddSeconds(2);
     Check(policy.Observe(key,[Obs(t0.AddSeconds(4))])&&!policy.LastSemanticChange,"row below the floor not re-stamped");
     Check(!policy.Observe(key,[Obs(t0.AddSeconds(7))]),"row re-stamped again above the floor");
+});
+// 0.0.121 item 1 (PP ruling 12-06): an upload never carries a bill another build observed; the Site checks a bill's
+// catalog only when its version is the device's (personal-intake-routes.mjs:73-83), so one kept 0.0.119 bill refused it all.
+await Case("0.0.121 item 1: a kept bill from another build is left out of every upload, listed for the skip line, never deleted, and re-stamped when seen again",async()=>{
+    using var p=new Plugin();var key=p.Character;var now=DateTime.UtcNow;var floor=now.AddMinutes(-5);
+    var history=new HuntBillRetention{LocalRetentionEnabled=true};
+    var policy=new HuntBillRetentionPolicy(history){SiteRetentionAuthorized=()=>true};
+    var billType=(byte)input["billTypeId"]!.GetValue<int>();
+    HuntBillObservation Bill(string version,DateTime at)=>new(billType,"daily",1,input["orderId"]!.GetValue<uint>(),ids[18],targets,at,NativeCompatibility.November.GameBuild,version){SourceEvidence=HuntObservationAdmission.KeyItemEvidence};
+    Check(HuntBillRetentionPolicy.RunningCollectorVersion!="0.0.119.0"&&HuntBillRetentionPolicy.RunningCollectorVersion!="unavailable","fixture needs a real running version");
+    Check(policy.Observe(key,[Bill("0.0.119.0",now)]),"retention refused the older build's bill");
+    Check(policy.PrivateBills(key,floor).Length==0,"an older build's bill reached the split upload");
+    var skipped=policy.SkippedForVersion(key,floor);
+    Check(skipped.Length==1&&skipped[0].BillTypeId==billType&&skipped[0].CollectorVersion=="0.0.119.0","skip list: "+string.Join(",",skipped));
+    Check(policy.SkippedForVersion(key,now.AddMinutes(1)).Length==0,"a bill below the floor is listed as skipped (it would not be sent anyway)");
+    var threw=false;try{policy.PreparePrivateExport(key);}catch(InvalidOperationException){threw=true;}
+    Check(threw,"the legacy export sent an older build's bill");
+    Check(!policy.PreparePrivateExport(key,allowEmpty:true).Contains("0.0.119.0",StringComparison.Ordinal),"the allow-empty export carried an older build's bill");
+    Check(history.Characters.Single(c=>c.LocalCharacterKey==key).Bills.Count==1,"the older build's bill was deleted, not kept");
+    // The game shows the bill again: this build re-stamps it, it uploads, and nothing is skipped.
+    Check(policy.Observe(key,[Bill(HuntBillRetentionPolicy.RunningCollectorVersion,now.AddSeconds(1))]),"a re-observed bill was not re-stamped");
+    var sent=policy.PrivateBills(key,floor);
+    Check(sent.Length==1&&sent[0].CollectorVersion==HuntBillRetentionPolicy.RunningCollectorVersion,"the re-stamped bill did not upload");
+    Check(policy.SkippedForVersion(key,floor).Length==0&&policy.PreparePrivateExport(key).Contains(HuntBillRetentionPolicy.RunningCollectorVersion,StringComparison.Ordinal),"a re-stamped bill still skipped");
+    await Task.CompletedTask;
 });
 Console.WriteLine(JsonSerializer.Serialize(new {fixtureOnly=true,sourceVariant="maintained-source",passed,failed,assertions,results},new JsonSerializerOptions{WriteIndented=true}));
 return failed==0?0:1;

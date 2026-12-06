@@ -255,18 +255,35 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
         store.Characters = candidates;
         return true;
     }
+    // 0.0.121 item 1: an upload carries only bills this build observed. Gillions checks a bill against its catalog only
+    // when the bill's version is the device's, and the device's is this build's User-Agent, so one kept bill from an
+    // older build refused the whole upload until it was seen again (never, once it is no longer held). Nothing is
+    // deleted: a held bill seen again is re-stamped by Observe (the whole record is compared) and keeps its kills.
+    // Same expression and assembly as the stamp (HuntBillLocalView.collectorVersion); a test pins it to the User-Agent.
+    internal static readonly string RunningCollectorVersion = typeof(HuntBillRetentionPolicy).Assembly.GetName().Version?.ToString() ?? "unavailable";
+    internal static bool FromRunningBuild(HuntBillObservation bill) => bill.CollectorVersion == RunningCollectorVersion;
+
     internal string PreparePrivateExport(string characterKey, bool allowEmpty = false) {
         if (!Supported || !RetentionEnabled || !PersonalObservationCompatibility.Key(characterKey))
             throw new InvalidOperationException("Retention off or unsupported.");
         var current = store.Characters.SingleOrDefault(c => c.LocalCharacterKey == characterKey);
-        if (!allowEmpty && (current is null || current.Bills.Count == 0)) throw new InvalidOperationException("No retained Hunt observations for this character.");
-        return SerializePrivateBills(current?.Bills ?? []);
+        var bills = current?.Bills.Where(FromRunningBuild).ToArray() ?? [];
+        if (!allowEmpty && bills.Length == 0) throw new InvalidOperationException("No retained Hunt observations for this character.");
+        return SerializePrivateBills(bills);
     }
 
     internal HuntBillObservation[] PrivateBills(string characterKey, DateTime freshFrom) =>
         Supported && RetentionEnabled && PersonalObservationCompatibility.Key(characterKey)
             ? store.Characters.SingleOrDefault(c => c.LocalCharacterKey == characterKey)?.Bills
-                .Where(bill => bill.ObservedAtUtc >= freshFrom).ToArray() ?? []
+                .Where(bill => bill.ObservedAtUtc >= freshFrom && FromRunningBuild(bill)).ToArray() ?? []
+            : [];
+
+    // The kept bills an upload from freshFrom leaves out because an older build observed them (bill type, version).
+    internal (byte BillTypeId, string CollectorVersion)[] SkippedForVersion(string characterKey, DateTime freshFrom) =>
+        Supported && RetentionEnabled && PersonalObservationCompatibility.Key(characterKey)
+            ? store.Characters.SingleOrDefault(c => c.LocalCharacterKey == characterKey)?.Bills
+                .Where(bill => bill.ObservedAtUtc >= freshFrom && !FromRunningBuild(bill))
+                .OrderBy(bill => bill.BillTypeId).Select(bill => (bill.BillTypeId, bill.CollectorVersion)).ToArray() ?? []
             : [];
 
     internal static string SerializePrivateBills(IEnumerable<HuntBillObservation> bills) =>

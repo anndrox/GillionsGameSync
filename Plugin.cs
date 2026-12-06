@@ -491,12 +491,15 @@ public sealed partial class Plugin : IDalamudPlugin {
         settingsMessage = revoked ? PublicConnectionPresentation.Disconnected : PublicConnectionPresentation.DisconnectedLocally;
     }
 
-    private async Task SendRetainerPresenceAsync(SyncRequestPermit permit, RetainerPresenceDocument presence) {
+    // 0.0.121 item 3: what presence needs from the game, read on the frame before the send leaves it.
+    private readonly record struct PresenceFrameInputs(bool RequestFocus, uint AwarenessWorld);
+
+    private async Task SendRetainerPresenceAsync(SyncRequestPermit permit, RetainerPresenceDocument presence, PresenceFrameInputs frame) {
         try {
             using var request = Request("/api/game-sync/presence", permit, presence);
             var permissionRequestStarted = Stopwatch.GetTimestamp();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-            var requestFocus = NativeProduct.TransportOrigin(permit.Origin) && HuntFocusEligible();
+            var requestFocus = frame.RequestFocus;
 #if GILLIONS_TEST_BUILD
             uint awarenessPresenceWorld = 0;
 #endif
@@ -512,7 +515,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 request.Headers.Add("X-Gillions-Personal-Capability", TravelSyncPolicy.Capability);
                 request.Headers.Add(PersonalSyncPolicy.HuntCoverageHeader, PersonalSyncPolicy.HuntCoverageCapability);
 #if GILLIONS_TEST_BUILD
-                awarenessPresenceWorld = AwarenessWorld();
+                awarenessPresenceWorld = frame.AwarenessWorld;
                 request.Headers.Add("X-Gillions-Appearance-Capability",AppearancePolicy.Capability);
                 request.Headers.Add("X-Gillions-Desynthesis-Capability", DesynthesisResults.Capability);
                 request.Headers.Add(HuntDeferHeader, "hunt_defer_v1");
@@ -675,12 +678,34 @@ public sealed partial class Plugin : IDalamudPlugin {
         // P3: acceptance lives with the permission lease. A renewal inside a fresh lease
         // keeps it, so a slow presence no longer pauses Hunt uploads; an expired lease clears it.
         if (!permissionAuthority.Fresh(Environment.TickCount64)) ClearRetainerServerAcceptance();
+        // 0.0.121 item 3: the game reads stay here, on the frame; serialization, headers and the rest run on a worker
+        // (as SendPersonalAsync does). The document holds only records and fresh or static read-only arrays.
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        var frame = new PresenceFrameInputs(NativeProduct.TransportOrigin(permit.Origin) && HuntFocusEligible(),
+#if GILLIONS_TEST_BUILD
+            AwarenessWorld());
+#else
+            0);
+#endif
+#else
+        var frame = new PresenceFrameInputs(false, 0);
+#endif
         presenceInFlight = true;
-        _ = SendRetainerPresenceAsync(permit, presence);
+        try {
+            _ = Task.Run(() => SendRetainerPresenceAsync(permit, presence, frame));
+        } catch (Exception) {
+            presenceInFlight = false;
+            throw;
+        }
     }
 
     private void OnFrameworkUpdate(IFramework frameworkInstance) {
         if (disposed) return;
+        // 0.0.121 Reviewer condition (c): local consent is noted on every frame, held and staggered frames included
+        // (ReconcilePermissions notes it again; a second call in the same frame sees no change).
+        try { NoteLocalConsent(); } catch (Exception error) { backgroundObservation.Report("sharing permissions", error); }
+        // 0.0.121 item 4: no component runs until the worker's pre-JIT and sheet warm-up finish (5 s cap).
+        if (HoldForWarmUp()) return;
         var now = DateTime.UtcNow;
         var frameStarted = Stopwatch.GetTimestamp();
         Isolation.BeginFrame();
@@ -2521,9 +2546,16 @@ public sealed partial class Plugin : IDalamudPlugin {
     private async Task<HttpResponseMessage> SendPresenceAsync(HttpRequestMessage request, SyncRequestPermit permit, CancellationToken cancellation) {
         Task<HttpResponseMessage>? pending = null;
         await framework.RunOnFrameworkThread(() => {
-            RequireDispatch(request, permit); cancellation.ThrowIfCancellationRequested();
-            if (inDuty) request.Headers.Remove(HuntFocusState.Header);
-            pending = personalHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
+            // 0.0.121 item 3: this dispatch stays on the frame (RequireDispatch is the frame-side check); its cost,
+            // HttpClient's synchronous part included, is charged to the Presence row.
+            var started = Stopwatch.GetTimestamp();
+            try {
+                RequireDispatch(request, permit); cancellation.ThrowIfCancellationRequested();
+                if (inDuty) request.Headers.Remove(HuntFocusState.Header);
+                pending = personalHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
+            } finally {
+                Isolation.Charge("presence", Stopwatch.GetTimestamp() - started);
+            }
         });
         return await pending!;
     }
@@ -2728,6 +2760,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (payload is null) continue;
             payload = PermissionObservationFilter.FreshPersonal(resource, payload, resource == "hunt_bills" ? HuntFloor() : FreshFrom(PersonalPermission(resource)));
             if (payload is null) continue;
+            if (resource == "hunt_bills") NoteSkippedHuntBills(HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId), HuntFloor());
             var prior = configuration.PersonalSync.Prepared.SingleOrDefault(p => p.OwnerKey == owner && p.Resource == resource);
             var clock = Environment.TickCount64;
             if (prior is { Blocked: true }) {
@@ -2788,6 +2821,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (coveragePayload is null) { huntCoverageSync.Clear(); return; }
         var current = huntCoverageSync.Prepare(owner, coveragePayload, huntLocal.CoverageEpoch, now, System.Diagnostics.Stopwatch.GetTimestamp());
         if (current is null || current.Acknowledged || current.Blocked) return;
+        NoteSkippedHuntBills(key, HuntFloor());
         // P6 clock skew: hold the sample until Site's clock has passed it. The prepared
         // sample is kept; only the dispatch waits.
         var observedUtc = huntLocal.CoverageObservedAtUtc(key, now) ?? now;
@@ -2911,14 +2945,10 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private async Task<GillionsHttpException?> ReadPersonalUploadFailureAsync(HttpResponseMessage response, CancellationToken token) {
         if (response.IsSuccessStatusCode) return null;
-        var code = SiteRefusalPolicy.Rejected;
-        try {
-            var failure = await SyncResponsePolicy.ReadFailureAsync(response, token);
-            code = failure.ServerCode;
-            return failure;
-        } finally {
-            log.Information("{Code}", code);
-        }
+        // 0.0.121 item 2: one line with the code and the Site's filtered text, instead of the bare code.
+        var failure = await SyncResponsePolicy.ReadFailureAsync(response, token);
+        if (refusalLines.Allow(failure, Environment.TickCount64) is { } line) log.Information("{Line}", line);
+        return failure;
     }
 
     private void MaintainTransientState(DateTime now) {

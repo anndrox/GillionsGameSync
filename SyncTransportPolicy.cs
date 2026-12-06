@@ -96,7 +96,8 @@ public static class SyncResponsePolicy {
         };
         if (SiteRefusalPolicy.IsRefusal(status))
             return new GillionsSyncRejectedException(code, message, status, retryAfter) {
-                ServerCode = serverCode, TravelBuildRejected = travelBuildRejected, HuntCoverageNotCurrent = huntCoverageNotCurrent, SiteAnswer = siteJson
+                ServerCode = serverCode, TravelBuildRejected = travelBuildRejected, HuntCoverageNotCurrent = huntCoverageNotCurrent, SiteAnswer = siteJson,
+                SiteText = siteJson ? SiteRefusalPolicy.SafeText(detail) : ""
             };
         return new GillionsHttpException(code, message, status, retryAfter) { ServerCode = serverCode, TravelBuildRejected = travelBuildRejected, SiteAnswer = siteJson };
     }
@@ -167,6 +168,15 @@ public static class SiteRefusalPolicy {
     private const string CharacterNotLinkedText = "This in-game character is not linked to your Gillions account.";
     private const string ProductMismatchText = "Retainer presence client identity does not match the authenticated product.";
     private static readonly Regex Code = new("^[A-Z][A-Z0-9_]{0,63}$", RegexOptions.CultureInvariant);
+    // 0.0.121 item 2: the Site's refusal texts are source constants with field labels ("Hunt target/order catalog
+    // differs."). Only text in that shape is logged: at most 160 characters of ASCII letters, digits, spaces and
+    // . , : ; ' ( ) / _ - ?. Anything else (quotes, braces, @, control or non-ASCII characters) withholds the whole text.
+    internal const string TextWithheld = "(text withheld)";
+    private static readonly Regex SafeSiteText = new(@"^[A-Za-z0-9 .,:;'()/_?-]{1,160}$", RegexOptions.CultureInvariant);
+    internal static string SafeText(string? text) {
+        var trimmed = text?.Trim() ?? "";
+        return trimmed.Length == 0 ? "" : SafeSiteText.IsMatch(trimmed) ? trimmed : TextWithheld;
+    }
     internal static string LogCode(string code) =>
         Code.IsMatch(code) || code is "character_mismatch" or "character_not_found" ? code : Rejected;
     // 409 is a per-resource state conflict (e.g. Retainer upload not enabled),
@@ -189,10 +199,35 @@ public class GillionsHttpException(string code, string message, int status, Time
     internal bool HuntCoverageNotCurrent { get; init; }
     // False when the body was not Gillions JSON (proxy, captive portal, nginx page).
     internal bool SiteAnswer { get; init; } = true;
+    // 0.0.121 item 2: a refusal's "error" text from a Gillions JSON answer, already through SiteRefusalPolicy.SafeText
+    // ("" when absent or withheld). For one dalamud.log line only: never the journal, the export or the UI.
+    internal string SiteText { get; init; } = "";
 }
 
 public sealed class GillionsSyncRejectedException(string code, string message, int status = 0, TimeSpan? retryAfter = null)
     : GillionsHttpException(code, message, status, retryAfter);
+
+// 0.0.121 item 2: the dalamud.log line for an upload Gillions did not accept, with the Site's own text (filtered by
+// SiteRefusalPolicy.SafeText). Written where a response is read (personal and snapshot uploads) and in SyncFailed for
+// the rest; any thread. The same line within 60 s is written once, so two read points never double it.
+internal sealed class RefusalLineGate {
+    internal const long CollapseMilliseconds = 60_000;
+    private readonly object gate = new();
+    private readonly Dictionary<string, long> last = new(StringComparer.Ordinal);
+    internal static string Line(GillionsHttpException failure) {
+        var text = failure.SiteText.Length > 0 ? failure.SiteText : "(no text)";
+        return FormattableString.Invariant($"Gillions did not accept an upload: HTTP {failure.Status} {failure.ServerCode}: {text}");
+    }
+    internal string? Allow(GillionsHttpException failure, long now) {
+        var line = Line(failure);
+        lock (gate) {
+            if (last.TryGetValue(line, out var at) && now - at < CollapseMilliseconds) return null;
+            if (last.Count >= 64) last.Clear();
+            last[line] = now;
+        }
+        return line;
+    }
+}
 
 internal sealed class ResourceRetry {
     private const long SlowProbe = 300_000;

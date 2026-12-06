@@ -34,6 +34,9 @@ methods = [method(source, anchor) for anchor in [
     '    private async Task SendPersonalAsync(',
     '    private async Task<GillionsHttpException?> ReadPersonalUploadFailureAsync(',
 ]]
+# 0.0.121 item 3: the frame inputs presence captures before it moves to a worker.
+start = source.index('    private readonly record struct PresenceFrameInputs(')
+methods.append(source[start:source.index(chr(10), start) + 1])
 start = source.index('    private bool PersonalEnabled(')
 end = source.index('    private void SetPersonalSync(', start)
 methods.append(source[start:end])
@@ -60,7 +63,7 @@ source = (root / 'SyncOwnership.cs').read_text(encoding='utf-8')
     source[:source.index('public sealed partial class OwnedCharacterState')]
     + source[source.index('public enum SyncRequestMode'):], encoding='utf-8')
 source = (root / 'SyncTransportPolicy.cs').read_text(encoding='utf-8')
-(generated / 'ResponseReader.cs').write_text('''using System; using System.IO; using System.Net.Http; using System.Text;
+(generated / 'ResponseReader.cs').write_text('''using System; using System.Collections.Generic; using System.IO; using System.Net.Http; using System.Text;
 using System.Text.Json; using System.Text.RegularExpressions; using System.Threading; using System.Threading.Tasks;
 namespace GillionsGameSync;
 public static class SyncResponsePolicy {
