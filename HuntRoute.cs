@@ -528,7 +528,7 @@ internal sealed class HuntRouteFollower {
 
     // The Site's preferences (Reviewer R1), applied when their revision changes; the latest of game and Site holds.
     // Returns the reason for the re-plan, or None when nothing changed.
-    private string? siteRevision;
+    private long? siteRevision;
     private string[] siteDeferred = [];
     internal RouteChange ApplySite(HuntRoutePreferences preferences) {
         if (siteRevision == preferences.Revision) return RouteChange.None;
@@ -593,13 +593,14 @@ internal sealed class HuntRouteFollower {
 // Phase 2, Reviewer R1 and A3 (DESIGN v2 section 4; REQUEST-SHAPE-v2): what a successful presence response says
 // about routing. Planner: true = the Site forces Website, false = game, null = no huntRoute in the response.
 // Preferences: the member's /hunts pin, skips and defers, as huntTargetKeys, applied when Revision changes.
-internal sealed record HuntRoutePreferences(string Revision, string? Pin, string[] Skipped, string[] Deferred);
+internal sealed record HuntRoutePreferences(long Revision, string? Pin, string[] Skipped, string[] Deferred);
 internal sealed record HuntRouteSiteState(bool? Website, HuntRoutePreferences? Preferences);
 
 internal static class HuntRoutePresence {
     internal const string Header = "x-gillions-hunt-route-capability";
     internal const string Follow = "hunt_route_follow_v1";
     internal const int MaximumKeys = 110; // 22 bills x 5 targets (Reviewer R2)
+    internal const long MaximumRevision = (1L << 52) - 1;
 
     // billTypeId:orderId:targetIndex:targetId, as HuntBillLocalView builds it and the Site's huntTargetKey reads it.
     internal static bool Key(string? key) {
@@ -621,11 +622,12 @@ internal static class HuntRoutePresence {
         if (!route.TryGetProperty("planner", out var planner) || planner.ValueKind != JsonValueKind.String) return null;
         bool website = planner.GetString() switch { "website" => true, "game" => false, _ => true }; // unknown: the safe side
         HuntRoutePreferences? preferences = null;
-        // REQUEST-SHAPE-v2 point 3: "preference", its revision a 16-hex hash of pin, skipped and deferred.
-        if (route.TryGetProperty("preference", out var given) && given.ValueKind != JsonValueKind.Null) {
+        // REQUEST-SHAPE-v2 (0064252c) section 1.2: "preferences", its revision a whole number 0 to 2^52-1 (13 hex digits
+        // of a sha256 over the Site's save stamp and the three values). Null when the Site could not read them: keep the last.
+        if (route.TryGetProperty("preferences", out var given) && given.ValueKind != JsonValueKind.Null) {
             if (given.ValueKind != JsonValueKind.Object || !given.TryGetProperty("revision", out var revision)
-                || revision.ValueKind != JsonValueKind.String || revision.GetString() is not { Length: 16 } number
-                || !number.All(char.IsAsciiHexDigit)) return null;
+                || revision.ValueKind != JsonValueKind.Number || !revision.TryGetInt64(out var number)
+                || number is < 0 or > MaximumRevision) return null;
             string? pin = null;
             if (given.TryGetProperty("pin", out var pinned) && pinned.ValueKind != JsonValueKind.Null) {
                 if (pinned.ValueKind != JsonValueKind.String || !Key(pinned.GetString())) return null;
