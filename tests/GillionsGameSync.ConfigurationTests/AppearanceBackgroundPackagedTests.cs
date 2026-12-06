@@ -92,6 +92,10 @@ internal static class AppearanceBackgroundPackagedTests {
         if (baseline || update is null || warnings.Count != 0)
             throw new Exception("Startup framework callback failed. " + string.Join("\n", warnings.Select(warning => string.Join(" ", warning.Values))));
 
+        // 0.0.121 item 4: the plugin holds its frames until its pre-JIT and sheet warm-up worker finishes (5 s cap). Wait for
+        // the worker, so the first frame driven below releases the hold and runs, as the first frame after warm-up does in game.
+        if (!((Task)pluginType.GetField("preJit", instance)!.GetValue(plugin)!).Wait(TimeSpan.FromSeconds(60)))
+            throw new Exception("Packaged background observation: the warm-up worker did not finish within 60 s.");
         object? Get(string field) => pluginType.GetField(field, instance)!.GetValue(plugin);
         void Set(string field, object? value) => pluginType.GetField(field, instance)!.SetValue(plugin, value);
         object? Call(string method, params object?[] arguments) => pluginType.GetMethods(instance)
