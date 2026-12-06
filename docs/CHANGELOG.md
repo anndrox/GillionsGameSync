@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.21 (Stable candidate)
+
+Smoother load, cheaper presence, a failing feature pauses alone, frame budgets, and Hunt uploads that keep working after an update. See the [release notes](releases/v1.0.31.21.md).
+
 ## 1.0.31.20 (Stable candidate)
 
 Hunt kills reach Gillions straight after login and catch up on their own after a connection drop, with a sync health dot and a sync log you can export. See the [release notes](releases/v1.0.31.20.md).
