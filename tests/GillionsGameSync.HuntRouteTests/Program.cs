@@ -760,6 +760,42 @@ Case("P11 own map first: none or all here plan as before; another floor of the s
         && HuntRoutePlanner.Plan(unrouted).Unrouted.Single().Key == "z-here", "a zone the fares can't route: as before, listed unrouted");
 });
 
+// PP 12-06 (CI P2): one budget for the whole plan; when the head on the player's map uses it all, the rest still gets a full
+// greedy plan, never an empty one. A zero budget is that case: the head's deadline has passed and the rest gets nothing left.
+Case("P13 own map first with the budget used up: the rest is still a full greedy route, never empty", () => {
+    var random = new Random(1206);
+    var places = new Dictionary<uint, TelepoPlace>();
+    var gates = new List<RouteAetheryte>();
+    for (uint t = 1; t <= 12; t++) {
+        places[t] = new(random.Next(1, 3000), random.Next(1, 3000), (int)((t - 1) / 4) * 100, 0);
+        gates.Add(new(t, t, t + 100, new(random.Next(5, 38), random.Next(5, 38)), "A" + t));
+    }
+    var world = new TeleportFares(places, new Dictionary<int, TelepoRelayLeg[]>());
+    RouteStop Mob(int i, uint t) => new($"m{i:D2}", (uint)i + 1, $"Mob {i}", "Zone", t, t + 100,
+        Enumerable.Range(0, 3).Select(_ => new RoutePoint(random.Next(3, 40), random.Next(3, 40))).ToArray(), false);
+    // 16 stops on the player's map (more than the exact limit, so the head itself is greedy), 30 elsewhere in three regions,
+    // and one stop the fares can't route.
+    var stops = Enumerable.Range(0, 16).Select(i => Mob(i, 2))
+        .Concat(Enumerable.Range(16, 30).Select(i => Mob(i, (uint)(3 + i % 10))))
+        .Append(new RouteStop("x-unrouted", 99, "Nowhere", "Zone", 0, 0, [], false)).ToArray();
+    var input = new HuntRouteInput(new(2, 102, new(20, 20)), stops, gates, world, 0, new HashSet<uint>(), new Dictionary<(uint, uint), uint>(),
+        new Dictionary<uint, string>());
+    Check(stops.Count(stop => HuntRoutePlanner.OnPlayerMap(stop, input.Start)) == 16 && HuntRoutePlanner.ExactStops < 16, "the setup: a large head");
+    foreach (var budget in new[] { TimeSpan.Zero, TimeSpan.FromTicks(1) }) {
+        var plan = HuntRoutePlanner.Plan(input, budget);
+        var keys = plan.Legs.Select(leg => leg.Stop.Key).ToArray();
+        Check(keys.Order().SequenceEqual(stops.Where(stop => stop.TerritoryId != 0).Select(stop => stop.Key).Order()),
+            $"budget {budget.Ticks} ticks: every routable stop exactly once ({keys.Length} legs)");
+        Check(keys.Take(16).All(key => int.Parse(key[1..]) < 16) && keys.Skip(16).Any(), $"budget {budget.Ticks} ticks: the player's map first, then a non-empty rest");
+        Check(plan.Unrouted.Single().Key == "x-unrouted" && !plan.Exact, $"budget {budget.Ticks} ticks: the unrouted stop listed; greedy, not exact");
+        Check(plan.Legs[16].Fare != RouteFare.Here && plan.Legs[16].Stop.TerritoryId != 2,
+            $"budget {budget.Ticks} ticks: the rest starts with a jump from the player's map");
+    }
+    // The rest on its own with nothing left: still every stop, as PlanAll at a zero budget (P8).
+    var rest = input with { Stops = stops.Where(stop => !HuntRoutePlanner.OnPlayerMap(stop, input.Start)).ToArray() };
+    Check(HuntRoutePlanner.PlanAll(rest, TimeSpan.Zero).Legs.Length == 30, "the rest with no budget left: all 30 stops");
+});
+
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 

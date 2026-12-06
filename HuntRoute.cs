@@ -200,11 +200,15 @@ internal static class HuntRoutePlanner {
     internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {
         var here = input.Stops.Where(stop => OnPlayerMap(stop, input.Start)).Select(stop => stop.Key).ToHashSet(StringComparer.Ordinal);
         if (here.Count == 0 || here.Count == input.Stops.Length) return PlanAll(input, budget);
-        var head = PlanAll(input with { Stops = input.Stops.Where(stop => here.Contains(stop.Key)).ToArray() }, budget / 2);
+        // One budget for the whole plan, as before the split (CI 12-06: two 25 ms halves missed "exact" on a cold runner):
+        // the head is a few stops on one map and takes what it needs; the rest gets what is left.
+        var started = Stopwatch.GetTimestamp();
+        var head = PlanAll(input with { Stops = input.Stops.Where(stop => here.Contains(stop.Key)).ToArray() }, budget);
         if (head.Legs.Length == 0) return PlanAll(input, budget); // the player's zone is not routable: plan as before
         var last = head.Legs[^1].Stop;
+        var left = budget - Stopwatch.GetElapsedTime(started);
         var rest = PlanAll(input with { Start = input.Start with { Position = last.Points.Length > 0 ? Medoid(last.Points) : input.Start.Position },
-            Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);
+            Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, left > TimeSpan.Zero ? left : TimeSpan.Zero);
         return Join(head, rest);
     }
 

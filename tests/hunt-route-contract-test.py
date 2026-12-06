@@ -115,9 +115,13 @@ def check(files):
     plan = between(route, 'internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {', '\n    }\n')
     need('var here = input.Stops.Where(stop => OnPlayerMap(stop, input.Start))' in plan
          and 'if (here.Count == 0 || here.Count == input.Stops.Length) return PlanAll(input, budget);' in plan
-         and 'var head = PlanAll(input with { Stops = input.Stops.Where(stop => here.Contains(stop.Key)).ToArray() }, budget / 2);' in plan
-         and 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);' in plan
+         and 'var head = PlanAll(input with { Stops = input.Stops.Where(stop => here.Contains(stop.Key)).ToArray() }, budget);' in plan
+         and 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, left > TimeSpan.Zero ? left : TimeSpan.Zero);' in plan
          and plan.rstrip().endswith('return Join(head, rest);'), 'own map first, then the rest')
+    # CI 12-06 (P2 not exact on a cold runner): one budget for the whole plan, never two halves; the rest gets what is left.
+    need(0 <= plan.find('var started = Stopwatch.GetTimestamp();') < plan.find('var head = PlanAll(')
+         < plan.find('var left = budget - Stopwatch.GetElapsedTime(started);') < plan.find('var rest = PlanAll(')
+         and 'budget / 2' not in plan, 'one budget for the plan: the head takes what it needs, the rest what is left')
     need('stop.TerritoryId != 0 && stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;' in route, 'another floor is not here')
     plan_from = between(route, 'internal static HuntRoutePlan? PlanFrom(', '\n    }\n')
     need('var head = Plan(input with { Stops = [first] }, budget / 2);' in plan_from and 'var rest = Plan(input with { Start = new(first.TerritoryId' in plan_from
@@ -234,9 +238,11 @@ mutants = {
     'held gate leaks to the forced read (0.0.125)': ('Plugin.cs', 'var forced = huntReadForced && PersonalEnabled("hunt_bills");', 'var forced = huntReadForced && HuntJournalEnabled;'),
     'held uploads (0.0.125)': ('PermissionAuthority.cs', 'internal bool Explicit(string key, long clock) => Fresh(clock) && decisions', 'internal bool Explicit(string key, long clock) => valid && decisions'),
     'here-first split removed (0.0.125)': ('HuntRoute.cs', 'if (here.Count == 0 || here.Count == input.Stops.Length) return PlanAll(input, budget);', 'return PlanAll(input, budget);'),
-    'head and rest swapped (0.0.125 C1)': ('HuntRoute.cs', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);\n        return Join(head, rest);', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);\n        return Join(rest, head);'),
+    'head and rest swapped (0.0.125 C1)': ('HuntRoute.cs', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, left > TimeSpan.Zero ? left : TimeSpan.Zero);\n        return Join(head, rest);', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, left > TimeSpan.Zero ? left : TimeSpan.Zero);\n        return Join(rest, head);'),
     "PlanFrom's rest calls PlanAll (0.0.125 C1)": ('HuntRoute.cs', 'var rest = Plan(input with { Start = new(first.TerritoryId', 'var rest = PlanAll(input with { Start = new(first.TerritoryId'),
     'another floor counted as here (0.0.125)': ('HuntRoute.cs', 'stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;', 'stop.TerritoryId == start.TerritoryId;'),
+    'halved head budget (0.0.125 CI)': ('HuntRoute.cs', 'here.Contains(stop.Key)).ToArray() }, budget);', 'here.Contains(stop.Key)).ToArray() }, budget / 2);'),
+    'rest gets the whole budget again (0.0.125 CI)': ('HuntRoute.cs', 'left > TimeSpan.Zero ? left : TimeSpan.Zero);', 'budget);'),
     'queued on press (0.0.125 D1)': ('PluginPublicUi.cs', 'if(clicked) QueueUiAction(', 'if(hovered&&ImGui.IsMouseClicked(ImGuiMouseButton.Left)) QueueUiAction('),
     'no button claims the press (0.0.125 D1)': ('PluginPublicUi.cs', 'bool clicked=ImGui.InvisibleButton("##row",size);', 'bool clicked=ImGui.IsMouseReleased(ImGuiMouseButton.Left);'),
     'row click maps in Draw (0.0.125)': ('PluginPublicUi.cs', 'QueueUiAction(()=>ChooseHuntProgressRow(key));', 'ChooseHuntProgressRow(key);'),
