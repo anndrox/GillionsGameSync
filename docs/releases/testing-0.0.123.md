@@ -24,7 +24,34 @@
 
 - Game build 2026.11.25.0000.0000, Dalamud 15.0.4.2 (`2a7b31cb`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`). Unchanged from 0.0.122.
 - The Site's TEST server must admit this version, accept the route report (with the "contact" reason) and send planRevision to this version's Hunt map requests first.
-- The in-game steps are fixed here after code review, from the PP's draft of 12-06. They need two kills.
+- In-game TEST check, through the PP. Testing plugin, paired. Hunts on, Hunt bill sharing given on gillions.app, and the automatic Hunt maps permission on. You need open Hunt bills in more than one zone, including two targets that each need only one kill (an elite mark, for example). Keep /hunts open in a browser beside the game for steps 3 to 10. **Two kills in total:** every step that needs no kill comes first.
+
+**No kills**
+
+1. **No setting.** Open Game Sync settings. There is no "Route planner" choice, and no message about the old one.
+2. **Route shown.** Open the Hunts tab. "Suggested route" lists your open targets by region, each with its aetheryte and a price, and the total. Send the PP a screenshot.
+3. **The website follows.** Within a few seconds, /hunts says it is following your game and shows the same first target. A map flag for that target appears in the game, placed by the website.
+4. **Teleport prices.** Open the Teleport window for a moment and close it. The legs that use those aetherytes now show the listed price instead of an estimate (no ~).
+5. **Flag next.** Press "Flag next" in the Hunts tab. The map opens with the flag on the first target's nearest spawn point.
+6. **Pin and skip in game.** Pin the second target in the Hunts tab: /hunts follows, and the flag moves to it. Skip it: /hunts drops it, and the flag moves to the next target. Click "Restore skipped".
+7. **Pin and skip on /hunts.** Pin a target on /hunts: the game's route starts with it. Skip it on /hunts: the game drops it. Clear both.
+8. **Arrival and leaving.** Teleport to the first target's zone. When you arrive, the flag moves to the spawn point nearest you, once, and the target stays the same (no switch at the aetheryte). Then teleport out of that zone without killing it. The route moves on to the next target, and the website flags it.
+
+**Kills (two, each a one-kill target)**
+
+9. **Finished, in contact (kill 1).** Kill the first target. Within a few seconds the route moves on, /hunts shows the next target, and the website flags it once. If the next target is on the same map, the flag then moves once more, to the spawn point nearest you.
+10. **Drop and hand-back (kill 2).** Turn on the `GillionsDropTest` firewall rule (limited to the game). Then:
+    - Kill the next one-kill target. The game flags the following target itself, with a chat line.
+    - Turn the rule off. Once contact is back, /hunts shows the game's current target. The website does not flag that same target a second time. The next target change is flagged by the website again.
+    - Remove the rule.
+11. **Export sync log.** Settings > Advanced > Export sync log, and send the zip to the PP. The PP checks for:
+    - "huntroute" sent and acked lines with a revision and reason for each change, and a "contact" pair after step 10's drop;
+    - "lost" and "back" lines around step 10;
+    - no hunt map applied between "back" and the contact ack, and no "stale" result in steps 3 to 9;
+    - the location upload every 60 s while the route flows;
+    - no "paused" lines.
+
+- The release stays on Testing until every step above has been done in game and the PP has read a clean sync log. Then comes the Stable go.
 
 ## Rollback
 
