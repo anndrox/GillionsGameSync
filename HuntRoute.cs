@@ -529,33 +529,42 @@ internal sealed class HuntRouteFollower {
     // The Site's preferences (Reviewer R1), applied when their revision changes. Reviewer S1: only what changed on the
     // Site since the last Site state applied is applied, so a revision change with nothing new for this choice (for
     // example a defer expiring) keeps an in-game pin or skip. A /hunts change made later replaces it: latest wins.
+    // Reviewer P1 (PP ruling): a new pinStamp is a /hunts pin choice made again, even of the same target or a clear, so the
+    // Site's pin is applied over an in-game pin; a new skipStamp re-skips every Site skipped and deferred key, even one
+    // restored in game. An absent or unchanged stamp keeps the S1 diff rule.
     // Returns the reason for the re-plan, or None when nothing changed.
-    private long? siteRevision;
+    private long? siteRevision, sitePinStamp, siteSkipStamp;
     private string? sitePin;
     private HashSet<string> siteSkipped = new(StringComparer.Ordinal), siteDeferred = new(StringComparer.Ordinal);
     internal RouteChange ApplySite(HuntRoutePreferences preferences) {
-        if (siteRevision == preferences.Revision) return RouteChange.None;
+        bool pinStamped = preferences.PinStamp is not null && preferences.PinStamp != sitePinStamp;
+        bool skipStamped = preferences.SkipStamp is not null && preferences.SkipStamp != siteSkipStamp;
+        if (siteRevision == preferences.Revision && !pinStamped && !skipStamped) return RouteChange.None;
         siteRevision = preferences.Revision;
         var nextSkipped = preferences.Skipped.ToHashSet(StringComparer.Ordinal);
         var nextDeferred = preferences.Deferred.ToHashSet(StringComparer.Ordinal);
         var pinBefore = Pinned;
         var skippedBefore = skipped.ToHashSet(StringComparer.Ordinal);
-        if (preferences.Pin != sitePin) {
+        if (pinStamped) Pinned = preferences.Pin;                       // the /hunts pin chosen again: it wins, null clears
+        else if (preferences.Pin != sitePin) {
             if (preferences.Pin is not null) Pinned = preferences.Pin; // a new /hunts pin
             else if (Pinned == sitePin) Pinned = null;                  // the /hunts pin was cleared; an in-game pin stays
         }
         foreach (var key in siteSkipped.Concat(siteDeferred)) // keys that left the Site's lists come back
             if (!nextSkipped.Contains(key) && !nextDeferred.Contains(key)) skipped.Remove(key);
         bool deferEntered = false;
-        foreach (var key in nextSkipped.Concat(nextDeferred)) { // keys that entered them are left out
-            if (siteSkipped.Contains(key) || siteDeferred.Contains(key)) continue;
-            deferEntered |= nextDeferred.Contains(key);
+        foreach (var key in nextSkipped.Concat(nextDeferred)) { // keys that entered them, or all on a new skipStamp, are left out
+            bool known = siteSkipped.Contains(key) || siteDeferred.Contains(key);
+            if (known && !skipStamped) continue;
+            deferEntered |= !known && nextDeferred.Contains(key);
             skipped.Add(key);
             if (Pinned == key && preferences.Pin != key) Pinned = null;
         }
         bool deferLeft = siteDeferred.Any(key => !nextDeferred.Contains(key));
         if (Pinned is not null) skipped.Remove(Pinned);
         sitePin = preferences.Pin;
+        sitePinStamp = preferences.PinStamp;
+        siteSkipStamp = preferences.SkipStamp;
         siteSkipped = nextSkipped;
         siteDeferred = nextDeferred;
         if (Pinned == pinBefore && skipped.SetEquals(skippedBefore)) return RouteChange.None;
@@ -571,7 +580,7 @@ internal sealed class HuntRouteFollower {
 
     internal void Reset() {
         skipped.Clear();
-        siteRevision = null;
+        siteRevision = sitePinStamp = siteSkipStamp = null;
         sitePin = null;
         siteSkipped = new(StringComparer.Ordinal);
         siteDeferred = new(StringComparer.Ordinal);
@@ -612,8 +621,10 @@ internal sealed class HuntRouteFollower {
 }
 // Phase 2, Reviewer R1 and A3 (DESIGN v2 section 4; REQUEST-SHAPE-v2): what a successful presence response says
 // about routing. Planner: true = the Site forces Website, false = game, null = no huntRoute in the response.
-// Preferences: the member's /hunts pin, skips and defers, as huntTargetKeys, applied when Revision changes.
-internal sealed record HuntRoutePreferences(long Revision, string? Pin, string[] Skipped, string[] Deferred);
+// Preferences: the member's /hunts pin, skips and defers, as huntTargetKeys, applied when Revision changes. PinStamp and
+// SkipStamp (Reviewer P1) change on every /hunts pin or skip choice, even one that repeats; null when the Site sends none.
+internal sealed record HuntRoutePreferences(long Revision, string? Pin, string[] Skipped, string[] Deferred,
+    long? PinStamp = null, long? SkipStamp = null);
 internal sealed record HuntRouteSiteState(bool? Website, HuntRoutePreferences? Preferences);
 
 internal static class HuntRoutePresence {
@@ -654,9 +665,19 @@ internal static class HuntRoutePresence {
                 pin = pinned.GetString();
             }
             if (Keys(given, "skipped") is not { } skipped || Keys(given, "deferred") is not { } deferred) return null;
-            preferences = new(number, pin, skipped, deferred);
+            if (!Stamp(given, "pinStamp", out var pinStamp) || !Stamp(given, "skipStamp", out var skipStamp)) return null;
+            preferences = new(number, pin, skipped, deferred, pinStamp, skipStamp);
         }
         return new(website, preferences);
+    }
+
+    // pinStamp and skipStamp: optional, a whole number 0 to 2^52-1 like the revision; absent or null is no stamp.
+    private static bool Stamp(JsonElement owner, string name, out long? stamp) {
+        stamp = null;
+        if (!owner.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null) return true;
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var number) || number is < 0 or > MaximumRevision) return false;
+        stamp = number;
+        return true;
     }
 
     private static string[]? Keys(JsonElement owner, string name) {

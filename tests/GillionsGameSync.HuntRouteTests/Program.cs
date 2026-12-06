@@ -353,6 +353,14 @@ Case("H9 presence huntRoute: the switch and the /hunts preferences are read stri
     Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":4503599627370496}}}") is null, "a revision above 2^52-1");
     Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":\"7\"}}}") is null, "a string revision");
     Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":null}}")!.Preferences is null, "null preferences: keep the last");
+    Check(full.Preferences is { PinStamp: null, SkipStamp: null }, "no stamps: null");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"pinStamp\":1765000000000,\"skipStamp\":0}}}")!.Preferences
+        is { PinStamp: 1765000000000, SkipStamp: 0 }, "stamps read");
+    Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"pinStamp\":null,\"skipStamp\":null}}}")!.Preferences
+        is { PinStamp: null, SkipStamp: null }, "null stamps: none");
+    foreach (var bad in new[] { "-1", "4503599627370496", "\"7\"", "1.5", "true" })
+        foreach (var field in new[] { "pinStamp", "skipStamp" })
+            Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"" + field + "\":" + bad + "}}}") is null, $"bad {field} {bad}");
 });
 
 Case("H10 the /hunts preferences reach the follower when their revision changes; only what changed on the Site applies", () => {
@@ -391,6 +399,33 @@ Case("H11 a Site revision with nothing new keeps in-game choices (Reviewer S1: a
     follower.Pin("x");
     Check(follower.ApplySite(new(6, null, [], [])) == RouteChange.None && follower.Pinned == "x", "an unchanged null /hunts pin keeps an in-game pin");
     Check(follower.ApplySite(new(7, null, ["x"], [])) == RouteChange.Skip && follower.Pinned is null && follower.Skipped.Contains("x"), "skipping it on /hunts later unpins and skips it");
+});
+
+Case("H12 a new pinStamp or skipStamp applies a repeated /hunts choice over in-game choices (Reviewer P1: last action wins)", () => {
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
+    Check(follower.ApplySite(new(1, "p", ["s"], ["d"], 10, 20)) == RouteChange.Pin && follower.Pinned == "p" && follower.Skipped.SetEquals(["s", "d"]), "the first Site state");
+    follower.Pin("q");
+    int version = follower.Version;
+    Check(follower.ApplySite(new(2, "p", ["s"], ["d"], 10, 20)) == RouteChange.None && follower.Pinned == "q" && follower.Version == version,
+        "a new revision with the same stamps (a defer timer, say): the in-game pin q stays");
+    Check(follower.ApplySite(new(3, "p", ["s"], ["d"], 11, 20)) == RouteChange.Pin && follower.Pinned == "p", "p pinned again on /hunts: it replaces the in-game pin");
+    version = follower.Version;
+    Check(follower.ApplySite(new(4, "p", ["s"], ["d"], 12, 20)) == RouteChange.None && follower.Pinned == "p" && follower.Version == version, "pinned again while it is the pin: nothing to re-plan");
+    follower.Pin("q");
+    Check(follower.ApplySite(new(5, null, ["s"], ["d"], 13, 20)) == RouteChange.Skip && follower.Pinned is null, "a /hunts clear (auto) clears the in-game pin too");
+    follower.Pin("q");
+    Check(follower.ApplySite(new(6, null, ["s"], ["d"], 13, 20)) == RouteChange.None && follower.Pinned == "q", "the same pinStamp and pin: the in-game pin stays (S1)");
+    follower.RestoreSkipped();
+    follower.Skip("e");
+    Check(follower.ApplySite(new(7, null, ["s"], ["d"], 13, 20)) == RouteChange.None && follower.Skipped.SetEquals(["e"]), "the same skipStamp: an in-game restore stays");
+    Check(follower.ApplySite(new(8, null, ["s"], ["d"], 13, 21)) == RouteChange.Skip && follower.Skipped.SetEquals(["s", "d", "e"]),
+        "skipped again on /hunts: s and d are left out again; the in-game skip e stays");
+    Check(follower.ApplySite(new(9, null, ["s", "q"], ["d"], 13, 22)) == RouteChange.Skip && follower.Pinned is null && follower.Skipped.Contains("q"),
+        "a re-applied skip list that holds the in-game pin q unpins it");
+    Check(follower.ApplySite(new(9, "z", [], [], 14, 22)) == RouteChange.Pin && follower.Pinned == "z", "a stamp change counts even if a Site bug repeats the revision");
+    follower.Reset();
+    Check(follower.ApplySite(new(9, null, ["s"], [], 14, 22)) == RouteChange.Skip && follower.Skipped.SetEquals(["s"]), "after a reset the Site's state is applied again");
 });
 
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
