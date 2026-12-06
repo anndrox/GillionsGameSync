@@ -183,6 +183,53 @@ if ($allSource -match 'RetainerCapabilities\.Client\s*\[|NativeFingerprints\.ByF
 $presenceDoc = Get-Content -LiteralPath (Join-Path $pluginRoot "RetainerPresence.cs") -Raw
 if ($presenceDoc -match '(?s)record RetainerPresenceDocument\(.*?\);' -and $Matches[0] -match '\b(List|Dictionary|HashSet|Queue|Stack)<') { throw "RetainerPresenceDocument must hold no mutable collection type." }
 if ($pluginSource -notmatch 'presence = presence with \{ NativeFingerprints = NativeFingerprints\.ByFamily \};') { throw "The only change to the presence document is the generated fingerprint map." }
+# Item 4, Reviewer D1 (12-06): presence never starts before stagger frame 3. Every SendCurrentRetainerPresence call is made
+# by a component on frame 3: inside its own Observe/Run line, or inside a method whose every caller is one. The one other
+# caller allowed is Sync now (user-driven), which runs the "private uploads" tick and is held to that component's frame.
+$staggerSource = Get-Content -LiteralPath (Join-Path $pluginRoot "FeatureIsolation.cs") -Raw
+function Get-StaggerFrame([string]$Name) {
+  if ($staggerSource -match ('\["' + [regex]::Escape($Name) + '"\] = (\d+)')) { return [int]$Matches[1] }
+  return 1
+}
+$sourceLines = $allSource -split "`r?`n"
+function Get-CallingComponent([int]$Index) {
+  # The gate is on the call's own line, or on the line before when that statement continues onto the call's line.
+  $previous = $(if ($Index -gt 0) { $sourceLines[$Index - 1] } else { "" })
+  $context = $previous + " " + $sourceLines[$Index]
+  if ($sourceLines[$Index] -match '(?:Observe|\.Run)\("([^"]+)"') { return $Matches[1] }
+  if ($previous.TrimEnd() -match '(?:=>|,)$' -and $previous -match '(?:Observe|\.Run)\("([^"]+)"') { return $Matches[1] }
+  if ($sourceLines[$Index].Trim() -eq "TickPersonalSync(DateTime.UtcNow, prompt: true);" -and
+      $context.IndexOf('!Isolation.IsPaused("private uploads"))', [StringComparison]::Ordinal) -ge 0) { return "private uploads" }
+  return $null
+}
+$presenceCallers = 0
+for ($i = 0; $i -lt $sourceLines.Length; $i++) {
+  $line = $sourceLines[$i]
+  if ($line.IndexOf("SendCurrentRetainerPresence(", [StringComparison]::Ordinal) -lt 0 -or $line -match 'void SendCurrentRetainerPresence\(') { continue }
+  $components = @()
+  $direct = Get-CallingComponent $i
+  if ($direct) { $components += $direct }
+  else {
+    $method = $null
+    for ($j = $i; $j -ge 0; $j--) {
+      if ($sourceLines[$j] -match '^\s{4}(?:private|internal|public|protected)\b[^=;(]*?\b(\w+)\s*\(') { $method = $Matches[1]; break }
+    }
+    if (-not $method) { throw "A SendCurrentRetainerPresence call is outside any method (line: $($line.Trim()))." }
+    for ($k = 0; $k -lt $sourceLines.Length; $k++) {
+      $caller = $sourceLines[$k]
+      if ($caller.IndexOf("$method(", [StringComparison]::Ordinal) -lt 0 -or $caller -match ('\b(?:void|bool|Task)\s+' + $method + '\(')) { continue }
+      $component = Get-CallingComponent $k
+      if (-not $component) { throw "$method sends presence but is called outside a component gate (line: $($caller.Trim()))." }
+      $components += $component
+    }
+    if ($components.Count -eq 0) { throw "$method sends presence but has no caller the contract can see." }
+  }
+  foreach ($component in $components) {
+    if ((Get-StaggerFrame $component) -ne 3) { throw "Presence can be sent by `"$component`" before stagger frame 3 (Reviewer D1)." }
+  }
+  $presenceCallers++
+}
+if ($presenceCallers -lt 6) { throw "Expected at least 6 SendCurrentRetainerPresence call sites; found $presenceCallers." }
 # Item 2: the refused-upload line is written where each response is read and in SyncFailed, through one gate.
 $retriesSource = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginUploadRetries.cs") -Raw
 Assert-Contains $pluginSource 'if (refusalLines.Allow(failure, Environment.TickCount64) is { } line) log.Information("{Line}", line);' "Personal uploads must write the refused-upload line."

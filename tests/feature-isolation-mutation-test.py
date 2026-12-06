@@ -57,6 +57,9 @@ mutations = [
      '["Hunt observation"] = 2, ["Hunt bills"] = 2,', '["Hunt observation"] = 2, ["Hunt bills"] = 1,', ['L4']),
     ('0.0.121: the warm-up ignores cancel', 'PreJit.cs',
      '            if (token.IsCancellationRequested) return new("", Elapsed(started), failed, true);\n', '', ['L7']),
+    # Reviewer D1 (12-06): private uploads sends presence itself, so it starts on frame 3 with the other senders.
+    ('0.0.121 D1: private uploads back on frame 2', F,
+     '["travel upload"] = 3, ["private uploads"] = 3,', '["travel upload"] = 3, ["private uploads"] = 2,', ['L4']),
 ]
 
 
@@ -119,6 +122,18 @@ contract_mutations = [
     ('0.0.121: the presence worker reads frame state', 'Plugin.cs',
      'var requestFocus = frame.RequestFocus;', 'var requestFocus = HuntFocusEligible();',
      'must not read HuntFocusEligible('),
+    # Reviewer D1 (12-06): every presence call site belongs to a component on stagger frame 3.
+    ('0.0.121 D1: private uploads back on frame 2', 'FeatureIsolation.cs',
+     '["travel upload"] = 3, ["private uploads"] = 3,', '["travel upload"] = 3, ["private uploads"] = 2,',
+     'Presence can be sent by "private uploads" before stagger frame 3'),
+    ('0.0.121 D1: a frame-2 component sends presence in its own gate', 'Plugin.cs',
+     'Observe("dashboard", now, static (plugin, at) => plugin.dashboardLocal.Tick(at));',
+     'Observe("dashboard", now, static (plugin, at) => { plugin.dashboardLocal.Tick(at); plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at); });',
+     'Presence can be sent by "dashboard" before stagger frame 3'),
+    ('0.0.121 D1: a frame-2 component sends presence through its tick method', 'PluginHuntSplit.cs',
+     '    private void TickHuntSplit(DateTime now) {',
+     '    private void TickHuntSplit(DateTime now) { SendCurrentRetainerPresence(activeRetainerCharacterContentId, now);',
+     'Presence can be sent by "Hunt bills" before stagger frame 3'),
 ]
 
 

@@ -440,10 +440,10 @@ Case("L3 the cap race: the worker and the frame settle on exactly one outcome li
     }
 });
 
-Case("L4 the stagger: frame 1 runs all but the Hunt and presence groups; Hunt and its readers on 2; presence senders on 3", () => {
+Case("L4 the stagger: frame 1 runs all but the Hunt and presence groups; Hunt and its readers on 2; presence senders (private uploads too) on 3", () => {
     var iso = new FeatureIsolation(() => 0);
-    string[] hunt = ["Hunt observation", "Hunt bills", "private uploads", "Hunt awareness", "dashboard", "Hunts tab", "Hunt progress display"];
-    string[] presence = ["presence", "Hunt focus", "travel upload"];
+    string[] hunt = ["Hunt observation", "Hunt bills", "Hunt awareness", "dashboard", "Hunts tab", "Hunt progress display"];
+    string[] presence = ["presence", "Hunt focus", "travel upload", "private uploads"];
     string[] first = ["session context", "sharing permissions", "private permission changes", "Hunt observation reset", "duty state",
         "FATE observation", "market", "Party Finder", "Retainer ventures", "settings save", "status display"];
     iso.BeginFrame(); iso.EndFrame(); // a frame before the hold ended (held frames never begin one; this proves an earlier frame is harmless)

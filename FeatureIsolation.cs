@@ -68,13 +68,14 @@ internal static class FeatureRegistry {
 
     // 0.0.121 item 4, the stagger: the first frame after the load hold on which a component may run (1 for every other name).
     // Frame 2: Hunt observation and every component that reads it, in today's order, so no Hunt reader runs before the
-    // session's first observation (Reviewer condition). Frame 3: everything that can send presence.
+    // session's first observation (Reviewer condition). Frame 3: everything that can send presence, including private uploads
+    // (TickPersonalSync sends presence itself; Reviewer D1, 12-06). The contract test holds every presence call site to frame 3.
     // Session context and sharing permissions are in no group: they always run on frame 1 (condition d; a test locks it).
     internal const int StaggerFrames = 3;
     internal static readonly IReadOnlyDictionary<string, int> StaggerFrame = new Dictionary<string, int>(StringComparer.Ordinal) {
-        ["Hunt observation"] = 2, ["Hunt bills"] = 2, ["private uploads"] = 2, ["Hunt awareness"] = 2, ["dashboard"] = 2,
+        ["Hunt observation"] = 2, ["Hunt bills"] = 2, ["Hunt awareness"] = 2, ["dashboard"] = 2,
         ["Hunts tab"] = 2, ["Hunt progress display"] = 2,
-        ["presence"] = 3, ["Hunt focus"] = 3, ["travel upload"] = 3,
+        ["presence"] = 3, ["Hunt focus"] = 3, ["travel upload"] = 3, ["private uploads"] = 3,
     };
 
     private static readonly Dictionary<string, ComponentSpec> ByName = All.ToDictionary(spec => spec.Name, StringComparer.Ordinal);
