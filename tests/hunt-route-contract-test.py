@@ -129,8 +129,13 @@ def check(files):
     outer = between(ui, 'private void DrawHuntProgressChoice(string key,string text) {', '\n    }\n')
     need('ImGui.PushID(key);' in outer and 'finally { ImGui.PopID(); }' in outer, 'an id per bill key (R2)')
     choice = between(ui, 'private void DrawHuntProgressChoiceRow(string key,string text) {', '\n    }\n')
-    need('if(ImGui.IsMouseClicked(ImGuiMouseButton.Left)) QueueUiAction(()=>ChooseHuntProgressRow(key));' in choice and 'OpenMapWithMapLink' not in ui
+    need('if(clicked) QueueUiAction(()=>ChooseHuntProgressRow(key));' in choice and 'OpenMapWithMapLink' not in ui
          and 'Label(text);' in choice and 'ImGui.Selectable' not in choice, 'the click is queued; the row is drawn as before, wrapped (R1)')
+    # Reviewer D1: a button over the row claims the press (no window drag by a row); the choice is its release, never a press.
+    need(0 <= choice.find('Label(text);') < choice.find('var after=ImGui.GetCursorScreenPos();') < choice.find('ImGui.SetCursorScreenPos(min);')
+         < choice.find('bool clicked=ImGui.InvisibleButton("##row",size);') < choice.find('ImGui.SetCursorScreenPos(after);')
+         and 'after.Y-min.Y' in choice and 'IsMouseClicked' not in choice and 'IsItemClicked' not in choice and 'IsMouseHoveringRect' not in choice,
+         'the row button claims the press and chooses on release; the layout is kept (D1)')
     choose = between(glue, 'private void ChooseHuntProgressRow(string key) {', '\n    }\n')
     need('if (!HuntRouteActive || huntProgress.Display.Rows.FirstOrDefault(row => row.Key == key && !row.Complete) is not { } row) return;' in choose
          and 'var (leg, pin) = HuntProgressChoice.Choose(huntRoutePlan, huntRouteSkipped, fares, key);' in choose
@@ -232,6 +237,8 @@ mutants = {
     'head and rest swapped (0.0.125 C1)': ('HuntRoute.cs', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);\n        return Join(head, rest);', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, budget / 2);\n        return Join(rest, head);'),
     "PlanFrom's rest calls PlanAll (0.0.125 C1)": ('HuntRoute.cs', 'var rest = Plan(input with { Start = new(first.TerritoryId', 'var rest = PlanAll(input with { Start = new(first.TerritoryId'),
     'another floor counted as here (0.0.125)': ('HuntRoute.cs', 'stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;', 'stop.TerritoryId == start.TerritoryId;'),
+    'queued on press (0.0.125 D1)': ('PluginPublicUi.cs', 'if(clicked) QueueUiAction(', 'if(hovered&&ImGui.IsMouseClicked(ImGuiMouseButton.Left)) QueueUiAction('),
+    'no button claims the press (0.0.125 D1)': ('PluginPublicUi.cs', 'bool clicked=ImGui.InvisibleButton("##row",size);', 'bool clicked=ImGui.IsMouseReleased(ImGuiMouseButton.Left);'),
     'row click maps in Draw (0.0.125)': ('PluginPublicUi.cs', 'QueueUiAction(()=>ChooseHuntProgressRow(key));', 'ChooseHuntProgressRow(key);'),
     'rows clickable in Stable (0.0.125)': ('PluginPublicUi.cs', '#if GILLIONS_TEST_BUILD\n            if(!row.Complete && HuntRouteActive)', '            if(!row.Complete && HuntRouteActive)'),
     'complete rows clickable (0.0.125)': ('PluginPublicUi.cs', 'if(!row.Complete && HuntRouteActive) {', 'if(HuntRouteActive) {'),

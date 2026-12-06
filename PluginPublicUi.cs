@@ -476,18 +476,26 @@ public sealed partial class Plugin {
         draw.ChannelsSplit(2);
         draw.ChannelsSetCurrent(1);
         Label(text);
-        // The whole row width, as a Selectable spans it; the window must be the hovered one (nothing over it).
+        var after=ImGui.GetCursorScreenPos();
+        // The whole row width, as a Selectable spans it.
         var spacing=ImGui.GetStyle().ItemSpacing*0.5f;
         var min=new System.Numerics.Vector2(ImGui.GetWindowPos().X+ImGui.GetWindowContentRegionMin().X,ImGui.GetItemRectMin().Y)-spacing;
         var max=new System.Numerics.Vector2(ImGui.GetWindowPos().X+ImGui.GetWindowContentRegionMax().X,ImGui.GetItemRectMax().Y)+spacing;
-        bool hovered=ImGui.IsWindowHovered()&&ImGui.IsMouseHoveringRect(min,max);
+        // Reviewer D1: an invisible button over the row claims the press, so dragging by a row never moves the window, and
+        // the choice is made on the release over the same row (the button's own click), never on the press. It ends at the
+        // cursor the text left, and the cursor goes back there, so the rows lay out exactly as before.
+        var size=System.Numerics.Vector2.Max(new(max.X-min.X,after.Y-min.Y),System.Numerics.Vector2.One);
+        ImGui.SetCursorScreenPos(min);
+        bool clicked=ImGui.InvisibleButton("##row",size);
+        bool hovered=ImGui.IsItemHovered(), held=ImGui.IsItemActive();
+        ImGui.SetCursorScreenPos(after);
         draw.ChannelsSetCurrent(0);
-        if(hovered) draw.AddRectFilled(min,max,ImGui.GetColorU32(ImGui.IsMouseDown(ImGuiMouseButton.Left)?ImGuiCol.HeaderActive:ImGuiCol.HeaderHovered));
+        if(hovered||held) draw.AddRectFilled(min,max,ImGui.GetColorU32(held?ImGuiCol.HeaderActive:ImGuiCol.HeaderHovered));
         draw.ChannelsMerge();
+        if(clicked) QueueUiAction(()=>ChooseHuntProgressRow(key));
         if(!hovered) return;
         ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         ImGui.SetTooltip("Follow this target next and flag it.");
-        if(ImGui.IsMouseClicked(ImGuiMouseButton.Left)) QueueUiAction(()=>ChooseHuntProgressRow(key));
     }
 #endif
 }
