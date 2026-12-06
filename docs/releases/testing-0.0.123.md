@@ -24,7 +24,7 @@
 
 - Game build 2026.11.25.0000.0000, Dalamud 15.0.4.2 (`2a7b31cb`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`). Unchanged from 0.0.122.
 - The Site's TEST server must admit this version, accept the route report (with the "contact" reason) and send planRevision to this version's Hunt map requests first.
-- In-game TEST check, through the PP. Testing plugin, paired. Hunts on, Hunt bill sharing given on gillions.app, and the automatic Hunt maps permission on. You need open Hunt bills in more than one zone, including two targets that each need only one kill (an elite mark, for example). Keep /hunts open in a browser beside the game for steps 3 to 10. **Two kills in total:** every step that needs no kill comes first.
+- In-game TEST check, through the PP. Testing plugin, paired. Hunts on, Hunt bill sharing given on gillions.app, the automatic Hunt maps permission on, and location sharing (the Hunt routing location permission) on. Step 4's prices and step 11's location lines need location sharing. You need open Hunt bills in more than one zone, including two targets that each need only one kill (an elite mark, for example). Keep /hunts open in a browser beside the game for steps 3 to 10. **Two kills in total:** every step that needs no kill comes first.
 
 **No kills**
 
