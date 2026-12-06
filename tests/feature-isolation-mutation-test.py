@@ -74,4 +74,45 @@ with tempfile.TemporaryDirectory(prefix='gillions-isolation-mutation-') as temp:
         if code == 0 or not caught:
             raise SystemExit(f'Feature isolation suite missed the mutation "{label}" ({summary}; failed: {failed}).')
         print(f'Mutation caught: {label} -> {", ".join(caught)} ({summary}; all failed: {", ".join(failed)}).')
-print('Feature isolation mutation check PASS: every breaker and budget mutation in design v2 is caught.')
+
+# Reviewer D1/D2 (12-06): plugin wiring the fixtures can't compile is held by the release B contract test instead.
+contract_mutations = [
+    ('D1: the travel refusal call dropped', 'Plugin.cs',
+     '                Isolation.Refused(SyncCategory.Travel, (error as GillionsHttpException)?.ServerCode);\n', '',
+     'Travel refusals must reach the breaker.'),
+    ('D1: the FATE response refusal call dropped', 'Plugin.cs',
+     '                if(named && responseStatus is not (200 or 201)) Isolation.Refused(SyncCategory.Fate,code);\n', '',
+     'FATE response refusals must reach the breaker.'),
+    ('D2: Sync now runs a paused Hunt read', 'Plugin.cs',
+     'if (PersonalEnabled("hunt_bills") && !Isolation.IsPaused("Hunt observation")) {', 'if (PersonalEnabled("hunt_bills")) {',
+     'Sync now must not run a paused Hunt read.'),
+]
+
+
+def contract(folder):
+    result = subprocess.run(['pwsh', '-NoProfile', '-File', str(folder / 'tests' / 'release-b-contract-test.ps1')],
+                            capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return result.returncode, result.stdout + result.stderr
+
+
+with tempfile.TemporaryDirectory(prefix='gillions-contract-mutation-') as temp:
+    base = Path(temp)
+    (base / 'tests').mkdir()
+    shutil.copy2(root / 'tests' / 'release-b-contract-test.ps1', base / 'tests' / 'release-b-contract-test.ps1')
+    for source in root.glob('*.cs'):
+        shutil.copy2(source, base / source.name)
+    shutil.copytree(root / 'docs', base / 'docs')
+    code, output = contract(base)
+    if code != 0 or 'Release B contract test passed.' not in output:
+        raise SystemExit('Unmutated contract copy failed; the mutation check cannot judge:\n' + output[-2000:])
+    for label, name, before, after, expected in contract_mutations:
+        original = (root / name).read_text(encoding='utf-8')
+        if original.count(before) != 1:
+            raise SystemExit(f'Mutation anchor missing for "{label}" in {name}.')
+        (base / name).write_text(original.replace(before, after), encoding='utf-8', newline='')
+        code, output = contract(base)
+        (base / name).write_text(original, encoding='utf-8', newline='')
+        if code == 0 or expected not in output:
+            raise SystemExit(f'Release B contract missed the mutation "{label}":\n' + output[-1500:])
+        print(f'Mutation caught: {label} -> contract "{expected}"')
+print('Feature isolation mutation check PASS: every breaker and budget mutation in design v2, and the D1/D2 wiring, is caught.')

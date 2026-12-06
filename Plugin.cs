@@ -1676,7 +1676,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (!disposed && force && mode == SyncRequestMode.Manual) {
                     SyncNowSkipWaits();
                     RefreshSessionContext();
-                    if (PersonalEnabled("hunt_bills")) {
+                    // Release B (Reviewer D2): Sync now does not run a paused Hunt read either.
+                    if (PersonalEnabled("hunt_bills") && !Isolation.IsPaused("Hunt observation")) {
                         huntLocal.Tick(DateTime.UtcNow, force: true);
                         RecordDiagnostic(huntLocal.LastDiagnostic);
                     }
@@ -2434,12 +2435,14 @@ public sealed partial class Plugin : IDalamudPlugin {
             bool receipt=responseStatus is 200 or 201 && FateTransportPolicy.Receipt(text,batch,count,DateTime.UtcNow);
             int accepted=0;
             if(receipt) { using var r=JsonDocument.Parse(text); accepted=r.RootElement.GetProperty("acceptedCount").GetInt32(); }
-            FateDiscovery.Error(text,out var code,out var retry);
+            var named=FateDiscovery.Error(text,out var code,out var retry);
             var outcome=FateTransportPolicy.Response(responseStatus,receipt,code:code);
             var header=response.Headers.RetryAfter;
             double? retrySeconds=header?.Delta?.TotalSeconds ?? (header?.Date is { } date ? (date-DateTimeOffset.UtcNow).TotalSeconds : retry);
             await framework.RunOnFrameworkThread(()=> {
                 if(!FateRequestCurrent(permit,binding,batch.Epoch,feature)) return;
+                // Release B point 6 (Reviewer D1): "this build can't send it" 3 times pauses FATE upload.
+                if(named && responseStatus is not (200 or 201)) Isolation.Refused(SyncCategory.Fate,code);
                 fateSender.LastRequestMilliseconds=Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 fateSender.Complete(batch,outcome,DateTime.UtcNow,Environment.TickCount64,accepted,retrySeconds);
                 if(outcome==FateSendDisposition.Acknowledged) fateLocal.Acknowledge(batch.BatchId);
@@ -2449,6 +2452,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             await framework.RunOnFrameworkThread(()=> {
                 if(FateRequestCurrent(permit,binding,batch.Epoch,feature)) {
                     if (error is NullReferenceException) backgroundObservation.Report("FATE upload", error);
+                    Isolation.Refused(SyncCategory.Fate,(error as GillionsHttpException)?.ServerCode);
                     var result=FateTransportPolicy.Response(responseStatus,false,FateTransportPolicy.TransportFailure(error));
                     fateSender.Complete(batch,result,DateTime.UtcNow,Environment.TickCount64,retry:serverDelay);
                     if(result is FateSendDisposition.Invalid or FateSendDisposition.Suspended) fateLocal.CancelUnsent();
@@ -2651,6 +2655,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (error is NullReferenceException) backgroundObservation.Report("travel upload", error);
                 travelRetries.Failed(Environment.TickCount64, revision, error,
                     retryableRefusal: error is GillionsHttpException { Status: 400, ServerCode: "INVALID_PERSONAL_BODY" });
+                // Release B point 6 (Reviewer D1): "this build can't send it" 3 times pauses travel upload.
+                Isolation.Refused(SyncCategory.Travel, (error as GillionsHttpException)?.ServerCode);
                 lastTravelUploadStatus = LocationUploadPresentation.Refusal(error);
                 travelStatus = lastTravelUploadStatus;
             });

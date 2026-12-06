@@ -99,7 +99,22 @@ $report = $observation.Substring($observation.IndexOf("internal void Report(", [
 if ($report -match 'Isolation') { throw "Report must never count toward a pause." }
 Assert-Contains $pluginSource 'backgroundObservation.Run("Hunt observation", this, now, static (plugin, at) => plugin.TickHuntObservation(at), false);' "Hunt observation must run through the gate."
 $reliabilitySource = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginSyncReliability.cs") -Raw
-Assert-Count $reliabilitySource "Isolation.Refused(category, (error as GillionsHttpException)?.ServerCode);" 1 "Build refusals are counted once, in SyncFailed."
+Assert-Count $reliabilitySource "Isolation.Refused(category, (error as GillionsHttpException)?.ServerCode);" 1 "Build refusals are counted once in SyncFailed (Hunt and Submarine)."
+# Reviewer D1: every row of Refused's mapping has a production call site. Travel and FATE don't reach SyncFailed.
+$huntSplitAll = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginHuntSplit.cs") -Raw
+$productionSource = $pluginSource + $reliabilitySource + $huntSplitAll
+if ($productionSource -notmatch 'SyncFailed\([^;]*SyncCategory\.Hunt') { throw "Hunt refusals must reach SyncFailed." }
+if ($productionSource -notmatch 'SyncFailed\([^;]*SyncCategory\.Submarine') { throw "Submarine refusals must reach SyncFailed." }
+Assert-Count $pluginSource "Isolation.Refused(SyncCategory.Travel, (error as GillionsHttpException)?.ServerCode);" 1 "Travel refusals must reach the breaker."
+Assert-Count $pluginSource "if(named && responseStatus is not (200 or 201)) Isolation.Refused(SyncCategory.Fate,code);" 1 "FATE response refusals must reach the breaker."
+Assert-Count $pluginSource "Isolation.Refused(SyncCategory.Fate,(error as GillionsHttpException)?.ServerCode);" 1 "FATE exception refusals must reach the breaker."
+$travelCatch = $pluginSource.Substring($pluginSource.IndexOf("travelRetries.Failed(Environment.TickCount64, revision, error,", [StringComparison]::Ordinal) - 400, 900)
+if ($travelCatch -notmatch '!PermitIsCurrent\(permit\)' -or $travelCatch -notmatch 'Isolation\.Refused\(SyncCategory\.Travel') { throw "The travel refusal count must sit inside the current-permit check." }
+$fateCurrent = $pluginSource.IndexOf("if(!FateRequestCurrent(permit,binding,batch.Epoch,feature)) return;", [StringComparison]::Ordinal)
+$fateRefused = $pluginSource.IndexOf("Isolation.Refused(SyncCategory.Fate,code);", [StringComparison]::Ordinal)
+if ($fateCurrent -lt 0 -or $fateRefused -lt $fateCurrent -or $fateRefused - $fateCurrent -gt 300) { throw "The FATE refusal count must sit inside FateRequestCurrent." }
+# Reviewer D2: Sync now doesn't run a paused Hunt read.
+Assert-Contains $pluginSource 'if (PersonalEnabled("hunt_bills") && !Isolation.IsPaused("Hunt observation")) {' "Sync now must not run a paused Hunt read."
 
 # Frames: begin before the first component, end after the status display; the breaker reads the disposing flag first.
 $frame = $pluginSource.Substring($pluginSource.IndexOf("private void OnFrameworkUpdate(", [StringComparison]::Ordinal))
