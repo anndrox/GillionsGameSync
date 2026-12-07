@@ -17,7 +17,8 @@ internal sealed class HuntRouteClickLatch {
     internal string? FlagWhenPlanned { get; private set; }
 
     // A click that changed the pin arms the latch; re-clicking the pinned row (no new report goes out) never does.
-    internal void Arm(string key) => ClickKey = key;
+    // Reviewer 1 D1: only when the click's own map opened (shown); a failed flag disarms, so the website's map still shows.
+    internal void Arm(string key, bool shown) => ClickKey = shown ? key : null;
 
     internal void AwaitPlan(string key) => FlagWhenPlanned = key;
 

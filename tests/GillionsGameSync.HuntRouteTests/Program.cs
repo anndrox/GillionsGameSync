@@ -830,7 +830,7 @@ Case("P13 own map first with the budget used up: the rest is still a full greedy
 Case("K1 a click stands for one website plan command for its stop: never a website click, a next candidate or another stop", () => {
     var latch = new HuntRouteClickLatch();
     Check(!latch.Take(5, 0, "a", true), "not armed: every command shows");
-    latch.Arm("a");
+    latch.Arm("a", shown: true);
     Check(!latch.Take(null, 0, "a", true) && latch.ClickKey == "a", "a website click (no PlanRevision) is never suppressed and keeps the latch");
     Check(!latch.Take(5, 1, "a", true) && latch.ClickKey == "a", "a next candidate (CandidateIndex > 0) is never suppressed");
     Check(!latch.Take(5, 0, "a", false) && latch.ClickKey == "a", "a command for another stop shows");
@@ -841,14 +841,14 @@ Case("K1 a click stands for one website plan command for its stop: never a websi
 
 Case("K2 the latch follows the followed target (Pinned ?? Current); no timer", () => {
     var latch = new HuntRouteClickLatch();
-    latch.Arm("a");
+    latch.Arm("a", shown: true);
     latch.Follow("a", "old");
     Check(latch.ClickKey == "a", "pinned, not yet planned: kept");
     latch.Follow(null, "a");
     Check(latch.ClickKey == "a", "planned: kept");
     latch.Follow(null, "b");
     Check(latch.ClickKey is null, "the route moved on: cleared");
-    latch.Arm("c");
+    latch.Arm("c", shown: true);
     latch.Reset();
     Check(latch.ClickKey is null && latch.FlagWhenPlanned is null, "a reset clears it");
 });
@@ -871,6 +871,17 @@ Case("K3 a skipped row's click: the first plan after it flags its first leg, say
     latch.AwaitPlan("s");
     latch.Reset();
     Check(latch.FlagWhenPlanned is null, "a reset clears it");
+});
+
+Case("K5 a click whose own map did not open never arms: the website's plan command for that stop still shows (Reviewer 1 D1)", () => {
+    var latch = new HuntRouteClickLatch();
+    latch.Arm("a", shown: false);
+    Check(latch.ClickKey is null && !latch.Take(5, 0, "a", true), "failed flag: the first plan command for the stop shows");
+    latch.Arm("b", shown: true);
+    latch.Arm("a", shown: false);
+    Check(latch.ClickKey is null && !latch.Take(5, 0, "b", true), "a failed click also drops an older armed key");
+    latch.Arm("a", shown: true);
+    Check(latch.Take(5, 0, "a", true), "a shown flag still arms");
 });
 
 Case("K4 offline, one click gives one map: right after a pin the follower's Current is still the old target until a plan lands", () => {

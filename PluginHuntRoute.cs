@@ -279,13 +279,15 @@ public sealed partial class Plugin {
 
     // One map and one chat line for one click, from the first source that exists (FlagHuntTarget). The flagged and arrival
     // keys are set, so the follower's own new-target and arrival flags never repeat it; arm: the click changed the pin.
+    // Reviewer 1 D1: the latch is armed only when the click's map really opened; when it did not (no point, or the map
+    // couldn't open) the website's plan command for that stop is shown as usual, so the player still gets a map.
     private void FlagClickedTarget(RouteLeg leg, bool arm) {
         huntRouteFlaggedKey = leg.Stop.Key;
         huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;
         huntRouteFlaggedTick = Environment.TickCount64;
-        if (arm) huntRouteClick.Arm(leg.Stop.Key);
         var link = HuntRouteLegLink(leg, out var noPoint);
-        FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
+        bool shown = FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
+        if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);
     }
 
     // Framework thread (QueueUiAction): a Hunts page or overlay row, checked again here, when the click runs. While Gillions

@@ -28,6 +28,7 @@ def check(files):
     route, glue, report = files['HuntRoute.cs'], files['PluginHuntRoute.cs'], files['PluginHuntRouteReport.cs']
     plugin, ui, project = files['Plugin.cs'], files['PluginPublicUi.cs'], files['GillionsGameSync.csproj']
     page = files['PluginHuntsPage.cs']
+    latch = files['HuntRouteClick.cs']
     need(route.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_HUNT_ROUTE_TESTS\n'), 'HuntRoute.cs is Testing or test-only')
     need(glue.startswith('#if GILLIONS_TEST_BUILD\n'), 'PluginHuntRoute.cs is Testing only')
     need(report.startswith('#if GILLIONS_TEST_BUILD\n'), 'PluginHuntRouteReport.cs is Testing only')
@@ -190,6 +191,10 @@ def check(files):
     need('HuntRouteAutoFlags' not in flag_clicked and 0 <= flag_clicked.find('huntRouteFlaggedKey = leg.Stop.Key;')
          < flag_clicked.find('huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;') < flag_clicked.find('FlagHuntTarget('),
          "a click is the player's request, not an automatic flag; the follower's own flags never repeat it")
+    # Reviewer 1 D1: the latch is armed only when the click's own map opened, so a failed flag never hides the website's map.
+    need(0 <= flag_clicked.find('bool shown = FlagHuntTarget(') < flag_clicked.find('if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);')
+         and glue.count('huntRouteClick.Arm(') == 1 and 'internal void Arm(string key, bool shown) => ClickKey = shown ? key : null;' in latch,
+         'the click latch arms only after a shown flag (D1)')
     # The pin not yet planned (design section 7): the latch follows first; the old plan never runs once more after a pin.
     follow = between(glue, 'private void FollowHuntRoute() {', '\n    }\n')
     need(0 <= follow.find('huntRouteClick.Follow(huntRouteFollower.Pinned, huntRouteFollower.Current);')
@@ -272,7 +277,7 @@ def check(files):
 names = ['HuntRoute.cs', 'PluginHuntRoute.cs', 'PluginHuntRouteReport.cs', 'Plugin.cs', 'PluginPublicUi.cs', 'GillionsGameSync.csproj',
          'SyncJournal.cs', 'PermissionAuthority.cs', 'PluginSyncReliability.cs',
          'HuntBills.cs', 'HuntBillLocalView.cs', 'PluginPermissions.cs', 'tests/GillionsGameSync.HuntRecoveryTests/Harness.cs',
-         'PluginHuntsPage.cs']
+         'PluginHuntsPage.cs', 'HuntRouteClick.cs']
 files = {name: read(name) for name in names}
 failed = check(files)
 assert not failed, failed
@@ -332,6 +337,10 @@ mutants = {
     'latch not cleared first (0.0.127)': ('PluginHuntRoute.cs', '        huntRouteClick.Follow(huntRouteFollower.Pinned, huntRouteFollower.Current);\n', ''),
     'click flag behind the gate (0.0.127)': ('PluginHuntRoute.cs', '    private void FlagClickedTarget(RouteLeg leg, bool arm) {\n', '    private void FlagClickedTarget(RouteLeg leg, bool arm) {\n        if (!HuntRouteAutoFlags) return;\n'),
     're-click arms (0.0.127)': ('PluginHuntRoute.cs', 'if (huntRouteFollower.Pinned == leg.Stop.Key) { FlagClickedTarget(leg, arm: false); return; }', 'if (huntRouteFollower.Pinned == leg.Stop.Key) { FlagClickedTarget(leg, arm: true); return; }'),
+    'arms on a failed flag (0.0.127 D1)': ('PluginHuntRoute.cs', 'if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);', 'if (arm) huntRouteClick.Arm(leg.Stop.Key, true);'),
+    'armed before the flag (0.0.127 D1)': ('PluginHuntRoute.cs', '        var link = HuntRouteLegLink(leg, out var noPoint);\n        bool shown',
+                                            '        huntRouteClick.Arm(leg.Stop.Key, true);\n        var link = HuntRouteLegLink(leg, out var noPoint);\n        bool shown'),
+    'latch ignores the flag result (0.0.127 D1)': ('HuntRouteClick.cs', 'ClickKey = shown ? key : null;', 'ClickKey = key;'),
     'website repeats the click (0.0.127)': ('Plugin.cs', 'if (HuntRouteClickTakes(r) && exact is null) {', 'if (false) {'),
     'click hides a sighting (0.0.127)': ('Plugin.cs', 'if (HuntRouteClickTakes(r) && exact is null) {', 'if (HuntRouteClickTakes(r)) {'),
     'follower repeats the click (0.0.127)': ('PluginHuntRoute.cs', '        huntRouteFlaggedKey = leg.Stop.Key;\n        huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;\n', ''),
