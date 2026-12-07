@@ -250,6 +250,16 @@ public sealed partial class Plugin {
 
     // ---- Hunt journal and log lines (P10) ----
 
+    // 0.0.125 (PP ruling 2): the gate for the queued line below only, a line in this PC's journal. PersonalEnabled("hunt_bills")
+    // with the 0.0.124 held rule on its permission half: while contact is lost the last decision received still counts after
+    // its 30 s lease lapses, so a kill made offline is journalled. The retention half keeps the fresh lease, as the bill
+    // retention itself does (HuntBills.cs RetentionEnabled): with local retention off nothing is kept offline, so no line.
+    // An answer from Gillions (Invalidate) or a new pairing (Bind) ends it. Uploads and the forced read keep PersonalEnabled.
+    private bool HuntJournalEnabled => !SitePermissionOrigin ? PersonalEnabled("hunt_bills")
+        : HasPairedSession && activeOwnedState is not null
+            && permissionAuthority.AllowsHeld("personalHunts", configuration.SyncPersonalHunts, contact.Lost, Environment.TickCount64)
+            && (configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts"));
+
     private void JournalHuntQueued(string? payload) {
         if (journal is null && !huntRetryLogged && huntKills.Count == 0 && payload is null) return;
         var key = HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId);

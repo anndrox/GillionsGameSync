@@ -879,7 +879,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         huntLocal.Tick(now, force: forced);
         if (huntLocal.SemanticRevision != huntRevision || huntRawRevision != huntLocal.RawRevision)
             RecordDiagnostic(huntLocal.LastDiagnostic);
-        if (huntLocal.SemanticRevision != huntRevision && PersonalEnabled("hunt_bills"))
+        if (huntLocal.SemanticRevision != huntRevision && HuntJournalEnabled)
             Observe("Hunt journal", now, static (plugin, at) => plugin.JournalHuntQueued(plugin.huntLocal.CoveragePayload(
                 HuntBillRetentionPolicy.CharacterKey(plugin.activeRetainerCharacterContentId), at)));
         return forced || huntLocal.SemanticRevision != huntRevision || huntLocal.CoverageRevision != coverageRevision;

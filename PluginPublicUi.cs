@@ -457,7 +457,45 @@ public sealed partial class Plugin {
         foreach(var row in display.Rows) {
             ImGui.Separator();
             var progress = row.Complete ? "✓ Complete" : $"{row.Remaining} left ({row.Current}/{row.Required})";
+#if GILLIONS_TEST_BUILD
+            if(!row.Complete && HuntRouteActive) { DrawHuntProgressChoice(row.Key,$"{row.Name} · {progress}"); continue; }
+#endif
             Label($"{row.Name} · {progress}");
         }
     }
+#if GILLIONS_TEST_BUILD
+    // 0.0.125 (owner 12-06, PP ruling 3): an open row chooses that target, as the Hunts tab's flag does. The row is drawn
+    // exactly as before (wrapped text); hovering adds the header highlight behind it and a tooltip; a click is queued.
+    private void DrawHuntProgressChoice(string key,string text) {
+        // Reviewer R2: an id per bill key, so rows with the same text never share one.
+        ImGui.PushID(key);
+        try { DrawHuntProgressChoiceRow(key,text); } finally { ImGui.PopID(); }
+    }
+    private void DrawHuntProgressChoiceRow(string key,string text) {
+        var draw=ImGui.GetWindowDrawList();
+        draw.ChannelsSplit(2);
+        draw.ChannelsSetCurrent(1);
+        Label(text);
+        var after=ImGui.GetCursorScreenPos();
+        // The whole row width, as a Selectable spans it.
+        var spacing=ImGui.GetStyle().ItemSpacing*0.5f;
+        var min=new System.Numerics.Vector2(ImGui.GetWindowPos().X+ImGui.GetWindowContentRegionMin().X,ImGui.GetItemRectMin().Y)-spacing;
+        var max=new System.Numerics.Vector2(ImGui.GetWindowPos().X+ImGui.GetWindowContentRegionMax().X,ImGui.GetItemRectMax().Y)+spacing;
+        // Reviewer D1: an invisible button over the row claims the press, so dragging by a row never moves the window, and
+        // the choice is made on the release over the same row (the button's own click), never on the press. It ends at the
+        // cursor the text left, and the cursor goes back there, so the rows lay out exactly as before.
+        var size=System.Numerics.Vector2.Max(new(max.X-min.X,after.Y-min.Y),System.Numerics.Vector2.One);
+        ImGui.SetCursorScreenPos(min);
+        bool clicked=ImGui.InvisibleButton("##row",size);
+        bool hovered=ImGui.IsItemHovered(), held=ImGui.IsItemActive();
+        ImGui.SetCursorScreenPos(after);
+        draw.ChannelsSetCurrent(0);
+        if(hovered||held) draw.AddRectFilled(min,max,ImGui.GetColorU32(held?ImGuiCol.HeaderActive:ImGuiCol.HeaderHovered));
+        draw.ChannelsMerge();
+        if(clicked) QueueUiAction(()=>ChooseHuntProgressRow(key));
+        if(!hovered) return;
+        ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+        ImGui.SetTooltip("Follow this target next and flag it.");
+    }
+#endif
 }

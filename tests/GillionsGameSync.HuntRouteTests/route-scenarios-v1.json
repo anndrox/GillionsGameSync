@@ -3,6 +3,22 @@
   "meaning": "Route scenario fixture: hunt targets and map aetherytes read from the game sheets (MobHuntTarget, Map, TerritoryType, Aetheryte, MapMarker), as the plugin reads them.",
   "gameVersion": "2026.11.25.0000.0000",
   "targets": {
+    "0:30:1:147": {
+      "name": "Kobold Bedesman",
+      "mapId": 30,
+      "territoryId": 180,
+      "zone": "Outer La Noscea",
+      "region": "La Noscea",
+      "fateId": 0
+    },
+    "0:30:3:149": {
+      "name": "Stagnant Water Sprite",
+      "mapId": 4,
+      "territoryId": 148,
+      "zone": "Central Shroud",
+      "region": "The Black Shroud",
+      "fateId": 123
+    },
     "0:30:4:150": {
       "name": "Klythios",
       "mapId": 53,
@@ -43,6 +59,78 @@
       "region": "Ilsabard",
       "fateId": 0
     },
+    "18:277:0:693": {
+      "name": "Siehnam",
+      "mapId": 857,
+      "territoryId": 1187,
+      "zone": "Urqopacha",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "18:277:1:703": {
+      "name": "Tulidile",
+      "mapId": 857,
+      "territoryId": 1187,
+      "zone": "Urqopacha",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "18:277:2:688": {
+      "name": "Barbmole",
+      "mapId": 857,
+      "territoryId": 1187,
+      "zone": "Urqopacha",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "18:277:3:713": {
+      "name": "Heavy Matamata",
+      "mapId": 858,
+      "territoryId": 1188,
+      "zone": "Kozama\u0027uka",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "18:277:4:723": {
+      "name": "Turali Morbol",
+      "mapId": 858,
+      "territoryId": 1188,
+      "zone": "Kozama\u0027uka",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "19:283:0:732": {
+      "name": "Vawtsaral Br\u0027aax",
+      "mapId": 859,
+      "territoryId": 1189,
+      "zone": "Yak T\u0027el",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "19:283:1:742": {
+      "name": "Fly Agaric",
+      "mapId": 859,
+      "territoryId": 1189,
+      "zone": "Yak T\u0027el",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "19:283:3:749": {
+      "name": "Flying Popoto",
+      "mapId": 860,
+      "territoryId": 1190,
+      "zone": "Shaaloani",
+      "region": "Xak Tural",
+      "fateId": 0
+    },
+    "19:283:4:759": {
+      "name": "Lunyuhiyshahe",
+      "mapId": 860,
+      "territoryId": 1190,
+      "zone": "Shaaloani",
+      "region": "Xak Tural",
+      "fateId": 0
+    },
     "19:285:0:734": {
       "name": "Killer Piranha",
       "mapId": 859,
@@ -67,6 +155,46 @@
       "region": "Yok Tural",
       "fateId": 0
     },
+    "20:295:0:704": {
+      "name": "Lesser Apollyon",
+      "mapId": 858,
+      "territoryId": 1188,
+      "zone": "Kozama\u0027uka",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "20:295:1:734": {
+      "name": "Killer Piranha",
+      "mapId": 859,
+      "territoryId": 1189,
+      "zone": "Yak T\u0027el",
+      "region": "Yok Tural",
+      "fateId": 0
+    },
+    "20:295:3:768": {
+      "name": "Defective Aerostat",
+      "mapId": 861,
+      "territoryId": 1191,
+      "zone": "Heritage Found",
+      "region": "Xak Tural",
+      "fateId": 0
+    },
+    "20:295:4:785": {
+      "name": "Brownie",
+      "mapId": 862,
+      "territoryId": 1192,
+      "zone": "Living Memory",
+      "region": "Unlost World",
+      "fateId": 0
+    },
+    "21:311:0:801": {
+      "name": "Nopalitender Fabuloso",
+      "mapId": 860,
+      "territoryId": 1190,
+      "zone": "Shaaloani",
+      "region": "Xak Tural",
+      "fateId": 0
+    },
     "7:128:0:424": {
       "name": "Minobi",
       "mapId": 354,
@@ -85,13 +213,36 @@
     }
   },
   "zones": {
+    "148": "Central Shroud",
     "155": "Coerthas Central Highlands",
+    "180": "Outer La Noscea",
     "614": "Yanxia",
     "957": "Thavnair",
     "958": "Garlemald",
-    "1189": "Yak T\u0027el"
+    "1187": "Urqopacha",
+    "1188": "Kozama\u0027uka",
+    "1189": "Yak T\u0027el",
+    "1190": "Shaaloani",
+    "1191": "Heritage Found",
+    "1192": "Living Memory"
   },
   "aetherytes": [
+    {
+      "id": 3,
+      "territoryId": 148,
+      "mapId": 4,
+      "x": 21.7603,
+      "y": 22.2007,
+      "name": "Bentbranch Meadows"
+    },
+    {
+      "id": 16,
+      "territoryId": 180,
+      "mapId": 30,
+      "x": 19.1577,
+      "y": 17.2358,
+      "name": "Camp Overlook"
+    },
     {
       "id": 23,
       "territoryId": 155,
@@ -157,6 +308,46 @@
       "name": "Tertium"
     },
     {
+      "id": 200,
+      "territoryId": 1187,
+      "mapId": 857,
+      "x": 28.1465,
+      "y": 13.1519,
+      "name": "Wachunpelo"
+    },
+    {
+      "id": 201,
+      "territoryId": 1187,
+      "mapId": 857,
+      "x": 30.8291,
+      "y": 34.2124,
+      "name": "Worlar\u0027s Echo"
+    },
+    {
+      "id": 202,
+      "territoryId": 1188,
+      "mapId": 858,
+      "x": 18.0967,
+      "y": 11.9106,
+      "name": "Ok\u0027hanu"
+    },
+    {
+      "id": 203,
+      "territoryId": 1188,
+      "mapId": 858,
+      "x": 32.3306,
+      "y": 25.584,
+      "name": "Many Fires"
+    },
+    {
+      "id": 204,
+      "territoryId": 1188,
+      "mapId": 858,
+      "x": 11.9307,
+      "y": 27.7261,
+      "name": "Earthenshire"
+    },
+    {
       "id": 205,
       "territoryId": 1189,
       "mapId": 859,
@@ -171,6 +362,86 @@
       "x": 35.9341,
       "y": 32.0303,
       "name": "Mamook"
+    },
+    {
+      "id": 207,
+      "territoryId": 1190,
+      "mapId": 860,
+      "x": 29.0874,
+      "y": 30.7891,
+      "name": "Hhusatahwi"
+    },
+    {
+      "id": 208,
+      "territoryId": 1190,
+      "mapId": 860,
+      "x": 15.6543,
+      "y": 19.1978,
+      "name": "Sheshenewezi Springs"
+    },
+    {
+      "id": 209,
+      "territoryId": 1190,
+      "mapId": 860,
+      "x": 27.7261,
+      "y": 10.1289,
+      "name": "Mehwahhetsoan"
+    },
+    {
+      "id": 210,
+      "territoryId": 1191,
+      "mapId": 861,
+      "x": 31.8101,
+      "y": 25.644,
+      "name": "Yyasulani Station"
+    },
+    {
+      "id": 211,
+      "territoryId": 1191,
+      "mapId": 861,
+      "x": 17.0557,
+      "y": 9.8286,
+      "name": "The Outskirts"
+    },
+    {
+      "id": 212,
+      "territoryId": 1191,
+      "mapId": 861,
+      "x": 17.1157,
+      "y": 23.9224,
+      "name": "Electrope Strike"
+    },
+    {
+      "id": 213,
+      "territoryId": 1192,
+      "mapId": 862,
+      "x": 21.5,
+      "y": 37.4556,
+      "name": "Leynode Mnemo"
+    },
+    {
+      "id": 214,
+      "territoryId": 1192,
+      "mapId": 862,
+      "x": 34.6528,
+      "y": 15.8345,
+      "name": "Leynode Pyro"
+    },
+    {
+      "id": 215,
+      "territoryId": 1192,
+      "mapId": 862,
+      "x": 16.395,
+      "y": 13.5522,
+      "name": "Leynode Aero"
+    },
+    {
+      "id": 238,
+      "territoryId": 1188,
+      "mapId": 858,
+      "x": 37.2754,
+      "y": 16.7754,
+      "name": "Dock Poga"
     }
   ]
 }

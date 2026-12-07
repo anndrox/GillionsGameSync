@@ -52,7 +52,10 @@ internal sealed class PermissionAuthority {
     // received still counts after its 30 s lease lapses, because a dropped connection is exactly when the game flags on
     // its own. A network failure keeps it; an answer from Gillions (Invalidate), a new pairing or character (Bind) ends it.
     internal bool AutomaticHuntRouteFlags(bool historicalAutomatic, bool held, long clock) =>
-        (held ? valid : Fresh(clock)) && Decided("automaticHuntMaps", historicalAutomatic);
+        AllowsHeld("automaticHuntMaps", historicalAutomatic, held, clock);
+    // 0.0.125: the same held rule for any key. Used by the route flags above and by the Hunt journal's "queued" line (on this
+    // PC only). Uploads keep Allows and Explicit: a lapsed lease sends nothing.
+    internal bool AllowsHeld(string key, bool historical, bool held, long clock) => (held ? valid : Fresh(clock)) && Decided(key, historical);
     internal string Identity(string key, long clock) => !Fresh(clock) || !decisions.TryGetValue(key, out var p) ? "unavailable"
         : p.Identity;
     // Denial custody is not authorization. Keep the last known decision identity
