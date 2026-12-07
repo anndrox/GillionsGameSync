@@ -39,7 +39,14 @@ internal sealed class PermissionAuthority {
         session = binding; device = deviceId; Enrollment = null; latestIssued = DateTime.MinValue;
         decisions.Clear(); explicitSeen.Clear(); Invalidate();
     }
-    internal void Invalidate() { valid = false; expiresClock = 0; }
+    internal void Invalidate() { valid = false; expiresClock = 0; custody++; }
+    // 0.0.126 (lost kills, Reviewer B1): the custody of an explicit ON decision whose lease may have lapsed. It is the
+    // decision's identity, valid or not, plus a count that every Invalidate (an answer from Gillions, a refusal or a
+    // rejected response) and every new pairing or character (Bind) moves. It never reads the clock or contact.Lost, so a
+    // lapse while a presence request still hangs keeps it; only those events and an Apply with another decision change it.
+    private long custody;
+    internal string? HeldCustody(string key) => valid && decisions.TryGetValue(key, out var p) && p.State == "explicit" && p.Enabled == true
+        ? custody.ToString(CultureInfo.InvariantCulture) + ":" + p.Identity : null;
     internal bool Fresh(long clock) => valid && clock < expiresClock;
     internal bool ExplicitSeen(string key) => explicitSeen.Contains(key);
     internal bool Explicit(string key, long clock) => Fresh(clock) && decisions.TryGetValue(key, out var p) && p.State == "explicit";

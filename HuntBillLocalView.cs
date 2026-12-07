@@ -40,6 +40,10 @@ internal sealed class HuntBillLocalView : IDisposable {
     internal void ClearCoverage() => itemCoverage.Clear();
     internal DateTime RestampBelowUtc { get => policy.RestampBelowUtc; set => policy.RestampBelowUtc = value; }
     internal Func<bool> SiteRetentionAuthorized { set => policy.SiteRetentionAuthorized = value; }
+    internal Func<string?> SiteRetentionCustody { set => policy.SiteRetentionCustody = value; }
+    internal bool HoldAdmitted => policy.HoldAdmitted;
+    internal string? HeldExport(string key) => policy.HeldExport(key);
+    internal void DropHeldIfEnded() => policy.DropHeldIfEnded();
     internal HuntBillItemSnapshot? CurrentCoverage(string key, DateTime now) => policy.RetentionEnabled
         ? itemCoverage.Current(key, now, Stopwatch.GetTimestamp()) : null;
     internal HuntBillObservation[] PrivateBills(string key, DateTime freshFrom) => policy.PrivateBills(key, freshFrom);
@@ -66,7 +70,8 @@ internal sealed class HuntBillLocalView : IDisposable {
         Progress = HuntProgressSnapshot.Unavailable;
         TabBills = HuntTabBills.Unknown;
     }
-    private bool ReadEnabled => policy.RetentionEnabled || ProgressRequested;
+    // 0.0.126: a lapsed lease whose explicit ON decision still holds keeps reading, so its kills are held in memory.
+    private bool ReadEnabled => policy.RetentionEnabled || policy.HoldAdmitted || ProgressRequested;
     internal bool Reading => ReadEnabled;
     private readonly Dictionary<uint, uint> targetTerritories = new();
     private sealed record View(bool Enabled, string Status, string[] Rows, double Milliseconds,
@@ -79,7 +84,7 @@ internal sealed class HuntBillLocalView : IDisposable {
         this.ui = ui; this.commands = commands; this.framework = framework; this.client = client;
         this.data = data; this.conditions = conditions; this.store = store; this.persist = persist;
         this.chat = chat;
-        policy = new(store);
+        policy = new(store) { Flushed = () => { export = ""; persist(); } }; // 0.0.126: held reads that join the store are saved
         presentation = new(id => {
             var sheet = data.GetExcelSheet<BNpcName>();
             return id > 0 && sheet.HasRow(id) ? sheet.GetRow(id).Singular.ExtractText() : null;
@@ -163,6 +168,7 @@ internal sealed class HuntBillLocalView : IDisposable {
     // all native access; no new polling subscription, requests or interface dependency.
     // Supported lifecycle subscriptions only invalidate the RAM admission baseline.
     internal unsafe void Tick(DateTime now, bool force = false) {
+        if (policy.FlushHeld()) SemanticRevision++; // 0.0.126: held reads joined the store (saved by Flushed); upload now
         if (!ReadEnabled) { session.Reset(); itemCoverage.Clear(); ClearProgress(); }
         if (force) LastDiagnostic = "Hunt read not due/eligible (one-second manual admission bound); retained state preserved.";
         if (disposed || !schedule.TryBegin(now, ReadEnabled, force)) return;

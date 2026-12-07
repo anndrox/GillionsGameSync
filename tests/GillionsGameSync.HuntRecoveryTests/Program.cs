@@ -361,6 +361,99 @@ await Case("T10 login reads before the first presence are re-stamped at the floo
     Check(policy.Observe(key,[Obs(t0.AddSeconds(4))])&&!policy.LastSemanticChange,"row below the floor not re-stamped");
     Check(!policy.Observe(key,[Obs(t0.AddSeconds(7))]),"row re-stamped again above the floor");
 });
+// 0.0.126 lost kills (PP 12-07, Reviewer design PASS with B1): with local retention off, kills read while the lease has
+// lapsed are held in memory under the last explicit ON decision, written only once it is confirmed, dropped unwritten when
+// it ends. The bill's first target needs RequiredKills; the game cache shows them done during the outage.
+HuntBillObservation LkBill(int kills,DateTime at)=>new((byte)input["billTypeId"]!.GetValue<int>(),"daily",1,input["orderId"]!.GetValue<uint>(),ids[18],
+    targets.Select((t,i)=>t with{ObservedKills=i==0?Math.Min(kills,t.RequiredKills):0}).ToArray(),at,NativeCompatibility.November.GameBuild,HuntBillRetentionPolicy.RunningCollectorVersion){SourceEvidence=HuntObservationAdmission.KeyItemEvidence};
+int LkKept(Plugin p)=>p.History.PrivateBills(p.Character,p.Floor).SingleOrDefault()?.Targets[0].ObservedKills??-1;
+async Task<(Plugin P,string Disk)> LkOutage(int kills){
+    var p=new Plugin();await p.Presence(Presence(current));
+    Check(p.Enabled&&p.History.RetentionEnabled&&p.History.Observe(p.Character,[LkBill(0,DateTime.UtcNow)]),"before the outage: the bill is kept");
+    var disk=p.Disk;p.Lapse();
+    // Reviewer B1: the lease has lapsed while a presence request still hangs, so contact is not yet lost.
+    Check(!p.Enabled&&!p.ContactLost&&p.History.HoldAdmitted,"the lapse before contact is lost does not admit held reads");
+    await Task.Delay(5);
+    Check(!p.History.Observe(p.Character,[LkBill(kills,DateTime.UtcNow)])&&p.History.LastSemanticChange,"a held read asked to be persisted or was not a change");
+    Check(p.History.Holding&&p.Disk==disk&&p.Flushes==0,"offline: the read is not held, or something was written");
+    return (p,disk);
+}
+var lkRequired=targets[0].RequiredKills;Check(lkRequired>=2,"fixture: the first target needs 2+ kills");
+await Case("LK1 an outage past the lease with local retention off: a bill that ends before contact returns keeps its kills (Reviewer B1 gap first)",async()=>{
+    foreach(var endsOffline in new[]{true,false}){
+        var name=endsOffline?"bill ended offline":"bill still held on return";
+        var (p,disk)=await LkOutage(lkRequired);using var _=p;
+        // Then contact is lost (a network failure, the held decision kept), then contact returns with the same decision.
+        p.PresenceError=new HttpRequestException("reset");await p.Renew(Presence(current));
+        Check(p.ContactLost&&!p.Enabled&&p.History.Holding&&p.Disk==disk,name+": the network failure dropped the held read or wrote it");
+        p.PresenceError=null;await Task.Delay(5);await p.Presence(Presence(current));
+        Check(p.Enabled&&!p.ContactLost,name+": contact did not return");
+        if(!endsOffline) Check(p.History.Observe(p.Character,[LkBill(lkRequired,DateTime.UtcNow)])||p.Flushes==1,name+": the read after return");
+        // The upload reads PrivateBills: the held read joins the store first, with its original time, and is saved.
+        var kept=LkKept(p);
+        Check(kept==lkRequired,$"{name}: the upload carries {kept} of {lkRequired}");
+        Check(p.Flushes==1&&!p.History.Holding&&p.Disk!=disk,name+": the held read was not saved once on return");
+        Check(HuntSyncOutboxPolicy.Counts(p.History.PreparePrivateExport(p.Character)).Single(c=>c.Target==0).Kills==lkRequired,name+": the export lost the kills");
+    }
+    // Local retention on: unchanged, the offline read goes to the store at once.
+    using var on=new Plugin();on.LocalRetention(true);await on.Presence(Presence(current));on.History.Observe(on.Character,[LkBill(0,DateTime.UtcNow)]);
+    on.Lapse();await Task.Delay(5);
+    Check(!on.History.HoldAdmitted&&on.History.Observe(on.Character,[LkBill(lkRequired,DateTime.UtcNow)])&&!on.History.Holding,"retention on: the offline read is not kept as before");
+    await on.Presence(Presence(current));Check(LkKept(on)==lkRequired&&on.Flushes==0,"retention on: the upload changed");
+});
+await Case("LK2 held kills are dropped, never written, when the decision ends; an ignored older answer keeps them",async()=>{
+    var events=new (string Name,Func<Plugin,Task> Act)[]{
+        ("a refusal from Gillions",async p=>{p.PresenceError=new GillionsHttpException("DEVICE_INVALID","refused",403,null);await p.Renew(Presence(current));p.PresenceError=null;}),
+        ("an answer with Hunts OFF",p=>p.Presence(Presence(current,enabled:false))),
+        ("a new grant",p=>p.Presence(Presence(current,gen:"33333333-3333-4333-8333-333333333333"))),
+        ("local Hunts off",p=>{p.LocalHunts(false);return Task.CompletedTask;}),
+        ("a new character",p=>{p.ChangeCharacter(123);return Task.CompletedTask;}),
+    };
+    foreach(var (name,act) in events){
+        var (p,disk)=await LkOutage(lkRequired);using var _=p;
+        await act(p);
+        Check(!p.History.Holding&&p.History.HeldExport(p.Character) is null,name+": the held read survived");
+        if(name=="an answer with Hunts OFF"){p.Lapse();Check(!p.History.HoldAdmitted,"explicit OFF: a lapse admits held reads");}
+        if(name=="local Hunts off") p.LocalHunts(true);
+        if(name=="a new character") p.ChangeCharacter(100);
+        await Task.Delay(5);await p.Presence(Presence(current));
+        var kept=LkKept(p);
+        Check(p.Flushes==0&&kept<lkRequired,$"{name}: the dropped read reached the store ({kept} of {lkRequired}, {p.Flushes} saves)");
+    }
+    // An older answer (issued before the last one) is ignored by Apply: it is not an answer that ends the decision.
+    {
+        var (p,disk)=await LkOutage(lkRequired);using var _=p;
+        void Older(JsonObject root){var a=root["permissionAuthority"]!.AsObject();var at=DateTime.UtcNow.AddSeconds(-20);a["issuedAt"]=at;a["expiresAt"]=at.AddSeconds(30);}
+        await p.Presence(Presence(current,mutate:Older));
+        Check(!p.Enabled&&p.History.Holding&&p.Disk==disk,"an ignored older answer dropped or wrote the held read");
+        await Task.Delay(5);await p.Presence(Presence(current));
+        Check(LkKept(p)==lkRequired&&p.Flushes==1,"after an ignored older answer the held read was lost");
+    }
+    // Local retention turned on during the outage: the user chose the disk, so the held read joins the store.
+    {
+        var (p,disk)=await LkOutage(lkRequired);using var _=p;
+        p.LocalRetention(true);
+        // An export (the coverage payload and the queued line read it) is the first store read here: it flushes first.
+        Check(HuntSyncOutboxPolicy.Counts(p.History.PreparePrivateExport(p.Character)).Single(c=>c.Target==0).Kills==lkRequired,"the first export after local retention on lost the held kills");
+        Check(LkKept(p)==lkRequired&&p.Flushes==1&&!p.History.Holding,"local retention on during the outage did not keep the held read");
+    }
+});
+await Case("LK3 a restart while offline loses held kills (memory only, by design); held reads keep the store's bounds",async()=>{
+    {
+        var (p,disk)=await LkOutage(lkRequired);using var _=p;
+        var restarted=new HuntBillRetentionPolicy(JsonSerializer.Deserialize<HuntBillRetention>(disk)!){SiteRetentionAuthorized=()=>true};
+        Check(restarted.PrivateBills(p.Character,DateTime.MinValue).Single().Targets[0].ObservedKills==0,"the restart found held kills on disk");
+    }
+    // Bounds: 16 characters kept; while holding, a 17th is refused without touching the store or its capacity flag.
+    using var q=new Plugin();await q.Presence(Presence(current));
+    string Key(int i)=>i.ToString("x2")+new string('0',62);
+    for(int i=0;i<16;i++) Check(q.History.Observe(Key(i),[LkBill(0,DateTime.UtcNow)]),"kept character "+i);
+    var before=q.Disk;q.Lapse();await Task.Delay(5);
+    Check(!q.History.Observe(Key(16),[LkBill(1,DateTime.UtcNow)])&&!q.History.Holding&&q.Disk==before,"a 17th character was held or set the capacity flag");
+    Check(!q.History.Observe(Key(3),[LkBill(lkRequired,DateTime.UtcNow)])&&q.History.Holding&&q.Disk==before,"a kept character's read was not held");
+    var held=HuntSyncOutboxPolicy.Counts(q.History.HeldExport(Key(3)));
+    Check(held.Single(c=>c.Target==0).Kills==lkRequired,"the journal's held export lost the kills");
+});
 // 0.0.121 item 1 (PP ruling 12-06): an upload never carries a bill another build observed; the Site checks a bill's
 // catalog only when its version is the device's (personal-intake-routes.mjs:73-83), so one kept 0.0.119 bill refused it all.
 await Case("0.0.121 item 1: a kept bill from another build is left out of every upload, listed for the skip line, never deleted, and re-stamped when seen again",async()=>{

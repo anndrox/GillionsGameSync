@@ -516,7 +516,7 @@ Case("T4 hand-back: lost flags locally; back holds the poll and applies no hunt_
 // held = the hand-back's LocalFlags.
 Case("T6 a kill 45 s into a drop: the game still flags its route on the last decision received (0.0.123 step 10)", () => {
     var issued = new DateTime(2026, 12, 6, 21, 32, 3, DateTimeKind.Utc);
-    PermissionAuthority Authority(string? automatic, long clock) {
+    string AuthorityJson(string? automatic) {
         var permissions = new System.Text.Json.Nodes.JsonObject();
         foreach (var key in PermissionAuthority.Keys) permissions[key] = new System.Text.Json.Nodes.JsonObject {
             ["scope"] = key == "marketContribution" ? "account" : "device", ["state"] = automatic is null ? "legacy" : "explicit",
@@ -527,9 +527,12 @@ Case("T6 a kill 45 s into a drop: the game still flags its route on the last dec
             ["revision"] = 1, ["deviceBinding"] = new System.Text.Json.Nodes.JsonObject { ["deviceId"] = "00000000-0000-4000-8000-000000000001",
                 ["pairedAt"] = issued.AddDays(-1).ToString("O"), ["characterId"] = 100 },
             ["issuedAt"] = issued.ToString("O"), ["expiresAt"] = issued.AddSeconds(30).ToString("O"), ["permissions"] = permissions } };
+        return json.ToJsonString();
+    }
+    PermissionAuthority Authority(string? automatic, long clock) {
         var authority = new PermissionAuthority();
         authority.Bind("paired-session:1", "00000000-0000-4000-8000-000000000001");
-        Check(authority.Apply(json.ToJsonString(), issued, clock), "presence applied");
+        Check(authority.Apply(AuthorityJson(automatic), issued, clock), "presence applied");
         return authority;
     }
     const long drop = 13_000, kill = 58_000;
@@ -560,25 +563,35 @@ Case("T6 a kill 45 s into a drop: the game still flags its route on the last dec
     var legacy = Authority(null, 0);
     Check(legacy.AutomaticHuntRouteFlags(true, true, kill) && !legacy.AutomaticHuntRouteFlags(false, true, kill)
         && !legacy.AutomaticHuntRouteFlags(true, false, kill), "legacy: the old setting decides; held only while the hand-back flags");
-    // 0.0.125 (PP ruling 2): the Hunt journal's queued line. Plugin.HuntJournalEnabled: AllowsHeld("personalHunts") &&
-    // (LocalRetentionEnabled || Explicit("personalHunts")); the retention half keeps the fresh lease, as retention does.
-    bool Journal(PermissionAuthority a, bool retention, bool held, long clock) =>
-        a.AllowsHeld("personalHunts", false, held, clock) && (retention || a.Explicit("personalHunts", clock));
+    // 0.0.125 (PP ruling 2) and 0.0.126 (lost kills, Reviewer B1): the Hunt journal's queued line. Plugin.HuntJournalEnabled:
+    // AllowsHeld("personalHunts", held: true) && (LocalRetentionEnabled || Explicit("personalHunts") || HoldAdmitted), where
+    // HoldAdmitted is retention off with HeldCustody("personalHunts") set (HuntBills.cs). Held while the decision is valid,
+    // not only once contact is lost: a presence request can hang past the lease first. Uploads keep the fresh lease.
+    bool Journal(PermissionAuthority a, bool retention, long clock) =>
+        a.AllowsHeld("personalHunts", false, true, clock) && (retention || a.Explicit("personalHunts", clock) || a.HeldCustody("personalHunts") is not null);
     bool Upload(PermissionAuthority a, bool retention, long clock) =>
         a.Allows("personalHunts", false, clock) && (retention || a.Explicit("personalHunts", clock));
     var hunts = Authority("on", 0);
-    Check(Journal(hunts, false, false, drop) && Upload(hunts, false, drop), "in contact: journalled and uploaded");
-    Check(!Journal(hunts, false, false, kill) && !Journal(hunts, true, false, kill), "0.0.124: a kill 58 s into a drop wrote no queued line");
-    Check(Journal(hunts, true, true, kill), "0.0.125: held, with local retention on, the queued line is written");
-    Check(!Journal(hunts, false, true, kill), "with local retention off nothing is kept offline, so no line (retention keeps the lease)");
+    Check(Journal(hunts, false, drop) && Upload(hunts, false, drop), "in contact: journalled and uploaded");
+    Check(Journal(hunts, false, kill) && Journal(hunts, true, kill), "0.0.126: a kill 58 s into a drop is journalled, local retention on or off (0.0.124 wrote nothing)");
     Check(!Upload(hunts, false, kill) && !Upload(hunts, true, kill), "uploads unchanged: a lapsed lease sends nothing");
+    // The custody the held kills are kept under: the lapse keeps it, a renewal of the same decision keeps it.
+    var custody = hunts.HeldCustody("personalHunts");
+    Check(custody is not null && hunts.HeldCustody("personalHunts") == custody && !hunts.Fresh(kill), "a lapsed lease keeps the custody");
+    Check(hunts.Apply(AuthorityJson("on"), issued, kill) && hunts.HeldCustody("personalHunts") == custody, "a renewal of the same decision keeps the custody");
     hunts.Invalidate();
-    Check(!Journal(hunts, true, true, kill + 1) && !hunts.AllowsHeld("personalHunts", false, true, kill + 1), "an answer from Gillions ends it");
+    Check(!Journal(hunts, true, kill + 1) && !hunts.AllowsHeld("personalHunts", false, true, kill + 1) && hunts.HeldCustody("personalHunts") is null,
+        "an answer from Gillions ends it");
+    Check(hunts.Apply(AuthorityJson("on"), issued, kill + 2) && hunts.HeldCustody("personalHunts") is { } after && after != custody,
+        "after an answer from Gillions, even the same decision is a new custody (held kills are dropped, never written)");
     var huntsRebound = Authority("on", 0);
+    var boundCustody = huntsRebound.HeldCustody("personalHunts");
     huntsRebound.Bind("paired-session:2", "00000000-0000-4000-8000-000000000001");
-    Check(!Journal(huntsRebound, true, true, 1), "a new pairing or character ends it");
+    Check(!Journal(huntsRebound, true, 1) && huntsRebound.HeldCustody("personalHunts") is null, "a new pairing or character ends it");
+    Check(huntsRebound.Apply(AuthorityJson("on"), issued, 2) && huntsRebound.HeldCustody("personalHunts") != boundCustody,
+        "the same decision under a new pairing is a new custody, even with no read between (ApplyPermissions binds then applies)");
     var legacyHunts = Authority(null, 0);
-    Check(!Journal(legacyHunts, true, true, kill), "legacy with the old setting off: nothing, held or not");
+    Check(!Journal(legacyHunts, true, kill) && legacyHunts.HeldCustody("personalHunts") is null, "legacy: nothing held; with the old setting off, no line");
 });
 
 Case("T5 presence: acceptsReports false or not a boolean is read as website or refused", () => {

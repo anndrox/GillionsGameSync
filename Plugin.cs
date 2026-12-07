@@ -341,6 +341,9 @@ public sealed partial class Plugin : IDalamudPlugin {
         // A fresh explicit Site decision authorizes bounded private retention;
         // legacy preferences remain unchanged and are never rewritten.
         huntLocal.SiteRetentionAuthorized = () => ExplicitPermission("personalHunts") && PersonalEnabled("hunt_bills");
+        // 0.0.126 (lost kills): the custody of the last explicit ON decision, for kills held in memory while its lease has
+        // lapsed. Event-driven (PermissionAuthority.HeldCustody), never the clock or contact.Lost; local Hunts off ends it.
+        huntLocal.SiteRetentionCustody = HuntHeldCustody;
         submarineLocal.SiteRetentionAuthorized = () => ExplicitPermission("personalSubmarines") && PersonalEnabled("submarine_personal");
         configuration.PersonalSync ??= new();
 #if GILLIONS_TEST_BUILD
@@ -880,8 +883,10 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (huntLocal.SemanticRevision != huntRevision || huntRawRevision != huntLocal.RawRevision)
             RecordDiagnostic(huntLocal.LastDiagnostic);
         if (huntLocal.SemanticRevision != huntRevision && HuntJournalEnabled)
-            Observe("Hunt journal", now, static (plugin, at) => plugin.JournalHuntQueued(plugin.huntLocal.CoveragePayload(
-                HuntBillRetentionPolicy.CharacterKey(plugin.activeRetainerCharacterContentId), at)));
+            Observe("Hunt journal", now, static (plugin, at) => {
+                var key = HuntBillRetentionPolicy.CharacterKey(plugin.activeRetainerCharacterContentId);
+                plugin.JournalHuntQueued(plugin.huntLocal.CoveragePayload(key, at) ?? plugin.huntLocal.HeldExport(key)); // 0.0.126: held kills too
+            });
         return forced || huntLocal.SemanticRevision != huntRevision || huntLocal.CoverageRevision != coverageRevision;
 #else
         huntLocal.Tick(now);
@@ -2734,6 +2739,10 @@ public sealed partial class Plugin : IDalamudPlugin {
     private bool PersonalEnabled(string resource) => resource == "hunt_bills"
         ? PermissionEnabled("personalHunts", configuration.SyncPersonalHunts) && (configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts"))
         : resource == "submarine_personal" && PermissionEnabled("personalSubmarines", configuration.SyncPersonalSubmarines) && (configuration.SubmarineVoyages.LocalRetentionEnabled || ExplicitPermission("personalSubmarines"));
+    // 0.0.126 (lost kills): the custody kills read while the lease has lapsed are held under (HuntBills.cs SiteRetentionCustody).
+    private string? HuntHeldCustody() {
+        return SitePermissionOrigin && HasPairedSession && configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody("personalHunts") : null;
+    }
     private void SetPersonalSync(string resource, bool enabled) {
         if (resource == "hunt_bills") configuration.SyncPersonalHunts = enabled;
         else configuration.SyncPersonalSubmarines = enabled;

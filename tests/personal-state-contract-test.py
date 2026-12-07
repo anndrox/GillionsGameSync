@@ -35,7 +35,9 @@ assert "GetAvailableHuntOrderRowId(index)" in hunt
 assert "chat.LogMessage += OnProgressMessage" in hunt and "chat.LogMessage -= OnProgressMessage" in hunt
 progress = hunt.split("private void OnProgressMessage",1)[1].split("private void OnTerritoryChanged",1)[0]
 assert "!ReadEnabled" in progress and "!framework.IsInFrameworkUpdateThread" in progress
-assert 'private bool ReadEnabled => policy.RetentionEnabled || ProgressRequested' in hunt
+# 0.0.126 (lost kills): reads also continue while kills are held in memory under an explicit ON decision whose lease
+# has lapsed (HuntBills.cs HoldAdmitted); nothing is read without retention, that decision, or the progress view.
+assert 'private bool ReadEnabled => policy.RetentionEnabled || policy.HoldAdmitted || ProgressRequested' in hunt
 assert 'CoveragePayload(string key, DateTime now) => policy.RetentionEnabled' in hunt
 assert 'schedule.TryBegin(now, ReadEnabled, force)' in hunt
 assert "message.LogMessageId != HuntProgressMessage.LogId" in progress and "message.ParameterCount != 4" in progress
