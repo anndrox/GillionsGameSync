@@ -89,11 +89,15 @@ print('Journal PASS: typed fields only, salted character hash, export from Advan
 
 END = '\n    }\n'
 
-# Release A point 3 (plugin half): the dot reads a cached level each frame; text only on hover.
-dot = body(ui, 'private void DrawHealthDot(', END)
-assert 'var level = HealthLevel;' in dot and 'if (ImGui.IsMouseHoveringRect(centre - reach, centre + reach)) ImGui.SetTooltip(HealthTooltip());' in dot
+# Release A point 3 (plugin half): the dot reads a cached level each frame; text only on hover. 0.0.127 (design v9.1
+# section 3): the header dot is page-header pill 1, on every page: its dot is the worse of the connection word's colour
+# and HealthLevel, and the health tooltip is built only while pill 1 is hovered.
+dot = body(ui, 'private void DrawPageHeader(', END)
+assert 'int health=HasPairedSession ? (int)HealthLevel : 0;' in dot and 'int pill1Level=Math.Max(wordLevel,health);' in dot
 assert dot.count('HealthTooltip()') == 1 and 'health.' not in dot
-assert 'DrawBranding(42, healthDot: HasPairedSession);' in ui
+hover = dot.split('if(pill1.Hovered) {', 1)[1].split('if(pill2Hit.Hovered)', 1)[0]
+assert 'HealthTooltip()' in hover
+assert 'DrawPageHeader(page);' in ui and 'DrawHealthDot' not in ui and 'DrawBranding' not in ui
 tick = body(reliability, 'private void TickReliability(DateTime now)', END)
 assert 'healthLevel = (int)health.Level(contact, behind, clock, siteClock.TooFarAheadSeconds);' in tick
 failed = body(reliability, 'private SyncFailureKind SyncFailed(', END)

@@ -148,14 +148,19 @@ var pathForFixture = configurations.GetConfigFile(product).FullName;
 var savedViaPlugin = DispatchProxy.Create<IDalamudPluginInterface, ConfigurationSaveProxy>();
 var saveProxy = (ConfigurationSaveProxy)savedViaPlugin;
 saveProxy.Save = config => File.WriteAllText(pathForFixture, (string)serialize.Invoke(null, [config])!);
-var publicPreferences = new[] { "ShowHuntProgress", "LockHuntProgressPosition", "OnboardingCompleted" };
+// 0.0.127 (design v9.1 section 3): UiV2Sized (the one-time 600x460 first open) and LastPage (the page "Open" shows).
+var publicPreferences = new[] { "ShowHuntProgress", "LockHuntProgressPosition", "OnboardingCompleted", "UiV2Sized" };
 var publicUpgrade = JsonConvert.DeserializeObject("{\"AutomaticSync\":false,\"EnableItemLinkRequests\":false,\"DeviceToken\":\"SYNTHETIC-DEVICE-TOKEN\",\"EnablePartyFinderContributions\":false,\"EnableGillionsPartyFinderContributions\":false,\"ContributeObservedMarketData\":false}", configurationType)!;
 Assert(publicPreferences.All(n => !(bool)configurationType.GetProperty(n)!.GetValue(publicUpgrade)!),
     "Stable and Testing upgrades must default new presentation/onboarding fields OFF without reconsent.");
+Assert((int)configurationType.GetProperty("LastPage")!.GetValue(publicUpgrade)! == 0,
+    "An upgrade opens the Gillions window on Status (LastPage 0) the first time.");
 foreach (var name in publicPreferences) configurationType.GetProperty(name)!.SetValue(publicUpgrade, true);
+configurationType.GetProperty("LastPage")!.SetValue(publicUpgrade, 3);
 configurationType.GetMethod("Save")!.Invoke(publicUpgrade, [savedViaPlugin]);
 var publicRestart = load.Invoke(configurations, [product])!;
-Assert(publicPreferences.All(n => (bool)configurationType.GetProperty(n)!.GetValue(publicRestart)!),
+Assert(publicPreferences.All(n => (bool)configurationType.GetProperty(n)!.GetValue(publicRestart)!)
+    && (int)configurationType.GetProperty("LastPage")!.GetValue(publicRestart)! == 3,
     "Actual Dalamud persistence lost public presentation preferences.");
 configurationType.GetProperty("ShowHuntProgress")!.SetValue(publicRestart, false);
 configurationType.GetMethod("Save")!.Invoke(publicRestart, [savedViaPlugin]);
