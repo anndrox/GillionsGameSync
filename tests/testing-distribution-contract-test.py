@@ -67,6 +67,23 @@ hunt_mark_ended = '''            // After this read's bills: a type this complet
 '''
 assert hunt.count(hunt_mark_ended) == 1
 hunt = hunt.replace(hunt_mark_ended, '')
+# Lost kills (0.0.126, PP 12-07; Reviewer design PASS with B1): kills read after the lease lapses are held in memory under an
+# explicit ON decision (HuntBills.cs). The collector keeps reading while held, saves held reads that join the store, and passes
+# the hold through; how it reads the game is unchanged. Each addition is removed exactly once before the comparison.
+for held_line in ['    internal Func<string?> SiteRetentionCustody { set => policy.SiteRetentionCustody = value; }',
+                  '    internal bool HoldAdmitted => policy.HoldAdmitted;',
+                  '    internal string? HeldExport(string key) => policy.HeldExport(key);',
+                  '    internal void DropHeldIfEnded() => policy.DropHeldIfEnded();',
+                  '        if (policy.FlushHeld()) SemanticRevision++; // 0.0.126: held reads joined the store (saved by Flushed); upload now',
+                  '    // 0.0.126: a lapsed lease whose explicit ON decision still holds keeps reading, so its kills are held in memory.']:
+    held_line += chr(10)
+    assert hunt.count(held_line) == 1, held_line
+    hunt = hunt.replace(held_line, '')
+for held_new, held_old in [('policy.RetentionEnabled || policy.HoldAdmitted || ProgressRequested;', 'policy.RetentionEnabled || ProgressRequested;'),
+                           ('policy = new(store) { Flushed = () => { export = ""; persist(); } }; // 0.0.126: held reads that join the store are saved',
+                            'policy = new(store);')]:
+    assert hunt.count(held_new) == 1, held_new
+    hunt = hunt.replace(held_new, held_old)
 # The Hunts tab projects the same admitted observations without changing how they are read.
 # Reverse its presentation-only additions before comparing the rest of the collector.
 hunt=hunt[:hunt.index('    internal HuntTabBills TabBills')] + '    internal void ClearProgress() => Progress = HuntProgressSnapshot.Unavailable;\n' + hunt[hunt.index('    private bool ReadEnabled'):]

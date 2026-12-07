@@ -251,14 +251,16 @@ public sealed partial class Plugin {
     // ---- Hunt journal and log lines (P10) ----
 
     // 0.0.125 (PP ruling 2): the gate for the queued line below only, a line in this PC's journal. PersonalEnabled("hunt_bills")
-    // with the 0.0.124 held rule on its permission half: while contact is lost the last decision received still counts after
-    // its 30 s lease lapses, so a kill made offline is journalled. The retention half keeps the fresh lease, as the bill
-    // retention itself does (HuntBills.cs RetentionEnabled): with local retention off nothing is kept offline, so no line.
-    // An answer from Gillions (Invalidate) or a new pairing (Bind) ends it. Uploads and the forced read keep PersonalEnabled.
+    // with the held rule on its permission half: the last decision received still counts after its 30 s lease lapses, so a
+    // kill made offline is journalled. An answer from Gillions (Invalidate) or a new pairing (Bind) ends it.
+    // 0.0.126 (lost kills, Reviewer B1): the same gate as the held kills. The permission half holds while the decision is
+    // valid, not only once contact is lost (a presence request can hang past the lease first), and the retention half also
+    // admits kills held in memory with local retention off (HuntBills.cs HoldAdmitted). Uploads and the forced read keep
+    // PersonalEnabled: a lapsed lease sends nothing.
     private bool HuntJournalEnabled => !SitePermissionOrigin ? PersonalEnabled("hunt_bills")
         : HasPairedSession && activeOwnedState is not null
-            && permissionAuthority.AllowsHeld("personalHunts", configuration.SyncPersonalHunts, contact.Lost, Environment.TickCount64)
-            && (configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts"));
+            && permissionAuthority.AllowsHeld("personalHunts", configuration.SyncPersonalHunts, held: true, Environment.TickCount64)
+            && (configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts") || huntLocal.HoldAdmitted);
 
     private void JournalHuntQueued(string? payload) {
         if (journal is null && !huntRetryLogged && huntKills.Count == 0 && payload is null) return;

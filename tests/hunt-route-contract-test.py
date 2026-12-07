@@ -98,14 +98,43 @@ def check(files):
     need('internal bool Allows(string key, bool historical, long clock) => Fresh(clock) && Decided(key, historical);' in authority, 'other permissions keep the lease')
     need('internal bool Explicit(string key, long clock) => Fresh(clock) && decisions.TryGetValue(key, out var p) && p.State == "explicit";' in authority,
          'uploads keep the lease')
-    # 0.0.125 (PP ruling 2): the Hunt journal's queued line is the only held personal gate; its permission half is held,
-    # its retention half keeps the lease (as retention does), and every other hunt_bills read (forced read, uploads) is not.
+    # 0.0.125 (PP ruling 2): the Hunt journal's queued line is the only held personal gate, and every other hunt_bills read
+    # (forced read, uploads) is not. 0.0.126 (lost kills, Reviewer B1): its permission half holds while the decision is
+    # valid (not only once contact is lost), and its retention half admits the kills held in memory with retention off.
     reliability = files['PluginSyncReliability.cs']
     journal_gate = between(reliability, 'private bool HuntJournalEnabled => ', ';\n')
     need(journal_gate == '!SitePermissionOrigin ? PersonalEnabled("hunt_bills")\n'
          '        : HasPairedSession && activeOwnedState is not null\n'
-         '            && permissionAuthority.AllowsHeld("personalHunts", configuration.SyncPersonalHunts, contact.Lost, Environment.TickCount64)\n'
-         '            && (configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts"))', 'the journal gate is PersonalEnabled with the held permission')
+         '            && permissionAuthority.AllowsHeld("personalHunts", configuration.SyncPersonalHunts, held: true, Environment.TickCount64)\n'
+         '            && (configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts") || huntLocal.HoldAdmitted)',
+         'the journal gate is PersonalEnabled with the held permission and the held kills')
+    need('plugin.JournalHuntQueued(plugin.huntLocal.CoveragePayload(key, at) ?? plugin.huntLocal.HeldExport(key));' in plugin,
+         'the queued line reads the held kills while retention is off')
+    # 0.0.126 (lost kills, PP 12-07; Reviewer design PASS with B1): with local retention off, kills read while the lease
+    # has lapsed are held in memory under the custody of the last explicit ON decision, never persisted while held, joined
+    # to the store before any store read once retention is on under the same custody, and dropped unwritten when it changes.
+    # The custody never reads the clock or contact.Lost (a presence request can hang past the lease before contact is lost).
+    need('internal void Invalidate() { valid = false; expiresClock = 0; custody++; }' in authority, 'every answer and new binding moves the custody')
+    need('internal string? HeldCustody(string key) => valid && decisions.TryGetValue(key, out var p) && p.State == "explicit" && p.Enabled == true' in authority,
+         'the custody is a valid explicit ON decision, never the lease')
+    custody = between(plugin, 'private string? HuntHeldCustody() {', '\n    }')
+    need(custody.strip() == 'return SitePermissionOrigin && HasPairedSession && configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody("personalHunts") : null;',
+         'the plugin custody: local Hunts on, no clock, no contact.Lost')
+    need('huntLocal.SiteRetentionCustody = HuntHeldCustody;' in plugin and 'SiteRetentionCustody=HuntHeldCustody' in files['tests/GillionsGameSync.HuntRecoveryTests/Harness.cs'],
+         'the view and the recovery harness hold under the plugin custody')
+    bills = files['HuntBills.cs']
+    need('return !hold; // true asks the caller to persist; a held read is never persisted' in bills, 'a held read is never persisted')
+    need('if (!hold) { store.Characters = candidates; return; }' in bills, 'a held read never writes the store')
+    need('if (hold) return false; // held reads never touch the store, its capacity flag included' in bills, 'held reads keep the bounds, not the capacity flag')
+    need(bills.count('Supported && RetentionEnabled && FlushFirst() && PersonalObservationCompatibility.Key(characterKey)') == 2
+         and '!Supported || !RetentionEnabled || !FlushFirst() || !PersonalObservationCompatibility.Key(characterKey)' in bills, 'held reads join the store before it is read')
+    need('if (custody != SiteRetentionCustody()) return false;' in bills, 'held reads join the store only under the same custody')
+    code = chr(10).join(line.split('//')[0] for line in bills.split(chr(10)))
+    need('contact' not in code and 'Fresh' not in code and 'Fresh' not in custody, 'no contact or lease state in the hold')
+    view = files['HuntBillLocalView.cs']
+    need('private bool ReadEnabled => policy.RetentionEnabled || policy.HoldAdmitted || ProgressRequested;' in view, 'reads continue while held')
+    need('if (policy.FlushHeld()) SemanticRevision++;' in view and 'Flushed = () => { export = ""; persist(); }' in view, 'held reads that join the store are saved and uploaded at once')
+    need('        huntLocal.DropHeldIfEnded();\n' in files['PluginPermissions.cs'], 'held reads are dropped at the event')
     need(plugin.count('HuntJournalEnabled') == 1 and 'if (huntLocal.SemanticRevision != huntRevision && HuntJournalEnabled)' in plugin
          and reliability.count('HuntJournalEnabled') == 1, 'the held gate is used for the queued line only')
     need('var forced = huntReadForced && PersonalEnabled("hunt_bills");' in plugin, 'the forced read keeps the lease')
@@ -210,7 +239,8 @@ def check(files):
 
 
 names = ['HuntRoute.cs', 'PluginHuntRoute.cs', 'PluginHuntRouteReport.cs', 'Plugin.cs', 'PluginPublicUi.cs', 'GillionsGameSync.csproj',
-         'SyncJournal.cs', 'PermissionAuthority.cs', 'PluginSyncReliability.cs']
+         'SyncJournal.cs', 'PermissionAuthority.cs', 'PluginSyncReliability.cs',
+         'HuntBills.cs', 'HuntBillLocalView.cs', 'PluginPermissions.cs', 'tests/GillionsGameSync.HuntRecoveryTests/Harness.cs']
 files = {name: read(name) for name in names}
 failed = check(files)
 assert not failed, failed
@@ -230,8 +260,24 @@ mutants = {
     'explicit OFF flags (0.0.124)': ('PluginHuntRoute.cs', 'permissionAuthority.AutomaticHuntRouteFlags(configuration.AutomaticallyShowHuntMap, huntRouteHandBack.LocalFlags, Environment.TickCount64)', 'permissionAuthority.HuntReceiving(configuration.AutomaticallyShowHuntMap, Environment.TickCount64)'),
     'held after a refusal (0.0.124)': ('PermissionAuthority.cs', '(held ? valid : Fresh(clock)) && Decided(', '(held || Fresh(clock)) && Decided('),
     'journal not held (0.0.125)': ('Plugin.cs', 'if (huntLocal.SemanticRevision != huntRevision && HuntJournalEnabled)', 'if (huntLocal.SemanticRevision != huntRevision && PersonalEnabled("hunt_bills"))'),
-    'journal held on contact back (0.0.125)': ('PluginSyncReliability.cs', 'configuration.SyncPersonalHunts, contact.Lost, Environment.TickCount64)', 'configuration.SyncPersonalHunts, true, Environment.TickCount64)'),
-    'retention half held (0.0.125)': ('PluginSyncReliability.cs', '(configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts"))', '(true)'),
+    'journal held only once contact is lost (0.0.126 B1)': ('PluginSyncReliability.cs', 'configuration.SyncPersonalHunts, held: true, Environment.TickCount64)', 'configuration.SyncPersonalHunts, contact.Lost, Environment.TickCount64)'),
+    'retention half held (0.0.125)': ('PluginSyncReliability.cs', '(configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts") || huntLocal.HoldAdmitted)', '(true)'),
+    'journal skips held kills (0.0.126)': ('PluginSyncReliability.cs', ' || huntLocal.HoldAdmitted);', ');'),
+    'queued line blind to held kills (0.0.126)': ('Plugin.cs', 'CoveragePayload(key, at) ?? plugin.huntLocal.HeldExport(key));', 'CoveragePayload(key, at));'),
+    'custody on contact.Lost (0.0.126 B1)': ('Plugin.cs', 'configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody', 'configuration.SyncPersonalHunts && contact.Lost ? permissionAuthority.HeldCustody'),
+    'custody on the lease (0.0.126 B1)': ('PermissionAuthority.cs', 'HeldCustody(string key) => valid && decisions', 'HeldCustody(string key) => Fresh(Environment.TickCount64) && decisions'),
+    'custody kept by an answer (0.0.126)': ('PermissionAuthority.cs', 'expiresClock = 0; custody++; }', 'expiresClock = 0; }'),
+    'custody under explicit OFF (0.0.126)': ('PermissionAuthority.cs', 'p.State == "explicit" && p.Enabled == true\n        ? custody', 'p.State == "explicit"\n        ? custody'),
+    'custody past local Hunts off (0.0.126)': ('Plugin.cs', 'HasPairedSession && configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody', 'HasPairedSession ? permissionAuthority.HeldCustody'),
+    'held read persisted (0.0.126)': ('HuntBills.cs', 'return !hold; // true asks', 'return true; // true asks'),
+    'held read written to the store (0.0.126)': ('HuntBills.cs', 'if (!hold) { store.Characters = candidates; return; }', 'store.Characters = candidates; if (!hold) return;'),
+    'held capacity flag (0.0.126)': ('HuntBills.cs', '            if (hold) return false; // held reads never touch the store, its capacity flag included\n', ''),
+    'no flush before PrivateBills (0.0.126)': ('HuntBills.cs', 'PrivateBills(string characterKey, DateTime freshFrom) =>\n        Supported && RetentionEnabled && FlushFirst() &&', 'PrivateBills(string characterKey, DateTime freshFrom) =>\n        Supported && RetentionEnabled &&'),
+    'no flush before an export (0.0.126)': ('HuntBills.cs', '!RetentionEnabled || !FlushFirst() ||', '!RetentionEnabled ||'),
+    'flush under another custody (0.0.126)': ('HuntBills.cs', 'if (custody != SiteRetentionCustody()) return false;', 'if (custody is null) return false;'),
+    'reads stop while held (0.0.126)': ('HuntBillLocalView.cs', 'policy.RetentionEnabled || policy.HoldAdmitted || ProgressRequested;', 'policy.RetentionEnabled || ProgressRequested;'),
+    'flush not saved (0.0.126)': ('HuntBillLocalView.cs', 'Flushed = () => { export = ""; persist(); }', 'Flushed = () => { export = ""; }'),
+    'no drop at the event (0.0.126)': ('PluginPermissions.cs', '        huntLocal.DropHeldIfEnded();\n', ''),
     'shared row ids (0.0.125 R2)': ('PluginPublicUi.cs', '        ImGui.PushID(key);\n', ''),
     'click not re-checked (0.0.125 R3)': ('PluginHuntRoute.cs', 'if (!HuntRouteActive || huntProgress.Display.Rows.FirstOrDefault(row => row.Key == key && !row.Complete) is not { } row) return;', 'var row = huntProgress.Display.Rows.First(row => row.Key == key);'),
     'unroutable pinned (0.0.125 R3)': ('PluginHuntRoute.cs', 'huntRouteFollower.Pin(pin);', 'huntRouteFollower.Pin(key);'),

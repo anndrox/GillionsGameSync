@@ -41,7 +41,9 @@ assert 'store.Characters' not in progress and 'policy.Prepare' not in progress
 assert 'bool complete = false' in progress # item coverage does not prove current order/reset
 assert 'No current Hunt targets could be verified from this read. Bill state is unknown.' in progress
 assert 'target.MapId > 0' in progress and 'target.PlaceNameId > 0' in progress
-assert 'ReadEnabled => policy.RetentionEnabled || ProgressRequested' in hunt
+# 0.0.126 (lost kills): reads also continue while kills are held in memory under an explicit ON decision whose lease
+# has lapsed (HuntBills.cs HoldAdmitted); nothing is read without retention, that decision, or the progress view.
+assert 'ReadEnabled => policy.RetentionEnabled || policy.HoldAdmitted || ProgressRequested' in hunt
 hunts_tab = ui.split('ImGui.BeginTabItem("Hunts")', 1)[1].split('ImGui.EndTabItem()', 1)[0]
 assert 'Volatile.Write(ref huntTabRequestedUntil, Environment.TickCount64 + 1000)' in hunts_tab
 assert re.search(r'huntLocal\.ProgressRequested = configuration\.ShowHuntProgress\s*\|\| Environment\.TickCount64 < Volatile\.Read\(ref huntTabRequestedUntil\)', plugin)

@@ -94,6 +94,9 @@ public sealed partial class Plugin {
                 backgroundObservation.Report(key, error);
             }
         }
+        // 0.0.126: kills held while a lease lapsed are dropped, unwritten, once the decision they were read under ends
+        // (an answer from Gillions, another decision, a new pairing or character, local Hunts off).
+        huntLocal.DropHeldIfEnded();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         Observe("market permission", now, static (plugin, _) => plugin.marketContributor.SetEnabled(plugin.MarketEnabled));
         Observe("travel permission", now, static (plugin, _) => {

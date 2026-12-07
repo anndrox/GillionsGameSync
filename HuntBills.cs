@@ -147,6 +147,52 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
     internal Func<bool> SiteRetentionAuthorized { get; set; } = () => false;
     internal bool RetentionEnabled => store.LocalRetentionEnabled || SiteRetentionAuthorized();
     internal bool LastSemanticChange { get; private set; }
+    // 0.0.126 (lost kills, PP 12-07): with local retention off, kills read while the lease has lapsed are held here, in
+    // memory only, and never written to the store or to disk while held. SiteRetentionCustody is the custody of the last
+    // explicit ON decision (PermissionAuthority.HeldCustody, local Hunts on), or null. It changes only on events: an answer
+    // from Gillions (Invalidate), another decision (Apply), a new pairing or character (Bind), or local Hunts off. It never
+    // reads the clock or contact.Lost (Reviewer B1: a presence request can hang past the lease before contact is lost).
+    // The held reads join the store once retention is on again with the same custody (the decision confirmed, or local
+    // retention turned on), and are dropped unwritten when the custody changes. A restart while offline loses them, by design.
+    internal Func<string?> SiteRetentionCustody { get; set; } = () => null;
+    internal Action Flushed { get; set; } = () => { };
+    // The whole retained view while holding: the store's characters plus held reads. The store is not written while
+    // holding (retention is off), so the view replaces it whole on a flush.
+    private List<RetainedHuntCharacter>? held;
+    private string? heldCustody;
+    internal bool HoldAdmitted => !RetentionEnabled && SiteRetentionCustody() is not null;
+    internal bool Holding { get { DropHeldIfEnded(); return held is not null; } }
+    internal void DropHeldIfEnded() { if (held is not null && SiteRetentionCustody() != heldCustody) DropHeld(); }
+    private void DropHeld() { held = null; heldCustody = null; }
+    // Retention is on: the held reads join the store when the custody is the one they were read under; otherwise they
+    // are dropped. Flushed persists, as a retained read does.
+    internal bool FlushHeld() {
+        if (held is null || !RetentionEnabled) return false;
+        var view = held; var custody = heldCustody;
+        DropHeld();
+        if (custody != SiteRetentionCustody()) return false;
+        store.Characters = view;
+        Flushed();
+        return true;
+    }
+    // A read may go to the store (retention on) or be held (the hold admitted); held is false for a store read.
+    private bool Admitted(out bool hold) {
+        if (RetentionEnabled) { FlushHeld(); hold = false; return true; }
+        DropHeldIfEnded();
+        hold = SiteRetentionCustody() is not null;
+        return hold;
+    }
+    private List<RetainedHuntCharacter> Characters(bool hold) => hold ? held ?? store.Characters : store.Characters;
+    private void Commit(bool hold, List<RetainedHuntCharacter> candidates) {
+        if (!hold) { store.Characters = candidates; return; }
+        if (held is null) heldCustody = SiteRetentionCustody();
+        held = candidates;
+    }
+    // The journal's queued line while holding: the held bills for this character, as an export lists them. Memory only.
+    internal string? HeldExport(string characterKey) {
+        if (!Holding || !Supported || !PersonalObservationCompatibility.Key(characterKey)) return null;
+        return SerializePrivateBills(held!.SingleOrDefault(c => c.LocalCharacterKey == characterKey)?.Bills.Where(FromRunningBuild) ?? []);
+    }
     internal const int MaximumCharacters = 16;
     internal const int MaximumBytes = 256 * 1024;
     internal static string CharacterKey(ulong ownContentId) => Convert.ToHexString(SHA256.HashData(
@@ -189,11 +235,12 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
     // waiting out the once-a-minute provenance refresh. Still a fresh observation.
     internal DateTime RestampBelowUtc { get; set; } = DateTime.MinValue;
     internal bool Observe(string characterKey, HuntBillObservation[] observations) {
-        LastSemanticChange = false;
-        if (!RetentionEnabled || !Supported || !PersonalObservationCompatibility.Key(characterKey)
+        // Held reads that join the store count as a semantic change, so the upload after contact returns is due at once.
+        LastSemanticChange = FlushHeld();
+        if (!Supported || !Admitted(out var hold) || !PersonalObservationCompatibility.Key(characterKey)
             || observations.Length is 0 or > 22 || !observations.All(BillValid)
             || observations.Select(b => b.BillTypeId).Distinct().Count() != observations.Length) return false;
-        var current = store.Characters.SingleOrDefault(c => c.LocalCharacterKey == characterKey);
+        var current = Characters(hold).SingleOrDefault(c => c.LocalCharacterKey == characterKey);
         var candidate = new RetainedHuntCharacter { LocalCharacterKey = characterKey, Bills = current?.Bills.ToList() ?? [],
             EndedBillTypes = current?.EndedBillTypes?.ToList() };
         bool changed = false;
@@ -227,20 +274,21 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
         }
         if (!changed) return false;
         if (candidate.EndedBillTypes is { Count: 0 }) candidate.EndedBillTypes = null;
-        var candidates = store.Characters.Where(c => c != current).Append(candidate).ToList();
+        var candidates = Characters(hold).Where(c => c != current).Append(candidate).ToList();
         if (candidates.Count > MaximumCharacters || JsonSerializer.SerializeToUtf8Bytes(candidates).Length + 1024 > MaximumBytes) {
+            if (hold) return false; // held reads never touch the store, its capacity flag included
             bool signal = !store.CapacityReached; store.CapacityReached = true; return signal;
         }
-        store.Characters = candidates;
-        LastSemanticChange = semantic;
-        return true;
+        Commit(hold, candidates);
+        LastSemanticChange |= semantic;
+        return !hold; // true asks the caller to persist; a held read is never persisted
     }
     // A complete Key Items snapshot that confirms a type's item absent at or after its stored bill proves
     // that bill ended (completed, expired or abandoned). Only types with a stored bill are marked; an
     // incomplete or unavailable snapshot marks nothing. Nothing is deleted and the wire payload is unchanged.
     internal bool MarkEnded(string characterKey, HuntBillItemSnapshot? snapshot) {
-        if (snapshot is null || !RetentionEnabled || !Supported || !PersonalObservationCompatibility.Key(characterKey)) return false;
-        var current = store.Characters.SingleOrDefault(c => c.LocalCharacterKey == characterKey);
+        if (snapshot is null || !Supported || !Admitted(out var hold) || !PersonalObservationCompatibility.Key(characterKey)) return false;
+        var current = Characters(hold).SingleOrDefault(c => c.LocalCharacterKey == characterKey);
         if (current is null) return false;
         var ended = snapshot.Domains.Where(d => d.State == "absent_confirmed").Select(d => d.BillTypeId).Distinct()
             .Where(type => current.EndedBillTypes?.Contains(type) != true
@@ -250,10 +298,10 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
         // A refused mark leaves the store as it was; the next bill of that type then keeps the old merge.
         var candidate = new RetainedHuntCharacter { LocalCharacterKey = characterKey, Bills = current.Bills.ToList(),
             EndedBillTypes = [.. current.EndedBillTypes ?? [], .. ended] };
-        var candidates = store.Characters.Select(c => c == current ? candidate : c).ToList();
+        var candidates = Characters(hold).Select(c => c == current ? candidate : c).ToList();
         if (JsonSerializer.SerializeToUtf8Bytes(candidates).Length + 1024 > MaximumBytes) return false;
-        store.Characters = candidates;
-        return true;
+        Commit(hold, candidates);
+        return !hold;
     }
     // 0.0.121 item 1: an upload carries only bills this build observed. Gillions checks a bill against its catalog only
     // when the bill's version is the device's, and the device's is this build's User-Agent, so one kept bill from an
@@ -264,7 +312,7 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
     internal static bool FromRunningBuild(HuntBillObservation bill) => bill.CollectorVersion == RunningCollectorVersion;
 
     internal string PreparePrivateExport(string characterKey, bool allowEmpty = false) {
-        if (!Supported || !RetentionEnabled || !PersonalObservationCompatibility.Key(characterKey))
+        if (!Supported || !RetentionEnabled || !FlushFirst() || !PersonalObservationCompatibility.Key(characterKey))
             throw new InvalidOperationException("Retention off or unsupported.");
         var current = store.Characters.SingleOrDefault(c => c.LocalCharacterKey == characterKey);
         var bills = current?.Bills.Where(FromRunningBuild).ToArray() ?? [];
@@ -272,15 +320,19 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
         return SerializePrivateBills(bills);
     }
 
+    // 0.0.126: held reads join the store before an export or upload reads it (FlushFirst), so the first upload after
+    // contact returns carries the kills read while it was lost.
+    private bool FlushFirst() { FlushHeld(); return true; }
+
     internal HuntBillObservation[] PrivateBills(string characterKey, DateTime freshFrom) =>
-        Supported && RetentionEnabled && PersonalObservationCompatibility.Key(characterKey)
+        Supported && RetentionEnabled && FlushFirst() && PersonalObservationCompatibility.Key(characterKey)
             ? store.Characters.SingleOrDefault(c => c.LocalCharacterKey == characterKey)?.Bills
                 .Where(bill => bill.ObservedAtUtc >= freshFrom && FromRunningBuild(bill)).ToArray() ?? []
             : [];
 
     // The kept bills an upload from freshFrom leaves out because an older build observed them (bill type, version).
     internal (byte BillTypeId, string CollectorVersion)[] SkippedForVersion(string characterKey, DateTime freshFrom) =>
-        Supported && RetentionEnabled && PersonalObservationCompatibility.Key(characterKey)
+        Supported && RetentionEnabled && FlushFirst() && PersonalObservationCompatibility.Key(characterKey)
             ? store.Characters.SingleOrDefault(c => c.LocalCharacterKey == characterKey)?.Bills
                 .Where(bill => bill.ObservedAtUtc >= freshFrom && !FromRunningBuild(bill))
                 .OrderBy(bill => bill.BillTypeId).Select(bill => (bill.BillTypeId, bill.CollectorVersion)).ToArray() ?? []

@@ -55,6 +55,7 @@ internal sealed class LocalCoverage {
     internal long CoverageEpoch=>Coverage.Epoch;
     internal DateTime RestampBelowUtc;
     internal string? CoveragePayload(string key,DateTime now)=>Coverage.Payload(History,key,now,Stopwatch.GetTimestamp());
+    internal void DropHeldIfEnded()=>History.DropHeldIfEnded();
 }
 public sealed partial class Plugin : IDisposable {
     private FixtureConfiguration configuration=new();
@@ -103,7 +104,7 @@ public sealed partial class Plugin : IDisposable {
     internal DateTime HuntRetryUtc=>huntRetryUtc;
     internal bool HuntInFlight=>huntInFlight;
     private SyncFailureKind SyncFailed(SyncCategory c,Exception? e,TimeSpan w){Reliability.Add($"failed:{c}:{TransportRetryPolicy.Reason(e)}:{Math.Round(w.TotalSeconds)}");return TransportRetryPolicy.Classify(e);}
-    private void SyncSucceeded(SyncCategory c)=>Reliability.Add($"ok:{c}");
+    private void SyncSucceeded(SyncCategory c){Reliability.Add($"ok:{c}");contact.Lost=false;}
     private void ForgetSyncCategory(SyncCategory c)=>Reliability.Add($"forget:{c}");
     private void ReportSelfCheck(bool? ok,Exception? e,int? ms)=>Reliability.Add($"selfcheck:{ok}:{(e is null ? JournalReason.None : TransportRetryPolicy.Reason(e))}");
     private void HuntSent(string id,string payload)=>Reliability.Add("sent:"+id);
@@ -114,7 +115,11 @@ public sealed partial class Plugin : IDisposable {
     private bool HuntFocusActive(DateTime now)=>false;
     private WebsiteResponseClock CommandResponseClock(HttpResponseMessage r,SyncRequestPermit p,TimeSpan t)=>new();
     private void ClearConnectionFailure(bool presence){}
-    private void ObserveConnectionFailure(Exception e){}
+    // 0.0.126 B1: contact is lost only after a transport failure is seen (ContactMonitor.Fail), as in the plugin.
+    private void ObserveConnectionFailure(Exception e){if(TransportRetryPolicy.IsNetwork(e))contact.Lost=true;}
+    private sealed class HarnessContact{internal bool Lost;}
+    private readonly HarnessContact contact=new();
+    internal bool ContactLost=>contact.Lost;
     private Task EnsureSuccessfulResponse(HttpResponseMessage r,CancellationToken t) {r.EnsureSuccessStatusCode();return Task.CompletedTask;}
     internal Exception? PresenceError;
     private Task<HttpResponseMessage> SendPresenceAsync(HttpRequestMessage r,SyncRequestPermit p,CancellationToken t) {
@@ -128,7 +133,7 @@ public sealed partial class Plugin : IDisposable {
     private Task CommitAsync(SyncRequestPermit p,Action<object> change) {RequirePermit(p);change(activeOwnedState!);return Task.CompletedTask;}
     internal Plugin() {
         configuration.ActiveSession=PairedSession.Create("https://gillions.app","11111111-1111-4111-8111-111111111111","fixture-token-at-least-twenty-four");
-        personalHttp=new(Handler);huntLocal=new(new HuntBillRetentionPolicy(configuration.HuntBills){SiteRetentionAuthorized=()=>ExplicitPermission("personalHunts")});
+        personalHttp=new(Handler);huntLocal=new(new HuntBillRetentionPolicy(configuration.HuntBills){SiteRetentionAuthorized=()=>ExplicitPermission("personalHunts"),SiteRetentionCustody=HuntHeldCustody,Flushed=()=>Flushes++});
     }
     internal string Owner=>PersonalSyncPolicy.Owner(configuration.ActiveSession!.Generation,HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId));
     internal string Character=>HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId);
@@ -160,6 +165,12 @@ public sealed partial class Plugin : IDisposable {
     internal void Block(PersonalPreparedSnapshot p)=>huntCoverageSync.Block(p);
     internal async Task Send(PersonalPreparedSnapshot p,bool cancel=false) {using var c=new CancellationTokenSource();if(cancel)c.Cancel();await SendPersonalAsync(Permit(),p,c.Token,true);}
     internal void Revoke() {permissionAuthority.Invalidate();ReconcilePermissions(force:true);}
+    // 0.0.126 lost kills: the retention the plugin reads through, what it would save to disk, and a plain lease lapse:
+    // the 30 s lease runs out with no answer from Gillions (valid stays; a presence request may still hang).
+    internal HuntBillRetentionPolicy History=>huntLocal.History;
+    internal int Flushes;
+    internal string Disk=>JsonSerializer.Serialize(configuration.HuntBills);
+    internal void Lapse() {typeof(PermissionAuthority).GetField("expiresClock",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(permissionAuthority,0L);ReconcilePermissions(force:true);}
     internal void LocalHunts(bool on) {configuration.SyncPersonalHunts=on;ReconcilePermissions(force:true);}
     internal void LocalRetention(bool on)=>configuration.HuntBills.LocalRetentionEnabled=on;
     internal void LocalSubmarines(bool on) {configuration.SyncPersonalSubmarines=on;ReconcilePermissions(force:true);}
