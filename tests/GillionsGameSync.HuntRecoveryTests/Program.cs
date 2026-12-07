@@ -303,7 +303,7 @@ await Case("T7 lapse and same re-grant keep fresh-from and outbox; off/on or a n
     p.ClearOutbox();Check(p.Outbox.Characters.Count==0&&p.GrantHash=="","ClearHuntOutbox left state");
     // Reviewer defect 3: a legacy decision runs on the local toggle and its identity is the constant
     // "legacy"; switching the toggle off must still drop the pending counts, and on must start over.
-    using var l=new Plugin();l.LocalRetention(true); // a legacy decision needs local Hunt retention
+    using var l=new Plugin();l.LocalHunts(true);l.LocalRetention(true); // a legacy decision needs local Hunts and retention
     void Legacy(JsonObject root){var h=root["permissionAuthority"]!["permissions"]!["personalHunts"]!.AsObject();h["state"]="legacy";h["enabled"]=null;h["generation"]=null;h["decidedAt"]=null;}
     await l.Presence(Presence(current,mutate:Legacy));
     Check(l.Enabled&&l.Outbox.Characters.Count==1,"legacy grant not recorded");
@@ -319,7 +319,7 @@ await Case("T7b local off-then-on while the lease has lapsed never reuses the ol
     // transition; the re-grant must still start over, or rows observed while OFF would pass the old floor.
     void Legacy(JsonObject root){foreach(var key in new[]{"personalHunts","personalSubmarines"}){var h=root["permissionAuthority"]!["permissions"]![key]!.AsObject();h["state"]="legacy";h["enabled"]=null;h["generation"]=null;h["decidedAt"]=null;}}
     foreach(var how in new[]{"sync toggles","retention toggles"}){
-        using var l=new Plugin();l.LocalRetention(true);l.LocalSubmarineRetention(true);l.LocalSubmarines(true);
+        using var l=new Plugin();l.LocalHunts(true);l.LocalRetention(true);l.LocalSubmarineRetention(true);l.LocalSubmarines(true);
         await l.Presence(Presence(current,mutate:Legacy));
         Check(l.Enabled&&l.SubmarinesEnabled,how+": legacy grants not recorded");
         var hunts=l.HuntFresh;var subs=l.SubmarineFresh;var floor=l.Floor;
@@ -406,7 +406,6 @@ await Case("LK2 held kills are dropped, never written, when the decision ends; a
         ("a refusal from Gillions",async p=>{p.PresenceError=new GillionsHttpException("DEVICE_INVALID","refused",403,null);await p.Renew(Presence(current));p.PresenceError=null;}),
         ("an answer with Hunts OFF",p=>p.Presence(Presence(current,enabled:false))),
         ("a new grant",p=>p.Presence(Presence(current,gen:"33333333-3333-4333-8333-333333333333"))),
-        ("local Hunts off",p=>{p.LocalHunts(false);return Task.CompletedTask;}),
         ("a new character",p=>{p.ChangeCharacter(123);return Task.CompletedTask;}),
     };
     foreach(var (name,act) in events){
@@ -414,7 +413,6 @@ await Case("LK2 held kills are dropped, never written, when the decision ends; a
         await act(p);
         Check(!p.History.Holding&&p.History.HeldExport(p.Character) is null,name+": the held read survived");
         if(name=="an answer with Hunts OFF"){p.Lapse();Check(!p.History.HoldAdmitted,"explicit OFF: a lapse admits held reads");}
-        if(name=="local Hunts off") p.LocalHunts(true);
         if(name=="a new character") p.ChangeCharacter(100);
         await Task.Delay(5);await p.Presence(Presence(current));
         var kept=LkKept(p);
@@ -453,6 +451,96 @@ await Case("LK3 a restart while offline loses held kills (memory only, by design
     Check(!q.History.Observe(Key(3),[LkBill(lkRequired,DateTime.UtcNow)])&&q.History.Holding&&q.Disk==before,"a kept character's read was not held");
     var held=HuntSyncOutboxPolicy.Counts(q.History.HeldExport(Key(3)));
     Check(held.Single(c=>c.Target==0).Kills==lkRequired,"the journal's held export lost the kills");
+});
+// 0.0.126.1 A (PP 12-07): the 0.0.126.0 field check, 08:26-08:36Z. Pairing left the local Hunts flag false (Testing shows no
+// switch) and the 0.0.126.0 custody required it, so nothing was held and bill 18's outage kills were lost. Now the Site's
+// explicit ON decision alone holds them; the retention box only decides what persists across restarts. Replayed: the box
+// ticked, then unticked, then the block; the lease lapses, two bills progress, one completes and is turned in (its key item
+// confirmed absent, the bill gone from the game cache), contact is lost and returns. The upload carries the final counts.
+HuntBillObservation LkBillOf(int bill,int[] kills,DateTime at)=>new((byte)bill,"daily",1,(uint)(268+bill),ids[bill],
+    targets.Select((t,i)=>t with{ObservedKills=Math.Min(i<kills.Length?kills[i]:0,t.RequiredKills)}).ToArray(),at,NativeCompatibility.November.GameBuild,HuntBillRetentionPolicy.RunningCollectorVersion){SourceEvidence=HuntObservationAdmission.KeyItemEvidence};
+int[] LkKills(HuntBillObservation? bill)=>bill?.Targets.OrderBy(t=>t.TargetIndex).Select(t=>(int)t.ObservedKills).ToArray()??[];
+await Case("LK4 the 0.0.126.0 field sequence: local Hunts flag false, retention ticked then unticked, a bill completed and turned in mid-outage keeps its kills",async()=>{
+    const int done=18,open=19;var all=targets.Select(t=>(int)t.RequiredKills).ToArray();
+    using var p=new Plugin();
+    Check(!p.LocalHuntsFlag,"fixture: the local Hunts flag is false, as after pairing");
+    await p.Presence(Presence(current));
+    Check(p.Enabled,"explicit ON with the local flag false: uploads were allowed in the field");
+    // Each box change is seen within the 250 ms maintenance gate, with the lease fresh, as in the field (seconds apart).
+    p.LocalRetention(true);p.Tick();await Task.Delay(300);p.Tick();p.LocalRetention(false);p.Tick();await Task.Delay(300);p.Tick();
+    Check(p.Enabled&&p.History.Observe(p.Character,[LkBillOf(done,[0,1],DateTime.UtcNow),LkBillOf(open,[0],DateTime.UtcNow)]),"before the block: both bills kept");
+    var disk=p.Disk;
+    p.Lapse();
+    Check(!p.Enabled&&p.History.HoldAdmitted,"the lapsed lease under the Site's explicit ON did not admit held reads (0.0.126.0: the local Hunts flag)");
+    Check(p.JournalEnabled,"the journal's queued gate was shut during the outage (no queued lines in the field)");
+    await Task.Delay(5);
+    Check(!p.History.Observe(p.Character,[LkBillOf(done,[1,1,1],DateTime.UtcNow),LkBillOf(open,[1],DateTime.UtcNow)])&&p.History.LastSemanticChange,"an outage read asked to be persisted or was not a change");
+    await Task.Delay(5);
+    Check(!p.History.Observe(p.Character,[LkBillOf(done,all,DateTime.UtcNow),LkBillOf(open,[1,1],DateTime.UtcNow)]),"the completing read asked to be persisted");
+    Check(p.History.Holding&&p.Disk==disk&&p.Flushes==0,"offline: the reads are not held, or something was written");
+    Check(HuntSyncOutboxPolicy.Counts(p.History.HeldExport(p.Character)).Where(c=>c.Bill==done).Sum(c=>c.Kills)==all.Sum(),"the queued line's held export lost the completed bill");
+    // Turned in: the key item is confirmed absent, then the game cache lists only the open bill.
+    var turnedIn=new HuntBillItemSnapshot(Guid.NewGuid().ToString("N"),DateTime.UtcNow,NativeCompatibility.November.GameBuild,HuntBillRetentionPolicy.RunningCollectorVersion,"sdk",
+        [new((byte)done,ids[done],"absent_confirmed")]);
+    Check(!p.History.MarkEnded(p.Character,turnedIn),"a held end mark asked to be persisted");
+    await Task.Delay(5);
+    p.History.Observe(p.Character,[LkBillOf(open,[2,1],DateTime.UtcNow)]);
+    // Contact is lost (a network failure keeps the decision), then returns with the same decision.
+    p.PresenceError=new HttpRequestException("blocked");await p.Renew(Presence(current));
+    Check(p.ContactLost&&p.History.Holding&&p.Disk==disk,"the network failure dropped or wrote the held reads");
+    p.PresenceError=null;await Task.Delay(5);await p.Presence(Presence(current));
+    Check(p.Enabled&&!p.ContactLost,"contact did not return");
+    var sent=p.History.PrivateBills(p.Character,p.Floor);
+    var completed=LkKills(sent.SingleOrDefault(b=>b.BillTypeId==done));
+    Check(completed.SequenceEqual(all),$"the upload carries the turned-in bill at [{string.Join(",",completed)}], expected [{string.Join(",",all)}]");
+    var progressed=LkKills(sent.SingleOrDefault(b=>b.BillTypeId==open));
+    Check(progressed.Length>1&&progressed[0]==Math.Min(2,(int)targets[0].RequiredKills)&&progressed[1]==1,$"the open bill uploads [{string.Join(",",progressed)}]");
+    Check(p.Flushes==1&&!p.History.Holding&&p.Disk!=disk,"the held reads were not saved once on return");
+    Check(HuntSyncOutboxPolicy.Counts(p.History.PreparePrivateExport(p.Character)).Where(c=>c.Bill==done).Sum(c=>c.Kills)==all.Sum(),"the export lost the turned-in bill's kills");
+});
+// 0.0.126.1 consent (PP 12-07): under an explicit Site decision the retention box and the local Hunts flag are not consent, so
+// changing them keeps the grant floor. Before, a change during an outage restarted the floor at the return, past every kill
+// held or kept meanwhile, so a bill turned in during the outage still lost its kills. The Site's decisions still move it.
+async Task LkBoxTicks(Plugin p,bool on){p.LocalRetention(on);p.Tick();await Task.Delay(300);p.Tick();}
+async Task LkReturn(Plugin p){p.PresenceError=new HttpRequestException("blocked");await p.Renew(Presence(current));p.PresenceError=null;await Task.Delay(5);await p.Presence(Presence(current));}
+HuntBillItemSnapshot LkTurnedIn(int bill)=>new(Guid.NewGuid().ToString("N"),DateTime.UtcNow,NativeCompatibility.November.GameBuild,HuntBillRetentionPolicy.RunningCollectorVersion,"sdk",
+    [new((byte)bill,ids[bill],"absent_confirmed")]);
+await Case("LK5 the retention box or the local Hunts flag changed mid-outage keeps the floor: a bill turned in meanwhile uploads every kill (PP 12-07 consent)",async()=>{
+    const int done=18;var all=targets.Select(t=>(int)t.RequiredKills).ToArray();
+    foreach(var how in new[]{"box ticked","box ticked then unticked","local Hunts flag on then off"}){
+        using var p=new Plugin();await p.Presence(Presence(current));
+        Check(p.History.Observe(p.Character,[LkBillOf(done,[0,1],DateTime.UtcNow)]),how+": before the outage");
+        var floor=p.Floor;var fresh=p.HuntFresh;
+        p.Lapse();await Task.Delay(5);
+        p.History.Observe(p.Character,[LkBillOf(done,[1,1,1],DateTime.UtcNow)]);
+        if(how=="box ticked") await LkBoxTicks(p,true);
+        else if(how=="box ticked then unticked"){await LkBoxTicks(p,true);await LkBoxTicks(p,false);}
+        else{p.LocalHunts(true);p.LocalHunts(false);await Task.Delay(300);p.Tick();}
+        await Task.Delay(5);
+        p.History.Observe(p.Character,[LkBillOf(done,all,DateTime.UtcNow)]);
+        p.History.MarkEnded(p.Character,LkTurnedIn(done));
+        await LkReturn(p);
+        Check(p.Enabled&&!p.ContactLost,how+": contact did not return");
+        Check(p.HuntFresh==fresh&&p.Floor==floor,$"{how}: the floor moved ({floor:O} -> {p.Floor:O})");
+        var sent=LkKills(p.History.PrivateBills(p.Character,p.Floor).SingleOrDefault(b=>b.BillTypeId==done));
+        Check(sent.SequenceEqual(all),$"{how}: the upload carries the turned-in bill at [{string.Join(",",sent)}], expected [{string.Join(",",all)}]");
+    }
+});
+await Case("LK6 the Site turns Hunts OFF during the outage (the box changed too): nothing read in the lapse is uploaded, and Hunts ON again starts a new floor (PP 12-07 consent)",async()=>{
+    const int done=18;var all=targets.Select(t=>(int)t.RequiredKills).ToArray();
+    using var p=new Plugin();await p.Presence(Presence(current));
+    Check(p.History.Observe(p.Character,[LkBillOf(done,[0,1],DateTime.UtcNow)]),"before the outage");
+    var floor=p.Floor;var fresh=p.HuntFresh;
+    p.Lapse();await Task.Delay(5);
+    p.History.Observe(p.Character,[LkBillOf(done,[1,1,1],DateTime.UtcNow)]);
+    await LkBoxTicks(p,true);await LkBoxTicks(p,false);
+    await Task.Delay(5);p.History.Observe(p.Character,[LkBillOf(done,all,DateTime.UtcNow)]);
+    var last=DateTime.UtcNow;
+    await p.Presence(Presence(current,enabled:false));
+    Check(!p.Enabled&&!p.History.Holding&&p.History.HeldExport(p.Character) is null,"Hunts OFF: the outage reads are still held or the uploads still allowed");
+    await Task.Delay(20);await p.Presence(Presence(current));
+    Check(p.Enabled&&p.HuntFresh>fresh&&p.Floor>last,$"Hunts ON again kept the old floor ({floor:O} -> {p.Floor:O})");
+    Check(p.History.PrivateBills(p.Character,p.Floor).Length==0,"something read during the lapse is uploadable after the Site's OFF");
 });
 // 0.0.121 item 1 (PP ruling 12-06): an upload never carries a bill another build observed; the Site checks a bill's
 // catalog only when its version is the device's (personal-intake-routes.mjs:73-83), so one kept 0.0.119 bill refused it all.

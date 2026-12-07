@@ -53,6 +53,9 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.SyncReliabilityTes
 if ($LASTEXITCODE -ne 0) { throw 'Sync reliability fixtures failed.' }
 python (Join-Path $root 'tests/sync-reliability-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Sync reliability wiring failed.' }
+# 0.0.126.1 item 1: the real item-link poll clears Item links behind on a valid Gillions answer.
+python (Join-Path $root 'tests/item-link-poll-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Item-link poll fixtures failed.' }
 # Release A point 5: the outage suite must catch a broken retry schedule and contact gate.
 python (Join-Path $root 'tests/sync-reliability-mutation-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Outage suite mutation check failed.' }
