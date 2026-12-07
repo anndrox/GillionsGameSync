@@ -531,17 +531,17 @@ internal enum RouteChange : byte { None, Start, Finished, Zone, Bill, Pin, Skip,
 // 0.0.125 (PP ruling 3, Reviewer R3): what a Hunt Progress row click does. A target in the current plan: that leg, pinned
 // and flagged as the Hunts tab's flag does. A skipped target the planner can route: its stop key, pinned (the pin restores
 // it and the next plan starts with it). Anything else (finished, unroutable, unknown): nothing, so no pin is left behind.
-// A key shared by two bills (RouteStop.Keys) finds its stop, and the stop's own key is pinned.
+// 0.0.127 (design v9.1 section 2): a row finds its stop by (TargetId, MapId), as the route merges duplicate bill rows (a key
+// alone would miss the second bill's row); the stop's own key is pinned.
 internal static class HuntProgressChoice {
-    internal static (RouteLeg? Leg, string? Pin) Choose(HuntRoutePlan plan, RouteStop[] skipped, TeleportFares? fares, string key) {
-        var leg = plan.Legs.FirstOrDefault(leg => Matches(leg.Stop, key));
+    internal static (RouteLeg? Leg, string? Pin) Choose(HuntRoutePlan plan, RouteStop[] skipped, TeleportFares? fares, uint targetId, uint mapId) {
+        if (targetId == 0 || mapId == 0) return (null, null);
+        var leg = plan.Legs.FirstOrDefault(leg => leg.Stop.TargetId == targetId && leg.Stop.MapId == mapId);
         if (leg is not null) return (leg, leg.Stop.Key);
-        var stop = skipped.FirstOrDefault(stop => Matches(stop, key));
-        return stop is not null && fares is not null && stop.TerritoryId != 0 && stop.MapId != 0 && fares.Region(stop.TerritoryId) is not null
+        var stop = skipped.FirstOrDefault(stop => stop.TargetId == targetId && stop.MapId == mapId);
+        return stop is not null && fares is not null && stop.TerritoryId != 0 && fares.Region(stop.TerritoryId) is not null
             ? (null, stop.Key) : (null, null);
     }
-
-    private static bool Matches(RouteStop stop, string key) => stop.Key == key || (stop.Keys?.Contains(key) ?? false);
 }
 
 // Phase 2 (design section 3, "Hysteresis"): which target the game follows. The current target is kept until it is

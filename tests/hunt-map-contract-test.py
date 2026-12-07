@@ -112,15 +112,17 @@ assert map_plugin.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n
 authority_src=(root/'PermissionAuthority.cs').read_text(encoding='utf-8')
 assert authority_src.count('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        , "mapFlags"\n#endif') == 2
 public_ui_src=(root/'PluginPublicUi.cs').read_text(encoding='utf-8')
-assert '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n            SettingsGroup("Website map flags");' in public_ui_src
+# 0.0.127 (design v9.1 section 3.3): the setting is in the Settings page's Map group, labelled "Map flags from Gillions".
+assert '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        SettingsGroup("Map");' in public_ui_src
 assert 'MapFlagPolicy.PollBody(PluginVersion, itemLinksAllowed, pfAllowed, mapFlagsAllowed)' in p
 assert 'await ProcessMapFlagAsync(permit, pollDocument.RootElement, commandClock)' in p
-assert 'server:game-sync:receive:map-flag:v1' in map_flag and 'Map flags from the site' in map_flag
+assert 'server:game-sync:receive:map-flag:v1' in map_flag and 'Map flags from Gillions' in map_flag
 assert 'MapFlagCatalogValid(flag)' in map_plugin.split('using var request =',1)[0]
 assert 'MapFlagPermitted(permit)' in map_plugin.split('pending = personalHttp.SendAsync',1)[0]
 assert 'framework.RunOnFrameworkThread(() => {' in map_plugin
 assert 'new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY)' in map_plugin
-assert 'Gillions: flagged {r.Label} on your map.' in map_plugin
+# 0.0.127 (design v9.1 section 6.2): one chat line style, with the Gillions tag.
+assert 'chatGui.Print($"{r.Label} marked on your map.", "Gillions");' in map_plugin
 assert 'MobHuntTarget' not in map_plugin and 'Telepo' not in map_plugin and 'unsafe' not in map_plugin
 assert 'attempts.TryBegin(request.RequestId)' in map_flag and 'lock (gate)' in m
 assert 'EnableMapFlagRequests { get; set; } = true' in p

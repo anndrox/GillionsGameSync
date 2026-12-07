@@ -309,9 +309,19 @@ public sealed partial class Plugin : IDalamudPlugin {
         partyFinderContributor = PartyFinderContributorFactory.Create(partyFinderGui, partyFinderHttp, log,
             () => PartyFinderContributionEnabled, CapturePartyFinderSession, RecordDiagnostic);
         uiServerAddress = configuration.ServerUrl;
-        publicUi = new PublicGameSyncUi(DrawMainPublic, DrawPublicSettings, DrawPairingPublic, DrawHuntProgress,
-            huntProgress, () => configuration.LockHuntProgressPosition, () => QueueUiAction(()=>huntProgress.Close()),
-            !HasPairedSession && !configuration.OnboardingCompleted, IsTesting);
+        // 0.0.127 (design v9.1 section 3): one Gillions window. The first open after the update shows 600×460 once (UiV2Sized);
+        // "Open" and /gillionssync open the last page used (LastPage), Status the first time.
+        publicUi = new PublicGameSyncUi(DrawMainPublic, DrawPairingPublic, DrawHuntProgress,
+            huntProgress, () => configuration.LockHuntProgressPosition,
+            () => QueueUiAction(() => { configuration.LockHuntProgressPosition = !configuration.LockHuntProgressPosition; RequestConfigurationSave(); }),
+            () => QueueUiAction(()=>huntProgress.Close()),
+            page => QueueUiAction(() => { configuration.LastPage = (int)page; RequestConfigurationSave(); }),
+            () => QueueUiAction(() => { configuration.UiV2Sized = true; RequestConfigurationSave(); }),
+            Enum.IsDefined((GillionsPage)configuration.LastPage) ? (GillionsPage)configuration.LastPage : GillionsPage.Status,
+            !configuration.UiV2Sized, !HasPairedSession && !configuration.OnboardingCompleted, IsTesting);
+        // The pill font is optional: without an atlas (a host that has none) the pills use the normal font.
+        pillFont = pluginInterface.UiBuilder.FontAtlas?.NewDelegateFontHandle(build => Dalamud.Interface.ManagedFontAtlas.FontAtlasBuildToolkitUtilities.OnPreBuild(build,
+            toolkit => toolkit.AddDalamudDefaultFont(Math.Max(10f, Dalamud.Interface.UiBuilder.DefaultFontSizePx * .8f))));
         configuration.OwnedCharacters ??= new(StringComparer.Ordinal);
         configuration.CoverageGap ??= new();
         if (configuration.ActiveSession is null || !configuration.ActiveSession.IsValid(configuration.DeviceId, configuration.DeviceToken)) {
@@ -405,9 +415,10 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
     }
 
-    private void OpenSettings() { publicUi.ShowSettings(); settingsVisible = true; }
+    // 0.0.127: the Dalamud cog opens the Gillions window on Settings.
+    private void OpenSettings() { publicUi.ShowPage(GillionsPage.Settings); settingsVisible = true; }
 
-    // The installer's "Open" button: the same main window as /gillionssync with no argument.
+    // The installer's "Open" button: the same window as /gillionssync with no argument, on the last page used.
     private void OpenMain() { publicUi.ShowMain(); settingsVisible = publicUi.Visible; }
 
     // Pairing code is entered locally by the user in the plugin configuration UI.
@@ -1233,6 +1244,16 @@ public sealed partial class Plugin : IDalamudPlugin {
                     timing.MapStarted();
 #if GILLIONS_TEST_BUILD
                     var exact = BeginAwareHunt(r, commandClock);
+                    // 0.0.127 (design v9.1 section 2): the first plan flag for a stop the player just clicked shows no second
+                    // map; awareness above still ran, and a live sighting is still shown. Its point is kept for the Hunts page
+                    // and the arrival wait, and the command counts as shown, so it is not retried.
+                    if (HuntRouteClickTakes(r) && exact is null) {
+                        huntRouteWebsiteFlag = (r.TargetId, r.MapId);
+                        RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);
+                        timing.MapFinished();
+                        RecordDiagnostic($"Hunt map: command {r.RequestId[..8]} not shown; the player's click already flagged target ID {r.TargetId}.");
+                        return true;
+                    }
                     var opened = exact is not null ? OpenExactHuntFlag(r, exact) :
 #else
                     var opened =
@@ -2095,11 +2116,21 @@ public sealed partial class Plugin : IDalamudPlugin {
             uint targetNpcNameId = freshRows && plugin.objects.LocalPlayer?.TargetObject is IBattleNpc target
                 ? target.NameId : 0;
             var bills = plugin.huntLocal.TabBills;
-            string? siteMarkKey = freshRows && tick < bills.ExpiresAt && plugin.CurrentHuntTabPoint() is { } point
-                ? bills.Rows.FirstOrDefault(bill => bill.TargetId == point.TargetId && !bill.Target.Complete
-                    && sample.Rows.Contains(bill.Target))?.Target.Key
-                : null;
-            plugin.huntProgress.Update(show, territory, sample, tick, targetNpcNameId, siteMarkKey);
+            // 0.0.127 (design v9.1 sections 2 and 7): one row per target, from the same bill read; the website point and
+            // the followed target are matched to the merged row by (TargetId, MapId).
+            if (freshRows && tick < bills.ExpiresAt)
+                sample = sample with { Rows = HuntProgressMerge.Merge(sample.Rows, bills.Rows.Select(bill => new HuntProgressBill(bill.Target.Key,
+                    bill.TargetId, bill.MapId, bill.FateId, bill.Weekly, bill.Tier)).ToArray()) };
+            string? RowFor(uint targetId, uint mapId) => sample.Rows.FirstOrDefault(row => !row.Complete && row.TargetId == targetId && row.MapId == mapId)?.Key;
+            // The overlay takes the website point from here, so a row knows it can be flagged with the Gillions window closed.
+            var point = freshRows && tick < bills.ExpiresAt ? plugin.CurrentHuntTabPoint() : null;
+            plugin.huntOverlayPoint = point;
+            string? siteMarkKey = point is not null ? RowFor(point.TargetId, point.MapId) : null;
+            string? followedKey = null;
+#if GILLIONS_TEST_BUILD
+            if (freshRows && plugin.HuntRouteGold && plugin.HuntRouteFollowedStop() is { } stop) followedKey = RowFor(stop.TargetId, stop.MapId);
+#endif
+            plugin.huntProgress.Update(show, territory, sample, tick, targetNpcNameId, siteMarkKey, followedKey);
         });
         if (!uiRefreshPolicy.ShouldRefresh(settingsVisible, now)) return;
         uiState = new PluginUiSnapshot(
@@ -3204,6 +3235,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         pluginInterface.UiBuilder.Draw -= DrawSettings;
         pluginInterface.UiBuilder.OpenConfigUi -= OpenSettings;
         pluginInterface.UiBuilder.OpenMainUi -= OpenMain;
+        pillFont?.Dispose();
         publicUi.Dispose();
         commands.RemoveHandler(CommandName);
         partyFinderContributor.Dispose();
@@ -3236,6 +3268,9 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public bool ShowHuntProgress { get; set; }
     public bool LockHuntProgressPosition { get; set; }
     public bool OnboardingCompleted { get; set; }
+    // 0.0.127 (design v9.1 section 3): the one-time 600×460 fit of the one Gillions window, and the last page used.
+    public bool UiV2Sized { get; set; }
+    public int LastPage { get; set; }
     public HuntBillRetention HuntBills { get; set; } = new();
     // Hunt sync hotfix: acked counts and the grant hash only (see HuntSyncOutbox).
     public HuntSyncOutbox HuntSyncOutbox { get; set; } = new();

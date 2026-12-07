@@ -23,7 +23,7 @@ internal sealed class MapFlagRequest {
 internal static class MapFlagPolicy {
     internal const string PermissionKey = "mapFlags";
     internal const string Permission = "server:game-sync:receive:map-flag:v1";
-    internal const string Label = "Map flags from the site";
+    internal const string Label = "Map flags from Gillions";
     internal const string RequestType = "map_flag";
     internal const string Capability = "map_flag_v1";
     internal static bool Valid(MapFlagRequest request, DateTime now) =>

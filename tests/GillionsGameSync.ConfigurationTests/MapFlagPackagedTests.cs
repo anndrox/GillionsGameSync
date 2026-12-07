@@ -33,7 +33,7 @@ internal static class MapFlagPackagedTests {
         var policy = TypeOf("MapFlagPolicy");
         Check((string)policy.GetField("Permission", statics)!.GetRawConstantValue()! == "server:game-sync:receive:map-flag:v1",
             "exact device permission scope");
-        Check((string)policy.GetField("Label", statics)!.GetRawConstantValue()! == "Map flags from the site", "permission label");
+        Check((string)policy.GetField("Label", statics)!.GetRawConstantValue()! == "Map flags from Gillions", "permission label");
         var pluginType = TypeOf("Plugin");
         var plugin = RuntimeHelpers.GetUninitializedObject(pluginType);
         void Set(string name, object value) => pluginType.GetField(name, instance)!.SetValue(plugin, value);
