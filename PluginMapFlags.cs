@@ -35,7 +35,7 @@ public sealed partial class Plugin {
             r => framework.RunOnFrameworkThread(() => {
                 if (!MapFlagPermitted(permit) || !MapFlagPolicy.Valid(r, clock.UtcNow) || !MapFlagCatalogValid(r)) return false;
                 if (!huntMapGui.OpenMapWithMapLink(new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY))) return false;
-                chatGui.Print($"Gillions: flagged {r.Label} on your map.");
+                chatGui.Print($"{r.Label} marked on your map.", "Gillions");
                 return true;
             }));
         await CommitAsync(permit, _ => RecordDiagnostic($"Map flag: {result}."));

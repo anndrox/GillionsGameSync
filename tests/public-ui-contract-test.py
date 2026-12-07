@@ -8,14 +8,15 @@ plugin=(root/'Plugin.cs').read_text(encoding='utf-8')
 hunt=(root/'HuntBillLocalView.cs').read_text(encoding='utf-8')
 main=ui.split('private void DrawMainPublic()',1)[1].split('private void DrawPairingPublic()',1)[0]
 draw=ui.split('private void DrawHuntProgress()',1)[1]
-assert 'BeginTab' not in main
-assert all('BeginTabItem("'+tab+'")' in ui for tab in ['General','Hunts','Connection','Advanced'])
+assert 'BeginTabBar' not in main and 'BeginTabItem' not in main
+# 0.0.127 (design v9.1 section 3): one Gillions window with a page nav replaces Main and the Settings tabs.
+assert 'BeginTabBar' not in ui and 'BeginTabItem' not in ui and all('NavItem(GillionsPage.'+page+',active);' in ui for page in ['Hunts','Status','Settings','Support'])
 assert all(s in windows for s in ['WindowSystem','ImGuiCond.FirstUseEver','NoFocusOnAppearing','NoNavFocus','NoNavInputs','RespectCloseHotkey=false'])
 assert 'DisableFadeInFadeOut=true' in windows and 'override void OnClose' not in windows
 assert 'AlwaysAutoResize' not in windows
-assert 'drawHunts,new(300,180),new(220,100)' in windows
-assert 'drawMain,new(420,340),new(360,220)' in windows
-assert 'drawSettings,new(520,460),new(420,260)' in windows
+assert 'drawHunts,new(300,180),new(220,60)' in windows
+assert 'drawMain,new(600,460),new(520,340)' in windows
+assert 'drawSettings' not in windows
 assert 'drawPairing,new(460,520),new(400,300)' in windows
 assert 'MinimumSize=minimum' in windows and 'Size=size;' in windows
 assert 'Reconnect requests new authorization; saved history is not erased.' in ui
@@ -24,11 +25,17 @@ assert 'hunts.Flags = locked() ? hunts.Flags | ImGuiWindowFlags.NoMove' in windo
 assert 'huntWindow.Observe(requestedOpen,hunts.IsOpen' in windows
 assert not re.search(r'SetNextWindowPos|SetWindowFocus|SetNextWindowFocus|SetKeyboardFocus',windows+ui)
 assert not re.search(r'MapLink|OpenMap|SyncAsync|GetExcelSheet|PlayerState|ContentId|ReadLocal|Request\(',draw)
+# 0.0.127 (design v9.1 section 7), the new boundary, recorded deliberately: an overlay row click opens the map, but only
+# through QueueUiAction (ClickHuntRow, defined before the overlay draw), never from the draw itself.
+assert draw.count('QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));') == 1
+click=ui.replace('\r\n','\n').split('private void ClickHuntRow(',1)[1].split('\n    }\n',1)[0]
+assert ui.index('private void ClickHuntRow(') < ui.index('private void DrawHuntProgress()')
+assert not re.search(r'MapLink|OpenMap',click) and 'ClickHuntTarget(targetId,mapId,name,fateId);' in click
 assert 'configuration.ShowHuntProgress=show' in ui and 'configuration.LockHuntProgressPosition=locked' in ui
 assert not re.search(r'configuration\.(Contribute|Enable.*Contribution|SyncPersonal|ShareHuntRouting|AutomaticallyShowHuntMap)\w*\s*=',ui)
 assert 'PrivacyUrl' in ui and '+"/gillions-sync"' in ui
-assert 'publicUi.ShowSettings()' in plugin and 'publicUi.ShowPairing()' in plugin
-assert 'PublicConnectionPresentation.PairingUrl(uiServerAddress)' in ui and 'Next pairing destination:' in ui
+assert 'publicUi.ShowPage(GillionsPage.Settings)' in plugin and 'publicUi.ShowPairing()' in ui
+assert 'PublicConnectionPresentation.PairingUrl(uiServerAddress)' in ui and '"Next pairing destination"' in ui
 assert 'Use default pairing destination' in ui and 'DrawActionFeedback(pairing:true)' in ui
 assert 'PublicConnectionPresentation.PairingOrigin(uiServerAddress); uiPairingCode' in plugin
 fate_view=(root/'FateLocalView.cs').read_text()
@@ -42,7 +49,9 @@ assert 'bool complete = false' in progress # item coverage does not prove curren
 assert 'No current Hunt targets could be verified from this read. Bill state is unknown.' in progress
 assert 'target.MapId > 0' in progress and 'target.PlaceNameId > 0' in progress
 assert 'ReadEnabled => policy.RetentionEnabled || ProgressRequested' in hunt
-hunts_tab = ui.split('ImGui.BeginTabItem("Hunts")', 1)[1].split('ImGui.EndTabItem()', 1)[0]
+page=(root/'PluginHuntsPage.cs').read_text(encoding='utf-8').replace('\r\n','\n')
+hunts_tab = page.split('private void DrawHuntsPage() {', 1)[1].split('\n    }\n', 1)[0]
+assert 'fateLocal.RequestHunts();' in hunts_tab and 'RequestWatchedFateMarkers();' in hunts_tab
 assert 'Volatile.Write(ref huntTabRequestedUntil, Environment.TickCount64 + 1000)' in hunts_tab
 assert re.search(r'huntLocal\.ProgressRequested = configuration\.ShowHuntProgress\s*\|\| Environment\.TickCount64 < Volatile\.Read\(ref huntTabRequestedUntil\)', plugin)
 assert 'CoveragePayload(string key, DateTime now) => policy.RetentionEnabled' in hunt

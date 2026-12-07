@@ -10,8 +10,12 @@ internal static class HuntWindowPackagedTests {
         var type=assembly.GetType("GillionsGameSync.PublicGameSyncUi",true)!;
         var state=Activator.CreateInstance(assembly.GetType("GillionsGameSync.HuntProgressState",true)!,true)!;
         Action noop=()=>{};
+        // 0.0.127 (design v9.1 section 3): one Gillions window with a page nav; no separate Settings window.
+        var pageType=assembly.GetType("GillionsGameSync.GillionsPage",true)!;
         using var ui=(IDisposable)Activator.CreateInstance(type,nonpublic,null,
-            [noop,noop,noop,noop,state,(Func<bool>)(()=>false),noop,false,testing],null)!;
+            [noop,noop,noop,state,(Func<bool>)(()=>false),noop,noop,
+             Delegate.CreateDelegate(typeof(Action<>).MakeGenericType(pageType),typeof(HuntWindowPackagedTests).GetMethod(nameof(IgnorePage),BindingFlags.NonPublic|BindingFlags.Static)!.MakeGenericMethod(pageType)),
+             noop,Enum.ToObject(pageType,0),false,false,testing],null)!;
         var hunts=(Window)type.GetField("hunts",nonpublic)!.GetValue(ui)!;
         int checks=0;
         void Check(bool value,string message) { checks++; if(!value) throw new InvalidOperationException(message); }
@@ -19,16 +23,15 @@ internal static class HuntWindowPackagedTests {
             "Hunt Progress must be resizable, scrollable and use normal saved geometry.");
         Check(hunts.Size==new Vector2(300,180)&&hunts.SizeCondition==ImGuiCond.FirstUseEver,
             "Hunt initial dimensions must apply only on first use, never on every open/frame.");
-        Check(hunts.SizeConstraints is { } bounds&&bounds.MinimumSize==new Vector2(220,100)
+        Check(hunts.SizeConstraints is { } bounds&&bounds.MinimumSize==new Vector2(220,60)
             &&bounds.MaximumSize==new Vector2(float.MaxValue,float.MaxValue),
             "Hunt Progress requires a readable scaled minimum without a fixed maximum.");
         var passive=ImGuiWindowFlags.NoFocusOnAppearing|ImGuiWindowFlags.NoNavFocus|ImGuiWindowFlags.NoNavInputs;
         Check((hunts.Flags&passive)==passive&&!hunts.RespectCloseHotkey&&hunts.DisableWindowSounds&&hunts.DisableFadeInFadeOut,
             "Manual resize must preserve passive overlay/focus/sound boundaries.");
-        Check(hunts.WindowName=="Hunt Progress###GillionsHuntProgress"+(testing?"Test":""), "Hunt geometry must be channel-separated, with Public identity unchanged.");
+        Check(hunts.WindowName=="Hunts###GillionsHuntProgress"+(testing?"Test":""), "Hunt geometry must be channel-separated, with Public identity unchanged.");
         foreach(var (name,size,minimum,id,saved) in new[]{
-            ("main",new Vector2(420,340),new Vector2(360,220),"Gillions Game Sync","GillionsGameSync"),
-            ("settings",new Vector2(520,460),new Vector2(420,260),"Gillions Settings","GillionsSettings"),
+            ("main",new Vector2(600,460),new Vector2(520,340),"Gillions Game Sync","GillionsGameSync"),
             ("pairing",new Vector2(460,520),new Vector2(400,300),"Welcome to Gillions","GillionsPairing")}) {
             var window=(Window)type.GetField(name,nonpublic)!.GetValue(ui)!;
             Check((window.Flags&(ImGuiWindowFlags.AlwaysAutoResize|ImGuiWindowFlags.NoResize|ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoScrollbar))==0,
@@ -38,6 +41,8 @@ internal static class HuntWindowPackagedTests {
                 name+" must repair previously saved narrow widths using standard constraints.");
             Check(window.WindowName==id+(testing?" [TESTING]":"")+"###"+saved+(testing?"Test":""),name+" must isolate saved geometry without changing Public identity.");
         }
+        Check(type.GetField("settings",nonpublic) is null,"0.0.127: Settings is a page of the one Gillions window, not a second window.");
         Console.WriteLine($"Exact packaged windows: {checks} geometry/persistence/passive/manual-sizing checks PASS; no live UI or game invocation.");
     }
+    private static void IgnorePage<T>(T page) { }
 }

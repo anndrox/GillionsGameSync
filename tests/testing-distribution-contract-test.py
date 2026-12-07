@@ -23,13 +23,21 @@ accepted=subprocess.check_output(['git','show',public+':PublicExperience.cs'],cw
 # Only substitute the frozen baseline after verifying the approved replacement.
 reviewed_hunt_state = hunt_progress_state(experience)
 assert sha256(reviewed_hunt_state.encode('utf-8')).hexdigest() == (
-    'e9ba24b5729dc25d03b51eafe79d6b087bfe6a0a968ec9a6384f2305676d9058'
+    'c03b60d95ada61e9e4cc6dbda1fdcaeedc070c5b0d945402dee6e0bc5c887303'
 ), 'HuntProgressState changed; review the exact class and update its pin.'
 experience = experience.replace(reviewed_hunt_state, hunt_progress_state(accepted), 1)
 # The existing bill NPC identifier is carried only in the local display model.
 npc_name_id = '    internal uint NpcNameId { get; init; }\n'
 assert experience.count(npc_name_id) == 1
 experience = experience.replace(npc_name_id, '')
+# 0.0.127 (design v9.1 sections 2 and 7): the overlay's row model gains the target behind each row, one row per target
+# (HuntProgressMerge) and the hold-still rule (HuntRowHold). Presentation only: reverse exactly these two additions.
+row_target = experience[experience.index('    // 0.0.127 (design v9.1 section 2): the target behind the row'):experience.index('    internal string Bills { get; init; } = "";\n') + len('    internal string Bills { get; init; } = "";\n')]
+assert experience.count(row_target) == 1 and row_target.count('\n') == 7
+experience = experience.replace(row_target, '')
+row_merge = experience[experience.index('\n// 0.0.127 (design v9.1 sections 2 and 7): one overlay row per target.'):experience.index('internal sealed record HuntProgressSnapshot(')]
+assert experience.count(row_merge) == 1 and 'internal sealed class HuntRowHold<T> where T : class {' in row_merge and 'internal static class HuntProgressMerge {' in row_merge
+experience = experience.replace(row_merge, '')
 # Owner-approved with the per-list Collections send (Partner, 2026-11-17): the window also shows the Sync now results
 # that name sections ("not ready", "paused"), in the exact shape SyncSectionReport.Message builds. Only that one switch arm
 # differs from the accepted file outside the PublicHealth record.
@@ -87,17 +95,17 @@ def without_tab_projection(text):
     return head+start+territory_lookup+progress_end+tail
 assert without_tab_projection(hunt).replace('NativeCompatibility.SupportsRuntime(NativeFamily.Hunt, GameVersion())',
                     'PersonalObservationCompatibility.Supports(GameVersion(), typeof(MobHunt).Assembly.GetName().Version?.ToString())')==without_tab_projection(accepted_hunt)
-windows=(r/'PublicGameSyncUi.cs').read_text(encoding='utf-8')
-normalized=windows.replace('        string idSuffix=testing ? "Test" : "";\n','').replace('+idSuffix','')
-# Owner-reported duplicate windows after Reconnect -> Finish (2026-10-24): only FinishPairing may differ.
-normalized=normalized.replace('    // A reconnect started from Settings returns there; only first-run onboarding\n'
-    '    // opens the main window, so finishing never stacks a second Gillions window.\n'
-    '    internal void FinishPairing() { pairing.IsOpen=false; if(!settings.IsOpen) main.IsOpen=true; }',
-    '    internal void FinishPairing() { pairing.IsOpen=false; main.IsOpen=true; }')
-assert normalized==subprocess.check_output(['git','show',public+':PublicGameSyncUi.cs'],cwd=r).decode().replace('\r\n','\n')
+# 0.0.127 (design v9.1 section 3, owner-approved build 2026-12-07): one Gillions window with a page nav replaces Main and
+# Settings, and the Hunt overlay fits its rows (owner ruling B). The window file is rewritten and reviewed whole
+# (Reviewer 1), so it is pinned by its LF-normalized hash instead of the 43a86941 projection; any change needs review.
+windows=(r/'PublicGameSyncUi.cs').read_bytes().replace(b'\r\n',b'\n')
+assert sha256(windows).hexdigest()=='f9ef3013f81a90c3db38520c5851e9dc927898c0ccdce1cb12c24823f80bc189', \
+    'PublicGameSyncUi.cs changed; review the window file and update its pin.'
 ui=(r/'PluginPublicUi.cs').read_text(encoding='utf-8')
-for phrase in ['Reconnect Game Sync','You already have a saved pairing.','shorter windows scroll']:
+# "Window placement and resizing follow Dalamud... shorter windows scroll" is removed by design v9.1 section 3.3.
+for phrase in ['Reconnect Game Sync','You already have a saved pairing.']:
     assert phrase in ui
+assert 'shorter windows scroll' not in ui
 plugin=(r/'Plugin.cs').read_text(encoding='utf-8')
 pair=plugin.split('private async Task PairAsync()',1)[1].split('private ',1)[0]
 assert pair.index('!NativeProduct.RequestOrigin(origin)') < pair.index('configuration.PairingRequired = true;')

@@ -18,6 +18,8 @@ internal sealed record HuntTabBills(HuntTabBillRow[] Rows, bool EmptyConfirmed, 
 internal sealed record HuntTabMapPoint(uint TargetId, uint MapId, uint World, uint Territory, uint PlayerMap, uint Instance,
     MapLinkPayload Link, WebsiteResponseClock Clock, DateTime ExpiresAt) {
     internal DateTime? RelayUntil { get; init; }
+    // 0.0.127 (design v9.1 section 2): a live sighting (the exact B-rank link or a Sonar relay), not the website's usual area.
+    internal bool Exact { get; init; }
     internal bool AppliesTo(uint world, uint territory, uint map, uint instance) =>
         World != 0 && World == world && Territory == territory && PlayerMap == map && Instance == instance
         && Clock.Unexpired(ExpiresAt);
@@ -33,6 +35,8 @@ public sealed partial class Plugin {
     private long huntTabRequestedUntil;
     private volatile HuntsTabView huntTab = HuntsTabView.Empty;
     private HuntTabMapPoint? huntTabMap;
+    // 0.0.127: the website point PublishUiState last read, for the overlay's draw (framework thread writes, draw reads).
+    private volatile HuntTabMapPoint? huntOverlayPoint;
 
     private void RememberHuntTabMap(HuntMapRequest request, MapLinkPayload link, WebsiteResponseClock clock) {
 #if GILLIONS_TEST_BUILD
@@ -41,15 +45,60 @@ public sealed partial class Plugin {
 #else
         DateTime? relayUntil = null;
 #endif
+        // 0.0.127: a link that is not the command's own point is a live sighting (callers pass the exact link or the relay).
+        var own = new MapLinkPayload(request.TerritoryId, request.MapId, request.MapX, request.MapY);
+        bool exact = link.RawX != own.RawX || link.RawY != own.RawY;
         if (huntTabMap is { } previous && previous.Matches(request.TargetId, request.MapId)
-            && previous.Clock == clock && previous.RelayUntil == relayUntil
+            && previous.Clock == clock && previous.RelayUntil == relayUntil && previous.Exact == exact
             && previous.Link.RawX == link.RawX && previous.Link.RawY == link.RawY
             && previous.AppliesTo(playerState.CurrentWorld.RowId, clientState.TerritoryType, clientState.MapId, clientState.Instance)) return;
         huntTabMap = new(request.TargetId, request.MapId, playerState.CurrentWorld.RowId,
             clientState.TerritoryType, clientState.MapId, clientState.Instance, link, clock, request.ExpiresAtUtc) {
-            RelayUntil = relayUntil
+            RelayUntil = relayUntil, Exact = exact
         };
     }
+
+    // 0.0.127 (design v9.1 sections 2 and 6): one map and one chat line for a Hunts row click (page or overlay) or a B-rank
+    // or FATE flag. Framework thread (QueueUiAction). The first source that exists:
+    // - while Gillions follows: a live sighting the website holds, the linked FATE while it is up, the route leg's own point
+    //   (legLink), then the website's usual-area point, so clicking never swaps a precise flag for a coarser one;
+    // - otherwise: the website's current point for the target (any kind), the linked FATE while it is up, then legLink.
+    // None: noPoint is printed when given (a route leg), else nothing happens (the row draws no click).
+    private bool FlagHuntTarget(uint targetId, uint mapId, string name, uint fateId, bool following,
+        MapLinkPayload? legLink = null, string? noPoint = null) {
+        var point = CurrentHuntTabPoint() is { } current && current.Matches(targetId, mapId) ? current : null;
+        MapLinkPayload? link = following
+            ? (point is { Exact: true } ? point.Link : LiveFateLink(fateId, mapId) ?? legLink ?? point?.Link)
+            : point?.Link ?? LiveFateLink(fateId, mapId) ?? legLink;
+        if (link is null) {
+            if (noPoint is not null) chatGui.Print(noPoint, "Gillions");
+            return false;
+        }
+        if (!huntMapGui.OpenMapWithMapLink(link)) {
+            chatGui.Print($"{name}: couldn't open the map.", "Gillions");
+            return false;
+        }
+        chatGui.Print(point is { Exact: true } && ReferenceEquals(link, point.Link) ? $"{name}: sighting marked on your map." : $"{name} marked on your map.", "Gillions");
+        return true;
+    }
+
+    // The linked FATE's live position, while it is up on the player's own map (the same checks as the FATE flag).
+    private MapLinkPayload? LiveFateLink(uint fateId, uint mapId) {
+        var snapshot = fateLocal.Hunts;
+        if (fateId == 0 || snapshot.Map != mapId || !fateLocal.CanFlag(snapshot)) return null;
+        var row = Array.Find(snapshot.Rows, candidate => candidate.Id == fateId);
+        if (row?.Position is not { } position || !HuntsFateRow.ValidPosition(position)) return null;
+        var territory = snapshot.Context!.Territory;
+        var map = dataManager.GetExcelSheet<Map>().GetRowOrDefault(snapshot.Map);
+        if (map is not { SizeFactor: > 0 } || map.Value.TerritoryType.RowId != territory) return null;
+        return new MapLinkPayload(territory, snapshot.Map, (int)Math.Round(position.X * 1000), (int)Math.Round(position.Z * 1000));
+    }
+
+    private string HuntBillName(string key) =>
+        huntLocal.TabBills.Rows.FirstOrDefault(row => row.Target.Key == key)?.Target.Name ?? "That target";
+
+    private uint HuntBillFate(uint targetId, uint mapId) =>
+        huntLocal.TabBills.Rows.FirstOrDefault(row => row.TargetId == targetId && row.MapId == mapId)?.FateId ?? 0;
 
     private HuntTabMapPoint? CurrentHuntTabPoint() {
         if (!HuntReceivingEnabled || !clientState.IsLoggedIn || !playerState.IsLoaded
@@ -87,130 +136,9 @@ public sealed partial class Plugin {
         return new(travelStatus, huntLocal.TabBills, marks.ToArray(), point);
     }
 
-    private void DrawHuntsTab(HuntsTabView view, HuntsFates fates) {
-        if (view.Location.Length > 0 && view.Location != LocationUploadPresentation.Sent) Label(view.Location);
-        long tick = Environment.TickCount64;
-        ImGui.PushStyleColor(ImGuiCol.PlotHistogram, new Vector4(.28f, .41f, .55f, 1));
-        DrawBillTargets(view, fates, tick);
-#if GILLIONS_TEST_BUILD
-        DrawHuntRoute(view.Bills, tick);
-#endif
-        DrawBRankMarks(view.Marks);
-        DrawFatesHere(fates, tick);
-        ImGui.PopStyleColor();
-    }
-
-    private void DrawBillTargets(HuntsTabView view, HuntsFates fates, long tick) {
-        var bills = view.Bills;
-        if (tick >= bills.ExpiresAt || bills.EmptyConfirmed || bills.Rows.Length == 0) return;
-        DrawHuntTabHeading("Hunt bill targets");
-        foreach (var group in bills.Rows.GroupBy(row => (row.Weekly, row.BillId, row.OrderId, row.Tier))
-            .OrderBy(group => group.Key.Weekly).ThenBy(group => group.Key.BillId)) {
-            ImGui.PushID(group.Key.BillId);
-            Label(group.Key.Weekly ? "Weekly bill" : $"Daily bill · Tier {group.Key.Tier}");
-            if (BeginHuntRows("Bill targets", true)) {
-                foreach (var row in group) {
-                    ImGui.PushID(row.Target.Key);
-                    ImGui.TableNextRow();
-                    ImGui.TableNextColumn();
-                    bool fateLinked = !string.IsNullOrWhiteSpace(row.FateName);
-                    var fate = fateLinked ? Array.Find(fates.Rows, candidate => candidate.Id == row.FateId) : null;
-                    if (fateLinked) {
-                        DrawHuntBadge("FATE", true);
-                        ImGui.SameLine();
-                    }
-                    DrawHuntName(row.Target.Name, row.Zone);
-                    ImGui.TableNextColumn();
-                    ImGui.ProgressBar((float)row.Target.Current / row.Target.Required, new Vector2(-1, 0),
-                        $"{row.Target.Current}/{row.Target.Required} kills");
-                    ImGui.TableSetColumnIndex(3);
-                    var point = view.Point?.Matches(row.TargetId, row.MapId) == true ? view.Point : null;
-                    if (point is null && fate is { Position: not null }) DrawFateMapButton(fates, fate);
-                    else DrawHuntTabMapButton(point);
-                    if (fate is not null) {
-                        ImGui.TableNextRow();
-                        ImGui.TableNextColumn();
-                        ImGui.Indent(ImGui.GetFontSize());
-                        DrawHuntName(row.FateName!, fates.Zone, FateLevel(fate));
-                        ImGui.Unindent(ImGui.GetFontSize());
-                        ImGui.TableNextColumn();
-                        DrawFateProgress(fate, "FATE ");
-                        ImGui.TableNextColumn();
-                        DrawHuntCellText(fate.TimeLeft(tick));
-                    }
-                    ImGui.PopID();
-                }
-                ImGui.EndTable();
-            }
-            ImGui.PopID();
-        }
-    }
-
-    private void DrawBRankMarks(HuntTabMark[] marks) {
-        if (marks.Length == 0) return;
-        DrawHuntTabHeading("B-rank marks");
-        if (!BeginHuntRows("B-rank rows", false)) return;
-        foreach (var mark in marks) {
-            ImGui.PushID((int)mark.TargetId);
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            DrawHuntBadge("B", false);
-            ImGui.SameLine();
-            DrawHuntName(mark.Name, mark.Zone);
-            ImGui.TableNextColumn();
-            DrawHuntCellText(mark.SeenAt is { } seen ? LastSeenLabel(seen, DateTime.UtcNow) : "Last seen unknown");
-            ImGui.TableNextColumn();
-            DrawHuntTabMapButton(mark.Point);
-            ImGui.PopID();
-        }
-        ImGui.EndTable();
-    }
-
-    private void DrawFatesHere(HuntsFates snapshot, long tick) {
-        if (snapshot.Rows.Length == 0) return;
-        DrawHuntTabHeading("FATEs here");
-        if (!snapshot.Complete && ImGui.IsItemHovered()) ImGui.SetTooltip("Some FATE details are unavailable.");
-        if (!BeginHuntRows("Local FATE rows", true)) return;
-        for (int index = 0; index < snapshot.Rows.Length; index++) {
-            var row = snapshot.Rows[index];
-            ImGui.PushID(index);
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            bool watched = false;
-#if GILLIONS_TEST_BUILD
-            watched = IsWatchedFate(row.Id, tick);
-#endif
-            if (watched) {
-                DrawWatchedFateStar();
-                ImGui.SameLine();
-            }
-            DrawHuntName(row.Name, snapshot.Zone, FateLevel(row), watched);
-            ImGui.TableNextColumn();
-            DrawFateProgress(row, "");
-            ImGui.TableNextColumn();
-            DrawHuntCellText(row.TimeLeft(tick));
-            ImGui.TableNextColumn();
-            DrawFateMapButton(snapshot, row);
-            ImGui.PopID();
-        }
-        ImGui.EndTable();
-    }
-
-    private static bool BeginHuntRows(string id, bool progress) {
-        if (!ImGui.BeginTable(id, progress ? 4 : 3, ImGuiTableFlags.SizingFixedFit)) return false;
-        ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthStretch);
-        if (progress) ImGui.TableSetupColumn("Progress", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFontSize() * 5);
-        ImGui.TableSetupColumn("Time", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFontSize() * (progress ? 6 : 10));
-        ImGui.TableSetupColumn("Map", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
-        return true;
-    }
-
     private static string FateLevel(HuntsFateRow row) => row.Level is { } level ? $"Level {level}" : "Level unknown";
 
-    private static void DrawWatchedFateStar() {
-        float size = ImGui.GetTextLineHeight();
-        var center = ImGui.GetCursorScreenPos() + new Vector2(size / 2, ImGui.GetFrameHeight() / 2);
-        var ink = ImGui.GetWindowDrawList();
+    private static void DrawWatchedFateStar(ImDrawListPtr ink, Vector2 center, float size) {
         uint colour = ImGui.GetColorU32(new Vector4(.95f, .77f, .37f, 1));
         Vector2 Tip(int i, float radius) {
             float angle = (i * MathF.PI / 5) - MathF.PI / 2;
@@ -221,62 +149,13 @@ public sealed partial class Plugin {
             ink.AddTriangleFilled(center, Tip(i, .43f), inner, colour);
             ink.AddTriangleFilled(center, inner, Tip(i + 2, .43f), colour);
         }
-        ImGui.Dummy(new Vector2(size, ImGui.GetFrameHeight()));
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Watched");
     }
 
-    private static void DrawHuntName(string name, string zone, string? level = null, bool watched = false) {
-        DrawHuntCellText(name);
-        if (!ImGui.IsItemHovered()) return;
-        ImGui.BeginTooltip();
-        ImGui.TextUnformatted(name);
-        ImGui.TextUnformatted(zone);
-        if (level is not null) ImGui.TextUnformatted(level);
-        if (watched) ImGui.TextUnformatted("Watched");
-        ImGui.EndTooltip();
-    }
-
-    private static void DrawHuntCellText(string text) {
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted(text);
-    }
-
-    private static void DrawFateProgress(HuntsFateRow row, string prefix) {
-        if (row.State == "preparing") ImGui.PushStyleVar(ImGuiStyleVar.Alpha, ImGui.GetStyle().Alpha * .6f);
-        if (row.Progress is { } progress)
-            ImGui.ProgressBar(progress / 100f, new Vector2(-1, 0), $"{prefix}{progress}%");
-        else {
-            DrawHuntCellText("Unknown");
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Progress unavailable");
-        }
-        if (row.State == "preparing") ImGui.PopStyleVar();
-    }
-
-    private static bool DrawFlagButton(bool disabled) {
-        float size = ImGui.GetFrameHeight();
-        ImGui.BeginDisabled(disabled);
-        bool clicked = ImGui.Button("##Flag on map", new Vector2(size));
-        var start = ImGui.GetItemRectMin() + new Vector2(size * .31f, size * .27f);
-        var ink = ImGui.GetWindowDrawList();
-        uint colour = ImGui.GetColorU32(ImGuiCol.Text);
-        ink.AddLine(start, start + new Vector2(0, size * .49f), colour, Math.Max(1, size * .065f));
-        ink.AddTriangleFilled(start, start + new Vector2(size * .45f, size * .13f),
-            start + new Vector2(0, size * .27f), colour);
-        ImGui.EndDisabled();
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.SetTooltip("Flag on map");
-        return clicked;
-    }
-
-    private void DrawFateMapButton(HuntsFates snapshot, HuntsFateRow row) {
-        if (DrawFlagButton(row.Position is null) && row.Position is { } position)
-            QueueUiAction(() => {
-                if (!fateLocal.CanFlag(snapshot) || !HuntsFateRow.ValidPosition(position)) return;
-                var territory = snapshot.Context!.Territory;
-                var map = dataManager.GetExcelSheet<Map>().GetRowOrDefault(snapshot.Map);
-                if (map is not { SizeFactor: > 0 } || map.Value.TerritoryType.RowId != territory) return;
-                huntMapGui.OpenMapWithMapLink(new MapLinkPayload(territory, snapshot.Map,
-                    (int)Math.Round(position.X * 1000), (int)Math.Round(position.Z * 1000)));
-            });
+    // 0.0.127: the FATEs-here row click (framework thread): the FATE's live position, one map and one chat line.
+    private void FlagFate(ushort fateId, uint mapId, string name) {
+        if (LiveFateLink(fateId, mapId) is not { } link) return;
+        if (!huntMapGui.OpenMapWithMapLink(link)) { chatGui.Print($"{name}: couldn't open the map.", "Gillions"); return; }
+        chatGui.Print($"{name} marked on your map.", "Gillions");
     }
 
     private static string LastSeenLabel(DateTime seen, DateTime now) {
@@ -284,44 +163,5 @@ public sealed partial class Plugin {
         if (age.TotalMinutes < 1) return "Last seen <1 min ago";
         if (age.TotalHours < 1) return $"Last seen {(int)age.TotalMinutes} min ago";
         return $"Last seen {seen.ToLocalTime():t}";
-    }
-
-    private static void DrawHuntTabHeading(string text) {
-        ImGui.Spacing();
-        var start = ImGui.GetCursorScreenPos();
-        var padding = ImGui.GetStyle().FramePadding;
-        var size = new Vector2(ImGui.GetContentRegionAvail().X, ImGui.GetTextLineHeight() + 2 * padding.Y);
-        var ink = ImGui.GetWindowDrawList();
-        ink.AddRectFilled(start, start + size, ImGui.GetColorU32(new Vector4(.14f, .18f, .23f, 1)));
-        ink.AddText(start + padding, ImGui.GetColorU32(ImGuiCol.Text), text);
-        ImGui.Dummy(size);
-    }
-
-    private static void DrawHuntBadge(string text, bool fate) {
-        var start = ImGui.GetCursorScreenPos();
-        float height = ImGui.GetTextLineHeight();
-        float padding = height / 4;
-        float iconWidth = fate ? height * .65f : 0;
-        var size = new Vector2(ImGui.CalcTextSize(text).X + 2 * padding + iconWidth, height + 2);
-        var ink = ImGui.GetWindowDrawList();
-        uint colour = ImGui.GetColorU32(fate ? new Vector4(.88f, .78f, 1, 1) : new Vector4(.62f, .82f, 1, 1));
-        ink.AddRectFilled(start, start + size, ImGui.GetColorU32(new Vector4(.15f, .17f, .23f, 1)), 3);
-        ink.AddRect(start, start + size, colour, 3);
-        if (fate) {
-            var center = start + new Vector2(padding + height / 4, size.Y / 2);
-            var x = new Vector2(height / 5, 0);
-            var y = new Vector2(0, height / 5);
-            ink.AddQuadFilled(center - x, center - y, center + x, center + y, colour);
-        }
-        ink.AddText(start + new Vector2(padding + iconWidth, 1), colour, text);
-        ImGui.Dummy(size);
-    }
-
-    private void DrawHuntTabMapButton(HuntTabMapPoint? point) {
-        if (DrawFlagButton(point is null || !point.Clock.Unexpired(point.ExpiresAt) || point.RelayUntil <= DateTime.UtcNow)
-            && point is not null)
-            QueueUiAction(() => {
-                if (ReferenceEquals(point, CurrentHuntTabPoint())) huntMapGui.OpenMapWithMapLink(point.Link);
-            });
     }
 }

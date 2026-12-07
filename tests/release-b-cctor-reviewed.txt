@@ -60,6 +60,7 @@ GillionsGameSync.HuntBillRetentionPolicy+<>c	static fields: <>c,Func`1,Func`2
 GillionsGameSync.HuntKillLedger+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntMapPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntMonsterName+<>c	static fields: <>c,SpanAction`2
+GillionsGameSync.HuntProgressMerge+<>c	static fields: <>c,Func`2 (lambda cache; 0.0.127 overlay merge; reads no service or game memory)
 GillionsGameSync.HuntProgressSnapshot	static fields: HuntProgressSnapshot
 GillionsGameSync.HuntProgressState+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntRoutePlan	0.0.122: static fields: HuntRoutePlan (the empty plan); no Dalamud service or game memory
