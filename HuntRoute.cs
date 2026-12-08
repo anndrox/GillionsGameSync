@@ -137,6 +137,26 @@ internal sealed record RouteLeg(RouteStop Stop, int Group, RouteAetheryte? Entry
         return Stop.Points.MinBy(point => point.To(from));
     }
 }
+// 0.0.127.1 (owner 12-08: a bill row's flag must put a flag on the map): a bill target's own spawn points with no route leg
+// (bill order, or a target the planner left out). The same points a route stop gets (HuntRouteInputFrom): a hunt FATE
+// target's FATE area, else the target's points, each only when the file's map is the bill's map. Flagged like "Flag next"
+// without an entry aetheryte: the point nearest the player when on that map, else the middle of the points (Medoid).
+internal static class HuntBillSpawn {
+    internal static (RoutePoint[] Points, bool FateArea) Points(HuntSpawnFile? spawns, uint targetId, uint mapId, uint fateId) {
+        if (spawns is null || targetId == 0 || mapId == 0) return ([], false);
+        if (fateId != 0 && spawns.Fates.GetValueOrDefault(fateId) is { } fate && fate.MapId == mapId) return ([fate.Area], true);
+        if (spawns.Targets.GetValueOrDefault(targetId) is { } target && target.MapId == mapId) return (target.Points, false);
+        return ([], false);
+    }
+
+    internal static RoutePoint? Point(HuntSpawnFile? spawns, uint targetId, uint mapId, uint fateId, uint playerMap, RoutePoint? player) {
+        var points = Points(spawns, targetId, mapId, fateId).Points;
+        if (points.Length == 0) return null;
+        var point = playerMap == mapId && player is { } from ? points.MinBy(point => point.To(from)) : HuntRoutePlanner.Medoid(points);
+        return HuntSpawnFile.MapCoordinate(point) ? point : null;
+    }
+}
+
 internal sealed record RouteGroup(string Label, int Gil, int Stops);
 // Score is the planner's own total (gil + 10 per second + region changes), used to compare plans (phase 2 hysteresis).
 internal sealed record HuntRoutePlan(RouteLeg[] Legs, RouteGroup[] Groups, RouteStop[] Unrouted, int Gil, int UnknownFares,

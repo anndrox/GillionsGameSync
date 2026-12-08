@@ -936,6 +936,10 @@ public sealed partial class Plugin {
                 else
 #endif
                 if(point?.Matches(row.TargetId,row.MapId)==true || fateUp) action=OverlayAction.Flag;
+#if GILLIONS_TEST_BUILD
+                // 0.0.127.1: else its own spawn point (FlagHuntTarget's last source); a row with no point stays plain.
+                else if(HuntBillSpawnKnown(row.TargetId,row.MapId,row.FateId)) action=OverlayAction.Flag;
+#endif
             }
             bool gold=!row.Complete && row.Key==followed;
             ImGui.PushID(row.Key);

@@ -63,15 +63,26 @@ public sealed partial class Plugin {
     // - while Gillions follows: a live sighting the website holds, the linked FATE while it is up, the route leg's own point
     //   (legLink), then the website's usual-area point, so clicking never swaps a precise flag for a coarser one;
     // - otherwise: the website's current point for the target (any kind), the linked FATE while it is up, then legLink.
-    // None: noPoint is printed when given (a route leg), else nothing happens (the row draws no click).
+    // 0.0.127.1: then, in Testing, the target's own spawn point (HuntBillSpawn), so a bill row's flag always flags when the
+    // row draws one. The order is HuntFlagChoice. None: noPoint, or a line that there is no map point (never silent).
     private bool FlagHuntTarget(uint targetId, uint mapId, string name, uint fateId, bool following,
         MapLinkPayload? legLink = null, string? noPoint = null) {
         var point = CurrentHuntTabPoint() is { } current && current.Matches(targetId, mapId) ? current : null;
-        MapLinkPayload? link = following
-            ? (point is { Exact: true } ? point.Link : LiveFateLink(fateId, mapId) ?? legLink ?? point?.Link)
-            : point?.Link ?? LiveFateLink(fateId, mapId) ?? legLink;
+        var fate = LiveFateLink(fateId, mapId);
+        MapLinkPayload? spawn = null;
+#if GILLIONS_TEST_BUILD
+        if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink(targetId, mapId, fateId);
+#endif
+        MapLinkPayload? link = HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,
+            legLink is not null, spawn is not null) switch {
+            HuntFlagSource.Website => point!.Link,
+            HuntFlagSource.Fate => fate,
+            HuntFlagSource.Leg => legLink,
+            HuntFlagSource.Spawn => spawn,
+            _ => null,
+        };
         if (link is null) {
-            if (noPoint is not null) chatGui.Print(noPoint, "Gillions");
+            chatGui.Print(noPoint ?? $"{name}: no map point right now. Search the zone.", "Gillions");
             return false;
         }
         if (!huntMapGui.OpenMapWithMapLink(link)) {

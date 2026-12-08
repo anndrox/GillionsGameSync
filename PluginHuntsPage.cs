@@ -105,6 +105,10 @@ public sealed partial class Plugin {
                 foreach (var row in group) {
                     bool fateUp = row.FateId != 0 && fates.Map == row.MapId && Array.Find(fates.Rows, fate => fate.Id == row.FateId) is { Position: not null };
                     bool clickable = row.TargetId != 0 && (point?.Matches(row.TargetId, row.MapId) == true || fateUp);
+#if GILLIONS_TEST_BUILD
+                    // 0.0.127.1: else its own spawn point (FlagHuntTarget's last source); a row with no point draws no flag.
+                    clickable = clickable || HuntBillSpawnKnown(row.TargetId, row.MapId, row.FateId);
+#endif
                     live.Add(new($"{group.Key.BillId}:{row.Target.Key}", BillLabel(row), "", false, 0, row.Target.Name, row.Zone, row.TargetId, row.MapId,
                         row.FateId, row.Target.Current, row.Target.Required, BillLabel(row, comma: true), "", "", false, false, clickable));
                 }

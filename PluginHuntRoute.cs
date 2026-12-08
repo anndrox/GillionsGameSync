@@ -88,8 +88,10 @@ public sealed partial class Plugin {
         if (!local) huntRouteClick.Reset(); // leaving the routing flow
         TickHuntRouteContact(local);
         if (huntRouteGeography is null) {
-            // Built on first use, not at load: routing on, the Hunts tab drawn, or Teleport-list prices held.
-            if (!local && !tabOpen && travelLocal.Current(activeRetainerCharacterContentId, now) is not { Destinations.Length: > 0 }) return;
+            // Built on first use, not at load: routing on, the Hunts tab drawn, Teleport-list prices held, or (0.0.127.1) Hunt
+            // overlay rows shown, whose flags may use the shipped spawn points (HuntBillSpawnKnown).
+            if (!local && !tabOpen && huntProgress.Display.Rows.Length == 0
+                && travelLocal.Current(activeRetainerCharacterContentId, now) is not { Destinations.Length: > 0 }) return;
             huntRouteGeography = Task.Run(BuildHuntRouteGeography);
         }
         if (!huntRouteGeography.IsCompleted) return;
@@ -469,13 +471,8 @@ public sealed partial class Plugin {
                 territory = map.TerritoryType.RowId;
                 regionNames[territory] = map.PlaceNameRegion.ValueNullable?.Name.ExtractText() ?? "";
             }
-            RoutePoint[] points = [];
-            bool fateArea = false;
-            if (row.FateId != 0 && geography.Spawns?.Fates.GetValueOrDefault(row.FateId) is { } fate && fate.MapId == row.MapId) {
-                points = [fate.Area];
-                fateArea = true;
-            } else if (geography.Spawns?.Targets.GetValueOrDefault(row.TargetId) is { } target && target.MapId == row.MapId)
-                points = target.Points;
+            // 0.0.127.1: the same points a bill row flags with no leg (HuntBillSpawn).
+            var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, row.FateId);
             stops.Add(new(row.Target.Key, row.TargetId, row.Target.Name, row.Zone, territory, row.MapId, points, fateArea));
         }
         RoutePoint? start = null;
@@ -552,6 +549,26 @@ public sealed partial class Plugin {
         }
         if (leg.FlagPoint(clientState.MapId, player) is not { } point || !HuntSpawnFile.MapCoordinate(point)) return null;
         return new MapLinkPayload(leg.Stop.TerritoryId, leg.Stop.MapId, (float)point.X, (float)point.Y);
+    }
+
+    // 0.0.127.1: the shipped spawn file, once the route geography is built (the Hunts page or overlay asks for it).
+    private HuntSpawnFile? HuntSpawns => huntRouteGeography is { IsCompletedSuccessfully: true } geography ? geography.Result.Spawns : null;
+
+    // Draw side: does a bill target have its own spawn point to flag (HuntBillSpawn)? Plain reads, no map call.
+    private bool HuntBillSpawnKnown(uint targetId, uint mapId, uint fateId) =>
+        HuntBillSpawn.Points(HuntSpawns, targetId, mapId, fateId).Points.Length > 0;
+
+    // Framework thread. A bill target's own spawn point as a map link, when no leg holds it: the same map checks as a leg.
+    private MapLinkPayload? HuntBillSpawnLink(uint targetId, uint mapId, uint fateId) {
+        var map = dataManager.GetExcelSheet<Map>().GetRowOrDefault(mapId);
+        if (!clientState.IsLoggedIn || map is not { SizeFactor: > 0 } || map.Value.TerritoryType.RowId == 0) return null;
+        RoutePoint? player = null;
+        if (clientState.MapId == mapId && objects.LocalPlayer?.Position is { } position && float.IsFinite(position.X) && float.IsFinite(position.Z)) {
+            var mapped = MapUtil.WorldToMap(new Vector2(position.X, position.Z), map.Value);
+            player = new(mapped.X, mapped.Y);
+        }
+        if (HuntBillSpawn.Point(HuntSpawns, targetId, mapId, fateId, clientState.MapId, player) is not { } point) return null;
+        return new MapLinkPayload(map.Value.TerritoryType.RowId, mapId, (float)point.X, (float)point.Y);
     }
 
     // Framework thread: the follower's own automatic flags (new target while contact is lost, and arrival). 0.0.127: three

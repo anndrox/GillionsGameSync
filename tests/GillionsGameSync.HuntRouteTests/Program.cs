@@ -934,6 +934,78 @@ Case("Z3 bill headings and edge cases: one heading per bill run; none for an emp
     Check(threw, "a tooltip per row is required");
 });
 
+// ---- 0.0.127.1 (owner 12-08): a bill row's flag puts a flag on the map, from the target's own spawn point when the website
+// holds no point and no FATE is up (the owner's 0.0.126.1 report: the row's button drew but did nothing).
+var billSpawns = HuntSpawnFile.Parse(Encoding.UTF8.GetBytes(
+    """{"schemaVersion":1,"targets":{"1":[53,[10,10,20,20,30,30]],"2":[54,[5,5]]},"fates":{"7":[53,12,12]}}"""))!;
+
+Case("B1 a bill target's own points: its FATE area on the bill's map, else its spawn points on the bill's map, else none", () => {
+    var (points, fateArea) = HuntBillSpawn.Points(billSpawns, 1, 53, 0);
+    Check(points.SequenceEqual([new RoutePoint(10, 10), new(20, 20), new(30, 30)]) && !fateArea, "spawn points");
+    (points, fateArea) = HuntBillSpawn.Points(billSpawns, 1, 53, 7);
+    Check(points.SequenceEqual([new RoutePoint(12, 12)]) && fateArea, "a hunt FATE target goes to its FATE area");
+    (points, fateArea) = HuntBillSpawn.Points(billSpawns, 1, 53, 8);
+    Check(points.Length == 3 && !fateArea, "an unknown FATE falls back to the target's points");
+    Check(HuntBillSpawn.Points(billSpawns, 1, 54, 7).Points.Length == 0, "neither the FATE area nor the points are on the bill's map");
+    Check(HuntBillSpawn.Points(billSpawns, 2, 54, 0).Points.SequenceEqual([new RoutePoint(5, 5)]), "a one-point target");
+    Check(HuntBillSpawn.Points(billSpawns, 3, 53, 0).Points.Length == 0, "a target the file doesn't have");
+    Check(HuntBillSpawn.Points(billSpawns, 0, 53, 7).Points.Length == 0 && HuntBillSpawn.Points(billSpawns, 1, 0, 0).Points.Length == 0,
+        "no target or no map: none");
+    Check(HuntBillSpawn.Points(null, 1, 53, 0).Points.Length == 0, "no spawn file: none");
+});
+
+Case("B2 which spawn point: nearest the player on that map, else the middle (Medoid); a FATE target its area", () => {
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, new(29, 29)) == new RoutePoint(30, 30), "nearest the player");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, new(11, 9)) == new RoutePoint(10, 10), "nearest the player, other end");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 54, new(29, 29)) == new RoutePoint(20, 20), "on another map: the middle");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, null) == new RoutePoint(20, 20), "no position: the middle");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 7, 53, new(29, 29)) == new RoutePoint(12, 12), "the FATE area");
+    Check(HuntBillSpawn.Point(billSpawns, 3, 53, 0, 53, new(29, 29)) is null, "no points: no flag (the row draws none)");
+});
+
+Case("B3 every target and hunt FATE in the shipped file: the bill point is the point \"Flag next\" picks with no entry aetheryte", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    int checkedPoints = 0;
+    foreach (var (id, target) in file.Targets) {
+        var stop = new RouteStop("k", id, "n", "z", 1, target.MapId, target.Points, false);
+        var leg = new RouteLeg(stop, 0, null, RouteFare.Unknown, null, 0);
+        foreach (var (playerMap, player) in new (uint, RoutePoint?)[] { (0, null), (target.MapId, null), (target.MapId, new(21, 21)), (target.MapId, new(2, 40)) }) {
+            var bill = HuntBillSpawn.Point(file, id, target.MapId, 0, playerMap, player);
+            Check(bill is { } point && HuntSpawnFile.MapCoordinate(point) && bill == leg.FlagPoint(playerMap, player), $"target {id}");
+            checkedPoints++;
+        }
+    }
+    foreach (var (fateId, fate) in file.Fates) {
+        var bill = HuntBillSpawn.Point(file, 1, fate.MapId, fateId, fate.MapId, new(21, 21));
+        Check(bill == fate.Area, $"FATE {fateId}");
+        checkedPoints++;
+    }
+    Check(checkedPoints == 722 * 4 + 96, $"checked {checkedPoints}");
+});
+
+Case("B4 which source a click flags: the spawn point only when nothing else exists; otherwise as 0.0.127", () => {
+    static HuntFlagSource Reference(bool following, bool website, bool exact, bool fate, bool leg, bool spawn) =>
+        following
+            ? (website && exact ? HuntFlagSource.Website : fate ? HuntFlagSource.Fate : leg ? HuntFlagSource.Leg : website ? HuntFlagSource.Website
+                : spawn ? HuntFlagSource.Spawn : HuntFlagSource.None)
+            : (website ? HuntFlagSource.Website : fate ? HuntFlagSource.Fate : leg ? HuntFlagSource.Leg : spawn ? HuntFlagSource.Spawn : HuntFlagSource.None);
+    for (int bits = 0; bits < 64; bits++) {
+        bool following = (bits & 1) != 0, website = (bits & 2) != 0, exact = (bits & 4) != 0, fate = (bits & 8) != 0, leg = (bits & 16) != 0, spawn = (bits & 32) != 0;
+        if (exact && !website) continue; // an exact point is a website point
+        var chosen = HuntFlagChoice.Choose(following, website, exact, fate, leg, spawn);
+        Check(chosen == Reference(following, website, exact, fate, leg, spawn), $"case {bits}");
+        Check((chosen == HuntFlagSource.Spawn) == (spawn && !website && !fate && !leg), $"spawn only when alone, case {bits}");
+        Check((chosen == HuntFlagSource.None) == !(spawn || website || fate || leg), $"none only with no source, case {bits}");
+    }
+    // The owner's case: bill order, the route report OFF on TEST (no website point), no FATE up, no leg.
+    Check(HuntFlagChoice.Choose(false, false, false, false, false, true) == HuntFlagSource.Spawn, "the owner's bill row flags its spawn point");
+    Check(HuntFlagChoice.Choose(false, true, false, true, true, true) == HuntFlagSource.Website, "not following: the website's point first");
+    Check(HuntFlagChoice.Choose(true, true, false, true, true, true) == HuntFlagSource.Fate, "following: a live FATE before a usual-area point");
+    Check(HuntFlagChoice.Choose(true, true, true, true, true, true) == HuntFlagSource.Website, "following: a sighting first");
+    Check(HuntFlagChoice.Choose(true, true, false, false, false, true) == HuntFlagSource.Website, "following: a usual-area point before the spawn point");
+    Check(HuntFlagChoice.Choose(true, false, false, false, false, false) == HuntFlagSource.None, "nothing: none (the click says so)");
+});
+
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 

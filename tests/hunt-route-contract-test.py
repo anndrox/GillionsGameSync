@@ -282,13 +282,40 @@ def check(files):
     need('w.WriteString("why", RouteChangeWords.Text(chosen.Reason));' in target and 'enum RouteChangeWord : byte' in journal, 'the reason is a fixed word')
     sent = between(journal, 'if (e.Route is JournalRouteReport report) {', '\n        }\n')
     need(re.findall(r'w\.Write\w+\("(\w+)"', sent) == ['rev', 'why'], 'report line fields')
+    # 0.0.127.1 (owner 12-08): a bill row's flag flags. Its own spawn point is FlagHuntTarget's last source (HuntFlagChoice),
+    # in Testing only (the spawn file ships there only), from the same points a route stop gets; a row draws a flag only when
+    # some point exists; a click that finds none says so (never silent). No new map call: FlagHuntTarget's is the one used.
+    tab, choice = files['PluginHuntsTab.cs'], files['HuntFlagChoice.cs']
+    flag = between(tab, 'private bool FlagHuntTarget(', '\n    }\n')
+    need('#if GILLIONS_TEST_BUILD\n        if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink(targetId, mapId, fateId);\n#endif' in flag,
+         'the spawn fallback is Testing only and only when no other source exists')
+    need('HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,\n            legLink is not null, spawn is not null)' in flag,
+         'FlagHuntTarget takes its source from HuntFlagChoice')
+    need('chatGui.Print(noPoint ?? $"{name}: no map point right now. Search the zone.", "Gillions");' in flag, 'a click with no point says so')
+    need(flag.count('OpenMapWithMapLink(') == 1, 'one map call in FlagHuntTarget')
+    need('return spawn ? HuntFlagSource.Spawn : HuntFlagSource.None;' in choice and choice.count('HuntFlagSource.Spawn') == 1,
+         'the spawn point is the last source')
+    need('#if' not in choice and 'using ' not in choice, 'HuntFlagChoice is pure and in both builds')
+    need('var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, row.FateId);' in glue,
+         'a route stop and a bill row flag the same points')
+    need('return HuntSpawnFile.MapCoordinate(point) ? point : null;' in route, 'a bill spawn point is a map coordinate')
+    need('#if GILLIONS_TEST_BUILD\n                    // 0.0.127.1: else its own spawn point (FlagHuntTarget\'s last source); a row with no point draws no flag.\n'
+         '                    clickable = clickable || HuntBillSpawnKnown(row.TargetId, row.MapId, row.FateId);\n#endif' in page,
+         'a bill row with a spawn point draws its flag (Testing)')
+    need('#if GILLIONS_TEST_BUILD\n                // 0.0.127.1: else its own spawn point (FlagHuntTarget\'s last source); a row with no point stays plain.\n'
+         '                else if(HuntBillSpawnKnown(row.TargetId,row.MapId,row.FateId)) action=OverlayAction.Flag;\n#endif' in ui,
+         'an overlay row with a spawn point is clickable (Testing)')
+    need('if (!local && !tabOpen && huntProgress.Display.Rows.Length == 0\n' in glue, 'the overlay builds the spawn data too')
+    need('AllowWhenDisabled' not in page + tab + glue and ui.count('AllowWhenDisabled') == 1
+         and 'if(!uiState.Model.CanSync && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))' in ui,
+         'no disabled control shows a live tooltip: the one left says why Sync now is disabled')
     return failed
 
 
 names = ['HuntRoute.cs', 'PluginHuntRoute.cs', 'PluginHuntRouteReport.cs', 'Plugin.cs', 'PluginPublicUi.cs', 'GillionsGameSync.csproj',
          'SyncJournal.cs', 'PermissionAuthority.cs', 'PluginSyncReliability.cs',
          'HuntBills.cs', 'HuntBillLocalView.cs', 'PluginPermissions.cs', 'tests/GillionsGameSync.HuntRecoveryTests/Harness.cs',
-         'PluginHuntsPage.cs', 'HuntRouteClick.cs', 'HuntListHeadings.cs']
+         'PluginHuntsPage.cs', 'HuntRouteClick.cs', 'HuntListHeadings.cs', 'PluginHuntsTab.cs', 'HuntFlagChoice.cs']
 files = {name: read(name) for name in names}
 failed = check(files)
 assert not failed, failed
@@ -381,6 +408,24 @@ mutants = {
     'resource in Stable': ('GillionsGameSync.csproj', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt', '<EmbeddedResource Include="data/hunt'),
     'network in the glue': ('PluginHuntRoute.cs', 'private void ResetHuntRouteFollower() {', 'private void ResetHuntRouteFollower() { _ = personalHttp;'),
     'second send': ('PluginHuntRouteReport.cs', 'private void LeaveHuntRouteFlow() {', 'private void LeaveHuntRouteFlow() { _ = personalHttp.SendAsync(null!);'),
+    'spawn point in Stable (0.0.127.1)': ('PluginHuntsTab.cs', '#if GILLIONS_TEST_BUILD\n        if (point is null && fate is null && legLink is null) spawn',
+                                          '\n        if (point is null && fate is null && legLink is null) spawn'),
+    'spawn point before the others (0.0.127.1)': ('PluginHuntsTab.cs', '        if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink',
+                                                  '        spawn = HuntBillSpawnLink'),
+    'source order inline again (0.0.127.1)': ('PluginHuntsTab.cs', 'MapLinkPayload? link = HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,\n            legLink is not null, spawn is not null) switch {',
+                                              'MapLinkPayload? link = (point?.Link ?? fate ?? legLink ?? spawn) switch {'),
+    'silent no-op (0.0.127.1)': ('PluginHuntsTab.cs', 'chatGui.Print(noPoint ?? $"{name}: no map point right now. Search the zone.", "Gillions");',
+                                 'if (noPoint is not null) chatGui.Print(noPoint, "Gillions");'),
+    'spawn first in the choice (0.0.127.1)': ('HuntFlagChoice.cs', '        if (following && website && websiteExact) return HuntFlagSource.Website;\n',
+                                              '        if (spawn) return HuntFlagSource.Spawn;\n        if (following && website && websiteExact) return HuntFlagSource.Website;\n'),
+    'route stops from their own points (0.0.127.1)': ('PluginHuntRoute.cs', 'var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, row.FateId);',
+                                                      'var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, 0);'),
+    'off-map spawn point (0.0.127.1)': ('HuntRoute.cs', 'return HuntSpawnFile.MapCoordinate(point) ? point : null;', 'return point;'),
+    'bill row keeps a dead flag (0.0.127.1)': ('PluginHuntsPage.cs', '                    clickable = clickable || HuntBillSpawnKnown(row.TargetId, row.MapId, row.FateId);\n', ''),
+    'overlay row keeps no flag (0.0.127.1)': ('PluginPublicUi.cs', '                else if(HuntBillSpawnKnown(row.TargetId,row.MapId,row.FateId)) action=OverlayAction.Flag;\n', ''),
+    'overlay never builds the spawn data (0.0.127.1)': ('PluginHuntRoute.cs', 'if (!local && !tabOpen && huntProgress.Display.Rows.Length == 0\n', 'if (!local && !tabOpen\n'),
+    'a live tooltip on a dead flag (0.0.127.1)': ('PluginHuntsPage.cs', '        var hit = HuntRow(row.Clickable);\n',
+                                                  '        var hit = HuntRow(row.Clickable);\n        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) Tooltip("Flag on map");\n'),
 }
 for label, (name, old, new) in mutants.items():
     assert files[name].count(old) == 1, label
