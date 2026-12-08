@@ -91,6 +91,7 @@ public sealed partial class Plugin {
                 var most = rows.OrderByDescending(row => row.Target.Remaining).First();
                 string billText = rows.Length == 1 ? BillLabel(rows[0], comma: true)
                     : string.Join(", ", rows.Select(row => $"{BillLabel(row, comma: true)}: {row.Target.Current}/{row.Target.Required}"));
+                // The heading is the stop's own zone and, from the run's first row, its fare line; never a planner region group.
                 live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number, stop.Name, stop.Zone, stop.TargetId, stop.MapId,
                     rows[0].FateId, most.Target.Current, most.Target.Required, billText, HuntRouteFareText(leg), HuntRouteFareTip(leg),
                     stop.Points.Length == 0, stop.Key == followed, true));
@@ -113,13 +114,15 @@ public sealed partial class Plugin {
         var shown = pageHold.Rows([.. live], routeView ? "route" : "bills", pointer, now);
         pageMenuOpen = false;
         var listMin = ImGui.GetCursorScreenPos();
-        string? lastGroup = null;
-        foreach (var row in shown) {
-            if (row.Group != lastGroup) {
-                HuntGroupHeading(row.Group, row.GroupTip, row.GroupIsZone, lastGroup is null);
-                lastGroup = row.Group;
+        // One heading per run of rows with one label (HuntListHeadings): a zone the route returns to is headed again.
+        var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group)], [.. shown.Select(row => row.GroupTip)]);
+        int heading = 0;
+        for (int index = 0; index < shown.Length; index++) {
+            if (heading < headings.Length && headings[heading].Row == index) {
+                HuntGroupHeading(headings[heading].Label, headings[heading].Tooltip, shown[index].GroupIsZone, heading == 0);
+                heading++;
             }
-            DrawHuntPageRow(row, routeView, following, fates, now);
+            DrawHuntPageRow(shown[index], routeView, following, fates, now);
         }
         huntListRect = (listMin, new Vector2(listMin.X + ImGui.GetContentRegionAvail().X, ImGui.GetCursorScreenPos().Y));
 #if GILLIONS_TEST_BUILD

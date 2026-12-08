@@ -13,6 +13,8 @@
     <Compile Include="../../HuntRoute.cs" Link="HuntRoute.cs" />
     <!-- 0.0.127: the row click latch (design v9.1 sections 2 and 7). -->
     <Compile Include="../../HuntRouteClick.cs" Link="HuntRouteClick.cs" />
+    <!-- 0.0.127 (PP 12-08): the Hunts page's list headings, one per zone run. -->
+    <Compile Include="../../HuntListHeadings.cs" Link="HuntListHeadings.cs" />
     <!-- 0.0.124: T6 runs the game's route-flag permission (AutomaticHuntRouteFlags) against the hand-back. -->
     <Compile Include="../../PermissionAuthority.cs" Link="PermissionAuthority.cs" />
   </ItemGroup>

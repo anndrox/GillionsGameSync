@@ -187,6 +187,8 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
         ? "Location: not accepted by the site (game version)" : "Location: sent", bills, markRows, MapPoint(100u, 50u)));
     if (testing && name.Contains("hunts-route")) {
         // TEST routing: a current plan over the fixture bills (zone headings, numbers and fares; design v9.1 section 3.1).
+        // 0.0.127 (PP 12-08): the planner's region groups are named unlike any zone, and the route comes back to Azys Lla
+        // on another map, so the render shows zone headings (Azys Lla, The Fringes, Azys Lla), never the group labels.
         object Stop(string key, uint target, string stopName, string zone, uint map) => New("RouteStop", key, target, stopName, zone, map, map,
             MakePoints(map), false, null);
         Array MakePoints(uint map) { var points = Array.CreateInstance(T("RoutePoint"), 1); points.SetValue(New("RoutePoint", 20.0 + map % 3, 18.0), 0); return points; }
@@ -194,11 +196,10 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
         var legs = Array.CreateInstance(T("RouteLeg"), 3);
         legs.SetValue(New("RouteLeg", Stop("1:10:0:100", 100u, "Aspis", "Azys Lla", 50u), 0, null, Fare("Here"), null, 40.0, null), 0);
         legs.SetValue(New("RouteLeg", Stop("1:10:1:101", 101u, "Horned lizard", "The Fringes", 51u), 1, null, Fare("Estimate"), 327, 90.0, null), 1);
-        legs.SetValue(New("RouteLeg", Stop("1:11:0:102", 102u, "Weekly hunt target", "The Lochs", 52u), 2, null, Fare("Quote"), 512, 90.0, null), 2);
-        var groups = Array.CreateInstance(T("RouteGroup"), 3);
-        groups.SetValue(New("RouteGroup", "Azys Lla", 0, 1), 0);
-        groups.SetValue(New("RouteGroup", "The Fringes", 327, 1), 1);
-        groups.SetValue(New("RouteGroup", "The Lochs", 512, 1), 2);
+        legs.SetValue(New("RouteLeg", Stop("1:11:0:102", 102u, "Weekly hunt target", "Azys Lla", 52u), 1, null, Fare("Quote"), 512, 90.0, null), 2);
+        var groups = Array.CreateInstance(T("RouteGroup"), 2);
+        groups.SetValue(New("RouteGroup", "Region A", 0, 1), 0);
+        groups.SetValue(New("RouteGroup", "Region B · Region A", 839, 2), 1);
         Set("huntRoutePlan", New("HuntRoutePlan", legs, groups, Array.CreateInstance(T("RouteStop"), 0), 839, 0, 220.0, true, 0.0));
     }
     var local = RuntimeHelpers.GetUninitializedObject(T("FateLocalView"));

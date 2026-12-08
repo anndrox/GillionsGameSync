@@ -29,6 +29,7 @@ def check(files):
     plugin, ui, project = files['Plugin.cs'], files['PluginPublicUi.cs'], files['GillionsGameSync.csproj']
     page = files['PluginHuntsPage.cs']
     latch = files['HuntRouteClick.cs']
+    heads = files['HuntListHeadings.cs']
     need(route.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_HUNT_ROUTE_TESTS\n'), 'HuntRoute.cs is Testing or test-only')
     need(glue.startswith('#if GILLIONS_TEST_BUILD\n'), 'PluginHuntRoute.cs is Testing only')
     need(report.startswith('#if GILLIONS_TEST_BUILD\n'), 'PluginHuntRouteReport.cs is Testing only')
@@ -53,6 +54,16 @@ def check(files):
          'no Route planner setting')
     # 0.0.127 (design v9.1 section 3.1): the route status is the Hunts page notice line, Testing only.
     need('#if GILLIONS_TEST_BUILD\n        if (HuntRouteNotice() is { } notice) {' in page, 'the route notice is drawn in Testing only')
+    # 0.0.127 (PP 12-08): the route view is headed by zone, one heading per run of rows (a returning zone is headed again),
+    # with the run's first row's fare line as its tooltip; never the planner's region groups. Display only.
+    need('live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,' in page and 'Groups' not in page,
+         'route headings are the stop zones with the fare line, never plan.Groups')
+    need('var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group)], [.. shown.Select(row => row.GroupTip)]);' in page
+         and page.count('HuntGroupHeading(') == 2 and 'HuntGroupHeading(headings[heading].Label, headings[heading].Tooltip,' in page,
+         'every list heading comes from HuntListHeadings.Runs over the shown rows')
+    need('if (row == 0 || labels[row] != labels[row - 1]) headings.Add(new(row, labels[row], tooltips[row]));' in heads
+         and '=>' not in heads.replace('internal readonly record struct', ''), 'a heading opens each run, with its first row\'s tooltip; no lambdas')
+    need('HuntListHeadings' not in route + glue + report and 'HuntListHeadings' not in plugin, 'the headings are display only')
     settings = between(glue, 'private (string Short, string Full)? HuntRouteNotice() {', '\n    }\n')
     need('Combo' not in settings and 'configuration.' not in settings and 'QueueUiAction' not in settings, 'the notice only shows a status')
     # Routing is off after a route error, an isolation pause or the Site's switch, so the website's flow is as today (N3, A3).
@@ -277,7 +288,7 @@ def check(files):
 names = ['HuntRoute.cs', 'PluginHuntRoute.cs', 'PluginHuntRouteReport.cs', 'Plugin.cs', 'PluginPublicUi.cs', 'GillionsGameSync.csproj',
          'SyncJournal.cs', 'PermissionAuthority.cs', 'PluginSyncReliability.cs',
          'HuntBills.cs', 'HuntBillLocalView.cs', 'PluginPermissions.cs', 'tests/GillionsGameSync.HuntRecoveryTests/Harness.cs',
-         'PluginHuntsPage.cs', 'HuntRouteClick.cs']
+         'PluginHuntsPage.cs', 'HuntRouteClick.cs', 'HuntListHeadings.cs']
 files = {name: read(name) for name in names}
 failed = check(files)
 assert not failed, failed
@@ -341,6 +352,14 @@ mutants = {
     'armed before the flag (0.0.127 D1)': ('PluginHuntRoute.cs', '        var link = HuntRouteLegLink(leg, out var noPoint);\n        bool shown',
                                             '        huntRouteClick.Arm(leg.Stop.Key, true);\n        var link = HuntRouteLegLink(leg, out var noPoint);\n        bool shown'),
     'latch ignores the flag result (0.0.127 D1)': ('HuntRouteClick.cs', 'ClickKey = shown ? key : null;', 'ClickKey = key;'),
+    'region groups head the route (0.0.127 PP 12-08)': ('PluginHuntsPage.cs', 'live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,',
+                                                       'live.Add(new(stop.Key, plan.Groups[leg.Group].Label, HuntRouteFareTip(leg), true, number,'),
+    'heading tooltip is the fare column (0.0.127 PP 12-08)': ('PluginHuntsPage.cs', 'live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,',
+                                                             'live.Add(new(stop.Key, stop.Zone, HuntRouteFareText(leg), true, number,'),
+    'a returning zone merged (0.0.127 PP 12-08)': ('HuntListHeadings.cs', 'labels[row] != labels[row - 1]', 'System.Array.IndexOf(labels, labels[row]) == row'),
+    'tooltip from the run\'s last row (0.0.127 PP 12-08)': ('HuntListHeadings.cs', 'headings.Add(new(row, labels[row], tooltips[row]));', 'headings.Add(new(row, labels[row], tooltips[^1]));'),
+    'headings drawn per row label again (0.0.127 PP 12-08)': ('PluginHuntsPage.cs', 'var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group)], [.. shown.Select(row => row.GroupTip)]);',
+                                                             'var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group).Distinct()], [.. shown.Select(row => row.GroupTip)]);'),
     'website repeats the click (0.0.127)': ('Plugin.cs', 'if (HuntRouteClickTakes(r) && exact is null) {', 'if (false) {'),
     'click hides a sighting (0.0.127)': ('Plugin.cs', 'if (HuntRouteClickTakes(r) && exact is null) {', 'if (HuntRouteClickTakes(r)) {'),
     'follower repeats the click (0.0.127)': ('PluginHuntRoute.cs', '        huntRouteFlaggedKey = leg.Stop.Key;\n        huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;\n', ''),
