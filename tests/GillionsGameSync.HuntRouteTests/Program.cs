@@ -1068,11 +1068,12 @@ Case("W2 the website unreachable, the Site's switch on, a lapsed lease: the rout
         "an answer from Gillions still ends it");
 });
 
-Case("W3 only one flag, the game's: a website plan flag is not shown while the game follows; sightings and clicks are", () => {
-    Check(HuntRouteOwnFlags.DropsWebsitePlanFlag(true, 7, sighting: false), "a plan flag while following: dropped");
-    Check(!HuntRouteOwnFlags.DropsWebsitePlanFlag(true, 7, sighting: true), "a live sighting: shown (the better point)");
-    Check(!HuntRouteOwnFlags.DropsWebsitePlanFlag(true, null, sighting: false), "a click (no planRevision): shown");
-    Check(!HuntRouteOwnFlags.DropsWebsitePlanFlag(false, 7, sighting: false), "not following (a route error or isolation): as before");
+Case("W3 only one flag, the game's: no website flag is shown while the game follows; sightings and marked clicks are", () => {
+    Check(HuntRouteOwnFlags.DropsWebsiteFlag(true, explicitClick: false, sighting: false), "a plan flag or the Site's picker (no marker) while following: dropped");
+    Check(!HuntRouteOwnFlags.DropsWebsiteFlag(true, explicitClick: false, sighting: true), "a live sighting: shown (the better point)");
+    Check(!HuntRouteOwnFlags.DropsWebsiteFlag(true, explicitClick: true, sighting: false), "a website click marked \"source\":\"click\": shown while following");
+    Check(!HuntRouteOwnFlags.DropsWebsiteFlag(false, explicitClick: false, sighting: false)
+        && !HuntRouteOwnFlags.DropsWebsiteFlag(false, explicitClick: true, sighting: false), "not following (a route error or isolation): as before");
     Check(HuntRouteOwnFlags.HeldConsent(true, false) && HuntRouteOwnFlags.HeldConsent(false, true) && !HuntRouteOwnFlags.HeldConsent(false, false),
         "held whenever contact is lost or the hand-back flags");
 });

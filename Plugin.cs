@@ -1249,17 +1249,19 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
                     var exact = BeginAwareHunt(r, commandClock);
                     // 0.0.127 (design v9.1 section 2): the first plan flag for a stop the player just clicked shows no second
-                    // map. 0.0.127.1 (owner 12-08; PP ruling 12-08, superseding the 0.0.123 Site agreement on next-target
-                    // flags): while the game follows its route, no plan flag is shown at all; the game flags its route itself.
-                    // Awareness above still ran, and a live sighting is still shown. Its point is kept for the Hunts page,
-                    // and the command counts as shown, so it is not retried. Clicks (no planRevision) are shown as before.
+                    // map. 0.0.127.1 (owner 12-08; PP rulings 12-08, superseding the 0.0.123 Site agreement on next-target
+                    // flags): while the game follows its route, no website flag is shown (a plan flag, or the Site's own
+                    // picker); the game flags its route itself. Awareness above still ran, and a live sighting is still shown,
+                    // and so is a flag the Site marks "source":"click". Its point is kept for the Hunts page, and the command
+                    // counts as shown, so it is not retried.
                     bool clickTaken = HuntRouteClickTakes(r);
-                    if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsitePlanFlag(HuntRouteActive, r.PlanRevision, sighting: false))) {
+                    if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteActive, r.ExplicitClick, sighting: false))) {
                         RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);
                         timing.MapFinished();
                         RecordDiagnostic(clickTaken
                             ? $"Hunt map: command {r.RequestId[..8]} not shown; the player's click already flagged target ID {r.TargetId}."
-                            : $"Hunt map: command {r.RequestId[..8]} not shown; it is a route plan flag for target ID {r.TargetId}, and the game flags its own route.");
+                            : $"Hunt map: command {r.RequestId[..8]} not shown; website flag ignored while following (target ID {r.TargetId}). The game flags its own route; stop following or Skip to see a website pick.");
+                        if (!clickTaken) log.Information("{Line}", $"Gillions Hunt map: website flag ignored while following (target ID {r.TargetId}).");
                         return true;
                     }
                     var opened = exact is not null ? OpenExactHuntFlag(r, exact) :

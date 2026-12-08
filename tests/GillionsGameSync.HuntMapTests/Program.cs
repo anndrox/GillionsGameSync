@@ -222,6 +222,17 @@ foreach (var bad in new JsonNode?[] { 0, -1, 9007199254740992L, 1.5, "1765051200
     Check(Parse(WithPlan(Fixture(), bad?.DeepClone())) is null && Parse2(WithPlan(V2(), bad?.DeepClone())) is null,
         "planRevision refused: " + (bad?.ToJsonString() ?? "null"));
 }
+// 0.0.127.1 (PP ruling 12-08): the Site may mark a flag's source. "click" (a website "Show in FFXIV" click) is shown even while
+// the game follows its route; "automatic" (the Site's picker) or no source is not. Any other value refuses the request.
+JsonObject WithSource(JsonObject x, JsonNode? value) { x["request"]!["source"] = value; return x; }
+Check(!Parse(Fixture())!.ExplicitClick && !Parse2(V2())!.ExplicitClick, "source absent: not a marked click");
+Check(Parse(WithSource(Fixture(), "click")) is { ExplicitClick: true } && Parse2(WithSource(V2(), "click")) is { ExplicitClick: true }, "source click: a marked click, V1 and V2");
+Check(Parse(WithSource(Fixture(), "automatic")) is { ExplicitClick: false } && Parse2(WithSource(V2(), "automatic")) is { ExplicitClick: false }, "source automatic: kept, not a click");
+Check(Parse2(WithSource(WithPlan(V2(), 7), "click")) is { ExplicitClick: true, PlanRevision: 7 }, "source and planRevision together");
+foreach (var bad in new JsonNode?[] { "Click", "", "manual", 1, true, null, new JsonArray() }) {
+    Check(Parse(WithSource(Fixture(), bad?.DeepClone())) is null && Parse2(WithSource(V2(), bad?.DeepClone())) is null,
+        "source refused: " + (bad?.ToJsonString() ?? "null"));
+}
 foreach (var field in V2()["request"]!.AsObject().Select(p => p.Key)) {
     var x = V2(); x["request"]!.AsObject().Remove(field); Check(Parse2(x) is null,"missing V2 " + field);
 }

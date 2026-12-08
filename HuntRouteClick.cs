@@ -66,11 +66,13 @@ internal static class HuntRouteOwnFlags {
         return HuntFollowFlag.Arrival;
     }
 
-    // A website hunt_map built from a route plan (PlanRevision) while the game follows its route: not shown, so there is only
-    // ever one flag, the game's. A live sighting (an exact point) is shown, as the better point; clicks (no PlanRevision) and
-    // everything while the game does not follow are as before.
-    internal static bool DropsWebsitePlanFlag(bool following, long? planRevision, bool sighting) =>
-        following && planRevision is not null && !sighting;
+    // While the game follows its route, a website hunt_map is not shown, so there is only ever one flag, the game's
+    // (PP ruling 12-08 on Reviewer 1's F1: a plan flag, and the Site's own picker, which sends no PlanRevision and looks like a
+    // website click on the wire). A live sighting (an exact point) is shown, as the better point, and so is a flag the Site
+    // marks as an explicit click ("source":"click"). Until the Site sends that marker, a "Show in FFXIV" click is not shown
+    // while following. Everything while the game does not follow is as before.
+    internal static bool DropsWebsiteFlag(bool following, bool explicitClick, bool sighting) =>
+        following && !explicitClick && !sighting;
 
     // The automatic Hunt maps consent is held (the last decision received counts after its 30 s lease) whenever contact is
     // lost, whether or not route reports are flowing; an answer from Gillions or a new pairing still ends it.

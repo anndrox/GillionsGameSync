@@ -219,17 +219,24 @@ def check(files):
     need(0 <= follow.find('huntRouteClick.Follow(huntRouteFollower.Pinned, huntRouteFollower.Current);')
          < follow.find('if (huntRouteFollower.Pinned is { } pinned && pinned != huntRouteFollower.Current) return;') < follow.find('huntRouteFollower.Observe('),
          'a pin waits for its plan; the latch clears first')
-    # The website does not repeat the clicked flag, and (0.0.127.1, PP ruling 12-08) shows no route plan flag at all while the
-    # game follows: one flag, the game's. An exact sighting is still shown; clicks (no planRevision) as before. Awareness still
-    # runs and the command's point is kept for the Hunts page; the command counts as shown, so it is not retried.
+    # The website does not repeat the clicked flag, and (0.0.127.1, PP rulings 12-08) shows no website flag at all while the
+    # game follows (a plan flag, or the Site's own picker, which looks like a click on the wire): one flag, the game's. An exact
+    # sighting is still shown, and so is a flag the Site marks "source":"click". Awareness still runs and the command's point
+    # is kept for the Hunts page; the command counts as shown, so it is not retried. One log line says so.
     presenter = between(plugin, 'var exact = BeginAwareHunt(r, commandClock);', 'var opened = exact is not null')
-    head = 'if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsitePlanFlag(HuntRouteActive, r.PlanRevision, sighting: false))) {'
+    head = 'if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteActive, r.ExplicitClick, sighting: false))) {'
     taken = between(presenter, head, '\n                    }\n') if head in presenter else ''
     need('bool clickTaken = HuntRouteClickTakes(r);' in presenter and 0 <= presenter.find('bool clickTaken') < presenter.find(head), 'the click latch is still taken first')
     need('RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);' in taken
-         and 'return true;' in taken and 'OpenMapWithMapLink' not in taken and 'Guidance' not in taken, 'a dropped plan flag or the clicked stop shows no second map')
-    need('internal static bool DropsWebsitePlanFlag(bool following, long? planRevision, bool sighting) =>\n        following && planRevision is not null && !sighting;' in latch,
-         'only plan flags, only while the game follows, never a sighting')
+         and 'return true;' in taken and 'OpenMapWithMapLink' not in taken and 'Guidance' not in taken, 'a dropped website flag or the clicked stop shows no second map')
+    need('if (!clickTaken) log.Information("{Line}", $"Gillions Hunt map: website flag ignored while following (target ID {r.TargetId}).");' in taken,
+         'one log line when a website flag is ignored while following')
+    need('internal static bool DropsWebsiteFlag(bool following, bool explicitClick, bool sighting) =>\n        following && !explicitClick && !sighting;' in latch,
+         'every website flag while the game follows, never a sighting or a marked click')
+    requests = files['HuntMapRequests.cs']
+    need('if (source.ValueKind != JsonValueKind.String || source.GetString() is not ("click" or "automatic")) return false;' in requests
+         and 'explicitClick = source.GetString() == "click";' in requests and 'ExplicitClick = explicitClick,' in requests,
+         'the optional "source" marker: "click" or "automatic", anything else refused')
     need('huntRouteWebsiteFlag' not in plugin + glue and 'HuntRouteWebsiteFlagWaitMs' not in glue and 'huntRouteFlaggedTick' not in glue,
          'nothing waits for a website flag')
     need('!HuntRouteBetweenAreas' in gate, 'no automatic flag between areas')
@@ -245,8 +252,8 @@ def check(files):
     own = between(latch, 'internal static HuntFollowFlag Next(string current, bool arrived, ref string? flaggedKey, ref string? arrivalKey) {', '\n    }\n')
     need('if (!arrived) return HuntFollowFlag.NewTarget;' in own and 'if (!arrived || arrivalKey == current) return HuntFollowFlag.None;' in own,
          'once per target, once on arrival')
-    need(0 <= plugin.find('if (!huntRouteHandBack.Accept(r.PlanRevision)) {') < plugin.find('HuntRouteOwnFlags.DropsWebsitePlanFlag(')
-         < plugin.find('return opened;'), 'a plan flag is dropped after the C2 check')
+    need(0 <= plugin.find('if (!huntRouteHandBack.Accept(r.PlanRevision)) {') < plugin.find('HuntRouteOwnFlags.DropsWebsiteFlag(')
+         < plugin.find('return opened;'), 'a website flag is dropped after the C2 check')
     # A live sighting the website holds for the followed target is the better point for the game's one flag.
     leg_flag = between(glue, 'private HuntFlagResult FlagHuntRouteLeg(RouteLeg leg) {', '\n    }\n')
     need('var sighting = CurrentHuntTabPoint() is { Exact: true } point && point.Matches(leg.Stop.TargetId, leg.Stop.MapId) ? point.Link : null;' in leg_flag
@@ -333,7 +340,7 @@ def check(files):
 names = ['HuntRoute.cs', 'PluginHuntRoute.cs', 'PluginHuntRouteReport.cs', 'Plugin.cs', 'PluginPublicUi.cs', 'GillionsGameSync.csproj',
          'SyncJournal.cs', 'PermissionAuthority.cs', 'PluginSyncReliability.cs',
          'HuntBills.cs', 'HuntBillLocalView.cs', 'PluginPermissions.cs', 'tests/GillionsGameSync.HuntRecoveryTests/Harness.cs',
-         'PluginHuntsPage.cs', 'HuntRouteClick.cs', 'HuntListHeadings.cs', 'PluginHuntsTab.cs', 'HuntFlagChoice.cs']
+         'PluginHuntsPage.cs', 'HuntRouteClick.cs', 'HuntListHeadings.cs', 'PluginHuntsTab.cs', 'HuntFlagChoice.cs', 'HuntMapRequests.cs']
 files = {name: read(name) for name in names}
 failed = check(files)
 assert not failed, failed
@@ -437,10 +444,14 @@ mutants = {
                                                        '        if (flag == HuntFollowFlag.None || !contact.Lost && huntRouteHandBack.AwaitingAck) return;\n'),
     'no new-target flag (0.0.127.1)': ('HuntRouteClick.cs', '            if (!arrived) return HuntFollowFlag.NewTarget;\n', '            if (!arrived) return HuntFollowFlag.None;\n'),
     'arrival flag repeats (0.0.127.1)': ('HuntRouteClick.cs', 'if (!arrived || arrivalKey == current) return HuntFollowFlag.None;', 'if (!arrived) return HuntFollowFlag.None;'),
-    'plan flag shown while following (0.0.127.1)': ('HuntRouteClick.cs', 'following && planRevision is not null && !sighting;', 'false;'),
-    'a sighting dropped (0.0.127.1)': ('HuntRouteClick.cs', 'following && planRevision is not null && !sighting;', 'following && planRevision is not null;'),
-    'clicks dropped (0.0.127.1)': ('HuntRouteClick.cs', 'following && planRevision is not null && !sighting;', 'following && !sighting;'),
-    'plan flags dropped only offline (0.0.127.1)': ('Plugin.cs', 'DropsWebsitePlanFlag(HuntRouteActive, r.PlanRevision', 'DropsWebsitePlanFlag(HuntRouteActive && contact.Lost, r.PlanRevision'),
+    'website flag shown while following (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'false;'),
+    'a sighting dropped (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'following && !explicitClick;'),
+    'marked clicks dropped (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'following && !sighting;'),
+    'website flags dropped only offline (0.0.127.1)': ('Plugin.cs', 'DropsWebsiteFlag(HuntRouteActive, r.ExplicitClick', 'DropsWebsiteFlag(HuntRouteActive && contact.Lost, r.ExplicitClick'),
+    'marker ignored (0.0.127.1)': ('Plugin.cs', 'DropsWebsiteFlag(HuntRouteActive, r.ExplicitClick', 'DropsWebsiteFlag(HuntRouteActive, false'),
+    'any source is a click (0.0.127.1)': ('HuntMapRequests.cs', 'explicitClick = source.GetString() == "click";', 'explicitClick = true;'),
+    'unknown source accepted (0.0.127.1)': ('HuntMapRequests.cs', 'source.GetString() is not ("click" or "automatic")', 'source.GetString() is null'),
+    'no log line (0.0.127.1)': ('Plugin.cs', 'if (!clickTaken) log.Information("{Line}", $"Gillions Hunt map: website flag ignored', 'if (false) log.Information("{Line}", $"Gillions Hunt map: website flag ignored'),
     'sighting ignored by the follower (0.0.127.1)': ('PluginHuntRoute.cs', '(sighting ?? HuntRouteLegLink(leg, out noPoint))', '(HuntRouteLegLink(leg, out noPoint))'),
     'gold only with sharing (0.0.127.1)': ('PluginHuntRoute.cs', 'private bool HuntRouteGold => HuntRouteActive;', 'private bool HuntRouteGold => HuntRouteActive && HuntRouteSharing != false;'),
     'arrival wait kept (0.0.127.1)': ('PluginHuntRoute.cs', '    private bool huntRouteBroken;\n', '    private bool huntRouteBroken;\n    private long huntRouteFlaggedTick;\n'),

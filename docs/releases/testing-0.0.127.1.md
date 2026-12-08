@@ -12,7 +12,8 @@
 - **The route moves on to the next spawn point without the website.** In the in-game check of 0.0.126.1, after a kill while the website was blocked, the route didn't move on to the next map spot. When the website had turned the route report off (or couldn't be reached), the plugin also stopped following the route itself. By the owner's 12-08 rule, flags, "Flag next" and moving on to the next spot never depend on the website.
   - The game now always follows the route from its own data: it flags the next target as soon as the route moves on, and flags the target's spawn point again the moment you arrive on its map, with no 15-second wait for the website.
   - When the website turns the route report off, only the report stops. Following and flagging carry on unchanged. The notice says "Route reports paused by Gillions." and, when offline, "Offline: route report waits."
-  - For the stop Gillions is following, the plugin owns the map flag, and there's only ever one. The website's route-plan flags are ignored while following. An exact sighting from the website for the followed target still moves that one flag to the sighting. Website clicks still flag as before.
+  - While Gillions is following a route, the plugin owns the map flag, and there's only ever one. Flags from the website are ignored while following: its route-plan flags and its own automatic picks. An exact sighting from the website still shows, as the better point. The Dalamud log gets one line each time: "website flag ignored while following".
+  - For now this includes a "Show in FFXIV" click on the website, because on the wire it looks the same as the website's automatic pick. To see a website pick, stop following or use Skip. Once the website marks its clicks (`"source":"click"`), they show again while following, with no plugin update needed.
   - Your "Automatically show Hunt map" consent is still needed, and is held through a website outage, as before.
   - This supersedes the 0.0.123 agreement that the website flags the next target.
 
@@ -36,7 +37,8 @@ Everything else is as in 0.0.127 (docs/releases/testing-0.0.127.md).
   - B4: which source a click uses, over every combination. The spawn point is used only when nothing else exists, and the order of the other sources is unchanged from 0.0.127. The owner's case (bill order, no website point, no FATE up) flags the spawn point.
   - W1: the followed stop's own flags: one flag for a new target, one on arrival, none repeated, and no wait.
   - W2: website unreachable, route report off, and the consent lease lapsed: the route still moves on after a kill and flags the next spawn point, with consent held.
-  - W3: while following, website plan flags are dropped, and exact sightings and clicks are kept.
+  - W3: while following, website flags are dropped (plan flags and the website's automatic picks), and exact sightings and flags marked `"source":"click"` are kept. Not following: as before.
+  - The Hunt map parser reads the optional `"source"` field: `"click"` or `"automatic"`. Any other value refuses the request. Without the field, it's not a click.
   - The route contract test now also covers the new code: Testing-only spawn points, one map call, no silent click, a flag drawn only when a point exists, and no live tooltip on a disabled control.
   - Behavioural mutants of the new code are caught by the tests.
 - In-game TEST check, through the PP: with the route report off, or away from the target's zone, click a Hunt bill row's flag on the Hunts page and on the overlay. Each click opens the map with a flag on the target's spawn area and prints one chat line. Then, with the website blocked, follow a route and kill its target: the map flag moves to the next target's spawn point, and moves again when you arrive on that map.
