@@ -1006,6 +1006,77 @@ Case("B4 which source a click flags: the spawn point only when nothing else exis
     Check(HuntFlagChoice.Choose(true, false, false, false, false, false) == HuntFlagSource.None, "nothing: none (the click says so)");
 });
 
+// ---- 0.0.127.1 (owner 12-08: "It is not supposed to depend on the site"; PP ruling 12-08): the game owns its route's flags.
+// The owner's 0.0.126.1 report: blocked by the firewall on a Daily Tier 1 bill, Mythrilcap done, "it didnt go to next map spot".
+
+Case("W1 the follower's own flags: once per target, once on arrival; at once on arrival when already on its map", () => {
+    string? flagged = null, arrival = null;
+    Check(HuntRouteOwnFlags.Next("a", false, ref flagged, ref arrival) == HuntFollowFlag.NewTarget, "a new target off its map");
+    Check(HuntRouteOwnFlags.Next("a", false, ref flagged, ref arrival) == HuntFollowFlag.None, "only once");
+    Check(HuntRouteOwnFlags.Next("a", true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "arrival on its map");
+    Check(HuntRouteOwnFlags.Next("a", true, ref flagged, ref arrival) == HuntFollowFlag.None, "arrival only once");
+    Check(HuntRouteOwnFlags.Next("b", true, ref flagged, ref arrival) == HuntFollowFlag.Arrival && flagged == "b" && arrival == "b",
+        "the next target on the same map: its nearest spawn point at once, no wait for any website flag");
+    Check(HuntRouteOwnFlags.Next("b", true, ref flagged, ref arrival) == HuntFollowFlag.None, "and not again");
+    // A click flags and records both keys (FlagClickedTarget); the follower never repeats it.
+    flagged = "c"; arrival = "c";
+    Check(HuntRouteOwnFlags.Next("c", true, ref flagged, ref arrival) == HuntFollowFlag.None, "a clicked target is not flagged again");
+});
+
+Case("W2 the website unreachable, the Site's switch on, a lapsed lease: the route still advances and flags after a kill", () => {
+    // Daily Tier 1: Mythrilcap finished, then the next targets. Nothing here reads contact, the switch or a website flag:
+    // the plan, the follower and HuntRouteOwnFlags are all local.
+    RouteLeg Leg(string key, uint target, uint map) =>
+        new(new RouteStop(key, target, key, "z", 1, map, [new(10, 10), new(20, 20)], false), 0, null, RouteFare.Here, 0, 0);
+    HuntRoutePlan Plan(params RouteLeg[] legs) => new(legs, [], [], 0, 0, 0, true);
+    var follower = new HuntRouteFollower();
+    string? flagged = null, arrival = null;
+    var plan = follower.Choose(Plan(Leg("mythrilcap", 1, 53), Leg("manjusaka", 2, 53), Leg("pephredo", 3, 54)), null, RouteChange.None, out _);
+    Check(follower.Current == "mythrilcap", "following Mythrilcap");
+    Check(HuntRouteOwnFlags.Next(follower.Current!, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "on its map: flagged");
+    // The kill finishes Mythrilcap: the next bill read re-plans without it (kept is null: the followed target is finished).
+    plan = follower.Choose(Plan(Leg("manjusaka", 2, 53), Leg("pephredo", 3, 54)), null, RouteChange.None, out var change);
+    Check(change == RouteChange.Finished && follower.Current == "manjusaka" && plan.Legs[0].Stop.Key == "manjusaka", "the route advances");
+    Check(HuntRouteOwnFlags.Next(follower.Current!, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival,
+        "the next target is flagged at once (0.0.126.1 flagged nothing: the Site's switch had stopped following)");
+    plan = follower.Choose(Plan(Leg("pephredo", 3, 54)), null, RouteChange.None, out change);
+    Check(follower.Current == "pephredo" && HuntRouteOwnFlags.Next(follower.Current!, false, ref flagged, ref arrival) == HuntFollowFlag.NewTarget,
+        "a target on another map is flagged as the next target");
+    // The automatic Hunt maps consent (kept by the PP ruling) is held through the block, though no route report hands back.
+    var issued = new DateTime(2026, 12, 8, 21, 0, 0, DateTimeKind.Utc);
+    var permissions = new System.Text.Json.Nodes.JsonObject();
+    foreach (var key in PermissionAuthority.Keys) permissions[key] = new System.Text.Json.Nodes.JsonObject {
+        ["scope"] = key == "marketContribution" ? "account" : "device", ["state"] = "explicit", ["enabled"] = true,
+        ["generation"] = "00000000-0000-4000-8000-000000000002", ["decidedAt"] = issued.AddSeconds(-1).ToString("O") };
+    var json = new System.Text.Json.Nodes.JsonObject { ["ok"] = true, ["permissionAuthority"] = new System.Text.Json.Nodes.JsonObject {
+        ["revision"] = 1, ["deviceBinding"] = new System.Text.Json.Nodes.JsonObject { ["deviceId"] = "00000000-0000-4000-8000-000000000001",
+            ["pairedAt"] = issued.AddDays(-1).ToString("O"), ["characterId"] = 100 },
+        ["issuedAt"] = issued.ToString("O"), ["expiresAt"] = issued.AddSeconds(30).ToString("O"), ["permissions"] = permissions } };
+    var authority = new PermissionAuthority();
+    authority.Bind("paired-session:1", "00000000-0000-4000-8000-000000000001");
+    Check(authority.Apply(json.ToJsonString(), issued, 0), "presence applied");
+    var hand = new HuntRouteHandBack(); // the Site's switch is on: the report and its hand-back are off
+    const long blocked = 10 * 60_000;
+    Check(!hand.LocalFlags && !authority.Fresh(blocked), "the switch on, the lease lapsed");
+    Check(!authority.AutomaticHuntRouteFlags(false, hand.LocalFlags, blocked), "0.0.127's gate (hand-back only) closed here");
+    Check(authority.AutomaticHuntRouteFlags(false, HuntRouteOwnFlags.HeldConsent(contactLost: true, hand.LocalFlags), blocked),
+        "0.0.127.1: contact lost holds the last decision received");
+    Check(!authority.AutomaticHuntRouteFlags(false, HuntRouteOwnFlags.HeldConsent(contactLost: false, hand.LocalFlags), blocked),
+        "in contact a lapsed lease still closes it (a fresh presence renews it)");
+    authority.Invalidate();
+    Check(!authority.AutomaticHuntRouteFlags(false, HuntRouteOwnFlags.HeldConsent(contactLost: true, hand.LocalFlags), blocked + 1),
+        "an answer from Gillions still ends it");
+});
+
+Case("W3 only one flag, the game's: a website plan flag is not shown while the game follows; sightings and clicks are", () => {
+    Check(HuntRouteOwnFlags.DropsWebsitePlanFlag(true, 7, sighting: false), "a plan flag while following: dropped");
+    Check(!HuntRouteOwnFlags.DropsWebsitePlanFlag(true, 7, sighting: true), "a live sighting: shown (the better point)");
+    Check(!HuntRouteOwnFlags.DropsWebsitePlanFlag(true, null, sighting: false), "a click (no planRevision): shown");
+    Check(!HuntRouteOwnFlags.DropsWebsitePlanFlag(false, 7, sighting: false), "not following (a route error or isolation): as before");
+    Check(HuntRouteOwnFlags.HeldConsent(true, false) && HuntRouteOwnFlags.HeldConsent(false, true) && !HuntRouteOwnFlags.HeldConsent(false, false),
+        "held whenever contact is lost or the hand-back flags");
+});
+
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 
