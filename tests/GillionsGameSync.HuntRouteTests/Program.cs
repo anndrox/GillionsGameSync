@@ -1074,6 +1074,16 @@ Case("W3 only one flag, the game's: no website flag is shown while the game foll
     Check(!HuntRouteOwnFlags.DropsWebsiteFlag(true, explicitClick: true, sighting: false), "a website click marked \"source\":\"click\": shown while following");
     Check(!HuntRouteOwnFlags.DropsWebsiteFlag(false, explicitClick: false, sighting: false)
         && !HuntRouteOwnFlags.DropsWebsiteFlag(false, explicitClick: true, sighting: false), "not following (a route error or isolation): as before");
+    // F2: "following" means the game itself flags: automatic flags allowed and a pinned or current stop.
+    Check(!HuntRouteOwnFlags.Following(false, null, "6:2:3:1234") && !HuntRouteOwnFlags.Following(false, "6:2:3:1234", null),
+        "automatic Hunt maps off: not following, so a website click shows");
+    Check(!HuntRouteOwnFlags.Following(true, null, null), "automatic flags on with no stop (no plan yet, all done): not following");
+    Check(HuntRouteOwnFlags.Following(true, null, "6:2:3:1234") && HuntRouteOwnFlags.Following(true, "9:0:1:1234", null)
+        && HuntRouteOwnFlags.Following(true, "9:0:1:1234", "6:2:3:1234"), "automatic flags on with a current or pinned stop: following");
+    Check(!HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteOwnFlags.Following(false, null, "6:2:3:1234"), explicitClick: false, sighting: false)
+        && !HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteOwnFlags.Following(true, null, null), explicitClick: false, sighting: false)
+        && HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteOwnFlags.Following(true, null, "6:2:3:1234"), explicitClick: false, sighting: false),
+        "an unmarked website click: shown with auto flags off or no stop, dropped only while the game flags a stop");
     Check(HuntRouteOwnFlags.HeldConsent(true, false) && HuntRouteOwnFlags.HeldConsent(false, true) && !HuntRouteOwnFlags.HeldConsent(false, false),
         "held whenever contact is lost or the hand-back flags");
 });

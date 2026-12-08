@@ -25,7 +25,7 @@ This build is based on 0.0.126.1 (plugin main 79920906). Everything else is as i
 - Game build 2026.11.25.0000.0000, Dalamud 15.0.4.2 (`2a7b31cb`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`). Unchanged from 0.0.125.
 - The Site's TEST server must admit this version (0.0.127.0) first. Nothing else on the Site changes.
 - Proven offline: the contract tests, the route tests (K1-K4: one map per click, the click latch, skipped rows, offline), the overlay merge and freeze tests, and controlled renders of every page and overlay state from the compiled Draw methods (not game screenshots).
-- In-game TEST check: the PP sends the owner a short checklist in chat (handoffs/plugin/test-0127-checklist.md), at most four actions (design v9.1 section 8):
+- In-game TEST check: the PP sends the owner a short checklist in chat (handoffs/plugin/test-0127-checklist.md): a look at each page and the route headings, plus these four overlay actions (design v9.1 section 8):
 
 1. In contact, click a non-gold overlay row without ◆, then click it again at once. It turns gold at once; exactly one map opens with one chat line, and no second map opens while you stay on that target (watch 30 s). The rows do not move while the mouse is on the overlay.
 2. Hover a row: the tint, hand cursor and tooltip show.

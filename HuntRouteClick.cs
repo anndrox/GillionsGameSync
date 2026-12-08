@@ -74,6 +74,11 @@ internal static class HuntRouteOwnFlags {
     internal static bool DropsWebsiteFlag(bool following, bool explicitClick, bool sighting) =>
         following && !explicitClick && !sighting;
 
+    // "Following" for the drop above (Reviewer 1 F2; PP ruling 12-08): only while the game itself flags, that is automatic
+    // flags are allowed (HuntRouteAutoFlags) and there is a pinned or current stop. Otherwise website flags show as before.
+    internal static bool Following(bool autoFlags, string? pinned, string? current) =>
+        autoFlags && (pinned ?? current) is not null;
+
     // The automatic Hunt maps consent is held (the last decision received counts after its 30 s lease) whenever contact is
     // lost, whether or not route reports are flowing; an answer from Gillions or a new pairing still ends it.
     internal static bool HeldConsent(bool contactLost, bool handBackLocal) => contactLost || handBackLocal;

@@ -1255,7 +1255,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                     // and so is a flag the Site marks "source":"click". Its point is kept for the Hunts page, and the command
                     // counts as shown, so it is not retried.
                     bool clickTaken = HuntRouteClickTakes(r);
-                    if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteActive, r.ExplicitClick, sighting: false))) {
+                    if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsiteFlag(
+                        HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false))) {
                         RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);
                         timing.MapFinished();
                         RecordDiagnostic(clickTaken

@@ -224,7 +224,8 @@ def check(files):
     # sighting is still shown, and so is a flag the Site marks "source":"click". Awareness still runs and the command's point
     # is kept for the Hunts page; the command counts as shown, so it is not retried. One log line says so.
     presenter = between(plugin, 'var exact = BeginAwareHunt(r, commandClock);', 'var opened = exact is not null')
-    head = 'if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteActive, r.ExplicitClick, sighting: false))) {'
+    head = ('if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsiteFlag(\n'
+            '                        HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false))) {')
     taken = between(presenter, head, '\n                    }\n') if head in presenter else ''
     need('bool clickTaken = HuntRouteClickTakes(r);' in presenter and 0 <= presenter.find('bool clickTaken') < presenter.find(head), 'the click latch is still taken first')
     need('RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);' in taken
@@ -233,6 +234,10 @@ def check(files):
          'one log line when a website flag is ignored while following')
     need('internal static bool DropsWebsiteFlag(bool following, bool explicitClick, bool sighting) =>\n        following && !explicitClick && !sighting;' in latch,
          'every website flag while the game follows, never a sighting or a marked click')
+    # Reviewer 1 F2 (PP ruling 12-08): "following" is the game flagging a stop itself, not HuntRouteActive (true all session).
+    need('internal static bool Following(bool autoFlags, string? pinned, string? current) =>\n        autoFlags && (pinned ?? current) is not null;' in latch
+         and 'DropsWebsiteFlag(HuntRouteActive' not in plugin,
+         'website flags are dropped only while automatic flags are on and there is a stop')
     requests = files['HuntMapRequests.cs']
     need('if (source.ValueKind != JsonValueKind.String || source.GetString() is not ("click" or "automatic")) return false;' in requests
          and 'explicitClick = source.GetString() == "click";' in requests and 'ExplicitClick = explicitClick,' in requests,
@@ -447,8 +452,12 @@ mutants = {
     'website flag shown while following (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'false;'),
     'a sighting dropped (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'following && !explicitClick;'),
     'marked clicks dropped (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'following && !sighting;'),
-    'website flags dropped only offline (0.0.127.1)': ('Plugin.cs', 'DropsWebsiteFlag(HuntRouteActive, r.ExplicitClick', 'DropsWebsiteFlag(HuntRouteActive && contact.Lost, r.ExplicitClick'),
-    'marker ignored (0.0.127.1)': ('Plugin.cs', 'DropsWebsiteFlag(HuntRouteActive, r.ExplicitClick', 'DropsWebsiteFlag(HuntRouteActive, false'),
+    'website flags dropped only offline (0.0.127.1)': ('Plugin.cs', 'huntRouteFollower.Current), r.ExplicitClick', 'huntRouteFollower.Current) && contact.Lost, r.ExplicitClick'),
+    'marker ignored (0.0.127.1)': ('Plugin.cs', 'huntRouteFollower.Current), r.ExplicitClick', 'huntRouteFollower.Current), false'),
+    'following is the whole session again (F2)': ('Plugin.cs', 'HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current)', 'HuntRouteActive'),
+    'following ignores the auto-flag gate (F2)': ('HuntRouteClick.cs', 'autoFlags && (pinned ?? current) is not null;', '(pinned ?? current) is not null;'),
+    'following ignores the stop (F2)': ('HuntRouteClick.cs', 'autoFlags && (pinned ?? current) is not null;', 'autoFlags;'),
+    'following ignores a pin (F2)': ('HuntRouteClick.cs', 'autoFlags && (pinned ?? current) is not null;', 'autoFlags && current is not null;'),
     'any source is a click (0.0.127.1)': ('HuntMapRequests.cs', 'explicitClick = source.GetString() == "click";', 'explicitClick = true;'),
     'unknown source accepted (0.0.127.1)': ('HuntMapRequests.cs', 'source.GetString() is not ("click" or "automatic")', 'source.GetString() is null'),
     'no log line (0.0.127.1)': ('Plugin.cs', 'if (!clickTaken) log.Information("{Line}", $"Gillions Hunt map: website flag ignored', 'if (false) log.Information("{Line}", $"Gillions Hunt map: website flag ignored'),
