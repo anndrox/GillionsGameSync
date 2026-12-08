@@ -342,7 +342,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         // legacy preferences remain unchanged and are never rewritten.
         huntLocal.SiteRetentionAuthorized = () => ExplicitPermission("personalHunts") && PersonalEnabled("hunt_bills");
         // 0.0.126 (lost kills): the custody of the last explicit ON decision, for kills held in memory while its lease has
-        // lapsed. Event-driven (PermissionAuthority.HeldCustody), never the clock or contact.Lost; local Hunts off ends it.
+        // lapsed. Event-driven (PermissionAuthority.HeldCustody), never the clock or contact.Lost. 0.0.126.1 (PP 12-07): the
+        // Site's explicit ON decision alone, as for uploads; the local Hunts flag is not read (pairing sets it false).
         huntLocal.SiteRetentionCustody = HuntHeldCustody;
         submarineLocal.SiteRetentionAuthorized = () => ExplicitPermission("personalSubmarines") && PersonalEnabled("submarine_personal");
         configuration.PersonalSync ??= new();
@@ -1029,6 +1030,9 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
             var response = JsonSerializer.Deserialize<ItemLinkPollResponse>(pollJson, SyncResponsePolicy.Options);
             if (response?.Ok != true) throw new InvalidOperationException("Invalid item-link response.");
+            // 0.0.126.1 item 1 (PP 12-07): a valid Gillions poll answer is contact for item links. Without it the category
+            // stayed behind after any outage that caught a poll ("Behind: Item links", amber dot) until a restart.
+            await CommitAsync(permit, _ => { itemLinkBackoff.Clear(); SyncSucceeded(SyncCategory.ItemLink); });
             if (response.Request is null) return;
             var result = await processor!.ProcessAsync(response.Request,
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -2741,7 +2745,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         : resource == "submarine_personal" && PermissionEnabled("personalSubmarines", configuration.SyncPersonalSubmarines) && (configuration.SubmarineVoyages.LocalRetentionEnabled || ExplicitPermission("personalSubmarines"));
     // 0.0.126 (lost kills): the custody kills read while the lease has lapsed are held under (HuntBills.cs SiteRetentionCustody).
     private string? HuntHeldCustody() {
-        return SitePermissionOrigin && HasPairedSession && configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody("personalHunts") : null;
+        return SitePermissionOrigin && HasPairedSession ? permissionAuthority.HeldCustody("personalHunts") : null;
     }
     private void SetPersonalSync(string resource, bool enabled) {
         if (resource == "hunt_bills") configuration.SyncPersonalHunts = enabled;

@@ -48,13 +48,29 @@ var spawnPath = Path.Combine(root, "data", "hunt-spawn-points-v1.json");
 var spawnBytes = File.ReadAllBytes(spawnPath);
 Case("S1 data/hunt-spawn-points-v1.json is the generated file (one line, no CR) and parses", () => {
     Check(!spawnBytes.Contains((byte)13) && !spawnBytes.Contains((byte)10), "the spawn file must be one line with no line ending");
-    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "69b92740f2fd8dd4d328106a2941757fec90960c06f30381e5e464bf6334bdf9", "spawn file sha256");
+    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "6db083f6fcf6bd804032e4e8e4c38bb52b19645a32c2190db62a10be2399dc0d", "spawn file sha256");
     var file = HuntSpawnFile.Parse(spawnBytes);
     Check(file is not null, "parse");
-    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17768 && file.Fates.Count == 96, "counts");
+    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17585 && file.Fates.Count == 96, "counts");
     Check(file.Targets[1].MapId == 53 && file.Targets[1].Points[0] == new RoutePoint(13.5, 25.4), "target 1");
     Check(file.Fates[366] == new HuntSpawnFate(20, new RoutePoint(14.41, 6.84)), "FATE 366");
     foreach (var gap in new uint[] { 25, 31, 32, 34, 42, 63, 83, 807, 810 }) Check(!file.Targets.ContainsKey(gap), "known gap " + gap);
+});
+
+// 0.0.126.1 item 3 (PP 12-07): Teamcraft records with an unknown position carry x = 21.5, the map centre. One far from its
+// target's other points drew the arrival flag across the map (Fly Agaric 742 at 21.5,18.3; Turali Morbol 723 at 21.5,23.7).
+// The Site's rule (source commit 7a84ffb9), so plugin and website drop the same 183 points: x exactly 21.5 with no other
+// x != 21.5 point of the target within 3.0. Kept: targets with only x 21.5 points (124, 236) and Yumcax's published table (680).
+Case("S3 no spawn point is a stray map-centre record (the Site's rule): x 21.5 and more than 3.0 from every other point of its target", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    static double Distance(RoutePoint a, RoutePoint b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+    var strays = file.Targets.Where(t => t.Key != 680 && t.Value.Points.Any(p => p.X == 21.5
+        && t.Value.Points.Any(q => q.X != 21.5) && t.Value.Points.Where(q => q.X != 21.5).All(q => Distance(p, q) > 3.0))).Select(t => t.Key).ToArray();
+    Check(strays.Length == 0, "stray centre points in targets " + string.Join(",", strays));
+    Check(file.Targets[742].Points.All(p => p.X < 20) && file.Targets[723].Points.All(p => p.X < 20), "Fly Agaric or Turali Morbol kept its stray point");
+    Check(file.Targets[124].Points.Length > 0 && file.Targets[236].Points.Length > 0, "a target with only x 21.5 points lost them (the Site keeps them)");
+    Check(file.Targets[680].Points.Contains(new RoutePoint(21.5, 5.7)), "Yumcax's published table lost its 21.5 point");
+    Check(file.Targets.Values.Sum(t => t.Points.Count(p => p.X == 21.5)) == 285 - 183, "x 21.5 points kept: 285 in the source, 183 left out");
 });
 
 Case("S2 a malformed spawn file is refused whole", () => {

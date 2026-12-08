@@ -118,8 +118,9 @@ def check(files):
     need('internal string? HeldCustody(string key) => valid && decisions.TryGetValue(key, out var p) && p.State == "explicit" && p.Enabled == true' in authority,
          'the custody is a valid explicit ON decision, never the lease')
     custody = between(plugin, 'private string? HuntHeldCustody() {', '\n    }')
-    need(custody.strip() == 'return SitePermissionOrigin && HasPairedSession && configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody("personalHunts") : null;',
-         'the plugin custody: local Hunts on, no clock, no contact.Lost')
+    # 0.0.126.1 A (PP 12-07): the Site's explicit ON decision alone; the local Hunts flag (false after pairing) is not read.
+    need(custody.strip() == 'return SitePermissionOrigin && HasPairedSession ? permissionAuthority.HeldCustody("personalHunts") : null;'
+         and 'SyncPersonalHunts' not in custody, 'the plugin custody: the Site decision only, no local flag, clock or contact.Lost')
     need('huntLocal.SiteRetentionCustody = HuntHeldCustody;' in plugin and 'SiteRetentionCustody=HuntHeldCustody' in files['tests/GillionsGameSync.HuntRecoveryTests/Harness.cs'],
          'the view and the recovery harness hold under the plugin custody')
     bills = files['HuntBills.cs']
@@ -264,11 +265,11 @@ mutants = {
     'retention half held (0.0.125)': ('PluginSyncReliability.cs', '(configuration.HuntBills.LocalRetentionEnabled || ExplicitPermission("personalHunts") || huntLocal.HoldAdmitted)', '(true)'),
     'journal skips held kills (0.0.126)': ('PluginSyncReliability.cs', ' || huntLocal.HoldAdmitted);', ');'),
     'queued line blind to held kills (0.0.126)': ('Plugin.cs', 'CoveragePayload(key, at) ?? plugin.huntLocal.HeldExport(key));', 'CoveragePayload(key, at));'),
-    'custody on contact.Lost (0.0.126 B1)': ('Plugin.cs', 'configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody', 'configuration.SyncPersonalHunts && contact.Lost ? permissionAuthority.HeldCustody'),
+    'custody on contact.Lost (0.0.126 B1)': ('Plugin.cs', 'HasPairedSession ? permissionAuthority.HeldCustody', 'HasPairedSession && contact.Lost ? permissionAuthority.HeldCustody'),
     'custody on the lease (0.0.126 B1)': ('PermissionAuthority.cs', 'HeldCustody(string key) => valid && decisions', 'HeldCustody(string key) => Fresh(Environment.TickCount64) && decisions'),
     'custody kept by an answer (0.0.126)': ('PermissionAuthority.cs', 'expiresClock = 0; custody++; }', 'expiresClock = 0; }'),
     'custody under explicit OFF (0.0.126)': ('PermissionAuthority.cs', 'p.State == "explicit" && p.Enabled == true\n        ? custody', 'p.State == "explicit"\n        ? custody'),
-    'custody past local Hunts off (0.0.126)': ('Plugin.cs', 'HasPairedSession && configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody', 'HasPairedSession ? permissionAuthority.HeldCustody'),
+    'custody needs the local Hunts flag again (0.0.126.1 A)': ('Plugin.cs', 'HasPairedSession ? permissionAuthority.HeldCustody', 'HasPairedSession && configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody'),
     'held read persisted (0.0.126)': ('HuntBills.cs', 'return !hold; // true asks', 'return true; // true asks'),
     'held read written to the store (0.0.126)': ('HuntBills.cs', 'if (!hold) { store.Characters = candidates; return; }', 'store.Characters = candidates; if (!hold) return;'),
     'held capacity flag (0.0.126)': ('HuntBills.cs', '            if (hold) return false; // held reads never touch the store, its capacity flag included\n', ''),

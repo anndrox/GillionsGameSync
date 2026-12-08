@@ -42,6 +42,9 @@ end = source.index('    private void SetPersonalSync(', start)
 methods.append(source[start:end])
 # Hunt sync hotfix: the real hunt retry schedule, not a stub.
 reliability = (root / 'PluginSyncReliability.cs').read_text(encoding='utf-8')
+# 0.0.126.1 A (PP 12-07): the journal's queued-line gate, an expression-bodied property.
+start = reliability.index('    private bool HuntJournalEnabled => ')
+methods.append(reliability[start:reliability.index(';\n', start) + 2])
 methods += [method(reliability, anchor) for anchor in [
     '    private TimeSpan HuntRetryDelay(',
     '    private void LogHuntRetry(',

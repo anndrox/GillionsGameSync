@@ -39,9 +39,11 @@ internal sealed record RetainerPresenceDocument();
 public sealed record RetainerClientProfile(string ProductName,bool RequiresExplicitServerProductAcceptance);
 internal static class RetainerClientPolicy {internal const int ContractVersion=1;}
 internal static class RetainerPresencePolicy {internal static TimeSpan NextSuccessDelay(int n)=>TimeSpan.FromSeconds(15);internal static TimeSpan NextFailureDelay(int n,int j)=>TimeSpan.FromSeconds(30);internal static TimeSpan FailureDelay(int n,int j,TimeSpan? s)=>TimeSpan.FromSeconds(30);internal static string LostLine(string t,int? s)=>"";internal static string RecoveredLine(int n)=>"";}
+// 0.0.126.1 A (PP 12-07): SyncPersonalHunts is false, as pairing leaves it in Testing (no local switch is shown). It was
+// true here, which hid that the 0.0.126.0 hold required it. Legacy-decision cases turn it on themselves.
 internal sealed class FixtureConfiguration {
     internal PairedSession? ActiveSession;
-    internal bool EnableItemLinkRequests,EnablePartyFinderLinkRequests,AutomaticallyShowHuntMap,ContributeObservedMarketData,ShareHuntRoutingLocation,SyncPersonalHunts=true,SyncPersonalSubmarines,
+    internal bool EnableItemLinkRequests,EnablePartyFinderLinkRequests,AutomaticallyShowHuntMap,ContributeObservedMarketData,ShareHuntRoutingLocation,SyncPersonalHunts,SyncPersonalSubmarines,
         EnableMapFlagRequests,EnableGillionsPartyFinderContributions;
     internal HuntBillRetention HuntBills=new(){LocalRetentionEnabled=false};
     internal SubmarineRetention SubmarineVoyages=new();
@@ -56,6 +58,7 @@ internal sealed class LocalCoverage {
     internal DateTime RestampBelowUtc;
     internal string? CoveragePayload(string key,DateTime now)=>Coverage.Payload(History,key,now,Stopwatch.GetTimestamp());
     internal void DropHeldIfEnded()=>History.DropHeldIfEnded();
+    internal bool HoldAdmitted=>History.HoldAdmitted;
 }
 public sealed partial class Plugin : IDisposable {
     private FixtureConfiguration configuration=new();
@@ -172,6 +175,9 @@ public sealed partial class Plugin : IDisposable {
     internal string Disk=>JsonSerializer.Serialize(configuration.HuntBills);
     internal void Lapse() {typeof(PermissionAuthority).GetField("expiresClock",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(permissionAuthority,0L);ReconcilePermissions(force:true);}
     internal void LocalHunts(bool on) {configuration.SyncPersonalHunts=on;ReconcilePermissions(force:true);}
+    internal bool LocalHuntsFlag=>configuration.SyncPersonalHunts;
+    // The real journal gate for the queued line (PluginSyncReliability.cs HuntJournalEnabled).
+    internal bool JournalEnabled=>HuntJournalEnabled;
     internal void LocalRetention(bool on)=>configuration.HuntBills.LocalRetentionEnabled=on;
     internal void LocalSubmarines(bool on) {configuration.SyncPersonalSubmarines=on;ReconcilePermissions(force:true);}
     internal void LocalSubmarineRetention(bool on)=>configuration.SubmarineVoyages.LocalRetentionEnabled=on;

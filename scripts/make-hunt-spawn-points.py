@@ -8,6 +8,13 @@ first. The output keeps only what the plugin cannot read from game files: each
 MobHuntTarget's map and spawn points, and each hunt FATE's area point. Names,
 coverage notes and every other key are dropped. The output is deterministic:
 ids in ascending order, points in the Site's order, numbers as the Site wrote them.
+
+0.0.126.1 item 3 (PP 12-07): the Site's rule for map-centre strays (Site lane, source commit 7a84ffb9), so the plugin
+and the website drop the same points. Teamcraft records whose position is unknown carry x = 21.5, the map centre. A point
+with x exactly 21.5 is left out when its target has other points on the same map with x != 21.5 and none of them lies
+within 3.0 map units (the arrival flag picks the nearest point, so one stray drew the flag across the map). Kept:
+targets whose only points are at x 21.5, and the B-rank tables the Site marks as a published discrete set (Yumcax 680).
+On the pinned input this leaves out 183 points from 108 targets, the Site's list exactly. Every point left out is printed.
 """
 import hashlib
 import json
@@ -30,6 +37,23 @@ def coordinate(value):
     return value
 
 
+CENTRE_X = 21.5
+STRAY_DISTANCE = 3.0
+PUBLISHED_DISCRETE_SETS = {680}  # Yumcax: the Site keeps its published B-rank table
+
+
+def strays(target, points):
+    if target in PUBLISHED_DISCRETE_SETS:
+        return []
+    left_out = []
+    for point in points:
+        others = [other for other in points if other["map"] == point["map"] and other["x"] != CENTRE_X]
+        if point["x"] == CENTRE_X and others and all(
+                math.hypot(point["x"] - other["x"], point["y"] - other["y"]) > STRAY_DISTANCE for other in others):
+            left_out.append(point)
+    return left_out
+
+
 def map_id(value):
     if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= 65535:
         fail("map id out of range: %r" % (value,))
@@ -45,6 +69,7 @@ def main():
         fail("input sha256 %s is not the pinned %s" % (digest, INPUT_SHA256))
     source = json.loads(raw.decode("utf-8"))
     targets = {}
+    removed = []
     for key, points in source["huntPositions"].items():
         target = int(key)
         if str(target) != key or target <= 0 or not points:
@@ -52,6 +77,9 @@ def main():
         maps = {map_id(point["map"]) for point in points}
         if len(maps) != 1:
             fail("target %s has points on %d maps" % (key, len(maps)))
+        left_out = strays(target, points)
+        removed += [(target, point) for point in left_out]
+        points = [point for point in points if not any(point is stray for stray in left_out)]
         flat = []
         for point in points:
             flat.append(coordinate(point["x"]))
@@ -77,6 +105,9 @@ def main():
     text = json.dumps(document, ensure_ascii=True, separators=(",", ":"))
     with open(sys.argv[2], "w", encoding="ascii", newline="\n") as output:
         output.write(text)
+    for target, point in sorted(removed, key=lambda item: item[0]):
+        print("left out: target %d map %d point %r,%r" % (target, point["map"], point["x"], point["y"]))
+    print("left out %d centre points from %d targets" % (len(removed), len({target for target, _ in removed})))
     points = sum(len(value[1]) // 2 for value in targets.values())
     print("targets %d, points %d, FATEs %d, bytes %d, sha256 %s" % (
         len(targets), points, len(fates), len(text.encode("ascii")), hashlib.sha256(text.encode("ascii")).hexdigest()))

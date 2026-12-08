@@ -95,7 +95,7 @@ public sealed partial class Plugin {
             }
         }
         // 0.0.126: kills held while a lease lapsed are dropped, unwritten, once the decision they were read under ends
-        // (an answer from Gillions, another decision, a new pairing or character, local Hunts off).
+        // (an answer from Gillions, another decision, a new pairing or character).
         huntLocal.DropHeldIfEnded();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         Observe("market permission", now, static (plugin, _) => plugin.marketContributor.SetEnabled(plugin.MarketEnabled));
@@ -144,6 +144,13 @@ public sealed partial class Plugin {
     }
 
     private void LocalConsentChanged(string key, int consent) {
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        // 0.0.126.1 (PP 12-07, consent): under an explicit Site decision for Hunts, the retention box and the local Hunts
+        // flag are not consent (uploads read the Site's decision alone), so a change keeps the grant and its floor. A box
+        // changed during an outage no longer pushes the floor past kills held or kept meanwhile. The Site's own decisions
+        // still move the floor (another identity), and a legacy decision keeps the rule below (T7b).
+        if (key == "personalHunts" && permissionAuthority.KnownIdentity(key)?.StartsWith("explicit:", StringComparison.Ordinal) == true) return;
+#endif
         permissionGranted.Remove(key);     // the next grant starts a new floor
         permissionTransitions.Remove(key); // and runs the full transition (in-flight cancelled, prepared copies withdrawn)
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD

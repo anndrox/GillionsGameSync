@@ -142,6 +142,10 @@ reconcile = body(permissions, 'private void ReconcilePermissions(bool force = fa
 assert reconcile.index('NoteLocalConsent();') < reconcile.index('if (!force && now < nextPermissionMaintenanceUtc) return;')
 changed = body(permissions, 'private void LocalConsentChanged(string key, int consent) {', 'private void ReconcilePermission(')
 assert 'permissionGranted.Remove(key);' in changed and 'permissionTransitions.Remove(key);' in changed and 'ClearHuntOutbox();' in changed
+# 0.0.126.1 consent (PP 12-07): under an explicit Site decision for Hunts, the box and the local flag are not consent and keep
+# the floor; only Hunts, only an explicit decision, and before anything is removed. Legacy decisions keep the rule (T7b).
+skip = '        if (key == "personalHunts" && permissionAuthority.KnownIdentity(key)?.StartsWith("explicit:", StringComparison.Ordinal) == true) return;'
+assert changed.count(skip) == 1 and changed.index(skip) < changed.index('permissionGranted.Remove(key);')
 assert 'NoteLocalConsent();' in body(plugin, 'private void SetPersonalSync(string resource, bool enabled) {', 'RequestConfigurationSave();')
 # Slow uplink (PP 12-05): "not current" never climbs the long schedule on either path.
 assert 'huntSplitRetry.NotCurrent(clock);' in split and 'retryableRefusal' not in split
@@ -160,4 +164,10 @@ assert poll.index('if (!valid) {') < poll.rindex('SyncSucceeded(SyncCategory.Hun
 failed = body(reliability, 'private SyncFailureKind SyncFailed(', 'private void SyncSucceeded(')
 assert 'var dropped = TransportRetryPolicy.FailureEvent(error) == JournalEvent.Dropped;' in failed
 assert 'if (dropped) health.Refused(' in failed and 'dropped ? JournalEvent.Dropped : JournalEvent.Retry' in failed
+# 0.0.126.1 item 1 (PP 12-07): a valid item-link poll answer is contact and clears Item links behind, only after the
+# status and the ok field are checked (the behaviour is replayed in tests/item-link-poll-test.py).
+itempoll = body(plugin, 'private async Task PollItemLinkRequestsAsync() {', 'private void BackoffItemLinkPoll(')
+assert itempoll.count('SyncSucceeded(SyncCategory.ItemLink)') == 1
+assert itempoll.index('await EnsureSuccessfulResponse(pollResponse, permit.Cancellation);') < itempoll.index('if (response?.Ok != true) throw') < itempoll.index('SyncSucceeded(SyncCategory.ItemLink)') < itempoll.index('if (response.Request is null) return;')
+assert 'await CommitAsync(permit, _ => { itemLinkBackoff.Clear(); SyncSucceeded(SyncCategory.ItemLink); });' in itempoll
 print('Review fixes PASS: Gillions answers are contact; off drops pending counts; off categories stay green; acks save on the framework thread.')
