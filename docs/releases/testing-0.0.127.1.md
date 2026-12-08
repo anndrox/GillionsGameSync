@@ -41,7 +41,10 @@ Everything else is as in 0.0.127 (docs/releases/testing-0.0.127.md).
   - The Hunt map parser reads the optional `"source"` field: `"click"` or `"automatic"`. Any other value refuses the request. Without the field, it's not a click.
   - The route contract test now also covers the new code: Testing-only spawn points, one map call, no silent click, a flag drawn only when a point exists, and no live tooltip on a disabled control.
   - Behavioural mutants of the new code are caught by the tests.
-- In-game TEST check, through the PP: with the route report off, or away from the target's zone, click a Hunt bill row's flag on the Hunts page and on the overlay. Each click opens the map with a flag on the target's spawn area and prints one chat line. Then, with the website blocked, follow a route and kill its target: the map flag moves to the next target's spawn point, and moves again when you arrive on that map.
+- In-game TEST check: the PP sends the owner a short checklist in chat, with no script and no firewall block (the fix doesn't depend on the website):
+  - With the route report off, or away from the target's zone, click a Hunt bill row's flag on the Hunts page and on the overlay. Each click opens the map with a flag on the target's spawn area and prints one chat line.
+  - Follow a route and kill its target. The map flag moves to the next target's spawn point, and moves again when you arrive on that map. No second flag from the website appears.
+  - Then open Support, click Export sync log and send the zip to the PP.
 
 ## Rollback
 
