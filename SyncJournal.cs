@@ -18,17 +18,23 @@ namespace GillionsGameSync;
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
 // email, IP or exception message can be written. The frame thread only enqueues.
 
-internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target }
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
-// Hunt routing facts: game sheet row ids, gil and fixed words only. One reference field, so the queued entry stays small.
-internal abstract record JournalRouteFact;
+// Typed facts: game sheet row ids, gil, quantities and fixed words only. One reference field (Route) holds any of them,
+// so the queued entry stays small (T20).
+internal abstract record JournalFact;
+// Hunt routing facts.
+internal abstract record JournalRouteFact : JournalFact;
 // Phase 1: one Teleport-list price against the formula.
 internal sealed record JournalFare(int From, int To, int Aetheryte, int Quote, int? Estimate, int? Adjusted, JournalDiscount Discount) : JournalRouteFact;
 // Phase 2: the followed target changed ("In game" routing). Target is the MobHuntTarget row; Territory and Map are the target's.
 internal sealed record JournalRouteTarget(int Target, int Territory, int Map, RouteChangeWord Reason, int Stops) : JournalRouteFact;
 // 0.0.123: one plan report sent or acknowledged (category huntroute): its planRevision and reason; Contact is the hand-back.
 internal sealed record JournalRouteReport(long Revision, RouteChangeWord Reason) : JournalRouteFact;
+// Testing 0.0.128.0 (PP 12-09): one read of the GC supply agent's missions block. Fixed words, item row ids and
+// requested quantities only (slot order; 8 supply then 3 provisioning); an exception type name, never its message.
+internal sealed record JournalGcMissions(string Window, string Moment, bool Agent, bool Block, bool Kept, uint[] Items, int[] Quantities, string? Error) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
@@ -71,7 +77,10 @@ internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category
     internal int? LowMicroseconds { get; init; }
     internal int? HighMicroseconds { get; init; }
     // Hunt routing (12-06): a Teleport-list price against the formula, or a change of the followed target.
-    internal JournalRouteFact? Route { get; init; }
+    // The one typed-fact slot: a route fact, or (0.0.128.0) a GC missions read.
+    internal JournalFact? Route { get; init; }
+    // Testing 0.0.128.0: a GC missions read (event gcmissions), kept in the same slot so the entry doesn't grow.
+    internal JournalGcMissions? GcMissions { get => Route as JournalGcMissions; init => Route = value; }
 }
 
 internal static class Journal {
@@ -126,7 +135,7 @@ internal static class Journal {
         w.WriteString("t", e.At.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
         w.WriteString("c", e.Category is { } c ? CategoryText(c) : e.Event is JournalEvent.Lost or JournalEvent.Back ? "contact"
             : e.Event is JournalEvent.Paused or JournalEvent.Slow or JournalEvent.UnderBudget ? "feature"
-            : e.Event is JournalEvent.Fare or JournalEvent.Target ? "route" : "sync");
+            : e.Event is JournalEvent.Fare or JournalEvent.Target ? "route" : e.Event is JournalEvent.GcMissions ? "gc" : "sync");
         w.WriteString("e", EventText(e.Event));
         if (SafeId(e.Id) is { } id) w.WriteString("id", id);
         if (e.Queue is { } q) w.WriteNumber("q", q);
@@ -170,6 +179,20 @@ internal static class Journal {
             w.WriteNumber("map", chosen.Map);
             w.WriteString("why", RouteChangeWords.Text(chosen.Reason));
             w.WriteNumber("stops", chosen.Stops);
+        }
+        if (e.GcMissions is { } gc) {
+            w.WriteString("win", gc.Window is "supply" or "timers" ? gc.Window : "other");
+            w.WriteString("when", gc.Moment is "open" or "after_close" ? gc.Moment : "other");
+            w.WriteBoolean("agent", gc.Agent);
+            w.WriteBoolean("block", gc.Block);
+            w.WriteBoolean("kept", gc.Kept);
+            if (SafeErrorType(gc.Error) is { } gcError) w.WriteString("error", gcError);
+            w.WriteStartArray("items");
+            foreach (var item in gc.Items.Take(11)) w.WriteNumberValue(item);
+            w.WriteEndArray();
+            w.WriteStartArray("qty");
+            foreach (var quantity in gc.Quantities.Take(11)) w.WriteNumberValue(Math.Clamp(quantity, 0, 999));
+            w.WriteEndArray();
         }
         if (e.Route is JournalRouteReport report) {
             w.WriteNumber("rev", report.Revision);

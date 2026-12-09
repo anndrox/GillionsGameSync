@@ -64,6 +64,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
     private readonly BeastmasterLocalView beastmasterLocal;
     private readonly DashboardLocalView dashboardLocal;
+    // Testing 0.0.128.0 (PP 12-09): today's GC supply and provisioning missions, local only until the Site registers gc_missions.
+    private readonly GcMissionsLocal gcMissionsLocal;
 #endif
     private readonly SubmarineLocalView submarineLocal;
     private readonly FateLocalView fateLocal;
@@ -366,6 +368,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         appearanceCollector = new CharacterAppearanceCollector(clientState, objects, travelPlayerState, dataManager, marketConditions);
         desynthesisSource = new DesynthesisResultSource(addonLifecycle, gameGui, dataManager, framework, AuthorizeDesynthesisCapture, desynthesisQueue);
+        gcMissionsLocal = new GcMissionsLocal(addonLifecycle, framework, dataManager, clientState, ReportGcMissions);
 #endif
         fateLocal = new FateLocalView(pluginInterface,commands,clientState,travelPlayerState,dataManager,marketConditions,fateTable,framework);
 #if GILLIONS_TEST_BUILD
@@ -3210,6 +3213,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         beastmasterLocal.Dispose();
         dashboardLocal.Dispose();
         desynthesisSource.Dispose();
+        gcMissionsLocal.Dispose();
 #endif
         submarineLocal.Dispose();
         fateSender.Dispose();

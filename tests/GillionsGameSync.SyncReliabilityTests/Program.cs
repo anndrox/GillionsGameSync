@@ -222,6 +222,10 @@ await Case("T18 no secrets in the journal or the export", async () => {
             // Hunt routing phase 1: a Teleport-list price beside the formula, sheet row ids and gil only.
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Fare) { Route = new JournalFare(1185, 1186, 216, 354, 707, 353, JournalDiscount.Favoured) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Target) { Route = new JournalRouteTarget(1234, 956, 695, RouteChangeWord.Finished, 7) });
+            // Testing 0.0.128.0: a GC missions read: fixed words, item row ids and quantities, an exception type name only.
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("timers", "after_close", true, true, false,
+                [5061, 0, 5062, 5063, 5064, 5065, 5066, 5067, 5111, 5112, 5113, 9999], [2, 0, 3, 1, 1, 1, 1, 1, 10, 20, 1000, 5], null) });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("player@example.com", "Bearer", false, false, false, [], [], "Bearer zz9xy8wv7") });
             zipPath = journal.Export(dir, new JournalHeader("1.0.31.20", "Stable", DateTime.UtcNow, "player@example.com", "Bearer zz9xy8wv7"));
         }
         using var zip = ZipFile.OpenRead(zipPath);
@@ -238,6 +242,8 @@ await Case("T18 no secrets in the journal or the export", async () => {
             && text.Contains("\"f\":\"all features\"") && text.Contains("\"p95_lo_us\":2048,\"p95_hi_us\":2436"), "release B fields missing");
         Check(text.Contains("\"c\":\"route\",\"e\":\"fare\",\"from\":1185,\"to\":1186,\"aeth\":216,\"quote\":354,\"est\":707,\"adj\":353,\"discount\":\"favoured\"}"), "fare line missing");
         Check(text.Contains("\"c\":\"route\",\"e\":\"target\",\"mob\":1234,\"terr\":956,\"map\":695,\"why\":\"finished\",\"stops\":7}"), "route target line missing");
+        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"timers\",\"when\":\"after_close\",\"agent\":true,\"block\":true,\"kept\":false,\"items\":[5061,0,5062,5063,5064,5065,5066,5067,5111,5112,5113],\"qty\":[2,0,3,1,1,1,1,1,10,20,999]}"), "GC missions line missing (11 slots, quantity capped)");
+        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"other\",\"when\":\"other\",\"agent\":false,\"block\":false,\"kept\":false,\"items\":[],\"qty\":[]}"), "GC missions free text must become fixed words");
         using var header = JsonDocument.Parse(new StreamReader(zip.GetEntry("header.json")!.Open()).ReadToEnd());
         Check(header.RootElement.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["channel", "dalamud", "exportedUtc", "game", "plugin", "schema", "selfCheck"]), "header keys");
         Check(header.RootElement.GetProperty("selfCheck").GetString() == "not yet", "header self-check without a check");

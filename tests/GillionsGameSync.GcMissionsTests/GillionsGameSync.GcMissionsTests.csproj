@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Testing 0.0.128.0 (PP 12-09): the GC missions capture policy (slots, change rule, agreed payload); no game or Dalamud types. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NuGetAudit>false</NuGetAudit>
+    <DefineConstants>$(DefineConstants);GILLIONS_GC_MISSIONS_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../GcMissions.cs" Link="GcMissions.cs" />
+  </ItemGroup>
+</Project>

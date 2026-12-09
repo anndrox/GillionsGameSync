@@ -67,6 +67,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Feature isolation mutation check failed.' }
 # Hunt routing: the fare port against the Site, the shipped spawn file, the planner and the follower.
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HuntRouteTests/GillionsGameSync.HuntRouteTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route fixtures failed.' }
+# Testing 0.0.128.0: the GC missions capture policy (slots, change rule, the payload agreed with Crafting Lists).
+dotnet run --project (Join-Path $root 'tests/GillionsGameSync.GcMissionsTests/GillionsGameSync.GcMissionsTests.csproj') -c Release
+if ($LASTEXITCODE -ne 0) { throw 'GC missions fixtures failed.' }
 # Hunt routing phase 2: local only, flags behind the Hunt maps permission, the Site's poll off while In game is on.
 python (Join-Path $root 'tests/hunt-route-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }
