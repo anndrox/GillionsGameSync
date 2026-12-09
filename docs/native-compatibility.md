@@ -60,6 +60,13 @@ changes only `RentedSeStringBuilder`, `SeStringBuilderExtensions`, a self-test
 step, the Dalamud version and the ClientStructs submodule. It doesn't touch the
 FATE or appearance wrappers used here. No layout change required an offset or signature fix.
 
+Testing 0.0.128.0 (PP 12-09) adds a local-only read of today's Grand Company missions. It is deliberately **not** a
+family here: adding one would change `NativeCompatibility.cs`, a core file of every fingerprint set the Site admits.
+`GcMissionsCompatibility` (GcMissionsLocal.cs) admits only the exact December tuple above, and the packaged test pins
+what it reads: `AgentGrandCompanySupply.SupplyProvisioningData` at 0x60, 8 supply rows at 0x40 and 3 provisioning rows
+at 0x580 of 0xA8 bytes each, `ItemId` at 0x0 and `NumRequested` at 0x1A. Nothing from it is uploaded until the Site
+registers `gc_missions`; physical check pending.
+
 CI pins this archive, and rechecks the recorded values against the 15.0.4.1
 release archive as well, since November stays listed. Physical acceptance for
 2026.11.25 is pending; use the [Testing 0.0.118 checklist](releases/testing-0.0.118.md).

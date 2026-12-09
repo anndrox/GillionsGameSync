@@ -1,0 +1,106 @@
+#if GILLIONS_TEST_BUILD || GILLIONS_GC_MISSIONS_TESTS
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace GillionsGameSync;
+
+// Testing 0.0.128.0 (PP 12-09): today's Grand Company supply and provisioning missions, for Crafting Lists'
+// Grand Company list. Source: the ClientStructs agent AgentGrandCompanySupply.SupplyProvisioningData, which holds
+// 8 supply rows and 3 provisioning rows. Item row ids and requested quantities only: never names, seals,
+// experience or anything about other players. No game types here, so the policy runs in plain tests.
+internal readonly record struct GcMissionSlot(uint ItemId, int Quantity);
+
+// Which window was open when the block was read, and whether it was read while open or again after it closed.
+internal enum GcMissionsWindow : byte { Supply, Timers }
+internal enum GcMissionsMoment : byte { Open, AfterClose }
+
+// One read of the agent: whether the agent and its missions block were there, and the raw slots in slot order.
+// Active is false when the agent was there but not active: its block was then not read at all (it may be stale).
+internal sealed record GcMissionsRead(bool Agent, bool Block, GcMissionSlot[] Supply, GcMissionSlot[] Provisioning, string? Error = null, bool Active = true) {
+    internal static GcMissionsRead NoAgent => new(false, false, [], []);
+    internal static GcMissionsRead Inactive => new(true, false, [], [], null, false);
+    internal static GcMissionsRead NoBlock => new(true, false, [], []);
+    // A read that threw: the exception type name only, never its message.
+    internal static GcMissionsRead Failed(Exception error) => new(false, false, [], [], error.GetType().Name);
+}
+
+// The rows kept for one character: the valid rows in slot order, and whether all 8 + 3 were valid in one read.
+internal sealed record GcMissionsCapture(DateTime CapturedAtUtc, bool Complete, GcMissionSlot[] Supply, GcMissionSlot[] Provisioning);
+
+internal static class GcMissionsPolicy {
+    // The Game Sync category agreed with Crafting Lists (GC-MISSIONS-SYNC-PLAN-20261209.md). Not in SyncScopes
+    // in 0.0.128.0: the upload stays held back until the Site registers it.
+    internal const string Resource = "gc_missions";
+    internal const int SupplySlots = 8, ProvisioningSlots = 3, MaxQuantity = 999;
+    internal const int SchemaVersion = 1;
+
+    internal static bool Valid(GcMissionSlot slot) => slot.ItemId != 0 && slot.Quantity is >= 1 and <= MaxQuantity;
+
+    // Null when the read holds nothing usable: no agent, no block, the wrong slot counts, or no valid row.
+    internal static GcMissionsCapture? Build(GcMissionsRead read, DateTime capturedAtUtc) {
+        if (!read.Agent || !read.Block || read.Supply.Length != SupplySlots || read.Provisioning.Length != ProvisioningSlots) return null;
+        var supply = read.Supply.Where(Valid).ToArray();
+        var provisioning = read.Provisioning.Where(Valid).ToArray();
+        if (supply.Length + provisioning.Length == 0) return null;
+        return new(capturedAtUtc.ToUniversalTime(), supply.Length == SupplySlots && provisioning.Length == ProvisioningSlots, supply, provisioning);
+    }
+
+    // The missions change at 20:00 UTC. A missions day is named by the UTC date four hours later.
+    internal static DateOnly MissionsDay(DateTime utc) => DateOnly.FromDateTime(utc.ToUniversalTime().AddHours(4));
+
+    // "On change": a new capture replaces the kept one only when its rows or missions day differ (completeness follows
+    // from the rows),
+    // so an unchanged re-read keeps capturedAt and the payload hash, and nothing is sent again.
+    internal static bool Changed(GcMissionsCapture? kept, GcMissionsCapture next) =>
+        kept is null || MissionsDay(kept.CapturedAtUtc) != MissionsDay(next.CapturedAtUtc)
+        || !kept.Supply.SequenceEqual(next.Supply) || !kept.Provisioning.SequenceEqual(next.Provisioning);
+
+    // The agreed payload. classJobId, hqBonus and turnedIn stay null until the in-game spike proves a source.
+    internal static object Payload(GcMissionsCapture capture, object character) => new {
+        character,
+        schemaVersion = SchemaVersion,
+        capturedAt = capture.CapturedAtUtc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+        complete = capture.Complete,
+        supply = capture.Supply.Select(Row).ToArray(),
+        provisioning = capture.Provisioning.Select(Row).ToArray(),
+    };
+
+    private static object Row(GcMissionSlot slot) => new {
+        itemId = slot.ItemId, quantity = slot.Quantity, classJobId = (int?)null, hqBonus = (bool?)null, turnedIn = (bool?)null,
+    };
+
+    internal static string WindowText(GcMissionsWindow window) => window == GcMissionsWindow.Timers ? "timers" : "supply";
+    internal static string MomentText(GcMissionsMoment moment) => moment == GcMissionsMoment.AfterClose ? "after_close" : "open";
+
+    // The plain diagnostic line for the Dalamud log and the plugin's diagnostics list.
+    internal static string Line(GcMissionsWindow window, GcMissionsMoment moment, GcMissionsRead read) {
+        if (read.Error is { } error) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: read failed ({error}).";
+        if (!read.Agent) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: no supply agent.";
+        if (!read.Active) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: supply agent not active, not read.";
+        if (!read.Block) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: agent has no missions block.";
+        static string Slots(GcMissionSlot[] slots) => string.Join(" ", slots.Select((s, i) => string.Create(CultureInfo.InvariantCulture, $"{i}={s.ItemId}x{s.Quantity}")));
+        return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: supply {read.Supply.Count(Valid)}/{SupplySlots} [{Slots(read.Supply)}], provisioning {read.Provisioning.Count(Valid)}/{ProvisioningSlots} [{Slots(read.Provisioning)}].";
+    }
+}
+
+// The kept capture for the logged-in character. Framework thread only; cleared on logout.
+internal static class GcMissionsStore {
+    private static ulong keptFor;
+    private static GcMissionsCapture? kept;
+
+    // Returns true when the capture replaced the kept one (a new character, day or rows).
+    internal static bool Offer(ulong contentId, GcMissionsCapture capture) {
+        if (contentId == 0) return false;
+        var current = keptFor == contentId ? kept : null;
+        if (!GcMissionsPolicy.Changed(current, capture)) return false;
+        keptFor = contentId; kept = capture;
+        return true;
+    }
+
+    internal static GcMissionsCapture? For(ulong contentId) => contentId != 0 && keptFor == contentId ? kept : null;
+
+    internal static void Clear() { keptFor = 0; kept = null; }
+}
+#endif

@@ -195,6 +195,15 @@ public static class DirectGameSnapshotCollector {
             if (plates != null) yield return new GameSnapshot("glamour_plates", new { character = identity, complete = true, plates });
             else withheld?.Add("glamour_plates:" + NativeAvailability.NotLoaded);
         }
+#if GILLIONS_TEST_BUILD
+        // Testing 0.0.128.0 (PP 12-09): today's GC missions as last read for this character, sent on change (the payload
+        // hash). Held back: gc_missions is not in SyncScopes until the Site registers it, so this is never selected yet.
+        if (selected.Contains(GcMissionsPolicy.Resource)) {
+            var missions = GcMissionsStore.For(GcMissionsLocal.ContentId());
+            if (missions is null) withheld?.Add(GcMissionsPolicy.Resource + ":" + NativeAvailability.NotLoaded);
+            else yield return new GameSnapshot(GcMissionsPolicy.Resource, GcMissionsPolicy.Payload(missions, identity));
+        }
+#endif
         if (selected.Contains("retainer_ventures") && retainerVentureState is not null && !string.IsNullOrWhiteSpace(retainerVentureState.CharacterContentId)) {
             var retainerIdentity = new { contentId = retainerVentureState.CharacterContentId, name = identity.name, world = identity.world };
             var payload = RetainerVentureSnapshotPolicy.BuildPayload(retainerVentureState, retainerIdentity);

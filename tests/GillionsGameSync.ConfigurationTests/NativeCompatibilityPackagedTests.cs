@@ -183,6 +183,25 @@ internal static class NativeCompatibilityPackagedTests {
         var hunt=N("UI.MobHunt");Check(hunt.StructLayoutAttribute!.Size==0x1f0,"MobHunt size");
         Check(Builds("Desynthesis").Select(b=>P(b,"GameBuild")+"/"+P(b,"ClientStructsVersion"))
             .SequenceEqual(["2026.11.03.0000.0000/7.57.0.9480","2026.11.25.0000.0000/7.58.1.9524"]), "Desynthesis lists only November and December");
+        // Testing 0.0.128.0 (PP 12-09): the GC missions read is not a NativeFamily (that would move every fingerprint
+        // set the Site admits). Its own gate admits only the exact December tuple, and the layout it reads is pinned here.
+        if (plugin.GetType("GillionsGameSync.GcMissionsCompatibility") is { } gcGate) {
+            var matches=gcGate.GetMethod("Matches",flags)!;
+            bool Gc(string? g,string d,string dr,string c,string cr)=>(bool)matches.Invoke(null,[g,d,dr,c,cr])!;
+            const string G="2026.11.25.0000.0000",D="15.0.4.2",DR="2a7b31cb7bd09fc1c9ac87b5052043c1539b2f41",C="7.58.1.9524",CR="7a01d7b1af981801f11367ee0c7e939bb9d9dc1a";
+            Check(Gc(G,D,DR,C,CR),"GC missions gate admits the December tuple");
+            Check(!Gc(null,D,DR,C,CR)&&!Gc("2026.11.03.0000.0000",D,DR,C,CR)&&!Gc(G,"15.0.4.1",DR,C,CR)&&!Gc(G,D,"other",C,CR)
+                &&!Gc(G,D,DR,"7.57.0.9480",CR)&&!Gc(G,D,DR,C,"other"),"GC missions gate blocks every other tuple");
+            Check((bool)gcGate.GetMethod("SupportsRuntime",flags)!.Invoke(null,[P(runtime!,"GameBuild")])! == Gc(P(runtime!,"GameBuild"),P(runtime!,"DalamudVersion"),P(runtime!,"DalamudRevision"),P(runtime!,"ClientStructsVersion"),P(runtime!,"ClientStructsRevision")),"GC missions gate follows the loaded runtime");
+        }
+        if (installed is "7.58.1.9524") {
+            // The GC missions block as read: 8 supply rows at 0x40 and 3 provisioning rows at 0x580, 0xA8 bytes each.
+            Type A(string name)=>native.GetType("FFXIVClientStructs.FFXIV.Client.UI.Agent."+name,true)!;
+            Offset(A("AgentGrandCompanySupply"),"SupplyProvisioningData",0x60);
+            Offset(A("SupplyProvisioningData"),"_supplyData",0x40);Offset(A("SupplyProvisioningData"),"_provisioningData",0x580);
+            Offset(A("SupplyProvisioningItem"),"ItemId",0x0);Offset(A("SupplyProvisioningItem"),"NumRequested",0x1a);
+            Check(A("SupplyProvisioningItem").StructLayoutAttribute!.Size==0xa8,"SupplyProvisioningItem size");
+        }
         if (installed is "7.57.0.9480" or "7.58.1.9524") {
             Type Ui(string name)=>native.GetType("FFXIVClientStructs.FFXIV."+name,true)!;
             Offset(Ui("Component.GUI.AtkUnitBase"),"Flags198",0x198);
