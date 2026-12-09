@@ -15,6 +15,8 @@
     <Compile Include="../../HuntRouteClick.cs" Link="HuntRouteClick.cs" />
     <!-- 0.0.127 (PP 12-08): the Hunts page's list headings, one per zone run. -->
     <Compile Include="../../HuntListHeadings.cs" Link="HuntListHeadings.cs" />
+    <!-- 0.0.127.1 (owner 12-08): which point a Hunts row click flags; the spawn point is the last source. -->
+    <Compile Include="../../HuntFlagChoice.cs" Link="HuntFlagChoice.cs" />
     <!-- 0.0.124: T6 runs the game's route-flag permission (AutomaticHuntRouteFlags) against the hand-back. -->
     <Compile Include="../../PermissionAuthority.cs" Link="PermissionAuthority.cs" />
   </ItemGroup>

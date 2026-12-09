@@ -35,12 +35,12 @@ public sealed partial class Plugin {
         : ExplicitPermission("personalHunts") && PersonalEnabled("hunt_bills");
 
     // REQUEST-SHAPE-v2 1.1: the plan the plugin holds now; left out when it holds none, is not routing or may not report.
-    private long? HuntRoutePresenceRevision => HuntRouteActive && HuntRouteSharing == true && huntRoutePlanned && huntRouteRevision > 0
+    private long? HuntRoutePresenceRevision => HuntRouteReporting && HuntRouteSharing == true && huntRoutePlanned && huntRouteRevision > 0
         ? huntRouteRevision : null;
 
     // C1: reports are flowing when routing is on, contact holds, the hand-back is done, and the Site acknowledged the
     // newest plan (presence keeps it fresh every 15 s). Otherwise the website's own picker needs a recent location.
-    private bool HuntRouteReportsFlowing => HuntRouteActive && HuntRouteSharing != false && !contact.Lost && !huntRouteHandBack.AwaitingAck
+    private bool HuntRouteReportsFlowing => HuntRouteReporting && HuntRouteSharing != false && !contact.Lost && !huntRouteHandBack.AwaitingAck
         && huntRouteHandBack.Acked is { } acked && acked == huntRouteRevision;
 
     private string HuntRouteGameVersion() =>
@@ -71,7 +71,7 @@ public sealed partial class Plugin {
     }
 
     private void QueueHuntRouteReport(HuntRouteReason reason, bool force = false) {
-        if (!HuntRouteActive || !huntRoutePlanned) {
+        if (!HuntRouteReporting || !huntRoutePlanned) {
             if (reason == HuntRouteReason.Contact) huntRouteHandBack.NoPlan();
             return;
         }
@@ -102,9 +102,9 @@ public sealed partial class Plugin {
             huntRouteReportRequest = null;
             var reply = request.Task.IsCompletedSuccessfully ? request.Task.Result : null;
             if (reply is not null && PermitIsCurrent(request.Permit)) ApplyHuntRouteReportReply(reply);
-            else if (reply is not null && huntRouteReportSlot is null && HuntRouteActive) huntRouteReportSlot = reply.Body; // session changed mid-send: resend
+            else if (reply is not null && huntRouteReportSlot is null && HuntRouteReporting) huntRouteReportSlot = reply.Body; // session changed mid-send: resend
         }
-        if (!HuntRouteActive) { huntRouteReportSlot = null; return; }
+        if (!HuntRouteReporting) { huntRouteReportSlot = null; return; }
         var sharing = HuntRouteSharing;
         if (sharing == false) {
             // Not shared: nothing is sent, and a hand-back waiting on "contact" ends so the website's flags are not held.
@@ -202,8 +202,7 @@ public sealed partial class Plugin {
             // The Site's switch (or this build is not admitted): leave the flow until a presence says "game" again. A switch,
             // not a failure: journalled, never a refusal in sync health (Reviewer D1).
             HuntRouteReportOutcome(reply, JournalEvent.Dropped);
-            huntRouteSiteWebsite = true;
-            ResetHuntRouteFollower();
+            huntRouteSiteWebsite = true; // 0.0.127.1: the report stops; the game's following carries on as it is
             LeaveHuntRouteFlow();
             return;
         }

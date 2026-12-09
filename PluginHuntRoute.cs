@@ -51,9 +51,6 @@ public sealed partial class Plugin {
     private readonly HuntRouteFollower huntRouteFollower = new();
     private string? huntRouteFlaggedKey; // the target the last automatic or pinned flag was for
     private string? huntRouteArrivalKey; // the target whose arrival flag was placed
-    private (uint Target, uint Map) huntRouteWebsiteFlag; // the target and map of the last website hunt_map shown (D3)
-    private long huntRouteFlaggedTick; // when the followed target last changed
-    private const long HuntRouteWebsiteFlagWaitMs = 15_000; // no website flag by then: the arrival flag goes anyway
     private RouteChange huntRoutePendingTrigger;
     // 0.0.127 (design v9.1 sections 2 and 7): what a row click leaves for the follower (HuntRouteClick.cs).
     private readonly HuntRouteClickLatch huntRouteClick = new();
@@ -64,17 +61,21 @@ public sealed partial class Plugin {
     private bool HuntRoutePlanCurrent => huntRoutePlanBills == huntRouteWantBills;
     private static string HuntRouteBillsPart(string signature) => signature[(signature.IndexOf('|') + 1)..];
 
-    // The game routes, reports and (only while contact is lost) flags. After a route error this session (huntRouteBroken),
-    // while isolation has paused "Hunt route", or while the Site's last successful presence said planner "website" (its
-    // off switch, A3) or refused a report as HUNT_ROUTE_DISABLED, it is off: no reports, no local flags, today's website flow.
-    private bool HuntRouteActive => !huntRouteSiteWebsite && !huntRouteBroken && !Isolation.IsPaused("Hunt route");
+    // The game routes, follows and flags its route from its own data (0.0.127.1, owner 12-08: "It is not supposed to depend
+    // on the site"). Only a route error this session (huntRouteBroken) or an isolation pause of "Hunt route" stops it.
+    private bool HuntRouteActive => !huntRouteBroken && !Isolation.IsPaused("Hunt route");
+    // The route report to the Site (and its hand-back) also stops while the Site's last successful presence said planner
+    // "website" (its off switch, A3) or it refused a report as HUNT_ROUTE_DISABLED. That switch stops the report only.
+    private bool HuntRouteReporting => HuntRouteActive && !huntRouteSiteWebsite;
     private bool huntRouteBroken;
     private bool huntRouteSiteWebsite;
     private bool HuntRouteBetweenAreas => marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas]
         || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51];
-    // The same readiness as Hunt awareness (HuntAwarenessReady) plus the automatic Hunt maps permission allowed.
+    // The same readiness as Hunt awareness (HuntAwarenessReady) plus the automatic Hunt maps permission allowed. The consent
+    // is held through any lost contact (HeldConsent), not only while route reports hand back (0.0.127.1).
     private bool HuntRouteFlagsAllowed => !inDuty && SitePermissionOrigin && HasPairedSession && activeOwnedState is not null
-        && permissionAuthority.AutomaticHuntRouteFlags(configuration.AutomaticallyShowHuntMap, huntRouteHandBack.LocalFlags, Environment.TickCount64);
+        && permissionAuthority.AutomaticHuntRouteFlags(configuration.AutomaticallyShowHuntMap,
+            HuntRouteOwnFlags.HeldConsent(contact.Lost, huntRouteHandBack.LocalFlags), Environment.TickCount64);
     private bool HuntRouteAutoFlags => HuntRouteActive && HuntRouteFlagsAllowed && clientState.IsLoggedIn
         && objects.LocalPlayer is not null && !HuntRouteBetweenAreas
         && !marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.LoggingOut]
@@ -86,10 +87,12 @@ public sealed partial class Plugin {
         bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);
         bool local = HuntRouteActive;
         if (!local) huntRouteClick.Reset(); // leaving the routing flow
-        TickHuntRouteContact(local);
+        TickHuntRouteContact(HuntRouteReporting); // the report's hand-back; the game's own following does not wait on it
         if (huntRouteGeography is null) {
-            // Built on first use, not at load: routing on, the Hunts tab drawn, or Teleport-list prices held.
-            if (!local && !tabOpen && travelLocal.Current(activeRetainerCharacterContentId, now) is not { Destinations.Length: > 0 }) return;
+            // Built on first use, not at load: routing on, the Hunts tab drawn, Teleport-list prices held, or (0.0.127.1) Hunt
+            // overlay rows shown, whose flags may use the shipped spawn points (HuntBillSpawnKnown).
+            if (!local && !tabOpen && huntProgress.Display.Rows.Length == 0
+                && travelLocal.Current(activeRetainerCharacterContentId, now) is not { Destinations.Length: > 0 }) return;
             huntRouteGeography = Task.Run(BuildHuntRouteGeography);
         }
         if (!huntRouteGeography.IsCompleted) return;
@@ -246,24 +249,13 @@ public sealed partial class Plugin {
         }
         if (current is null || !HuntRouteAutoFlags) return;
         bool arrived = map == current.Stop.MapId;
-        // Once per target and once on arrival, even if the map did not open. 0.0.123 (design v3, Site agreement point 1):
-        // a new target is flagged here only while contact is lost or the hand-back is not acknowledged; in contact the
-        // website flags it from the report. The arrival flag, at the spawn point nearest you, is always the game's.
-        if (huntRouteFlaggedKey != current.Stop.Key) {
-            huntRouteFlaggedKey = current.Stop.Key;
-            huntRouteFlaggedTick = Environment.TickCount64;
-            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)
-            if (arrived) huntRouteArrivalKey = current.Stop.Key;
-        } else {
-            if (!arrived || huntRouteArrivalKey == current.Stop.Key) return;
-            // Reviewer D3: in contact, the nearest spawn is flagged once the website's flag for this target has been shown,
-            // never before it (that flag would replace ours about 1 s later). If none comes within 15 s, it goes anyway.
-            if (!huntRouteHandBack.LocalFlags && huntRouteWebsiteFlag != (current.Stop.TargetId, current.Stop.MapId)
-                && Environment.TickCount64 - huntRouteFlaggedTick < HuntRouteWebsiteFlagWaitMs) return;
-            huntRouteArrivalKey = current.Stop.Key;
-        }
+        // Once per target and once on arrival, even if the map did not open. 0.0.127.1 (owner 12-08; PP ruling 12-08): the
+        // game flags both itself, in contact or not, with the Site's switch on or off, and never waits for a website flag.
+        // Supersedes the 0.0.123 Site agreement (the website flagged a new target in contact; the arrival waited up to 15 s).
+        var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);
+        if (flag == HuntFollowFlag.None) return;
         if (FlagHuntRouteLeg(current) == HuntFlagResult.Placed)
-            chatGui.Print(arrived ? $"{current.Stop.Name}: nearest spawn point marked on your map." : $"Next Hunt target {current.Stop.Name} marked on your map.", "Gillions");
+            chatGui.Print(flag == HuntFollowFlag.Arrival ? $"{current.Stop.Name}: nearest spawn point marked on your map." : $"Next Hunt target {current.Stop.Name} marked on your map.", "Gillions");
     }
 
     // 0.0.127 (design v9.1 section 2): a row click while Gillions follows, on the Hunts page or the overlay. Framework
@@ -284,7 +276,6 @@ public sealed partial class Plugin {
     private void FlagClickedTarget(RouteLeg leg, bool arm) {
         huntRouteFlaggedKey = leg.Stop.Key;
         huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;
-        huntRouteFlaggedTick = Environment.TickCount64;
         var link = HuntRouteLegLink(leg, out var noPoint);
         bool shown = FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
         if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);
@@ -311,9 +302,9 @@ public sealed partial class Plugin {
         huntRouteNextCheck = 0;
     }
 
-    // 0.0.127 (design v9.1 section 2): the followed row is gold only while Gillions follows, and not with bill sharing off in
-    // contact: then the follower places no new-target flag and the website flags its own pick, so the map would disagree.
-    private bool HuntRouteGold => HuntRouteActive && !(HuntRouteSharing == false && !huntRouteHandBack.LocalFlags);
+    // 0.0.127 (design v9.1 section 2): the followed row is gold while Gillions follows. 0.0.127.1: the game flags its route
+    // itself whatever bill sharing or contact is, so the map always agrees with the gold row.
+    private bool HuntRouteGold => HuntRouteActive;
 
     // The followed target (Pinned ?? Current) as (TargetId, MapId): from the plan, the skipped list, else the bill read.
     private (uint TargetId, uint MapId)? HuntRouteFollowedStop() {
@@ -396,8 +387,7 @@ public sealed partial class Plugin {
         // 0.0.123 reports (hunt_route_report_v1): a successful presence without huntRoute means website (A3, section 1.3).
         bool website = state.Website ?? true;
         if (website != huntRouteSiteWebsite) {
-            huntRouteSiteWebsite = website;
-            ResetHuntRouteFollower(); // the website's own flow carries on unchanged either way; nothing to clear
+            huntRouteSiteWebsite = website; // 0.0.127.1: the switch stops the report only; following carries on as it is
         }
         if (state.Preferences is not { } preferences) return;
         var change = huntRouteFollower.ApplySite(preferences);
@@ -410,14 +400,16 @@ public sealed partial class Plugin {
     // 0.0.123 (design v3): no "Route planner" setting, only what the route is doing when it is not the normal case. 0.0.127
     // (design v9.1 section 3.1): the Hunts page notice line, a short form with the full sentence on hover.
     private (string Short, string Full)? HuntRouteNotice() {
-        if (huntRouteSiteWebsite)
-            return ("The website is choosing your Hunt targets.", "Gillions has switched Hunt routing to the website for now; the website chooses your Hunt targets.");
+        // 0.0.127.1: the game follows and flags its route itself whenever routing runs; the Site's switch, lost contact and
+        // bill sharing only change whether the route is reported.
         if (!HuntRouteActive)
             return ("Game routing stopped until restart.", "Hunt routing in the game has stopped for this session. The website chooses your Hunt targets until you restart the game.");
+        if (huntRouteSiteWebsite)
+            return ("Route reports paused by Gillions.", "Gillions isn't taking Hunt route reports right now. The game still follows your route and flags each target itself.");
         if (huntRouteHandBack.LocalFlags)
-            return ("Offline: the game flags your route.", "Gillions can't be reached: the game is flagging your Hunt route itself until the connection returns.");
+            return ("Offline: route report waits.", "Gillions can't be reached. The game still follows and flags your Hunt route; its report waits for the connection.");
         if (HuntRouteSharing == false)
-            return ("Bill sharing off: route stays on this PC.", "Hunt bill sharing is off, so your route stays on this PC; the website chooses your Hunt targets.");
+            return ("Bill sharing off: route stays on this PC.", "Hunt bill sharing is off, so your route stays on this PC. The game still follows and flags it.");
         return null;
     }
 
@@ -469,13 +461,8 @@ public sealed partial class Plugin {
                 territory = map.TerritoryType.RowId;
                 regionNames[territory] = map.PlaceNameRegion.ValueNullable?.Name.ExtractText() ?? "";
             }
-            RoutePoint[] points = [];
-            bool fateArea = false;
-            if (row.FateId != 0 && geography.Spawns?.Fates.GetValueOrDefault(row.FateId) is { } fate && fate.MapId == row.MapId) {
-                points = [fate.Area];
-                fateArea = true;
-            } else if (geography.Spawns?.Targets.GetValueOrDefault(row.TargetId) is { } target && target.MapId == row.MapId)
-                points = target.Points;
+            // 0.0.127.1: the same points a bill row flags with no leg (HuntBillSpawn).
+            var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, row.FateId);
             stops.Add(new(row.Target.Key, row.TargetId, row.Target.Name, row.Zone, territory, row.MapId, points, fateArea));
         }
         RoutePoint? start = null;
@@ -554,10 +541,34 @@ public sealed partial class Plugin {
         return new MapLinkPayload(leg.Stop.TerritoryId, leg.Stop.MapId, (float)point.X, (float)point.Y);
     }
 
+    // 0.0.127.1: the shipped spawn file, once the route geography is built (the Hunts page or overlay asks for it).
+    private HuntSpawnFile? HuntSpawns => huntRouteGeography is { IsCompletedSuccessfully: true } geography ? geography.Result.Spawns : null;
+
+    // Draw side: does a bill target have its own spawn point to flag (HuntBillSpawn)? Plain reads, no map call.
+    private bool HuntBillSpawnKnown(uint targetId, uint mapId, uint fateId) =>
+        HuntBillSpawn.Points(HuntSpawns, targetId, mapId, fateId).Points.Length > 0;
+
+    // Framework thread. A bill target's own spawn point as a map link, when no leg holds it: the same map checks as a leg.
+    private MapLinkPayload? HuntBillSpawnLink(uint targetId, uint mapId, uint fateId) {
+        var map = dataManager.GetExcelSheet<Map>().GetRowOrDefault(mapId);
+        if (!clientState.IsLoggedIn || map is not { SizeFactor: > 0 } || map.Value.TerritoryType.RowId == 0) return null;
+        RoutePoint? player = null;
+        if (clientState.MapId == mapId && objects.LocalPlayer?.Position is { } position && float.IsFinite(position.X) && float.IsFinite(position.Z)) {
+            var mapped = MapUtil.WorldToMap(new Vector2(position.X, position.Z), map.Value);
+            player = new(mapped.X, mapped.Y);
+        }
+        if (HuntBillSpawn.Point(HuntSpawns, targetId, mapId, fateId, clientState.MapId, player) is not { } point) return null;
+        return new MapLinkPayload(map.Value.TerritoryType.RowId, mapId, (float)point.X, (float)point.Y);
+    }
+
     // Framework thread: the follower's own automatic flags (new target while contact is lost, and arrival). 0.0.127: three
     // results, so a map that did not open is told apart from a target with no point.
+    // 0.0.127.1 (PP ruling 12-08): a live sighting the website holds for the target (an exact point) is the better point for
+    // this one flag; otherwise the leg's own point. Still the game's flag, never a second one.
     private HuntFlagResult FlagHuntRouteLeg(RouteLeg leg) {
-        if (HuntRouteLegLink(leg, out var noPoint) is not { } link) {
+        var sighting = CurrentHuntTabPoint() is { Exact: true } point && point.Matches(leg.Stop.TargetId, leg.Stop.MapId) ? point.Link : null;
+        string noPoint = "";
+        if ((sighting ?? HuntRouteLegLink(leg, out noPoint)) is not { } link) {
             // Reviewer C1: never do nothing silently. Only a target with no points in a zone with no aetheryte gets here.
             if (clientState.IsLoggedIn) chatGui.Print(noPoint, "Gillions");
             return HuntFlagResult.NoPoint;

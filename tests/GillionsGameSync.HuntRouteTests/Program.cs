@@ -934,6 +934,160 @@ Case("Z3 bill headings and edge cases: one heading per bill run; none for an emp
     Check(threw, "a tooltip per row is required");
 });
 
+// ---- 0.0.127.1 (owner 12-08): a bill row's flag puts a flag on the map, from the target's own spawn point when the website
+// holds no point and no FATE is up (the owner's 0.0.126.1 report: the row's button drew but did nothing).
+var billSpawns = HuntSpawnFile.Parse(Encoding.UTF8.GetBytes(
+    """{"schemaVersion":1,"targets":{"1":[53,[10,10,20,20,30,30]],"2":[54,[5,5]]},"fates":{"7":[53,12,12]}}"""))!;
+
+Case("B1 a bill target's own points: its FATE area on the bill's map, else its spawn points on the bill's map, else none", () => {
+    var (points, fateArea) = HuntBillSpawn.Points(billSpawns, 1, 53, 0);
+    Check(points.SequenceEqual([new RoutePoint(10, 10), new(20, 20), new(30, 30)]) && !fateArea, "spawn points");
+    (points, fateArea) = HuntBillSpawn.Points(billSpawns, 1, 53, 7);
+    Check(points.SequenceEqual([new RoutePoint(12, 12)]) && fateArea, "a hunt FATE target goes to its FATE area");
+    (points, fateArea) = HuntBillSpawn.Points(billSpawns, 1, 53, 8);
+    Check(points.Length == 3 && !fateArea, "an unknown FATE falls back to the target's points");
+    Check(HuntBillSpawn.Points(billSpawns, 1, 54, 7).Points.Length == 0, "neither the FATE area nor the points are on the bill's map");
+    Check(HuntBillSpawn.Points(billSpawns, 2, 54, 0).Points.SequenceEqual([new RoutePoint(5, 5)]), "a one-point target");
+    Check(HuntBillSpawn.Points(billSpawns, 3, 53, 0).Points.Length == 0, "a target the file doesn't have");
+    Check(HuntBillSpawn.Points(billSpawns, 0, 53, 7).Points.Length == 0 && HuntBillSpawn.Points(billSpawns, 1, 0, 0).Points.Length == 0,
+        "no target or no map: none");
+    Check(HuntBillSpawn.Points(null, 1, 53, 0).Points.Length == 0, "no spawn file: none");
+});
+
+Case("B2 which spawn point: nearest the player on that map, else the middle (Medoid); a FATE target its area", () => {
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, new(29, 29)) == new RoutePoint(30, 30), "nearest the player");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, new(11, 9)) == new RoutePoint(10, 10), "nearest the player, other end");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 54, new(29, 29)) == new RoutePoint(20, 20), "on another map: the middle");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, null) == new RoutePoint(20, 20), "no position: the middle");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 7, 53, new(29, 29)) == new RoutePoint(12, 12), "the FATE area");
+    Check(HuntBillSpawn.Point(billSpawns, 3, 53, 0, 53, new(29, 29)) is null, "no points: no flag (the row draws none)");
+});
+
+Case("B3 every target and hunt FATE in the shipped file: the bill point is the point \"Flag next\" picks with no entry aetheryte", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    int checkedPoints = 0;
+    foreach (var (id, target) in file.Targets) {
+        var stop = new RouteStop("k", id, "n", "z", 1, target.MapId, target.Points, false);
+        var leg = new RouteLeg(stop, 0, null, RouteFare.Unknown, null, 0);
+        foreach (var (playerMap, player) in new (uint, RoutePoint?)[] { (0, null), (target.MapId, null), (target.MapId, new(21, 21)), (target.MapId, new(2, 40)) }) {
+            var bill = HuntBillSpawn.Point(file, id, target.MapId, 0, playerMap, player);
+            Check(bill is { } point && HuntSpawnFile.MapCoordinate(point) && bill == leg.FlagPoint(playerMap, player), $"target {id}");
+            checkedPoints++;
+        }
+    }
+    foreach (var (fateId, fate) in file.Fates) {
+        var bill = HuntBillSpawn.Point(file, 1, fate.MapId, fateId, fate.MapId, new(21, 21));
+        Check(bill == fate.Area, $"FATE {fateId}");
+        checkedPoints++;
+    }
+    Check(checkedPoints == 722 * 4 + 96, $"checked {checkedPoints}");
+});
+
+Case("B4 which source a click flags: the spawn point only when nothing else exists; otherwise as 0.0.127", () => {
+    static HuntFlagSource Reference(bool following, bool website, bool exact, bool fate, bool leg, bool spawn) =>
+        following
+            ? (website && exact ? HuntFlagSource.Website : fate ? HuntFlagSource.Fate : leg ? HuntFlagSource.Leg : website ? HuntFlagSource.Website
+                : spawn ? HuntFlagSource.Spawn : HuntFlagSource.None)
+            : (website ? HuntFlagSource.Website : fate ? HuntFlagSource.Fate : leg ? HuntFlagSource.Leg : spawn ? HuntFlagSource.Spawn : HuntFlagSource.None);
+    for (int bits = 0; bits < 64; bits++) {
+        bool following = (bits & 1) != 0, website = (bits & 2) != 0, exact = (bits & 4) != 0, fate = (bits & 8) != 0, leg = (bits & 16) != 0, spawn = (bits & 32) != 0;
+        if (exact && !website) continue; // an exact point is a website point
+        var chosen = HuntFlagChoice.Choose(following, website, exact, fate, leg, spawn);
+        Check(chosen == Reference(following, website, exact, fate, leg, spawn), $"case {bits}");
+        Check((chosen == HuntFlagSource.Spawn) == (spawn && !website && !fate && !leg), $"spawn only when alone, case {bits}");
+        Check((chosen == HuntFlagSource.None) == !(spawn || website || fate || leg), $"none only with no source, case {bits}");
+    }
+    // The owner's case: bill order, the route report OFF on TEST (no website point), no FATE up, no leg.
+    Check(HuntFlagChoice.Choose(false, false, false, false, false, true) == HuntFlagSource.Spawn, "the owner's bill row flags its spawn point");
+    Check(HuntFlagChoice.Choose(false, true, false, true, true, true) == HuntFlagSource.Website, "not following: the website's point first");
+    Check(HuntFlagChoice.Choose(true, true, false, true, true, true) == HuntFlagSource.Fate, "following: a live FATE before a usual-area point");
+    Check(HuntFlagChoice.Choose(true, true, true, true, true, true) == HuntFlagSource.Website, "following: a sighting first");
+    Check(HuntFlagChoice.Choose(true, true, false, false, false, true) == HuntFlagSource.Website, "following: a usual-area point before the spawn point");
+    Check(HuntFlagChoice.Choose(true, false, false, false, false, false) == HuntFlagSource.None, "nothing: none (the click says so)");
+});
+
+// ---- 0.0.127.1 (owner 12-08: "It is not supposed to depend on the site"; PP ruling 12-08): the game owns its route's flags.
+// The owner's 0.0.126.1 report: blocked by the firewall on a Daily Tier 1 bill, Mythrilcap done, "it didnt go to next map spot".
+
+Case("W1 the follower's own flags: once per target, once on arrival; at once on arrival when already on its map", () => {
+    string? flagged = null, arrival = null;
+    Check(HuntRouteOwnFlags.Next("a", false, ref flagged, ref arrival) == HuntFollowFlag.NewTarget, "a new target off its map");
+    Check(HuntRouteOwnFlags.Next("a", false, ref flagged, ref arrival) == HuntFollowFlag.None, "only once");
+    Check(HuntRouteOwnFlags.Next("a", true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "arrival on its map");
+    Check(HuntRouteOwnFlags.Next("a", true, ref flagged, ref arrival) == HuntFollowFlag.None, "arrival only once");
+    Check(HuntRouteOwnFlags.Next("b", true, ref flagged, ref arrival) == HuntFollowFlag.Arrival && flagged == "b" && arrival == "b",
+        "the next target on the same map: its nearest spawn point at once, no wait for any website flag");
+    Check(HuntRouteOwnFlags.Next("b", true, ref flagged, ref arrival) == HuntFollowFlag.None, "and not again");
+    // A click flags and records both keys (FlagClickedTarget); the follower never repeats it.
+    flagged = "c"; arrival = "c";
+    Check(HuntRouteOwnFlags.Next("c", true, ref flagged, ref arrival) == HuntFollowFlag.None, "a clicked target is not flagged again");
+});
+
+Case("W2 the website unreachable, the Site's switch on, a lapsed lease: the route still advances and flags after a kill", () => {
+    // Daily Tier 1: Mythrilcap finished, then the next targets. Nothing here reads contact, the switch or a website flag:
+    // the plan, the follower and HuntRouteOwnFlags are all local.
+    RouteLeg Leg(string key, uint target, uint map) =>
+        new(new RouteStop(key, target, key, "z", 1, map, [new(10, 10), new(20, 20)], false), 0, null, RouteFare.Here, 0, 0);
+    HuntRoutePlan Plan(params RouteLeg[] legs) => new(legs, [], [], 0, 0, 0, true);
+    var follower = new HuntRouteFollower();
+    string? flagged = null, arrival = null;
+    var plan = follower.Choose(Plan(Leg("mythrilcap", 1, 53), Leg("manjusaka", 2, 53), Leg("pephredo", 3, 54)), null, RouteChange.None, out _);
+    Check(follower.Current == "mythrilcap", "following Mythrilcap");
+    Check(HuntRouteOwnFlags.Next(follower.Current!, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "on its map: flagged");
+    // The kill finishes Mythrilcap: the next bill read re-plans without it (kept is null: the followed target is finished).
+    plan = follower.Choose(Plan(Leg("manjusaka", 2, 53), Leg("pephredo", 3, 54)), null, RouteChange.None, out var change);
+    Check(change == RouteChange.Finished && follower.Current == "manjusaka" && plan.Legs[0].Stop.Key == "manjusaka", "the route advances");
+    Check(HuntRouteOwnFlags.Next(follower.Current!, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival,
+        "the next target is flagged at once (0.0.126.1 flagged nothing: the Site's switch had stopped following)");
+    plan = follower.Choose(Plan(Leg("pephredo", 3, 54)), null, RouteChange.None, out change);
+    Check(follower.Current == "pephredo" && HuntRouteOwnFlags.Next(follower.Current!, false, ref flagged, ref arrival) == HuntFollowFlag.NewTarget,
+        "a target on another map is flagged as the next target");
+    // The automatic Hunt maps consent (kept by the PP ruling) is held through the block, though no route report hands back.
+    var issued = new DateTime(2026, 12, 8, 21, 0, 0, DateTimeKind.Utc);
+    var permissions = new System.Text.Json.Nodes.JsonObject();
+    foreach (var key in PermissionAuthority.Keys) permissions[key] = new System.Text.Json.Nodes.JsonObject {
+        ["scope"] = key == "marketContribution" ? "account" : "device", ["state"] = "explicit", ["enabled"] = true,
+        ["generation"] = "00000000-0000-4000-8000-000000000002", ["decidedAt"] = issued.AddSeconds(-1).ToString("O") };
+    var json = new System.Text.Json.Nodes.JsonObject { ["ok"] = true, ["permissionAuthority"] = new System.Text.Json.Nodes.JsonObject {
+        ["revision"] = 1, ["deviceBinding"] = new System.Text.Json.Nodes.JsonObject { ["deviceId"] = "00000000-0000-4000-8000-000000000001",
+            ["pairedAt"] = issued.AddDays(-1).ToString("O"), ["characterId"] = 100 },
+        ["issuedAt"] = issued.ToString("O"), ["expiresAt"] = issued.AddSeconds(30).ToString("O"), ["permissions"] = permissions } };
+    var authority = new PermissionAuthority();
+    authority.Bind("paired-session:1", "00000000-0000-4000-8000-000000000001");
+    Check(authority.Apply(json.ToJsonString(), issued, 0), "presence applied");
+    var hand = new HuntRouteHandBack(); // the Site's switch is on: the report and its hand-back are off
+    const long blocked = 10 * 60_000;
+    Check(!hand.LocalFlags && !authority.Fresh(blocked), "the switch on, the lease lapsed");
+    Check(!authority.AutomaticHuntRouteFlags(false, hand.LocalFlags, blocked), "0.0.127's gate (hand-back only) closed here");
+    Check(authority.AutomaticHuntRouteFlags(false, HuntRouteOwnFlags.HeldConsent(contactLost: true, hand.LocalFlags), blocked),
+        "0.0.127.1: contact lost holds the last decision received");
+    Check(!authority.AutomaticHuntRouteFlags(false, HuntRouteOwnFlags.HeldConsent(contactLost: false, hand.LocalFlags), blocked),
+        "in contact a lapsed lease still closes it (a fresh presence renews it)");
+    authority.Invalidate();
+    Check(!authority.AutomaticHuntRouteFlags(false, HuntRouteOwnFlags.HeldConsent(contactLost: true, hand.LocalFlags), blocked + 1),
+        "an answer from Gillions still ends it");
+});
+
+Case("W3 only one flag, the game's: no website flag is shown while the game follows; sightings and marked clicks are", () => {
+    Check(HuntRouteOwnFlags.DropsWebsiteFlag(true, explicitClick: false, sighting: false), "a plan flag or the Site's picker (no marker) while following: dropped");
+    Check(!HuntRouteOwnFlags.DropsWebsiteFlag(true, explicitClick: false, sighting: true), "a live sighting: shown (the better point)");
+    Check(!HuntRouteOwnFlags.DropsWebsiteFlag(true, explicitClick: true, sighting: false), "a website click marked \"source\":\"click\": shown while following");
+    Check(!HuntRouteOwnFlags.DropsWebsiteFlag(false, explicitClick: false, sighting: false)
+        && !HuntRouteOwnFlags.DropsWebsiteFlag(false, explicitClick: true, sighting: false), "not following (a route error or isolation): as before");
+    // F2: "following" means the game itself flags: automatic flags allowed and a pinned or current stop.
+    Check(!HuntRouteOwnFlags.Following(false, null, "6:2:3:1234") && !HuntRouteOwnFlags.Following(false, "6:2:3:1234", null),
+        "automatic Hunt maps off: not following, so a website click shows");
+    Check(!HuntRouteOwnFlags.Following(true, null, null), "automatic flags on with no stop (no plan yet, all done): not following");
+    Check(HuntRouteOwnFlags.Following(true, null, "6:2:3:1234") && HuntRouteOwnFlags.Following(true, "9:0:1:1234", null)
+        && HuntRouteOwnFlags.Following(true, "9:0:1:1234", "6:2:3:1234"), "automatic flags on with a current or pinned stop: following");
+    Check(!HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteOwnFlags.Following(false, null, "6:2:3:1234"), explicitClick: false, sighting: false)
+        && !HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteOwnFlags.Following(true, null, null), explicitClick: false, sighting: false)
+        && HuntRouteOwnFlags.DropsWebsiteFlag(HuntRouteOwnFlags.Following(true, null, "6:2:3:1234"), explicitClick: false, sighting: false),
+        "an unmarked website click: shown with auto flags off or no stop, dropped only while the game flags a stop");
+    Check(HuntRouteOwnFlags.HeldConsent(true, false) && HuntRouteOwnFlags.HeldConsent(false, true) && !HuntRouteOwnFlags.HeldConsent(false, false),
+        "held whenever contact is lost or the hand-back flags");
+});
+
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 

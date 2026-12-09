@@ -10,7 +10,7 @@
 - **Hunt overlay (was "Hunt Progress").** The title is "Hunts · {zone}". One row per target: two bills for the same mark are one row that shows the bill with the most left, and its tooltip gives each bill's count. The followed target is gold with a flag. Click a row to mark it on your map, once; a second click within 1 s is ignored. Right-click for Skip, Restore, Open Hunts page and Hide until next zone. The rows hold still while the mouse is on the overlay and for 1 s after a click, so a kill never moves a different row under the cursor. The overlay's height fits its rows (up to 8, then it scrolls) and keeps your width. The lock is the only Gillions button in its title bar.
 - **Chat lines.** A map flag now prints "{name} marked on your map." A character that isn't linked prints one sentence saying what to do.
 
-This build is based on 0.0.125 (plugin main 189d53a1). It is rebased onto 0.0.126 (PR #97) when that merges; then everything else is as in 0.0.126 (docs/releases/testing-0.0.126.md).
+This build is based on 0.0.126.1 (plugin main 79920906). Everything else is as in 0.0.126.1 (docs/releases/testing-0.0.126.1.md).
 
 ## Privacy
 
@@ -25,7 +25,7 @@ This build is based on 0.0.125 (plugin main 189d53a1). It is rebased onto 0.0.12
 - Game build 2026.11.25.0000.0000, Dalamud 15.0.4.2 (`2a7b31cb`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`). Unchanged from 0.0.125.
 - The Site's TEST server must admit this version (0.0.127.0) first. Nothing else on the Site changes.
 - Proven offline: the contract tests, the route tests (K1-K4: one map per click, the click latch, skipped rows, offline), the overlay merge and freeze tests, and controlled renders of every page and overlay state from the compiled Draw methods (not game screenshots).
-- In-game TEST check, through the PP, as a guided script (handoffs/plugin/test-0127-guide.ps1), at most four actions (design v9.1 section 8):
+- In-game TEST check: the PP sends the owner a short checklist in chat (handoffs/plugin/test-0127-checklist.md): a look at each page and the route headings, plus these four overlay actions (design v9.1 section 8):
 
 1. In contact, click a non-gold overlay row without ◆, then click it again at once. It turns gold at once; exactly one map opens with one chat line, and no second map opens while you stay on that target (watch 30 s). The rows do not move while the mouse is on the overlay.
 2. Hover a row: the tint, hand cursor and tooltip show.
@@ -36,4 +36,4 @@ This build is based on 0.0.125 (plugin main 189d53a1). It is rebased onto 0.0.12
 
 ## Rollback
 
-- Rolling the Testing feed back to 0.0.125 brings back the two windows and the Hunt Progress window. Saved window positions and settings are kept; the new LastPage and UiV2Sized settings are ignored by 0.0.125. Nothing needs clearing.
+- Rolling the Testing feed back to 0.0.126.1 brings back the two windows and the Hunt Progress window. Saved window positions and settings are kept; the new LastPage and UiV2Sized settings are ignored by 0.0.126.1. Nothing needs clearing.

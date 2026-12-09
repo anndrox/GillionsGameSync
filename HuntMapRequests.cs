@@ -38,6 +38,9 @@ internal sealed class HuntMapRequest {
     // 0.0.123 hunt routing (Site agreement df90d714): the followed plan this flag was built from; null for an explicit
     // "Show in FFXIV" click or the Site's own picker. Sent only to clients that report plans (hunt_route_report_v1).
     internal long? PlanRevision { get; init; }
+    // 0.0.127.1 (PP ruling 12-08): optional "source". "click" marks a website "Show in FFXIV" click, which is shown even while
+    // the game follows its route; "automatic" (the Site's picker) or no source is not shown while following. Other values refused.
+    internal bool ExplicitClick { get; init; }
     internal string Capability => ContractVersion == 2 ? HuntMapPolicy.CapabilityV2 : HuntMapPolicy.Capability;
     internal string Guidance {
         get {
@@ -143,6 +146,12 @@ internal static class HuntMapPolicy {
                 planRevision = number;
                 fields = [.. fields, "planRevision"];
             }
+            bool explicitClick = false;
+            if (r.TryGetProperty("source", out var source)) { // optional (0.0.127.1): "click" (a website click) or "automatic"
+                if (source.ValueKind != JsonValueKind.String || source.GetString() is not ("click" or "automatic")) return false;
+                explicitClick = source.GetString() == "click";
+                fields = [.. fields, "source"];
+            }
             if (!Exact(r, v2 ? [..fields, "contractVersion", "candidateKind", "walkExpiresAt", "candidateSetTruncated", "recommendedAetheryte"] : fields)
                 || r.GetProperty("requestType").GetString() != RequestType) return false;
             var a = r.GetProperty("availability");
@@ -176,7 +185,7 @@ internal static class HuntMapPolicy {
                 WalkExpiresAtUtc = walkExpiry,
                 CandidateSetTruncated = v2 && r.GetProperty("candidateSetTruncated").GetBoolean(),
                 RecommendedAetheryteId = recommendedId, RecommendedAetheryteName = recommendedName,
-                PlanRevision = planRevision,
+                PlanRevision = planRevision, ExplicitClick = explicitClick,
             };
             if (!Valid(result, now)) return false;
             request = result; return true;
