@@ -55,7 +55,14 @@ public sealed partial class Plugin {
     private long huntRouteFlaggedTick; // when the followed target last changed
     private const long HuntRouteWebsiteFlagWaitMs = 15_000; // no website flag by then: the arrival flag goes anyway
     private RouteChange huntRoutePendingTrigger;
+    // 0.0.127 (design v9.1 sections 2 and 7): what a row click leaves for the follower (HuntRouteClick.cs).
+    private readonly HuntRouteClickLatch huntRouteClick = new();
     private (uint Territory, uint Map, string Rows, int Quotes) huntRouteLast;
+    // 0.0.127 (design v9.1 section 3.1): the bills/zone part of the signature (pins and skips are not in it) of the plan
+    // shown and of the latest capture. A plan for an older bills/zone signature is never shown; the page shows bill order.
+    private volatile string huntRoutePlanBills = "", huntRouteWantBills = "";
+    private bool HuntRoutePlanCurrent => huntRoutePlanBills == huntRouteWantBills;
+    private static string HuntRouteBillsPart(string signature) => signature[(signature.IndexOf('|') + 1)..];
 
     // The game routes, reports and (only while contact is lost) flags. After a route error this session (huntRouteBroken),
     // while isolation has paused "Hunt route", or while the Site's last successful presence said planner "website" (its
@@ -78,6 +85,7 @@ public sealed partial class Plugin {
         long tick = Environment.TickCount64;
         bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);
         bool local = HuntRouteActive;
+        if (!local) huntRouteClick.Reset(); // leaving the routing flow
         TickHuntRouteContact(local);
         if (huntRouteGeography is null) {
             // Built on first use, not at load: routing on, the Hunts tab drawn, or Teleport-list prices held.
@@ -92,7 +100,10 @@ public sealed partial class Plugin {
             if (!request.Task.IsCompleted) return;
             huntRouteRequest = null;
             if (!request.Task.IsCompletedSuccessfully) { StopHuntRoute(); return; }
-            if (request.Signature == huntRouteSignature) ApplyHuntRoute(request.Task.Result, request.Trigger, local);
+            if (request.Signature == huntRouteSignature) {
+                ApplyHuntRoute(request.Task.Result, request.Trigger, local);
+                huntRoutePlanBills = HuntRouteBillsPart(request.Signature);
+            }
         }
         if (local) FollowHuntRoute();
         TickHuntRouteReport();
@@ -102,6 +113,7 @@ public sealed partial class Plugin {
         var capture = CaptureHuntRoute(local);
         if (capture is null) return; // between areas or no fresh bill read: keep what is shown
         var signature = HuntRouteSignature(capture);
+        huntRouteWantBills = HuntRouteBillsPart(signature);
         if (signature == huntRouteSignature) return;
         var trigger = HuntRouteTrigger(capture);
         huntRouteSignature = signature;
@@ -184,6 +196,16 @@ public sealed partial class Plugin {
         var plan = huntRouteFollower.Choose(result.Fresh, result.Kept, trigger, out var change);
         huntRoutePlan = plan;
         huntRoutePlanned = true;
+        // 0.0.127: a skipped row's click waits for this, the first plan applied after it; it flags before FollowHuntRoute runs.
+        if (huntRouteClick.FlagWhenPlanned is { } awaited) {
+            var first = plan.Legs.FirstOrDefault();
+            switch (huntRouteClick.PlanApplied(first?.Stop.Key, plan.Legs.Any(leg => leg.Stop.Key == awaited))) {
+                case HuntRouteClickLatch.Planned.Flag: FlagClickedTarget(first!, arm: true); break;
+                case HuntRouteClickLatch.Planned.CantRoute:
+                    chatGui.Print($"{HuntBillName(awaited)}: can't be routed right now.", "Gillions");
+                    break;
+            }
+        }
         QueueHuntRouteReport(HuntRouteReport.Reason(change, trigger)); // sent only when the plan's signature changed
         if (change == RouteChange.None) return;
         var stop = plan.Legs.FirstOrDefault()?.Stop;
@@ -209,6 +231,10 @@ public sealed partial class Plugin {
     // A flag is placed once when the target changes and once more on arrival on its map (at the spawn point nearest you).
     private void FollowHuntRoute() {
         if (HuntRouteBetweenAreas || !clientState.IsLoggedIn) return;
+        // 0.0.127: the click's latch follows the followed target first. A pin the plan has not reached yet waits for it:
+        // the old plan never runs once more after a pin (it overwrote the flagged key and, offline, flagged the old target).
+        huntRouteClick.Follow(huntRouteFollower.Pinned, huntRouteFollower.Current);
+        if (huntRouteFollower.Pinned is { } pinned && pinned != huntRouteFollower.Current) return;
         var leg = huntRoutePlan.Legs.FirstOrDefault();
         var current = leg is not null && leg.Stop.Key == huntRouteFollower.Current ? leg : null;
         uint map = clientState.MapId;
@@ -236,36 +262,103 @@ public sealed partial class Plugin {
                 && Environment.TickCount64 - huntRouteFlaggedTick < HuntRouteWebsiteFlagWaitMs) return;
             huntRouteArrivalKey = current.Stop.Key;
         }
-        if (FlagHuntRouteLeg(current))
+        if (FlagHuntRouteLeg(current) == HuntFlagResult.Placed)
             chatGui.Print(arrived ? $"{current.Stop.Name}: nearest spawn point marked on your map." : $"Next Hunt target {current.Stop.Name} marked on your map.", "Gillions");
     }
 
-    // Framework thread (QueueUiAction). A pinned target always wins straight away.
-    private void PinHuntRouteLeg(RouteLeg leg) {
+    // 0.0.127 (design v9.1 section 2): a row click while Gillions follows, on the Hunts page or the overlay. Framework
+    // thread (QueueUiAction). A pinned target always wins straight away. Re-clicking the pinned row only flags it again.
+    private void FollowHuntRouteClick(RouteLeg leg) {
+        if (huntRouteFollower.Pinned == leg.Stop.Key) { FlagClickedTarget(leg, arm: false); return; }
         huntRouteFollower.Pin(leg.Stop.Key);
         huntRoutePendingTrigger = RouteChange.Pin;
         huntRouteSignature = "";
         huntRouteNextCheck = 0;
-        FlagHuntRouteLeg(leg);
-        huntRouteFlaggedKey = leg.Stop.Key;
-        huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;
+        FlagClickedTarget(leg, arm: true);
     }
 
-    // Framework thread (QueueUiAction). 0.0.125: a Hunt Progress row click (HuntProgressChoice). Reviewer R3: the route and
-    // the row are checked again here, when the click runs, not only when it was drawn; an unroutable target leaves no pin.
-    private void ChooseHuntProgressRow(string key) {
-        if (!HuntRouteActive || huntProgress.Display.Rows.FirstOrDefault(row => row.Key == key && !row.Complete) is not { } row) return;
+    // One map and one chat line for one click, from the first source that exists (FlagHuntTarget). The flagged and arrival
+    // keys are set, so the follower's own new-target and arrival flags never repeat it; arm: the click changed the pin.
+    // Reviewer 1 D1: the latch is armed only when the click's map really opened; when it did not (no point, or the map
+    // couldn't open) the website's plan command for that stop is shown as usual, so the player still gets a map.
+    private void FlagClickedTarget(RouteLeg leg, bool arm) {
+        huntRouteFlaggedKey = leg.Stop.Key;
+        huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;
+        huntRouteFlaggedTick = Environment.TickCount64;
+        var link = HuntRouteLegLink(leg, out var noPoint);
+        bool shown = FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
+        if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);
+    }
+
+    // Framework thread (QueueUiAction): a Hunts page or overlay row, checked again here, when the click runs. While Gillions
+    // follows: its route leg, else (a skipped target) a pin the next plan flags, else flag only. Otherwise flag only.
+    private void ClickHuntTarget(uint targetId, uint mapId, string name, uint fateId) {
+        if (!HuntRouteActive) { FlagHuntTarget(targetId, mapId, name, fateId, following: false); return; }
         var fares = huntRouteGeography is { IsCompletedSuccessfully: true } geography ? geography.Result.Fares : null;
-        var (leg, pin) = HuntProgressChoice.Choose(huntRoutePlan, huntRouteSkipped, fares, key);
-        if (leg is not null) { PinHuntRouteLeg(leg); return; }
+        var (leg, pin) = HuntProgressChoice.Choose(huntRoutePlan, huntRouteSkipped, fares, targetId, mapId);
+        if (leg is not null) { FollowHuntRouteClick(leg); return; }
         if (pin is null) {
-            chatGui.Print($"{row.Name}: not in the route right now (its zone can't be routed). Search the zone.", "Gillions");
+            if (huntRouteSkipped.Any(stop => stop.TargetId == targetId && stop.MapId == mapId))
+                chatGui.Print($"{name}: can't be routed right now.", "Gillions");
+            else FlagHuntTarget(targetId, mapId, name, fateId, following: false); // a target the planner left out
             return;
         }
+        // Pin un-skips only that target; it has no leg yet, so the next plan flags it (one map, one line).
         huntRouteFollower.Pin(pin);
+        huntRouteClick.AwaitPlan(pin);
         huntRoutePendingTrigger = RouteChange.Pin;
         huntRouteSignature = "";
         huntRouteNextCheck = 0;
+    }
+
+    // 0.0.127 (design v9.1 section 2): the followed row is gold only while Gillions follows, and not with bill sharing off in
+    // contact: then the follower places no new-target flag and the website flags its own pick, so the map would disagree.
+    private bool HuntRouteGold => HuntRouteActive && !(HuntRouteSharing == false && !huntRouteHandBack.LocalFlags);
+
+    // The followed target (Pinned ?? Current) as (TargetId, MapId): from the plan, the skipped list, else the bill read.
+    private (uint TargetId, uint MapId)? HuntRouteFollowedStop() {
+        if ((huntRouteFollower.Pinned ?? huntRouteFollower.Current) is not { } key) return null;
+        if (huntRoutePlan.Legs.Select(leg => leg.Stop).Concat(huntRouteSkipped).FirstOrDefault(stop => stop.Key == key) is { } stop)
+            return (stop.TargetId, stop.MapId);
+        return huntLocal.TabBills.Rows.FirstOrDefault(row => row.Target.Key == key) is { } bill ? (bill.TargetId, bill.MapId) : null;
+    }
+
+    // 0.0.127: is this website hunt_map the one command a click stands for (HuntRouteClickLatch.Take)? It is a plan flag
+    // (PlanRevision), the first candidate, for the followed stop (Pinned ?? Current), and the latch is armed for that key.
+    private bool HuntRouteClickTakes(HuntMapRequest r) {
+        var followed = huntRouteFollower.Pinned ?? huntRouteFollower.Current;
+        return huntRouteClick.Take(r.PlanRevision, r.CandidateIndex, followed, followed is not null && HuntRouteStopIs(followed, r.TargetId, r.MapId));
+    }
+
+    private bool HuntRouteStopIs(string key, uint targetId, uint mapId) {
+        var stop = huntRoutePlan.Legs.Select(leg => leg.Stop).FirstOrDefault(stop => stop.Key == key);
+        if (stop is not null) return stop.TargetId == targetId && stop.MapId == mapId;
+        return huntLocal.TabBills.Rows.FirstOrDefault(row => row.Target.Key == key) is { } bill && bill.TargetId == targetId && bill.MapId == mapId;
+    }
+
+    // 0.0.127: "Mark only" on the Hunts page: the map, without changing the followed target.
+    private void MarkHuntRouteLeg(RouteLeg leg) {
+        var link = HuntRouteLegLink(leg, out var noPoint);
+        FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
+    }
+
+    private RouteLeg? HuntRouteLegFor(uint targetId, uint mapId) =>
+        huntRoutePlan.Legs.FirstOrDefault(leg => leg.Stop.TargetId == targetId && leg.Stop.MapId == mapId);
+
+    // Hunts page and overlay menus (framework thread): Skip and Mark only use the leg's own key, found by (TargetId, MapId).
+    private void SkipHuntTarget(uint targetId, uint mapId) {
+        if (HuntRouteActive && HuntRouteLegFor(targetId, mapId) is { } leg) SkipHuntRoute(leg.Stop.Key);
+    }
+
+    private void MarkHuntTarget(uint targetId, uint mapId) {
+        if (HuntRouteLegFor(targetId, mapId) is { } leg) MarkHuntRouteLeg(leg);
+    }
+
+    // Route order while Gillions does not follow: flag only, from the "does not follow" sources, then the leg's own point.
+    private void FlagHuntRouteRow(uint targetId, uint mapId, string name, uint fateId) {
+        if (HuntRouteLegFor(targetId, mapId) is not { } leg) { FlagHuntTarget(targetId, mapId, name, fateId, following: false); return; }
+        var link = HuntRouteLegLink(leg, out var noPoint);
+        FlagHuntTarget(targetId, mapId, name, fateId, following: false, link, noPoint);
     }
 
     private void SkipHuntRoute(string key) {
@@ -283,6 +376,7 @@ public sealed partial class Plugin {
 
     private void ResetHuntRouteFollower() {
         huntRouteFollower.Reset();
+        huntRouteClick.Reset();
         huntRouteFlaggedKey = huntRouteArrivalKey = null;
         huntRoutePendingTrigger = RouteChange.None;
         huntRouteSignature = "";
@@ -313,16 +407,18 @@ public sealed partial class Plugin {
         huntRouteNextCheck = 0;
     }
 
-    // 0.0.123 (design v3): no "Route planner" setting, only what the route is doing when it is not the normal case.
-    private void DrawHuntRouteSettings() {
+    // 0.0.123 (design v3): no "Route planner" setting, only what the route is doing when it is not the normal case. 0.0.127
+    // (design v9.1 section 3.1): the Hunts page notice line, a short form with the full sentence on hover.
+    private (string Short, string Full)? HuntRouteNotice() {
         if (huntRouteSiteWebsite)
-            ImGui.TextDisabled("Gillions has switched Hunt routing to the website for now; the website chooses your Hunt targets.");
-        else if (!HuntRouteActive)
-            ImGui.TextDisabled("Hunt routing in the game has stopped for this session. The website chooses your Hunt targets until you restart the game.");
-        else if (huntRouteHandBack.LocalFlags)
-            ImGui.TextDisabled("Gillions can't be reached: the game is flagging your Hunt route itself until the connection returns.");
-        else if (HuntRouteSharing == false)
-            ImGui.TextDisabled("Hunt bill sharing is off, so your route stays on this PC; the website chooses your Hunt targets.");
+            return ("The website is choosing your Hunt targets.", "Gillions has switched Hunt routing to the website for now; the website chooses your Hunt targets.");
+        if (!HuntRouteActive)
+            return ("Game routing stopped until restart.", "Hunt routing in the game has stopped for this session. The website chooses your Hunt targets until you restart the game.");
+        if (huntRouteHandBack.LocalFlags)
+            return ("Offline: the game flags your route.", "Gillions can't be reached: the game is flagging your Hunt route itself until the connection returns.");
+        if (HuntRouteSharing == false)
+            return ("Bill sharing off: route stays on this PC.", "Hunt bill sharing is off, so your route stays on this PC; the website chooses your Hunt targets.");
+        return null;
     }
 
     // Worker: game sheets and the shipped spawn file, once per load.
@@ -426,87 +522,6 @@ public sealed partial class Plugin {
         }
     }
 
-    private void DrawHuntRoute(HuntTabBills bills, long tick) {
-        var plan = huntRoutePlan;
-        var skipped = huntRouteSkipped;
-        if (tick >= bills.ExpiresAt || bills.Rows.Length == 0 || plan.Legs.Length + plan.Unrouted.Length + skipped.Length == 0) return;
-        bool local = HuntRouteActive;
-        DrawHuntTabHeading("Suggested route");
-        string unpriced = plan.UnknownFares > 0 ? $" and {plan.UnknownFares} unpriced" : "";
-        Label($"{plan.Legs.Length} {(plan.Legs.Length == 1 ? "stop" : "stops")} · about {plan.Gil:N0} gil in teleports{unpriced} · about {Math.Max(1, (int)Math.Ceiling(plan.Seconds / 60))} min");
-        if (local && plan.Legs.FirstOrDefault() is { } followed && followed.Stop.Key == huntRouteFollower.Current)
-            Label(huntRouteFollower.Pinned == followed.Stop.Key
-                ? $"Following {followed.Stop.Name}, as you chose."
-                : $"Following {followed.Stop.Name} until it is done or you leave {followed.Stop.Zone} after reaching it.");
-        if (plan.Legs.Length > 0) {
-            var next = plan.Legs[0];
-            if (ImGui.Button($"Flag next: {next.Stop.Name}##Flag next")) QueueUiAction(() => { FlagHuntRouteLeg(next); });
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip(local
-                ? "Puts a flag on your map now. The route flags each target for you when automatic Hunt maps are allowed."
-                : "Puts a flag on your map. Nothing else happens on its own.");
-        }
-        int number = 0;
-        for (int index = 0; index < plan.Groups.Length; index++) {
-            var group = plan.Groups[index];
-            ImGui.PushID(index);
-            Label($"{group.Label} · {group.Gil:N0} gil");
-            if (BeginHuntRouteRows(local)) {
-                foreach (var leg in plan.Legs) {
-                    if (leg.Group != index) continue;
-                    number++;
-                    ImGui.PushID(number);
-                    ImGui.TableNextRow();
-                    ImGui.TableNextColumn();
-                    if (leg.Stop.FateArea) {
-                        DrawHuntBadge("FATE", true);
-                        ImGui.SameLine();
-                    }
-                    DrawHuntCellText($"{number}. {leg.Stop.Name}");
-                    if (ImGui.IsItemHovered()) {
-                        ImGui.BeginTooltip();
-                        ImGui.TextUnformatted(leg.Stop.Name);
-                        ImGui.TextUnformatted(leg.Stop.Zone);
-                        if (leg.Stop.Points.Length == 0) ImGui.TextUnformatted($"No known spawn points; search {leg.Stop.Zone}.");
-                        ImGui.EndTooltip();
-                    }
-                    ImGui.TableNextColumn();
-                    DrawHuntCellText(HuntRouteFareText(leg));
-                    if (ImGui.IsItemHovered() && HuntRouteFareTip(leg) is { } tip) ImGui.SetTooltip(tip);
-                    ImGui.TableNextColumn();
-                    // While routing is on a row's flag also makes it the followed target (a pin always wins).
-                    if (DrawFlagButton(false)) QueueUiAction(local ? () => PinHuntRouteLeg(leg) : () => { FlagHuntRouteLeg(leg); });
-                    if (local && ImGui.IsItemHovered()) ImGui.SetTooltip("Follow this target next and flag it.");
-                    if (local) {
-                        ImGui.TableNextColumn();
-                        var key = leg.Stop.Key;
-                        if (ImGui.SmallButton("Skip")) QueueUiAction(() => SkipHuntRoute(key));
-                        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Leave this target out of the route until you restore it or nothing else is left.");
-                    }
-                    ImGui.PopID();
-                }
-                ImGui.EndTable();
-            }
-            ImGui.PopID();
-        }
-        if (plan.Unrouted.Length > 0)
-            Label("Not routed (zone unknown): " + string.Join(", ", plan.Unrouted.Select(stop => stop.Name)));
-        if (local && skipped.Length > 0) {
-            Label("Skipped: " + string.Join(", ", skipped.Select(stop => stop.Name)));
-            if (ImGui.SmallButton("Restore skipped")) QueueUiAction(RestoreSkippedHuntRoute);
-        }
-        ImGui.TextDisabled("Prices with ~ are estimates. Prices from your Teleport list replace them.");
-    }
-
-    private static bool BeginHuntRouteRows(bool local) {
-        if (!local) return BeginHuntRows("Route rows", false);
-        if (!ImGui.BeginTable("Route rows", 4, ImGuiTableFlags.SizingFixedFit)) return false;
-        ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Time", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFontSize() * 10);
-        ImGui.TableSetupColumn("Map", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
-        ImGui.TableSetupColumn("Skip", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("Skip").X + ImGui.GetStyle().FramePadding.X * 2);
-        return true;
-    }
-
     private static string HuntRouteFareText(RouteLeg leg) => leg.Fare switch {
         RouteFare.Here => "Fly",
         RouteFare.Free => "Free",
@@ -515,32 +530,39 @@ public sealed partial class Plugin {
         _ => "? gil",
     };
 
-    private static string? HuntRouteFareTip(RouteLeg leg) {
-        string to = leg.Entry is { Name.Length: > 0 } entry ? $"Teleport to {entry.Name}" : "Teleport";
-        return leg.Fare switch {
-            RouteFare.Quote => $"{to}. Price from your Teleport list.",
-            RouteFare.Free => $"{to}. Free destination.",
-            RouteFare.Estimate => $"{to}. Estimated from the game's teleport formula.",
-            RouteFare.Unknown => $"{to}. No price estimate for this zone.",
-            _ => null,
-        };
-    }
+    // 0.0.127 (design v9.1 section 3.1): the short fare line for a row's tooltip and its zone heading.
+    private static string HuntRouteFareTip(RouteLeg leg) => leg.Fare switch {
+        RouteFare.Here => "Fly there (no teleport).",
+        RouteFare.Free => "Teleport, free.",
+        RouteFare.Quote => "Teleport, price from your Teleport list.",
+        RouteFare.Estimate => $"Teleport, ~{leg.Gil:N0} gil (estimate).",
+        _ => "Teleport, no price estimate for this zone.",
+    };
 
-    // Framework thread (QueueUiAction). The same map call as the other Hunts tab flags.
-    private bool FlagHuntRouteLeg(RouteLeg leg) {
+    // Framework thread. The leg's own point: the spawn point nearest you on its map, else nearest its entry aetheryte, else the
+    // middle; a target with no points gets the zone's aetheryte. Null when there is none (noPoint is then the line to print).
+    private MapLinkPayload? HuntRouteLegLink(RouteLeg leg, out string noPoint) {
+        noPoint = $"{leg.Stop.Name}: no known spawn point or aetheryte in {leg.Stop.Zone}. Search the zone.";
         var map = dataManager.GetExcelSheet<Map>().GetRowOrDefault(leg.Stop.MapId);
-        if (!clientState.IsLoggedIn || map is not { SizeFactor: > 0 } || map.Value.TerritoryType.RowId != leg.Stop.TerritoryId) return false;
+        if (!clientState.IsLoggedIn || map is not { SizeFactor: > 0 } || map.Value.TerritoryType.RowId != leg.Stop.TerritoryId) return null;
         RoutePoint? player = null;
         if (clientState.MapId == leg.Stop.MapId && objects.LocalPlayer?.Position is { } position && float.IsFinite(position.X) && float.IsFinite(position.Z)) {
             var mapped = MapUtil.WorldToMap(new Vector2(position.X, position.Z), map.Value);
             player = new(mapped.X, mapped.Y);
         }
-        if (leg.FlagPoint(clientState.MapId, player) is not { } point || !HuntSpawnFile.MapCoordinate(point)) {
+        if (leg.FlagPoint(clientState.MapId, player) is not { } point || !HuntSpawnFile.MapCoordinate(point)) return null;
+        return new MapLinkPayload(leg.Stop.TerritoryId, leg.Stop.MapId, (float)point.X, (float)point.Y);
+    }
+
+    // Framework thread: the follower's own automatic flags (new target while contact is lost, and arrival). 0.0.127: three
+    // results, so a map that did not open is told apart from a target with no point.
+    private HuntFlagResult FlagHuntRouteLeg(RouteLeg leg) {
+        if (HuntRouteLegLink(leg, out var noPoint) is not { } link) {
             // Reviewer C1: never do nothing silently. Only a target with no points in a zone with no aetheryte gets here.
-            chatGui.Print($"{leg.Stop.Name}: no known spawn point or aetheryte in {leg.Stop.Zone}. Search the zone.", "Gillions");
-            return false;
+            if (clientState.IsLoggedIn) chatGui.Print(noPoint, "Gillions");
+            return HuntFlagResult.NoPoint;
         }
-        return huntMapGui.OpenMapWithMapLink(new MapLinkPayload(leg.Stop.TerritoryId, leg.Stop.MapId, (float)point.X, (float)point.Y));
+        return huntMapGui.OpenMapWithMapLink(link) ? HuntFlagResult.Placed : HuntFlagResult.NotOpened;
     }
 }
 #endif

@@ -9,7 +9,8 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
 
 // Offline actual candidate Draw methods; no plugin constructor/services,
-// Windows input, browser, game or network. C# is needed for the typed .NET
+// Windows input, browser, game or network. 0.0.127 (design v9.1 sections 3 and 7): one Gillions window whose page comes
+// from the GillionsPage enum (no tabs to click), and the Hunt overlay fits its rows (up to 8, then scrolls; owner ruling B). C# is needed for the typed .NET
 // ImGui API; Python rasterizes its actual triangles, not a second UI design.
 if(args.Length is not (3 or 4) || (args.Length==4 && args[3] is not ("final" or "hunts" or "polish" or "fates"))) throw new ArgumentException("Exact DLL, Dalamud library directory, output directory, optional final, hunts, polish or fates subset required.");
 string binary=Path.GetFullPath(args[0]),libs=Path.GetFullPath(args[1]),output=Path.GetFullPath(args[2]);
@@ -37,100 +38,103 @@ const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
 object New(string n,params object?[] values)=>Activator.CreateInstance(T(n),values)!;
 bool testing=assembly.GetName().Name=="GillionsGameSyncTest";
 Action noop=()=>{};
-using var actualWindows=(IDisposable)Activator.CreateInstance(T("PublicGameSyncUi"),flags,null,
-    [noop,noop,noop,noop,Activator.CreateInstance(T("HuntProgressState"),true)!,(Func<bool>)(()=>false),noop,false,testing],null)!;
+var pageType=T("GillionsPage");
+static void IgnorePage<P>(P page) { }
+Delegate PageChosen()=>Delegate.CreateDelegate(typeof(Action<>).MakeGenericType(pageType),
+    ((Action<int>)IgnorePage).Method.GetGenericMethodDefinition().MakeGenericMethod(pageType));
+object Windows(int page)=>Activator.CreateInstance(T("PublicGameSyncUi"),flags,null,
+    [noop,noop,noop,Activator.CreateInstance(T("HuntProgressState"),true)!,(Func<bool>)(()=>false),noop,noop,PageChosen(),noop,
+     Enum.ToObject(pageType,Math.Max(0,page)),false,false,testing],null)!;
+// page: GillionsPage (0 Status, 1 Hunts, 2 Settings, 3 Support); -1 for the pairing window and the overlay.
 var cases=new[]{
-    ("01-pairing-welcome","DrawPairingPublic",false,460f,1f,0),
-    ("02-pairing-connected","DrawPairingPublic",true,460f,1f,0),
-    ("03-main-connected","DrawMainPublic",true,420f,1f,0),
-    ("04-main-disconnected","DrawMainPublic",false,420f,1f,0),
-    ("05-main-testing","DrawMainPublic",true,420f,1f,0),
-    ("06-settings-general","DrawPublicSettings",true,520f,1f,0),
-    ("07-settings-hunts","DrawPublicSettings",true,520f,1f,1),
-    ("08-settings-connection","DrawPublicSettings",true,520f,1f,2),
-    ("09-settings-advanced","DrawPublicSettings",true,520f,1f,3),
-    ("10-privacy-site-link","DrawMainPublic",true,420f,1f,0),
-    ("11-hunt-progress-multiple","DrawHuntProgress",true,300f,1f,0),
-    ("12-hunt-progress-one-left","DrawHuntProgress",true,300f,1f,0),
-    ("13-hunt-progress-complete","DrawHuntProgress",true,300f,1f,0),
-    ("14-hunt-progress-updating","DrawHuntProgress",true,300f,1f,0),
-    ("15-hunt-progress-all-complete","DrawHuntProgress",true,300f,1f,0),
-    ("16-hunt-progress-long-name-scale","DrawHuntProgress",true,300f,1.5f,0),
-    ("17-pairing-failure-recovery","DrawPairingPublic",false,460f,1f,0),
-    ("18-paired-origin-next-different","DrawPairingPublic",true,460f,1f,0),
-    ("19-invalid-next-pair-origin","DrawPairingPublic",false,460f,1f,0),
-    ("20-pairing-connecting","DrawPairingPublic",false,460f,1f,0),
-    ("21-hunt-progress-narrow-scroll","DrawHuntProgress",true,220f,1f,0),
-    ("22-hunt-progress-wide-static","DrawHuntProgress",true,480f,1f,0),
-    ("23-pairing-welcome-125","DrawPairingPublic",false,460f,1.25f,0),
-    ("24-pairing-welcome-150","DrawPairingPublic",false,460f,1.5f,0),
-    ("25-main-connected-125","DrawMainPublic",true,420f,1.25f,0),
-    ("26-main-connected-150","DrawMainPublic",true,420f,1.5f,0),
-    ("27-main-narrow","DrawMainPublic",true,320f,1f,0),
-    ("28-settings-general-125","DrawPublicSettings",true,520f,1.25f,0),
-    ("29-settings-hunts-150","DrawPublicSettings",true,520f,1.5f,1),
-    ("30-settings-connection-125","DrawPublicSettings",true,520f,1.25f,2),
-    ("31-settings-advanced-150","DrawPublicSettings",true,520f,1.5f,3),
-    ("32-hunt-progress-duplicate-names","DrawHuntProgress",true,300f,1f,0),
-    ("33-hunt-progress-125","DrawHuntProgress",true,300f,1.25f,0),
-    ("34-pairing-narrow","DrawPairingPublic",false,320f,1f,0),
-    ("35-main-waiting-context","DrawMainPublic",true,420f,1f,0),
-    ("36-main-update-required","DrawMainPublic",true,420f,1f,0),
-    ("37-main-site-unavailable","DrawMainPublic",true,420f,1f,0),
-    ("38-main-wide","DrawMainPublic",true,560f,1f,0),
-    ("39-main-independent-failure","DrawMainPublic",true,420f,1f,0),
-    ("40-main-shared-unavailable","DrawMainPublic",true,420f,1f,0),
-    ("41-pairing-narrow-150","DrawPairingPublic",false,320f,1.5f,0),
-    ("42-main-owner-width-long-status","DrawMainPublic",true,180f,1f,0),
-    ("43-pairing-owner-width","DrawPairingPublic",false,180f,1f,0),
-    ("44-settings-owner-width-advanced","DrawPublicSettings",true,180f,1f,3),
-    ("45-main-long-status-150","DrawMainPublic",true,360f,1.5f,0),
-    ("46-hunt-current-area-empty","DrawHuntProgress",true,300f,1f,0),
-    ("47-pairing-short-scroll","DrawPairingPublic",false,400f,1f,0),
-    ("48-pairing-short-scroll-bottom","DrawPairingPublic",false,400f,1.5f,0),
-    ("49-hunts-option-a","DrawPublicSettings",true,620f,1f,1),
-    ("50-hunts-option-a-narrow","DrawPublicSettings",true,420f,1f,1),
-    ("51-hunts-option-a-empty","DrawPublicSettings",true,420f,1f,1),
-    ("52-fates-here-standard","DrawPublicSettings",true,660f,1f,1),
-    ("53-fates-here-narrow","DrawPublicSettings",true,420f,1f,1),
-    ("54-fates-here-empty","DrawPublicSettings",true,420f,1f,1),
-    ("55-fates-here-unavailable","DrawPublicSettings",true,420f,1f,1),
-    ("56-fates-here-name-tooltip","DrawPublicSettings",true,420f,1f,1),
-    ("57-fates-here-flag-tooltip","DrawPublicSettings",true,420f,1f,1),
+    ("01-pairing-welcome","DrawPairingPublic",false,460f,1f,-1),
+    ("02-pairing-connected","DrawPairingPublic",true,460f,1f,-1),
+    ("03-pairing-failure-recovery","DrawPairingPublic",false,460f,1f,-1),
+    ("04-pairing-connecting","DrawPairingPublic",false,460f,1f,-1),
+    ("05-pairing-next-different","DrawPairingPublic",true,460f,1f,-1),
+    ("06-pairing-invalid-next","DrawPairingPublic",false,460f,1f,-1),
+    ("07-pairing-welcome-150","DrawPairingPublic",false,460f,1.5f,-1),
+    ("10-status-connected","DrawMainPublic",true,600f,1f,0),
+    ("11-status-disconnected","DrawMainPublic",false,600f,1f,0),
+    ("12-status-update-required","DrawMainPublic",true,600f,1f,0),
+    ("13-status-site-unavailable","DrawMainPublic",true,600f,1f,0),
+    ("14-status-independent-failure","DrawMainPublic",true,600f,1f,0),
+    ("15-status-waiting","DrawMainPublic",true,600f,1f,0),
+    ("16-status-shared-unavailable","DrawMainPublic",true,600f,1f,0),
+    ("17-status-narrow","DrawMainPublic",true,520f,1f,0),
+    ("18-status-125","DrawMainPublic",true,600f,1.25f,0),
+    ("19-status-150","DrawMainPublic",true,600f,1.5f,0),
+    ("20-hunts-bills","DrawMainPublic",true,600f,1f,1),
+    ("21-hunts-narrow","DrawMainPublic",true,520f,1f,1),
+    ("22-hunts-empty","DrawMainPublic",true,600f,1f,1),
+    ("23-hunts-fates","DrawMainPublic",true,600f,1f,1),
+    ("24-hunts-fates-unavailable","DrawMainPublic",true,600f,1f,1),
+    ("25-hunts-150","DrawMainPublic",true,600f,1.5f,1),
+    ("26-hunts-route","DrawMainPublic",true,600f,1f,1),
+    ("30-settings","DrawMainPublic",true,600f,1f,2),
+    ("31-settings-150","DrawMainPublic",true,600f,1.5f,2),
+    ("32-settings-disconnected","DrawMainPublic",false,600f,1f,2),
+    ("40-support","DrawMainPublic",true,600f,1f,3),
+    ("41-support-150","DrawMainPublic",true,600f,1.5f,3),
+    ("50-overlay-multiple","DrawHuntProgress",true,300f,1f,-1),
+    ("51-overlay-one-left","DrawHuntProgress",true,300f,1f,-1),
+    ("52-overlay-complete","DrawHuntProgress",true,300f,1f,-1),
+    ("53-overlay-updating","DrawHuntProgress",true,300f,1f,-1),
+    ("54-overlay-all-complete","DrawHuntProgress",true,300f,1f,-1),
+    ("55-overlay-long-name-150","DrawHuntProgress",true,300f,1.5f,-1),
+    ("56-overlay-duplicate-names","DrawHuntProgress",true,300f,1f,-1),
+    ("57-overlay-current-area-empty","DrawHuntProgress",true,300f,1f,-1),
+    ("58-overlay-ten-rows","DrawHuntProgress",true,220f,1f,-1),
+    ("59-overlay-wide","DrawHuntProgress",true,480f,1f,-1),
+    ("60-overlay-125","DrawHuntProgress",true,300f,1.25f,-1),
 };
 if(args.Length==4 && args[3]=="final") {
-    string[] selected=["01","02","03","04","08","09","18","19","20","23","24","25","26","30","31","34","37","39","40","41"];
+    string[] selected=["01","03","10","12","17","19","20","21","23","30","40","50","54","58"];
     cases=cases.Where(c=>selected.Contains(c.Item1[..2])).ToArray();
 }
-if(args.Length==4 && args[3]=="hunts") cases=cases.Where(c=>c.Item1.Contains("hunts-option-a")).ToArray();
-if(args.Length==4 && args[3]=="fates") cases=cases.Where(c=>c.Item1.Contains("fates-here")).ToArray();
+if(args.Length==4 && args[3]=="hunts") cases=cases.Where(c=>c.Item1.Contains("-hunts-")||c.Item1.Contains("-overlay-")).ToArray();
+if(args.Length==4 && args[3]=="fates") cases=cases.Where(c=>c.Item1.Contains("hunts-fates")).ToArray();
 if(args.Length==4 && args[3]=="polish") cases=cases.Where(c=>c.Item1 is
-    "01-pairing-welcome" or "03-main-connected" or "17-pairing-failure-recovery"
-    or "34-pairing-narrow" or "49-hunts-option-a" or "50-hunts-option-a-narrow").ToArray();
-foreach(var (name,method,paired,width,scale,tab) in cases) {
+    "01-pairing-welcome" or "10-status-connected" or "03-pairing-failure-recovery"
+    or "20-hunts-bills" or "30-settings" or "40-support").ToArray();
+foreach(var (name,method,paired,width,scale,page) in cases) {
     object plugin=RuntimeHelpers.GetUninitializedObject(T("Plugin"));
     void Set(string field,object? v)=>T("Plugin").GetField(field,flags)!.SetValue(plugin,v);
+    // GetUninitializedObject skips field initializers: set the ones the drawn pages use.
+    void SetNew(string field) { var f=T("Plugin").GetField(field,flags); if(f is not null && f.GetValue(plugin) is null) f.SetValue(plugin,NewField(f.FieldType)); }
+    foreach(var f in T("Plugin").GetFields(flags).Where(f=>f.FieldType.IsGenericType&&f.FieldType.GetGenericTypeDefinition().Name.StartsWith("HuntRowHold")))
+        f.SetValue(plugin,Activator.CreateInstance(f.FieldType,flags,null,[HoldKey(f.FieldType.GetGenericArguments()[0])],null));
+    foreach(var field in new[]{"sectionOpen","characterNoticesShown","huntRouteClick","permissionAuthority"}) SetNew(field);
+    Set("backgroundObservation",Activator.CreateInstance(T("BackgroundObservation"),[(Action<string,Exception>)((_,_)=>{}),null]));
+    // TEST route state as its field initializers leave it: no plan, nothing followed or skipped (the bill view).
+    foreach(var f in T("Plugin").GetFields(flags).Where(f=>f.Name.StartsWith("huntRoute",StringComparison.Ordinal)&&!f.FieldType.IsValueType&&f.GetValue(plugin) is null)) {
+        var type=f.FieldType;
+        object? value=type==typeof(string) ? null : type.IsArray ? Array.CreateInstance(type.GetElementType()!,0)
+            : type.GetField("Empty",BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public)?.GetValue(null)
+            ?? (type.IsClass && !type.IsAbstract && type.GetConstructor(BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public,Type.EmptyTypes) is not null ? Activator.CreateInstance(type,true) : null);
+        if(value is not null) f.SetValue(plugin,value);
+    }
+    var windows=Windows(page);
+    Set("publicUi",windows);
     Set("textureProvider",provider);
     var config=Activator.CreateInstance(T("PluginConfiguration"))!;
     config.GetType().GetProperty("ShowHuntProgress")!.SetValue(config,true);
     if(paired) config.GetType().GetProperty("ActiveSession")!.SetValue(config,New("PairedSession",1,testing?"https://test.gillions.app":"https://gillions.app","synthetic-device","synthetic-generation","synthetic-fingerprint"));
     Set("configuration",config);Set("uiPairingCode","");Set("uiServerAddress",testing?"https://test.gillions.app":"https://gillions.app");
-    if(name.StartsWith("18-")) {
+    if(name.Contains("next-different")) {
         config.GetType().GetProperty("ActiveSession")!.SetValue(config,New("PairedSession",1,"https://gillions.app","synthetic-device","synthetic-generation","synthetic-fingerprint"));
         Set("pairingRepair",true);Set("uiServerAddress","https://test.gillions.app");
     }
-    if(name.StartsWith("19-"))Set("uiServerAddress","http://invalid.example/synthetic-secret");
+    if(name.Contains("invalid-next"))Set("uiServerAddress","http://invalid.example/synthetic-secret");
     var health=New("PublicHealth",paired?"Connected":"Not connected",paired?"Example Character · Example World":"Character unavailable",
         paired?"Ready":"Gillions unavailable",paired?"Ready":"Gillions unavailable",paired?"Ready":"Gillions unavailable",paired?"Ready":"Gillions unavailable",
         paired?new DateTime(2026,10,7,12,0,0,DateTimeKind.Utc):null,testing?"Testing":"Public",assembly.GetName().Version!.ToString(4),"2026.09.15.0000.0000",null);
-    if(name.StartsWith("35-")) foreach(string field in new[]{"Hunts","PartyFinder","Fates","Market"})
+    if(name.Contains("waiting")) foreach(string field in new[]{"Hunts","PartyFinder","Fates","Market"})
         health.GetType().GetProperty(field)!.SetValue(health,"Waiting for supported context");
-    if(name.StartsWith("36-"))health.GetType().GetProperty("Connection")!.SetValue(health,"Update required");
-    if(name.StartsWith("37-"))health.GetType().GetProperty("Connection")!.SetValue(health,"Gillions unavailable");
-    if(name.StartsWith("39-"))health.GetType().GetProperty("Fates")!.SetValue(health,"Temporarily unavailable");
-    if(name.StartsWith("42-")||name.StartsWith("44-")||name.StartsWith("45-"))
-        foreach(string field in new[]{"Fates","Market"})health.GetType().GetProperty(field)!.SetValue(health,"Temporarily unavailable");
-    if(name.StartsWith("40-")) {
+    if(name.Contains("update-required"))health.GetType().GetProperty("Connection")!.SetValue(health,"Update required");
+    if(name.Contains("site-unavailable"))health.GetType().GetProperty("Connection")!.SetValue(health,"Gillions unavailable");
+    if(name.Contains("independent-failure"))health.GetType().GetProperty("Fates")!.SetValue(health,"Temporarily unavailable");
+    if(name.Contains("shared-unavailable")) {
         health.GetType().GetProperty("Connection")!.SetValue(health,"Gillions unavailable");
         foreach(string field in new[]{"Hunts","PartyFinder","Fates","Market"})health.GetType().GetProperty(field)!.SetValue(health,"Gillions unavailable");
     }
@@ -138,22 +142,22 @@ foreach(var (name,method,paired,width,scale,tab) in cases) {
     var ui=T("PluginUiSnapshot").GetField("Empty",BindingFlags.Public|BindingFlags.Static)!.GetValue(null)!;
     ui=ui.GetType().GetMethod("<Clone>$")!.Invoke(ui,[])!;
     ui.GetType().GetProperty("Paired")!.SetValue(ui,paired);Set("uiState",ui);
-    Set("pairingFailureMessage", name.StartsWith("17-")
+    Set("pairingFailureMessage", name.Contains("failure-recovery")
         ? "Pairing did not complete at https://test.gillions.app. Create a fresh one-time code there and try again."
         : "");
-    if(name.StartsWith("20-"))ui.GetType().GetProperty("Pairing")!.SetValue(ui,true);
+    if(name.Contains("pairing-connecting"))ui.GetType().GetProperty("Pairing")!.SetValue(ui,true);
     var model=Activator.CreateInstance(T("HuntProgressState"),true)!;
-    var rows=Array.CreateInstance(T("HuntProgressRow"),name.Contains("scroll")||name.Contains("wide-static")?10:name.Contains("duplicate-names")?3:name.Contains("multiple")?2:name.Contains("updating")||name.Contains("all-complete")||name.Contains("current-area-empty")?0:1);
+    var rows=Array.CreateInstance(T("HuntProgressRow"),name.Contains("ten-rows")?10:name.Contains("overlay-wide")?4:name.Contains("duplicate-names")?3:name.Contains("multiple")?2:name.Contains("updating")||name.Contains("all-complete")||name.Contains("current-area-empty")?0:1);
     for(int i=0;i<rows.Length;i++) rows.SetValue(New("HuntProgressRow","fixture-"+i,
         name.Contains("duplicate-names")?(i==1?"Horned lizard":"Aspis"):name.Contains("long-name")?"An exceptionally long localized-like Hunt target name that wraps on multiple lines":i==0?"Example hunt target":"Another example hunt target",
         name.Contains("complete")?3:name.Contains("one-left")?2:1,3),i);
     T("HuntProgressState").GetProperty("Display",flags)!.SetValue(model,New("HuntProgressDisplay","Example current area",
-        name.Contains("updating")?"Hunt progress updating…":name.Contains("all-complete")?"All current Hunt targets here are complete.":name.Contains("current-area-empty")?"None of your Hunt targets are in this zone.":"",rows));
+        name.Contains("updating")?"Hunt progress updating…":name.Contains("all-complete")?"All Hunt targets in this zone are done.":name.Contains("current-area-empty")?"None of your Hunt targets are in this zone.":"",rows));
     Set("huntProgress",model);
     var billRows = Array.CreateInstance(T("HuntTabBillRow"), 0);
     var markRows = Array.CreateInstance(T("HuntTabMark"), 0);
-    var fatesFixture = name.Contains("fates-here");
-    var huntsFixture = name.Contains("hunts-option-a") || fatesFixture;
+    var fatesFixture = name.Contains("hunts-fates");
+    var huntsFixture = name.Contains("-hunts-");
     var emptyBills = name.EndsWith("-empty");
     object? MapPoint(uint targetId, uint mapId) {
         if (!huntsFixture || emptyBills) return null;
@@ -181,6 +185,23 @@ foreach(var (name,method,paired,width,scale,tab) in cases) {
     var bills = New("HuntTabBills", billRows, emptyBills, huntsFixture ? long.MaxValue : 0L);
     Set("huntTab", New("HuntsTabView", emptyBills ? "Location: sharing off" : name.EndsWith("unavailable")
         ? "Location: not accepted by the site (game version)" : "Location: sent", bills, markRows, MapPoint(100u, 50u)));
+    if (testing && name.Contains("hunts-route")) {
+        // TEST routing: a current plan over the fixture bills (zone headings, numbers and fares; design v9.1 section 3.1).
+        // 0.0.127 (PP 12-08): the planner's region groups are named unlike any zone, and the route comes back to Azys Lla
+        // on another map, so the render shows zone headings (Azys Lla, The Fringes, Azys Lla), never the group labels.
+        object Stop(string key, uint target, string stopName, string zone, uint map) => New("RouteStop", key, target, stopName, zone, map, map,
+            MakePoints(map), false, null);
+        Array MakePoints(uint map) { var points = Array.CreateInstance(T("RoutePoint"), 1); points.SetValue(New("RoutePoint", 20.0 + map % 3, 18.0), 0); return points; }
+        object Fare(string fare) => Enum.Parse(T("RouteFare"), fare);
+        var legs = Array.CreateInstance(T("RouteLeg"), 3);
+        legs.SetValue(New("RouteLeg", Stop("1:10:0:100", 100u, "Aspis", "Azys Lla", 50u), 0, null, Fare("Here"), null, 40.0, null), 0);
+        legs.SetValue(New("RouteLeg", Stop("1:10:1:101", 101u, "Horned lizard", "The Fringes", 51u), 1, null, Fare("Estimate"), 327, 90.0, null), 1);
+        legs.SetValue(New("RouteLeg", Stop("1:11:0:102", 102u, "Weekly hunt target", "Azys Lla", 52u), 1, null, Fare("Quote"), 512, 90.0, null), 2);
+        var groups = Array.CreateInstance(T("RouteGroup"), 2);
+        groups.SetValue(New("RouteGroup", "Region A", 0, 1), 0);
+        groups.SetValue(New("RouteGroup", "Region B · Region A", 839, 2), 1);
+        Set("huntRoutePlan", New("HuntRoutePlan", legs, groups, Array.CreateInstance(T("RouteStop"), 0), 839, 0, 220.0, true, 0.0));
+    }
     var local = RuntimeHelpers.GetUninitializedObject(T("FateLocalView"));
     var fateSnapshot = T("HuntsFates").GetField("Unavailable", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
     if (fatesFixture && !name.EndsWith("unavailable")) {
@@ -209,7 +230,7 @@ foreach(var (name,method,paired,width,scale,tab) in cases) {
         }
         Set("watchedFatePoll", poll);
     }
-    Render(name,plugin,T("Plugin").GetMethod(method,flags)!,width,scale,tab);
+    Render(name,plugin,T("Plugin").GetMethod(method,flags)!,width,scale,windows,rows.Length);
 }
 File.WriteAllText(Path.Combine(output,"controlled-render.json"),JsonSerializer.Serialize(new{
     mode="CONTROLLED OFFLINE: actual compiled Draw methods and all actual Window defaults/constraints/flags; synthetic state, installed Dalamud Noto Sans font and default ImGui style. Geometry checks simulate resize and close/reopen in ImGui only, not OS input. Not FFXIV screenshots, runtime admission, installed-game focus, keyboard, WindowSystem placement or live performance proof.",
@@ -218,53 +239,33 @@ File.WriteAllText(Path.Combine(output,"controlled-render.json"),JsonSerializer.S
 },new JsonSerializerOptions{WriteIndented=true}));
 Console.WriteLine($"Controlled UI evidence: {cases.Length} compiled states; no game/services/network/Windows input.");
 
-unsafe void Render(string name,object plugin,MethodInfo draw,float width,float scale,int tab) {
+unsafe void Render(string name,object plugin,MethodInfo draw,float width,float scale,object windows,int rowCount) {
     ImGui.CreateContext();
     try {
         var io=ImGui.GetIO();io.DisplaySize=new Vector2(1280,1400);io.DeltaTime=1f/60;
         io.IniFilename=null;io.LogFilename=null;io.FontGlobalScale=scale;
         string font=Path.GetFullPath(Path.Combine(libs,"../../../dalamudAssets/dev/UIRes/NotoSansCJKjp-Medium.otf"));
         if(!File.Exists(font))throw new FileNotFoundException("Installed Dalamud font required; do not substitute a missing-glyph preview.",font);
-        ushort* ranges=stackalloc ushort[]{0x20,0xff,0x2000,0x206f,0x2713,0x2713,0};
+        ushort* ranges=stackalloc ushort[]{0x20,0xff,0x2000,0x206f,0x2190,0x21ff,0x2713,0x2715,0x25c6,0x25c6,0x26a0,0x26a0,0};
         io.Fonts.AddFontFromFileTTF(font,17f,null,ranges);io.Fonts.Build();
         byte* pixels=null;int w=0,h=0,bpp=0;
         io.Fonts.GetTexDataAsRGBA32(0,&pixels,&w,&h,&bpp);io.Fonts.SetTexID(0,new ImTextureID(1ul));
         var atlas=new byte[w*h*bpp];Marshal.Copy((IntPtr)pixels,atlas,0,atlas.Length);
         File.WriteAllBytes(Path.Combine(output,"font.rgba"),atlas);
         ImGui.StyleColorsDark();ImGui.GetStyle().ScaleAllSizes(scale);
-        string title=draw.Name=="DrawHuntProgress"?"Hunt Progress":draw.Name=="DrawPublicSettings"?"Gillions Settings":draw.Name=="DrawPairingPublic"?"Welcome to Gillions":"Gillions Game Sync";
-        if(testing&&draw.Name!="DrawHuntProgress")title+=" [TESTING]";
-        // Select the Settings tab and hover fixture rows with synthetic ImGui IO.
         bool hunt=draw.Name=="DrawHuntProgress";
-        string surface=hunt?"hunts":draw.Name=="DrawPublicSettings"?"settings":draw.Name=="DrawPairingPublic"?"pairing":"main";
-        var actualWindow=(Window)T("PublicGameSyncUi").GetField(surface,flags)!.GetValue(actualWindows)!;
+        string surface=hunt?"hunts":draw.Name=="DrawPairingPublic"?"pairing":"main";
+        var actualWindow=(Window)T("PublicGameSyncUi").GetField(surface,flags)!.GetValue(windows)!;
         var constraints=actualWindow.SizeConstraints!.Value;
-        var chosenSize=new Vector2(width*scale,(hunt?(name.Contains("duplicate-names")?300:180):actualWindow.Size!.Value.Y)*scale);
-        if(name.Contains("short"))chosenSize.Y=constraints.MinimumSize.Y*scale;
-        if(name.Contains("hunts-option-a"))chosenSize.Y=800*scale;
-        if(name.Contains("fates-here"))chosenSize.Y=(name.EndsWith("empty") ? 260 : 460)*scale;
+        var chosenSize=new Vector2(width*scale,(hunt?180:actualWindow.Size!.Value.Y)*scale);
+        if(name.Contains("-hunts-"))chosenSize.Y=(name.EndsWith("empty") ? 460 : 760)*scale;
         chosenSize=Vector2.Max(chosenSize,constraints.MinimumSize*scale);
         var progressModel=hunt?T("Plugin").GetField("huntProgress",flags)!.GetValue(plugin):null;
         var displayProperty=T("HuntProgressState").GetProperty("Display",flags)!;
         var originalDisplay=hunt?displayProperty.GetValue(progressModel):null;
         float scrollMax=0;
-        bool hoverFixture = name.EndsWith("-tooltip");
-        for(int frame=0;frame<(hoverFixture ? 10 : 7);frame++) {
-            if (hoverFixture && frame >= 5) {
-                // First FATE name or its map flag in the 420px fixture.
-                io.AddMousePosEvent(name.Contains("name-tooltip") ? 102 : 423, 404);
-            } else if(tab>0&&frame>0){
-                var style=ImGui.GetStyle();
-                string[] labels = testing ? ["General", "Hunts", "Sharing", "Connection", "Advanced"] : ["General", "Hunts", "Connection", "Advanced"];
-                int targetTab = testing && tab >= 2 ? tab + 1 : tab;
-                float itemSpacing = 7 * scale, framePaddingX = 6 * scale, framePaddingY = 4 * scale;
-                float x=24+style.WindowPadding.X;
-                for(int i=0;i<targetTab;i++)x+=ImGui.CalcTextSize(labels[i]).X+framePaddingX*2+style.ItemInnerSpacing.X;
-                x+=ImGui.CalcTextSize(labels[targetTab]).X/2+framePaddingX;
-                float line=ImGui.GetFontSize();
-                float y=24+style.FramePadding.Y*2+line+style.WindowPadding.Y+24*scale+itemSpacing+(framePaddingY*2+line)/2;
-                io.AddMousePosEvent(x,y);io.AddMouseButtonEvent(0,frame==2);
-            }
+        // Two frames after the last change: the overlay takes its fitted height one frame after its rows change.
+        for(int frame=0;frame<9;frame++) {
             ImGui.NewFrame();
             if(frame==3) { ImGui.Render();continue; } // closed for one frame
             if(hunt&&frame==4) displayProperty.SetValue(progressModel,New("HuntProgressDisplay","Example current area","Hunt progress updating…",Array.CreateInstance(T("HuntProgressRow"),0)));
@@ -280,14 +281,23 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
                 draw.Invoke(plugin,[]);
                 if(name.Contains("scroll-bottom")&&frame>=4)ImGui.SetScrollY(ImGui.GetScrollMaxY());
             }
-            if(frame>=4) {
+            if(frame>=5) {
                 var size=ImGui.GetWindowSize();
-                if(Vector2.Distance(size,chosenSize)>1)throw new InvalidOperationException("Content/reopen reset the constrained user's chosen size: "+name);
+                // The overlay keeps the player's width and fits its rows (owner ruling B); other windows keep the chosen size.
+                if(hunt ? Math.Abs(size.X-chosenSize.X)>1 : Vector2.Distance(size,chosenSize)>1)
+                    throw new InvalidOperationException("Content/reopen reset the constrained user's chosen size: "+name);
+                if(hunt) {
+                    var style=ImGui.GetStyle();
+                    float title=ImGui.GetFontSize()+style.FramePadding.Y*2;
+                    float most=title+Math.Min(Math.Max(rowCount,1),8)*(ImGui.GetFrameHeight()+style.ItemSpacing.Y)+style.WindowPadding.Y*2+ImGui.GetFrameHeight();
+                    if(size.Y>most)throw new InvalidOperationException($"The overlay must fit its rows, up to 8 ({size.Y} > {most}): "+name);
+                }
                 scrollMax=ImGui.GetScrollMaxY();
             }
             ImGui.End();ImGui.Render();
         }
-        if(name.Contains("scroll")&&scrollMax<=0)throw new InvalidOperationException("Small Hunt viewport must scroll rather than auto-grow.");
+        if(hunt&&rowCount>8&&scrollMax<=0)throw new InvalidOperationException("The overlay fits the rows, up to 8, then scrolls: "+name);
+        if(hunt&&rowCount is > 0 and <= 8&&scrollMax>1)throw new InvalidOperationException("The overlay must fit up to 8 rows without scrolling: "+name);
         var data=ImGui.GetDrawData();var triangles=new List<object>();
         for(int list=0;list<data.CmdListsCount;list++) {
             var commands=new ImDrawListPtr(data.CmdLists[list]);
@@ -307,6 +317,17 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
         }
         File.WriteAllText(Path.Combine(output,name+".draw.json"),JsonSerializer.Serialize(new{width=1280,height=1400,atlasWidth=w,atlasHeight=h,triangles}));
     }finally{ImGui.DestroyContext();}
+}
+
+static object NewField(Type type)=>type==typeof(Dictionary<string,bool>) ? new Dictionary<string,bool>(StringComparer.Ordinal)
+    : type==typeof(HashSet<string>) ? new HashSet<string>(StringComparer.Ordinal) : Activator.CreateInstance(type,true)!;
+// The hold keys rows by HuntProgressRow.Key or HuntPageRow.Id, as the plugin does.
+static Delegate HoldKey(Type row) {
+    var property=row.GetProperty("Key",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public)
+        ?? row.GetProperty("Id",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public)!;
+    var item=System.Linq.Expressions.Expression.Parameter(row);
+    return System.Linq.Expressions.Expression.Lambda(typeof(Func<,>).MakeGenericType(row,typeof(string)),
+        System.Linq.Expressions.Expression.Property(item,property),item).Compile();
 }
 
 public class TextureFixtureProxy : DispatchProxy {

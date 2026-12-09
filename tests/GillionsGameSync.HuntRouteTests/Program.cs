@@ -739,7 +739,7 @@ Case("R3 the 12-06 23:02Z case: Lesser Apollyon finished in Kozama'uka; the next
         "finished: the next target is in Kozama'uka: " + Route(plan2));
 });
 
-Case("P12 a Hunt Progress row click: a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3)", () => {
+Case("P12 a Hunt row click, by (TargetId, MapId): a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3; 0.0.127)", () => {
     var places = new Dictionary<uint, TelepoPlace> { [1] = new(100, 100, 0, 0), [2] = new(200, 100, 0, 0) };
     var world = new TeleportFares(places, new Dictionary<int, TelepoRelayLeg[]>());
     RouteAetheryte[] gates = [new(11, 1, 101, new(20, 20), "One"), new(21, 2, 201, new(10, 10), "Two")];
@@ -751,16 +751,17 @@ Case("P12 a Hunt Progress row click: a planned target's leg; a routable skipped 
     var skippedNowhere = new RouteStop("1:10:3:8", 8, "Nowhere", "Zone 9", 9, 901, [new(14, 14)], false);
     var floorless = new RouteStop("1:10:4:9", 9, "No map", "Zone 2", 2, 0, [], false);
     RouteStop[] skipped = [skippedHere, skippedNowhere, floorless];
-    var byKey = HuntProgressChoice.Choose(plan, skipped, world, "1:10:1:6");
-    Check(byKey.Leg?.Stop == other && byKey.Pin == "1:10:1:6", "a planned target: its leg");
-    var bySharedKey = HuntProgressChoice.Choose(plan, skipped, world, "2:20:1:5");
-    Check(bySharedKey.Leg?.Stop == shared && bySharedKey.Pin == "1:10:0:5", "a key shared by two bills: the stop, pinned by its own key");
-    Check(HuntProgressChoice.Choose(plan, skipped, world, "1:10:2:7") is { Leg: null, Pin: "1:10:2:7" }, "a routable skipped target: pinned");
-    Check(HuntProgressChoice.Choose(plan, skipped, world, "1:10:3:8") is { Leg: null, Pin: null }, "a skipped target the fares can't route: no pin");
-    Check(HuntProgressChoice.Choose(plan, skipped, world, "1:10:4:9") is { Leg: null, Pin: null }, "a skipped target with no map: no pin");
-    Check(HuntProgressChoice.Choose(plan, skipped, null, "1:10:2:7") is { Leg: null, Pin: null }, "geography not loaded yet: no pin");
-    Check(HuntProgressChoice.Choose(plan, skipped, world, "1:10:9:99") is { Leg: null, Pin: null }, "an unknown key: no pin");
-    Check(HuntProgressChoice.Choose(HuntRoutePlan.Empty, [], world, "1:10:1:6") is { Leg: null, Pin: null }, "no plan: no pin");
+    var byTarget = HuntProgressChoice.Choose(plan, skipped, world, 6, 201);
+    Check(byTarget.Leg?.Stop == other && byTarget.Pin == "1:10:1:6", "a planned target: its leg");
+    var bySharedTarget = HuntProgressChoice.Choose(plan, skipped, world, 5, 101);
+    Check(bySharedTarget.Leg?.Stop == shared && bySharedTarget.Pin == "1:10:0:5", "a target on two bills (one merged row): the stop, pinned by the leg's key");
+    Check(HuntProgressChoice.Choose(plan, skipped, world, 7, 201) is { Leg: null, Pin: "1:10:2:7" }, "a routable skipped target: pinned");
+    Check(HuntProgressChoice.Choose(plan, skipped, world, 8, 901) is { Leg: null, Pin: null }, "a skipped target the fares can't route: no pin");
+    Check(HuntProgressChoice.Choose(plan, skipped, world, 9, 0) is { Leg: null, Pin: null }, "a skipped target with no map: no pin");
+    Check(HuntProgressChoice.Choose(plan, skipped, null, 7, 201) is { Leg: null, Pin: null }, "geography not loaded yet: no pin");
+    Check(HuntProgressChoice.Choose(plan, skipped, world, 99, 101) is { Leg: null, Pin: null }, "an unknown target: no pin");
+    Check(HuntProgressChoice.Choose(plan, skipped, world, 6, 101) is { Leg: null, Pin: null }, "the same target on another map is another stop: no pin");
+    Check(HuntProgressChoice.Choose(HuntRoutePlan.Empty, [], world, 6, 201) is { Leg: null, Pin: null }, "no plan: no pin");
 });
 
 Case("P11 own map first: none or all here plan as before; another floor of the same territory is not here", () => {
@@ -823,6 +824,114 @@ Case("P13 own map first with the budget used up: the rest is still a full greedy
     // The rest on its own with nothing left: still every stop, as PlanAll at a zero budget (P8).
     var rest = input with { Stops = stops.Where(stop => !HuntRoutePlanner.OnPlayerMap(stop, input.Start)).ToArray() };
     Check(HuntRoutePlanner.PlanAll(rest, TimeSpan.Zero).Legs.Length == 30, "the rest with no budget left: all 30 stops");
+});
+
+// 0.0.127 (design v9.1 sections 2 and 7): what a row click leaves for the follower (HuntRouteClickLatch).
+Case("K1 a click stands for one website plan command for its stop: never a website click, a next candidate or another stop", () => {
+    var latch = new HuntRouteClickLatch();
+    Check(!latch.Take(5, 0, "a", true), "not armed: every command shows");
+    latch.Arm("a", shown: true);
+    Check(!latch.Take(null, 0, "a", true) && latch.ClickKey == "a", "a website click (no PlanRevision) is never suppressed and keeps the latch");
+    Check(!latch.Take(5, 1, "a", true) && latch.ClickKey == "a", "a next candidate (CandidateIndex > 0) is never suppressed");
+    Check(!latch.Take(5, 0, "a", false) && latch.ClickKey == "a", "a command for another stop shows");
+    Check(!latch.Take(5, 0, "b", true) && latch.ClickKey == "a", "the followed key is another target: shows");
+    Check(latch.Take(5, 0, "a", true) && latch.ClickKey is null, "the first plan command for the clicked stop is taken");
+    Check(!latch.Take(6, 0, "a", true), "one command only: the next for the same stop (possible location n of m) shows");
+});
+
+Case("K2 the latch follows the followed target (Pinned ?? Current); no timer", () => {
+    var latch = new HuntRouteClickLatch();
+    latch.Arm("a", shown: true);
+    latch.Follow("a", "old");
+    Check(latch.ClickKey == "a", "pinned, not yet planned: kept");
+    latch.Follow(null, "a");
+    Check(latch.ClickKey == "a", "planned: kept");
+    latch.Follow(null, "b");
+    Check(latch.ClickKey is null, "the route moved on: cleared");
+    latch.Arm("c", shown: true);
+    latch.Reset();
+    Check(latch.ClickKey is null && latch.FlagWhenPlanned is null, "a reset clears it");
+});
+
+Case("K3 a skipped row's click: the first plan after it flags its first leg, says it can't be routed, or just clears", () => {
+    var latch = new HuntRouteClickLatch();
+    Check(latch.PlanApplied("s", true) == HuntRouteClickLatch.Planned.None, "nothing awaited: nothing");
+    latch.AwaitPlan("s");
+    latch.Follow("s", "a");
+    Check(latch.FlagWhenPlanned == "s", "kept while pinned");
+    Check(latch.PlanApplied("s", true) == HuntRouteClickLatch.Planned.Flag && latch.FlagWhenPlanned is null, "first leg: flag once");
+    Check(latch.PlanApplied("s", true) == HuntRouteClickLatch.Planned.None, "fires once");
+    latch.AwaitPlan("s");
+    Check(latch.PlanApplied("x", false) == HuntRouteClickLatch.Planned.CantRoute && latch.FlagWhenPlanned is null, "left out of the plan: can't be routed");
+    latch.AwaitPlan("s");
+    Check(latch.PlanApplied("x", true) == HuntRouteClickLatch.Planned.None && latch.FlagWhenPlanned is null, "planned but not first: cleared, no flag");
+    latch.AwaitPlan("s");
+    latch.Follow("t", "t");
+    Check(latch.FlagWhenPlanned is null, "the pin is lost: cleared");
+    latch.AwaitPlan("s");
+    latch.Reset();
+    Check(latch.FlagWhenPlanned is null, "a reset clears it");
+});
+
+Case("K5 a click whose own map did not open never arms: the website's plan command for that stop still shows (Reviewer 1 D1)", () => {
+    var latch = new HuntRouteClickLatch();
+    latch.Arm("a", shown: false);
+    Check(latch.ClickKey is null && !latch.Take(5, 0, "a", true), "failed flag: the first plan command for the stop shows");
+    latch.Arm("b", shown: true);
+    latch.Arm("a", shown: false);
+    Check(latch.ClickKey is null && !latch.Take(5, 0, "b", true), "a failed click also drops an older armed key");
+    latch.Arm("a", shown: true);
+    Check(latch.Take(5, 0, "a", true), "a shown flag still arms");
+});
+
+Case("K4 offline, one click gives one map: right after a pin the follower's Current is still the old target until a plan lands", () => {
+    // FollowHuntRoute returns while Pinned != Current, so the old plan never flags the old target once more after a pin.
+    var follower = new HuntRouteFollower();
+    var a = new RouteStop("a", 1, "A", "Zone 1", 1, 101, [new(10, 10)], false);
+    var b = new RouteStop("b", 2, "B", "Zone 1", 1, 101, [new(30, 30)], false);
+    var legA = new RouteLeg(a, 0, null, RouteFare.Here, 0, 10);
+    var legB = new RouteLeg(b, 0, null, RouteFare.Here, 0, 20);
+    var first = new HuntRoutePlan([legA, legB], [new("Zone 1", 0, 2)], [], 0, 0, 30, true);
+    follower.Choose(first, null, RouteChange.Bill, out _);
+    Check(follower.Current == "a", "following a");
+    follower.Pin("b");
+    Check(follower.Pinned == "b" && follower.Current == "a", "pinned b, not yet planned: Pinned != Current, the follower waits");
+    var pinned = new HuntRoutePlan([legB, legA], [new("Zone 1", 0, 2)], [], 0, 0, 30, true);
+    follower.Choose(pinned, pinned, RouteChange.Pin, out _);
+    Check(follower.Current == "b" && follower.Pinned == "b", "the plan landed: b is followed");
+});
+
+// ---- 0.0.127 Hunts page headings (PP 12-08): one plain heading per zone, never the planner's region groups ----
+Case("Z1 the R2 route is headed by zone (Thavnair, Garlemald, Yanxia), not by its two region blocks (Ilsabard, Othard)", () => {
+    var plan = HuntRoutePlanner.Plan(Scenario(957, 696, (10.97, 22.22),
+        "14:218:1:588", "14:219:1:589", "14:218:4:605", "14:219:4:606", "7:128:0:424", "7:129:0:425"));
+    Check(plan.Groups.Select(g => g.Label).SequenceEqual(["Ilsabard", "Othard"]), "the planner's groups: " + string.Join(", ", plan.Groups.Select(g => g.Label)));
+    string[] zones = [.. plan.Legs.Select(leg => leg.Stop.Zone)];
+    string[] tips = [.. plan.Legs.Select(leg => $"{leg.Stop.Key} {leg.Fare}")];
+    var headings = HuntListHeadings.Runs(zones, tips);
+    Check(headings.Select(h => h.Label).SequenceEqual(["Thavnair", "Garlemald", "Yanxia"]), "zone headings: " + string.Join(", ", headings.Select(h => h.Label)));
+    Check(headings.Select(h => h.Row).SequenceEqual([0, 2, 4]), "each heading opens its zone's first row");
+    Check(headings.All(h => h.Tooltip == tips[h.Row]), "each tooltip is the zone's first row's (how you reach that zone)");
+    Check(headings[1].Tooltip.EndsWith(" Estimate") || headings[1].Tooltip.EndsWith(" Quote"), "Garlemald is reached by a teleport: " + headings[1].Tooltip);
+});
+
+Case("Z2 a zone the route comes back to is headed again, in route order, never merged with its first visit", () => {
+    string[] zones = ["Azys Lla", "Azys Lla", "The Fringes", "Azys Lla", "The Lochs"];
+    string[] tips = ["Fly there (no teleport).", "Fly there (no teleport).", "Teleport, ~327 gil (estimate).", "Teleport, free.", "Teleport, price from your Teleport list."];
+    var headings = HuntListHeadings.Runs(zones, tips);
+    Check(headings.Select(h => (h.Row, h.Label)).SequenceEqual([(0, "Azys Lla"), (2, "The Fringes"), (3, "Azys Lla"), (4, "The Lochs")]),
+        "four headings, Azys Lla twice: " + string.Join(", ", headings.Select(h => $"{h.Row}:{h.Label}")));
+    Check(headings[0].Tooltip == "Fly there (no teleport)." && headings[2].Tooltip == "Teleport, free.", "the return's own fare line, not the first visit's");
+});
+
+Case("Z3 bill headings and edge cases: one heading per bill run; none for an empty list; one row, one heading", () => {
+    var bills = HuntListHeadings.Runs(["Daily · Elite", "Daily · Elite", "Weekly"], ["", "", ""]);
+    Check(bills.Select(h => (h.Row, h.Label)).SequenceEqual([(0, "Daily · Elite"), (2, "Weekly")]), "bill runs");
+    Check(HuntListHeadings.Runs([], []).Length == 0, "an empty list has no heading");
+    Check(HuntListHeadings.Runs(["The Lochs"], ["Teleport, free."]) is [{ Row: 0, Label: "The Lochs", Tooltip: "Teleport, free." }], "one row");
+    bool threw = false;
+    try { HuntListHeadings.Runs(["a"], []); } catch (ArgumentException) { threw = true; }
+    Check(threw, "a tooltip per row is required");
 });
 
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");

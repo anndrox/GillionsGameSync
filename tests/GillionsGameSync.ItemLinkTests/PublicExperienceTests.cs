@@ -15,11 +15,11 @@ internal static class PublicExperienceTests {
         state.Update(true,101,Snapshot(3000,2,true,101),3000); Check(state.Visible,"new territory re-enables auto-show");
         state.Update(true,101,Snapshot(4000,3,true,101),4000);
         Check(state.Display.Rows.Single().Complete,"new completion holds a text row");
-        Check(state.Display.Status.Contains("complete"),"all complete needs verified coverage");
+        Check(state.Display.Status=="All Hunt targets in this zone are done.","all complete needs verified coverage");
         state.Update(true,101,Snapshot(6400,3,true,101),6400); Check(state.Visible,"completion is held for 2.5 seconds");
         state.Update(true,101,Snapshot(6500,3,true,101),6500); Check(!state.Visible && state.Display.Rows.Length==0,"completed row removed and auto-window hidden");
         state.Open(); state.Update(true,101,Snapshot(7000,3,true,101),7000); Check(state.Visible,"manual reopen remains open");
-        state.Update(true,101,Snapshot(7100,3,false,101),7100); Check(state.Display.Status == "The Hunt targets you can see here are complete."&&!state.Display.Status.Contains("All current"),"fresh completed rows do not imply full current coverage or an outstanding read");
+        state.Update(true,101,Snapshot(7100,3,false,101),7100); Check(state.Display.Status == "The Hunt targets you can see here are complete."&&!state.Display.Status.Contains("All Hunt targets"),"fresh completed rows do not imply full current coverage or an outstanding read");
         state.Update(true,101,new(101,"Current area","",false,[],13200),7200);
         Check(state.Visible&&state.Display.Status=="None of your Hunt targets are in this zone."&&state.Display.Rows.Length==0,"manual open with fresh empty current-area rows is explicit, not updating or no bills");
         state.Update(true,101,new(101,"Current area","No current Hunt targets could be verified from this read. Bill state is unknown.",false,[],13300),7300);
@@ -43,6 +43,9 @@ internal static class PublicExperienceTests {
         Check(state.Display.Rows.Length==1&&state.Display.Rows[0].Key=="new-bill","removed or replaced bill cannot retain a completion row");
         CheckHuntOrdering(Check);
         CheckSiteHuntOrdering(Check);
+        CheckHuntProgressMerge(Check);
+        CheckHuntRowHold(Check);
+        CheckFollowedKey(Check);
         var gate=new HuntProgressWindowGate();
         Check(gate.Prepare(true,0),"visible model may open standard window");
         Check(gate.Observe(true,false,0),"post-draw user close invokes model dismissal once");
@@ -87,6 +90,72 @@ internal static class PublicExperienceTests {
         var watch=System.Diagnostics.Stopwatch.StartNew();
         for(int i=0;i<10000;i++) state.Update(true,100,Snapshot(i),i);
         Console.WriteLine($"Public UX/Hunt Progress PASS: {checks} assertions; 10,000 synthetic model updates {watch.Elapsed.TotalMilliseconds:F2} ms (not in-game frame cost).");
+    }
+
+    // 0.0.127 (design v9.1 sections 2 and 7): one overlay row per target.
+    private static void CheckHuntProgressMerge(Action<bool, string> check) {
+        HuntProgressRow[] rows = [
+            new("2:20:0:5", "Shared target", 1, 3),
+            new("1:10:0:5", "Shared target", 2, 3),
+            new("1:10:1:6", "Other target", 0, 2),
+            new("1:10:2:0", "Unnamed target", 0, 1),
+        ];
+        HuntProgressBill[] bills = [
+            new("1:10:0:5", 5, 101, 0, false, 2),
+            new("2:20:0:5", 5, 101, 0, true, 0),
+            new("1:10:1:6", 6, 101, 0, false, 2),
+            new("1:10:2:0", 0, 0, 0, false, 2),
+        ];
+        var merged = HuntProgressMerge.Merge(rows, bills);
+        check(merged.Length == 3, "two bills for one (TargetId, MapId) are one row; others stay");
+        check(merged[0].Key == "1:10:0:5", "the merged row keeps the ordinal-first bill key");
+        check(merged[0].Current == 1 && merged[0].Required == 3 && merged[0].Remaining == 2, "the merged row shows the bill with the most left");
+        check(merged[0].TargetId == 5 && merged[0].MapId == 101, "the merged row carries its target and map");
+        check(merged[0].Bills == "Daily bill, Tier 2: 2/3\nWeekly bill: 1/3", "the merged row's tooltip names each bill, dailies first");
+        check(merged[1].Key == "1:10:1:6" && merged[1].Bills.Length == 0 && merged[1].TargetId == 6, "a single-bill row has no bill tooltip");
+        check(merged[2].Key == "1:10:2:0" && merged[2].TargetId == 0, "a row the bill read does not name stays as it is");
+        var oneDone = HuntProgressMerge.Merge([rows[0], rows[1] with { Current = 3 }], bills);
+        check(oneDone.Single() is { Complete: false, Current: 1 }, "complete only when every bill is: one done bill does not finish the row");
+        var bothDone = HuntProgressMerge.Merge([rows[0] with { Current = 3 }, rows[1] with { Current = 3 }], bills);
+        check(bothDone.Single().Complete, "every bill done: the row is complete");
+        check(HuntProgressMerge.Merge([], bills).Length == 0, "no rows: none");
+    }
+
+    // 0.0.127 (design v9.1 sections 2 and 7): the rows hold still under the mouse and for 1 s after a click.
+    private static void CheckHuntRowHold(Action<bool, string> check) {
+        var hold = new HuntRowHold<HuntProgressRow>(row => row.Key);
+        HuntProgressRow a = new("a", "A", 0, 3), b = new("b", "B", 0, 3), c = new("c", "C", 0, 3);
+        check(hold.Rows([a, b], "zone 1", false, 0).Select(row => row.Key).SequenceEqual(["a", "b"]), "first list is taken");
+        var held = hold.Rows([b with { Current = 1 }, a, c], "zone 1", true, 10);
+        check(held.Select(row => row.Key).SequenceEqual(["a", "b"]), "pointer on the list: order and members hold");
+        check(held[1].Current == 1, "held rows still take their live values by key");
+        check(hold.Rows([b], "zone 1", true, 20).Select(row => row.Key).SequenceEqual(["a", "b"]) , "a row gone from the live list stays while held");
+        check(hold.Rows([c, b], "zone 2", true, 30).Select(row => row.Key).SequenceEqual(["c", "b"]), "another context is taken at once, even under the pointer");
+        check(hold.Rows([b, c], "zone 2", false, 40).Select(row => row.Key).SequenceEqual(["b", "c"]), "pointer off and no click: the live list at once");
+        check(hold.Click("b", 1000), "a click counts");
+        check(hold.Rows([c, b], "zone 2", false, 1500).Select(row => row.Key).SequenceEqual(["b", "c"]), "a click holds the list for 1 s");
+        check(!hold.Click("b", 1999), "a second click on the same row within 1 s is ignored");
+        check(hold.Click("c", 1999), "a click on another row counts");
+        check(hold.Rows([c, b], "zone 2", false, 3000).Select(row => row.Key).SequenceEqual(["c", "b"]), "after the hold the live list is taken");
+        check(hold.Click("b", 3000), "the same row again after 1 s counts");
+    }
+
+    // 0.0.127 (design v9.1 section 2): the followed route target is on top; Followed names it only while it is the active row.
+    private static void CheckFollowedKey(Action<bool, string> check) {
+        var state = new HuntProgressState();
+        var a = new HuntProgressRow("a", "A", 0, 3) { NpcNameId = 11 };
+        var b = new HuntProgressRow("b", "B", 0, 3) { NpcNameId = 22 };
+        var c = new HuntProgressRow("c", "C", 0, 3) { NpcNameId = 33 };
+        var sample = new HuntProgressSnapshot(100, "Zone", "", true, [a, b, c], 100000);
+        state.Update(true, 100, sample, 0);
+        check(state.Followed is null, "nothing followed: none");
+        state.Update(true, 100, sample, 100, targetNpcNameId: 11, siteMarkKey: "b", followedKey: "c");
+        check(state.Display.Rows[0].Key == "c" && state.Followed == "c", "the followed key outranks a game target and a Site mark");
+        var cDone = sample with { Rows = [a, b, c with { Current = 3 }] };
+        state.Update(true, 100, cDone, 200, targetNpcNameId: 11, followedKey: "c");
+        check(state.Display.Rows[0].Key == "a" && state.Followed is null, "a completed followed target gives way; Followed is cleared");
+        state.Update(true, 100, sample, 300, followedKey: "x");
+        check(state.Followed is null, "an unknown followed key is never named");
     }
 
     private static void CheckSiteHuntOrdering(Action<bool, string> check) {

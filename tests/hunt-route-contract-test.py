@@ -27,6 +27,9 @@ def check(files):
 
     route, glue, report = files['HuntRoute.cs'], files['PluginHuntRoute.cs'], files['PluginHuntRouteReport.cs']
     plugin, ui, project = files['Plugin.cs'], files['PluginPublicUi.cs'], files['GillionsGameSync.csproj']
+    page = files['PluginHuntsPage.cs']
+    latch = files['HuntRouteClick.cs']
+    heads = files['HuntListHeadings.cs']
     need(route.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_HUNT_ROUTE_TESTS\n'), 'HuntRoute.cs is Testing or test-only')
     need(glue.startswith('#if GILLIONS_TEST_BUILD\n'), 'PluginHuntRoute.cs is Testing only')
     need(report.startswith('#if GILLIONS_TEST_BUILD\n'), 'PluginHuntRouteReport.cs is Testing only')
@@ -49,9 +52,20 @@ def check(files):
     # No setting (design v3): nothing reads or writes HuntRouteInGame, and the settings only show a status.
     need('HuntRouteInGame' not in plugin.replace('A HuntRouteInGame value saved by 0.0.122 is not read', '') and 'HuntRouteInGame' not in glue,
          'no Route planner setting')
-    need(re.search(r'#if GILLIONS_TEST_BUILD\n        DrawHuntAwarenessSettings\(\);\n        DrawHuntRouteSettings\(\);\n#endif', ui) is not None, 'the route status is drawn in Testing only')
-    settings = between(glue, 'private void DrawHuntRouteSettings() {', '\n    }\n')
-    need('Combo' not in settings and 'configuration.' not in settings and 'QueueUiAction' not in settings, 'the settings only show a status')
+    # 0.0.127 (design v9.1 section 3.1): the route status is the Hunts page notice line, Testing only.
+    need('#if GILLIONS_TEST_BUILD\n        if (HuntRouteNotice() is { } notice) {' in page, 'the route notice is drawn in Testing only')
+    # 0.0.127 (PP 12-08): the route view is headed by zone, one heading per run of rows (a returning zone is headed again),
+    # with the run's first row's fare line as its tooltip; never the planner's region groups. Display only.
+    need('live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,' in page and 'Groups' not in page,
+         'route headings are the stop zones with the fare line, never plan.Groups')
+    need('var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group)], [.. shown.Select(row => row.GroupTip)]);' in page
+         and page.count('HuntGroupHeading(') == 2 and 'HuntGroupHeading(headings[heading].Label, headings[heading].Tooltip,' in page,
+         'every list heading comes from HuntListHeadings.Runs over the shown rows')
+    need('if (row == 0 || labels[row] != labels[row - 1]) headings.Add(new(row, labels[row], tooltips[row]));' in heads
+         and '=>' not in heads.replace('internal readonly record struct', ''), 'a heading opens each run, with its first row\'s tooltip; no lambdas')
+    need('HuntListHeadings' not in route + glue + report and 'HuntListHeadings' not in plugin, 'the headings are display only')
+    settings = between(glue, 'private (string Short, string Full)? HuntRouteNotice() {', '\n    }\n')
+    need('Combo' not in settings and 'configuration.' not in settings and 'QueueUiAction' not in settings, 'the notice only shows a status')
     # Routing is off after a route error, an isolation pause or the Site's switch, so the website's flow is as today (N3, A3).
     need('private bool HuntRouteActive => !huntRouteSiteWebsite && !huntRouteBroken && !Isolation.IsPaused("Hunt route");' in glue,
          'routing errors and the Site switch hand back to the website')
@@ -156,25 +170,55 @@ def check(files):
     plan_from = between(route, 'internal static HuntRoutePlan? PlanFrom(', '\n    }\n')
     need('var head = Plan(input with { Stops = [first] }, budget / 2);' in plan_from and 'var rest = Plan(input with { Start = new(first.TerritoryId' in plan_from
          and plan_from.rstrip().endswith('return Join(head, rest);'), 'PlanFrom plans its rest through Plan')
-    # 0.0.125 (PP ruling 3): Hunt Progress rows choose a target in Testing only; the click is queued, never a map call in Draw.
-    progress = between(ui, 'private void DrawHuntProgress() {', '\n    }\n')
-    need('#if GILLIONS_TEST_BUILD\n            if(!row.Complete && HuntRouteActive) { DrawHuntProgressChoice(row.Key,$"{row.Name} · {progress}"); continue; }\n#endif' in progress,
-         'rows choose only in Testing, while routing, and only open rows')
-    outer = between(ui, 'private void DrawHuntProgressChoice(string key,string text) {', '\n    }\n')
-    need('ImGui.PushID(key);' in outer and 'finally { ImGui.PopID(); }' in outer, 'an id per bill key (R2)')
-    choice = between(ui, 'private void DrawHuntProgressChoiceRow(string key,string text) {', '\n    }\n')
-    need('if(clicked) QueueUiAction(()=>ChooseHuntProgressRow(key));' in choice and 'OpenMapWithMapLink' not in ui
-         and 'Label(text);' in choice and 'ImGui.Selectable' not in choice, 'the click is queued; the row is drawn as before, wrapped (R1)')
-    # Reviewer D1: a button over the row claims the press (no window drag by a row); the choice is its release, never a press.
-    need(0 <= choice.find('Label(text);') < choice.find('var after=ImGui.GetCursorScreenPos();') < choice.find('ImGui.SetCursorScreenPos(min);')
-         < choice.find('bool clicked=ImGui.InvisibleButton("##row",size);') < choice.find('ImGui.SetCursorScreenPos(after);')
-         and 'after.Y-min.Y' in choice and 'IsMouseClicked' not in choice and 'IsItemClicked' not in choice and 'IsMouseHoveringRect' not in choice,
-         'the row button claims the press and chooses on release; the layout is kept (D1)')
-    choose = between(glue, 'private void ChooseHuntProgressRow(string key) {', '\n    }\n')
-    need('if (!HuntRouteActive || huntProgress.Display.Rows.FirstOrDefault(row => row.Key == key && !row.Complete) is not { } row) return;' in choose
-         and 'var (leg, pin) = HuntProgressChoice.Choose(huntRoutePlan, huntRouteSkipped, fares, key);' in choose
-         and 'if (leg is not null) { PinHuntRouteLeg(leg); return; }' in choose and choose.find('if (pin is null) {') < choose.find('huntRouteFollower.Pin(pin);')
-         and 'huntRoutePendingTrigger = RouteChange.Pin;' in choose, 'a row click re-checks, then pins as the Hunts tab does; no pin when unroutable (R3)')
+    # 0.0.125 (PP ruling 3) -> 0.0.127 (design v9.1 sections 2 and 7): every actionable overlay row is clickable. Routing
+    # actions are Testing only and for open rows; the click is queued, never a map call in Draw.
+    progress = between(ui, 'private void DrawHuntOverlay() {', '\n    }\n')
+    need('#if GILLIONS_TEST_BUILD\n        bool following=HuntRouteActive;' in progress and 'if(!row.Complete && row.TargetId!=0) {' in progress,
+         'routing actions only in Testing, and only on open rows')
+    need('ImGui.PushID(row.Key);' in progress and 'ImGui.PopID();' in progress, 'an id per row key (R2)')
+    need('if(hit.Clicked && overlayHold.Click(row.Key,now)) {' in progress and 'QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));' in progress
+         and 'OpenMapWithMapLink' not in ui and 'IsMouseClicked' not in progress, 'the click is queued, on release, once per second (R1, repeat clicks)')
+    # Reviewer D1: the row's Selectable claims the press (no window drag by a row); the click is its release, and only when
+    # the mouse moved less than 4 px x scale since the press (a drag never clicks).
+    row = between(ui, 'private HuntRowHit HuntRow(bool clickable) {', '\n    }\n')
+    need('clicked=ImGui.Selectable("##row",false,ImGuiSelectableFlags.AllowItemOverlap,size);' in row
+         and 'if(ImGui.IsItemActivated()) huntRowPressedAt=ImGui.GetMousePos();' in row
+         and 'if(clicked && Vector2.Distance(huntRowPressedAt,ImGui.GetMousePos())>=4*s) clicked=false;' in row
+         and 'IsMouseClicked' not in row and 'IsItemClicked' not in row, 'the row claims the press and clicks on release, never on a drag (D1)')
+    click = between(ui, 'private void ClickHuntRow(', '\n    }\n')
+    need('if(!huntLocal.TabBills.Rows.Any(row => row.TargetId==targetId && row.MapId==mapId && !row.Target.Complete)) return;' in click,
+         'a click on a frozen row resolves against live bills (R3)')
+    choose = between(glue, 'private void ClickHuntTarget(uint targetId, uint mapId, string name, uint fateId) {', '\n    }\n')
+    need('if (!HuntRouteActive) { FlagHuntTarget(targetId, mapId, name, fateId, following: false); return; }' in choose
+         and 'var (leg, pin) = HuntProgressChoice.Choose(huntRoutePlan, huntRouteSkipped, fares, targetId, mapId);' in choose
+         and 'if (leg is not null) { FollowHuntRouteClick(leg); return; }' in choose
+         and 0 <= choose.find('if (pin is null) {') < choose.find('huntRouteFollower.Pin(pin);') < choose.find('huntRouteClick.AwaitPlan(pin);')
+         and 'huntRoutePendingTrigger = RouteChange.Pin;' in choose, 'a click follows its leg; a skipped target is pinned and flagged by the next plan; no pin when unroutable (R3)')
+    follow_click = between(glue, 'private void FollowHuntRouteClick(RouteLeg leg) {', '\n    }\n')
+    need(follow_click.startswith('\n        if (huntRouteFollower.Pinned == leg.Stop.Key) { FlagClickedTarget(leg, arm: false); return; }')
+         and 0 <= follow_click.find('huntRouteFollower.Pin(leg.Stop.Key);') < follow_click.find('FlagClickedTarget(leg, arm: true);'),
+         're-clicking the pinned row flags again without arming; a new pin arms the one-command latch')
+    flag_clicked = between(glue, 'private void FlagClickedTarget(RouteLeg leg, bool arm) {', '\n    }\n')
+    need('HuntRouteAutoFlags' not in flag_clicked and 0 <= flag_clicked.find('huntRouteFlaggedKey = leg.Stop.Key;')
+         < flag_clicked.find('huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;') < flag_clicked.find('FlagHuntTarget('),
+         "a click is the player's request, not an automatic flag; the follower's own flags never repeat it")
+    # Reviewer 1 D1: the latch is armed only when the click's own map opened, so a failed flag never hides the website's map.
+    need(0 <= flag_clicked.find('bool shown = FlagHuntTarget(') < flag_clicked.find('if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);')
+         and glue.count('huntRouteClick.Arm(') == 1 and 'internal void Arm(string key, bool shown) => ClickKey = shown ? key : null;' in latch,
+         'the click latch arms only after a shown flag (D1)')
+    # The pin not yet planned (design section 7): the latch follows first; the old plan never runs once more after a pin.
+    follow = between(glue, 'private void FollowHuntRoute() {', '\n    }\n')
+    need(0 <= follow.find('huntRouteClick.Follow(huntRouteFollower.Pinned, huntRouteFollower.Current);')
+         < follow.find('if (huntRouteFollower.Pinned is { } pinned && pinned != huntRouteFollower.Current) return;') < follow.find('huntRouteFollower.Observe('),
+         'a pin waits for its plan; the latch clears first')
+    # The website does not repeat the clicked flag: one plan command for the clicked stop shows no map, unless it is an exact
+    # sighting; awareness still runs and the command's point and the arrival wait are kept.
+    presenter = between(plugin, 'var exact = BeginAwareHunt(r, commandClock);', 'var opened = exact is not null')
+    taken = (between(presenter, 'if (HuntRouteClickTakes(r) && exact is null) {', '\n                    }\n')
+             if 'if (HuntRouteClickTakes(r) && exact is null) {' in presenter else '')
+    need('huntRouteWebsiteFlag = (r.TargetId, r.MapId);' in taken and 'RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);' in taken
+         and 'return true;' in taken and 'OpenMapWithMapLink' not in taken and 'Guidance' not in taken, 'the clicked stop shows no second map')
+    need(plugin.count('huntRouteWebsiteFlag = (r.TargetId, r.MapId);') == 2, 'both shown and not-shown commands release the arrival wait')
     need('!HuntRouteBetweenAreas' in gate, 'no automatic flag between areas')
     follow = between(glue, 'private void FollowHuntRoute() {', '\n    }\n')
     gated = follow.find('if (current is null || !HuntRouteAutoFlags) return;')
@@ -191,7 +235,9 @@ def check(files):
          'in contact the arrival flag waits for the website flag')
     need(0 <= plugin.find('if (!huntRouteHandBack.Accept(r.PlanRevision)) {') < plugin.find('huntRouteWebsiteFlag = (r.TargetId, r.MapId);')
          < plugin.find('return opened;'), 'a shown website flag is remembered after the C2 check')
-    need(glue.count('FlagHuntRouteLeg(') == 5, 'flags: definition, automatic, pin, Flag next and the row button')
+    # 0.0.127: "Flag next" and the row flag button are gone (a row click does it); clicks go through FlagClickedTarget.
+    need(glue.count('FlagHuntRouteLeg(') == 2, 'flags: definition and automatic')
+    need(glue.count('FlagClickedTarget(') == 4, 'click flags: definition, re-click, new pin and the skipped row planned')
     # The hand-back: contact back queues the newest plan as "contact" at once; every plan change is queued for reporting.
     contact = between(report, 'private void TickHuntRouteContact(bool active) {', '\n    }\n')
     need('else if (huntRouteHandBack.Back()) QueueHuntRouteReport(HuntRouteReason.Contact, force: true);' in contact, 'contact back sends "contact" first')
@@ -241,7 +287,8 @@ def check(files):
 
 names = ['HuntRoute.cs', 'PluginHuntRoute.cs', 'PluginHuntRouteReport.cs', 'Plugin.cs', 'PluginPublicUi.cs', 'GillionsGameSync.csproj',
          'SyncJournal.cs', 'PermissionAuthority.cs', 'PluginSyncReliability.cs',
-         'HuntBills.cs', 'HuntBillLocalView.cs', 'PluginPermissions.cs', 'tests/GillionsGameSync.HuntRecoveryTests/Harness.cs']
+         'HuntBills.cs', 'HuntBillLocalView.cs', 'PluginPermissions.cs', 'tests/GillionsGameSync.HuntRecoveryTests/Harness.cs',
+         'PluginHuntsPage.cs', 'HuntRouteClick.cs', 'HuntListHeadings.cs']
 files = {name: read(name) for name in names}
 failed = check(files)
 assert not failed, failed
@@ -279,9 +326,9 @@ mutants = {
     'reads stop while held (0.0.126)': ('HuntBillLocalView.cs', 'policy.RetentionEnabled || policy.HoldAdmitted || ProgressRequested;', 'policy.RetentionEnabled || ProgressRequested;'),
     'flush not saved (0.0.126)': ('HuntBillLocalView.cs', 'Flushed = () => { export = ""; persist(); }', 'Flushed = () => { export = ""; }'),
     'no drop at the event (0.0.126)': ('PluginPermissions.cs', '        huntLocal.DropHeldIfEnded();\n', ''),
-    'shared row ids (0.0.125 R2)': ('PluginPublicUi.cs', '        ImGui.PushID(key);\n', ''),
-    'click not re-checked (0.0.125 R3)': ('PluginHuntRoute.cs', 'if (!HuntRouteActive || huntProgress.Display.Rows.FirstOrDefault(row => row.Key == key && !row.Complete) is not { } row) return;', 'var row = huntProgress.Display.Rows.First(row => row.Key == key);'),
-    'unroutable pinned (0.0.125 R3)': ('PluginHuntRoute.cs', 'huntRouteFollower.Pin(pin);', 'huntRouteFollower.Pin(key);'),
+    'shared row ids (0.0.125 R2)': ('PluginPublicUi.cs', '            ImGui.PushID(row.Key);\n', ''),
+    'click not re-checked (0.0.125 R3)': ('PluginPublicUi.cs', 'if(!huntLocal.TabBills.Rows.Any(row => row.TargetId==targetId && row.MapId==mapId && !row.Target.Complete)) return;', ''),
+    'unroutable pinned (0.0.125 R3)': ('PluginHuntRoute.cs', 'huntRouteFollower.Pin(pin);', 'huntRouteFollower.Pin(pin ?? leg?.Stop.Key ?? "");'),
     'held gate leaks to the forced read (0.0.125)': ('Plugin.cs', 'var forced = huntReadForced && PersonalEnabled("hunt_bills");', 'var forced = huntReadForced && HuntJournalEnabled;'),
     'held uploads (0.0.125)': ('PermissionAuthority.cs', 'internal bool Explicit(string key, long clock) => Fresh(clock) && decisions', 'internal bool Explicit(string key, long clock) => valid && decisions'),
     'here-first split removed (0.0.125)': ('HuntRoute.cs', 'if (here.Count == 0 || here.Count == input.Stops.Length) return PlanAll(input, budget);', 'return PlanAll(input, budget);'),
@@ -290,11 +337,32 @@ mutants = {
     'another floor counted as here (0.0.125)': ('HuntRoute.cs', 'stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;', 'stop.TerritoryId == start.TerritoryId;'),
     'halved head budget (0.0.125 CI)': ('HuntRoute.cs', 'here.Contains(stop.Key)).ToArray() }, budget);', 'here.Contains(stop.Key)).ToArray() }, budget / 2);'),
     'rest gets the whole budget again (0.0.125 CI)': ('HuntRoute.cs', 'left > TimeSpan.Zero ? left : TimeSpan.Zero);', 'budget);'),
-    'queued on press (0.0.125 D1)': ('PluginPublicUi.cs', 'if(clicked) QueueUiAction(', 'if(hovered&&ImGui.IsMouseClicked(ImGuiMouseButton.Left)) QueueUiAction('),
-    'no button claims the press (0.0.125 D1)': ('PluginPublicUi.cs', 'bool clicked=ImGui.InvisibleButton("##row",size);', 'bool clicked=ImGui.IsMouseReleased(ImGuiMouseButton.Left);'),
-    'row click maps in Draw (0.0.125)': ('PluginPublicUi.cs', 'QueueUiAction(()=>ChooseHuntProgressRow(key));', 'ChooseHuntProgressRow(key);'),
-    'rows clickable in Stable (0.0.125)': ('PluginPublicUi.cs', '#if GILLIONS_TEST_BUILD\n            if(!row.Complete && HuntRouteActive)', '            if(!row.Complete && HuntRouteActive)'),
-    'complete rows clickable (0.0.125)': ('PluginPublicUi.cs', 'if(!row.Complete && HuntRouteActive) {', 'if(HuntRouteActive) {'),
+    'queued on press (0.0.125 D1)': ('PluginPublicUi.cs', 'if(hit.Clicked && overlayHold.Click(row.Key,now)) {', 'if(hit.Hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left) && overlayHold.Click(row.Key,now)) {'),
+    'no item claims the press (0.0.125 D1)': ('PluginPublicUi.cs', 'clicked=ImGui.Selectable("##row",false,ImGuiSelectableFlags.AllowItemOverlap,size);', 'clicked=ImGui.IsMouseReleased(ImGuiMouseButton.Left);'),
+    'row click maps in Draw (0.0.125)': ('PluginPublicUi.cs', 'QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));', 'ClickHuntRow(target,map,name,fateId);'),
+    'route actions in Stable (0.0.125)': ('PluginPublicUi.cs', '#if GILLIONS_TEST_BUILD\n        bool following=HuntRouteActive;', '        bool following=HuntRouteActive;'),
+    'complete rows clickable (0.0.125)': ('PluginPublicUi.cs', 'if(!row.Complete && row.TargetId!=0) {', 'if(row.TargetId!=0) {'),
+    'a drag clicks (0.0.127)': ('PluginPublicUi.cs', 'if(clicked && Vector2.Distance(huntRowPressedAt,ImGui.GetMousePos())>=4*s) clicked=false;', ''),
+    'repeat click flags again (0.0.127)': ('PluginPublicUi.cs', 'if(hit.Clicked && overlayHold.Click(row.Key,now)) {', 'if(hit.Clicked) {'),
+    'old plan runs after a pin (0.0.127)': ('PluginHuntRoute.cs', '        if (huntRouteFollower.Pinned is { } pinned && pinned != huntRouteFollower.Current) return;\n', ''),
+    'latch not cleared first (0.0.127)': ('PluginHuntRoute.cs', '        huntRouteClick.Follow(huntRouteFollower.Pinned, huntRouteFollower.Current);\n', ''),
+    'click flag behind the gate (0.0.127)': ('PluginHuntRoute.cs', '    private void FlagClickedTarget(RouteLeg leg, bool arm) {\n', '    private void FlagClickedTarget(RouteLeg leg, bool arm) {\n        if (!HuntRouteAutoFlags) return;\n'),
+    're-click arms (0.0.127)': ('PluginHuntRoute.cs', 'if (huntRouteFollower.Pinned == leg.Stop.Key) { FlagClickedTarget(leg, arm: false); return; }', 'if (huntRouteFollower.Pinned == leg.Stop.Key) { FlagClickedTarget(leg, arm: true); return; }'),
+    'arms on a failed flag (0.0.127 D1)': ('PluginHuntRoute.cs', 'if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);', 'if (arm) huntRouteClick.Arm(leg.Stop.Key, true);'),
+    'armed before the flag (0.0.127 D1)': ('PluginHuntRoute.cs', '        var link = HuntRouteLegLink(leg, out var noPoint);\n        bool shown',
+                                            '        huntRouteClick.Arm(leg.Stop.Key, true);\n        var link = HuntRouteLegLink(leg, out var noPoint);\n        bool shown'),
+    'latch ignores the flag result (0.0.127 D1)': ('HuntRouteClick.cs', 'ClickKey = shown ? key : null;', 'ClickKey = key;'),
+    'region groups head the route (0.0.127 PP 12-08)': ('PluginHuntsPage.cs', 'live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,',
+                                                       'live.Add(new(stop.Key, plan.Groups[leg.Group].Label, HuntRouteFareTip(leg), true, number,'),
+    'heading tooltip is the fare column (0.0.127 PP 12-08)': ('PluginHuntsPage.cs', 'live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,',
+                                                             'live.Add(new(stop.Key, stop.Zone, HuntRouteFareText(leg), true, number,'),
+    'a returning zone merged (0.0.127 PP 12-08)': ('HuntListHeadings.cs', 'labels[row] != labels[row - 1]', 'System.Array.IndexOf(labels, labels[row]) == row'),
+    'tooltip from the run\'s last row (0.0.127 PP 12-08)': ('HuntListHeadings.cs', 'headings.Add(new(row, labels[row], tooltips[row]));', 'headings.Add(new(row, labels[row], tooltips[^1]));'),
+    'headings drawn per row label again (0.0.127 PP 12-08)': ('PluginHuntsPage.cs', 'var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group)], [.. shown.Select(row => row.GroupTip)]);',
+                                                             'var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group).Distinct()], [.. shown.Select(row => row.GroupTip)]);'),
+    'website repeats the click (0.0.127)': ('Plugin.cs', 'if (HuntRouteClickTakes(r) && exact is null) {', 'if (false) {'),
+    'click hides a sighting (0.0.127)': ('Plugin.cs', 'if (HuntRouteClickTakes(r) && exact is null) {', 'if (HuntRouteClickTakes(r)) {'),
+    'follower repeats the click (0.0.127)': ('PluginHuntRoute.cs', '        huntRouteFlaggedKey = leg.Stop.Key;\n        huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;\n', ''),
     'held for every permission (0.0.124)': ('PermissionAuthority.cs', '=> Fresh(clock) && Decided(key, historical);', '=> valid && Decided(key, historical);'),
     'ungated flag': ('PluginHuntRoute.cs', 'if (current is null || !HuntRouteAutoFlags) return;', 'if (current is null) return;'),
     'plugin flags in contact': ('PluginHuntRoute.cs', '            if (!huntRouteHandBack.LocalFlags) return; // in contact the website flags it; the arrival flag follows (below)\n', ''),
@@ -309,7 +377,7 @@ mutants = {
     'report without consent': ('PluginHuntRouteReport.cs', ': ExplicitPermission("personalHunts") && PersonalEnabled("hunt_bills");', ': true;'),
     'disabled ignored': ('PluginHuntRouteReport.cs', 'code == "HUNT_ROUTE_DISABLED"', 'code == "NEVER"'),
     'always slow location': ('Plugin.cs', 'if (now < travelRouteNextUtc && HuntRouteReportsFlowing) due = false;', 'if (now < travelRouteNextUtc) due = false;'),
-    'setting back': ('PluginHuntRoute.cs', 'private void DrawHuntRouteSettings() {', 'private void DrawHuntRouteSettings() { ImGui.Combo("Route planner", ref planner, "");'),
+    'setting back': ('PluginHuntRoute.cs', 'private (string Short, string Full)? HuntRouteNotice() {', 'private (string Short, string Full)? HuntRouteNotice() { ImGui.Combo("Route planner", ref planner, "");'),
     'resource in Stable': ('GillionsGameSync.csproj', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt', '<EmbeddedResource Include="data/hunt'),
     'network in the glue': ('PluginHuntRoute.cs', 'private void ResetHuntRouteFollower() {', 'private void ResetHuntRouteFollower() { _ = personalHttp;'),
     'second send': ('PluginHuntRouteReport.cs', 'private void LeaveHuntRouteFlow() {', 'private void LeaveHuntRouteFlow() { _ = personalHttp.SendAsync(null!);'),
