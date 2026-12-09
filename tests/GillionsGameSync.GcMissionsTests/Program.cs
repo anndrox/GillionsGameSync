@@ -20,6 +20,9 @@ Check(!GcMissionsPolicy.Valid(S(5, 0)) && !GcMissionsPolicy.Valid(S(5, 1000)) &&
 // Build.
 Check(GcMissionsPolicy.Build(GcMissionsRead.NoAgent, at) is null, "build: no agent is nothing");
 Check(GcMissionsPolicy.Build(GcMissionsRead.NoBlock, at) is null, "build: no block is nothing");
+Check(GcMissionsPolicy.Build(GcMissionsRead.Inactive, at) is null, "build: an inactive agent is nothing");
+Check(GcMissionsRead.Inactive is { Agent: true, Block: false, Active: false, Error: null } && GcMissionsRead.NoBlock.Active && GcMissionsRead.NoAgent.Active,
+    "read: only Inactive is not active");
 Check(GcMissionsPolicy.Build(new(false, true, FullSupply(), FullProvisioning()), at) is null, "build: full slots without the agent are nothing");
 Check(GcMissionsPolicy.Build(new(true, false, FullSupply(), FullProvisioning()), at) is null, "build: full slots without the block are nothing");
 Check(GcMissionsPolicy.Build(GcMissionsRead.Failed(new InvalidOperationException("x")), at) is null, "build: a failed read is nothing");
@@ -81,6 +84,7 @@ Check(GcMissionsPolicy.Resource == "gc_missions" && GcMissionsPolicy.SchemaVersi
 // Diagnostic lines.
 Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, GcMissionsRead.NoAgent) == "Gillions GC missions: timers window open: no supply agent.", "line: no agent");
 Check(GcMissionsPolicy.Line(GcMissionsWindow.Supply, GcMissionsMoment.AfterClose, GcMissionsRead.NoBlock) == "Gillions GC missions: supply window after_close: agent has no missions block.", "line: no block after close");
+Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, GcMissionsRead.Inactive) == "Gillions GC missions: timers window open: supply agent not active, not read.", "line: inactive agent");
 Check(GcMissionsPolicy.Line(GcMissionsWindow.Supply, GcMissionsMoment.Open, GcMissionsRead.Failed(new InvalidOperationException("secret"))) == "Gillions GC missions: supply window open: read failed (InvalidOperationException).", "line: a failed read names the type, never the message");
 Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(true, true, gapSupply, FullProvisioning()))
     == "Gillions GC missions: timers window open: supply 7/8 [0=5061x2 1=5062x3 2=0x0 3=5064x1 4=5065x4 5=5066x1 6=5067x2 7=5068x1], provisioning 3/3 [0=5111x10 1=5112x20 2=5113x5].", "line: slots in order with counts");

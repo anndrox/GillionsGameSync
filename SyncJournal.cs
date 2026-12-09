@@ -34,7 +34,7 @@ internal sealed record JournalRouteTarget(int Target, int Territory, int Map, Ro
 internal sealed record JournalRouteReport(long Revision, RouteChangeWord Reason) : JournalRouteFact;
 // Testing 0.0.128.0 (PP 12-09): one read of the GC supply agent's missions block. Fixed words, item row ids and
 // requested quantities only (slot order; 8 supply then 3 provisioning); an exception type name, never its message.
-internal sealed record JournalGcMissions(string Window, string Moment, bool Agent, bool Block, bool Kept, uint[] Items, int[] Quantities, string? Error) : JournalFact;
+internal sealed record JournalGcMissions(string Window, string Moment, bool Agent, bool Block, bool Kept, uint[] Items, int[] Quantities, string? Error, bool Active = true) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
@@ -184,6 +184,7 @@ internal static class Journal {
             w.WriteString("win", gc.Window is "supply" or "timers" ? gc.Window : "other");
             w.WriteString("when", gc.Moment is "open" or "after_close" ? gc.Moment : "other");
             w.WriteBoolean("agent", gc.Agent);
+            if (!gc.Active) w.WriteBoolean("active", false);
             w.WriteBoolean("block", gc.Block);
             w.WriteBoolean("kept", gc.Kept);
             if (SafeErrorType(gc.Error) is { } gcError) w.WriteString("error", gcError);

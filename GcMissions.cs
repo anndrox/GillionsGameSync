@@ -17,8 +17,10 @@ internal enum GcMissionsWindow : byte { Supply, Timers }
 internal enum GcMissionsMoment : byte { Open, AfterClose }
 
 // One read of the agent: whether the agent and its missions block were there, and the raw slots in slot order.
-internal sealed record GcMissionsRead(bool Agent, bool Block, GcMissionSlot[] Supply, GcMissionSlot[] Provisioning, string? Error = null) {
+// Active is false when the agent was there but not active: its block was then not read at all (it may be stale).
+internal sealed record GcMissionsRead(bool Agent, bool Block, GcMissionSlot[] Supply, GcMissionSlot[] Provisioning, string? Error = null, bool Active = true) {
     internal static GcMissionsRead NoAgent => new(false, false, [], []);
+    internal static GcMissionsRead Inactive => new(true, false, [], [], null, false);
     internal static GcMissionsRead NoBlock => new(true, false, [], []);
     // A read that threw: the exception type name only, never its message.
     internal static GcMissionsRead Failed(Exception error) => new(false, false, [], [], error.GetType().Name);
@@ -76,6 +78,7 @@ internal static class GcMissionsPolicy {
     internal static string Line(GcMissionsWindow window, GcMissionsMoment moment, GcMissionsRead read) {
         if (read.Error is { } error) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: read failed ({error}).";
         if (!read.Agent) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: no supply agent.";
+        if (!read.Active) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: supply agent not active, not read.";
         if (!read.Block) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: agent has no missions block.";
         static string Slots(GcMissionSlot[] slots) => string.Join(" ", slots.Select((s, i) => string.Create(CultureInfo.InvariantCulture, $"{i}={s.ItemId}x{s.Quantity}")));
         return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: supply {read.Supply.Count(Valid)}/{SupplySlots} [{Slots(read.Supply)}], provisioning {read.Provisioning.Count(Valid)}/{ProvisioningSlots} [{Slots(read.Provisioning)}].";

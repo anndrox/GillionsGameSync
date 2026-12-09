@@ -10,16 +10,16 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 namespace GillionsGameSync;
 
 // Testing 0.0.128.0 (PP 12-09): reads today's GC supply and provisioning missions when the officer's supply
-// window or the Timers window's Supply & Provisioning detail opens, refreshes or closes, and once more two
-// seconds after it closes. No game requests, hooks or callbacks: the agent's block is read as it is.
-// Each read is reported (sync log and diagnostics) so the owner's in-game check answers the spike questions:
-// which window fills the agent, and whether the rows survive after the window closes.
+// window or the Timers window's Supply & Provisioning detail opens, refreshes or closes. No game requests, hooks or
+// callbacks: the agent's block is read as it is, and only while the agent is active (its window is using the block).
+// An inactive agent's block pointer may be stale, so it is never followed, and there is no read after the window has
+// gone (PP 12-09, Reviewer 1 note 3). Each read is reported (sync log and diagnostics) so the owner's in-game check
+// answers the spike question: which window makes the agent active and fills it.
 internal sealed class GcMissionsLocal : IDisposable {
     private const string SupplyWindow = "GrandCompanySupplyList";
     private const string TimersDetail = "ContentsInfoDetail";
     private static readonly string[] Addons = [SupplyWindow, TimersDetail];
     private static readonly AddonEvent[] OpenEvents = [AddonEvent.PostSetup, AddonEvent.PostRefresh, AddonEvent.PostRequestedUpdate];
-    private static readonly TimeSpan AfterCloseDelay = TimeSpan.FromSeconds(2);
     private readonly IAddonLifecycle lifecycle;
     private readonly IFramework framework;
     private readonly IDataManager data;
@@ -45,14 +45,10 @@ internal sealed class GcMissionsLocal : IDisposable {
         Take(WindowOf(args.AddonName), GcMissionsMoment.Open);
     }
 
-    // Read as it closes, then once more after it has gone, for the "do the rows survive" answer.
+    // Read once more as it closes, while the addon still exists; only an active agent's block is followed.
     private void OnClose(AddonEvent kind, AddonArgs args) {
         if (disposed || !framework.IsInFrameworkUpdateThread) return;
-        var window = WindowOf(args.AddonName);
-        Take(window, GcMissionsMoment.Open);
-        _ = framework.RunOnTick(() => {
-            if (!disposed) Take(window, GcMissionsMoment.AfterClose);
-        }, AfterCloseDelay);
+        Take(WindowOf(args.AddonName), GcMissionsMoment.Open);
     }
 
     private void OnLogout(int _, int __) => GcMissionsStore.Clear();
@@ -80,6 +76,7 @@ internal sealed class GcMissionsLocal : IDisposable {
     private static unsafe GcMissionsRead Read() {
         var agent = AgentGrandCompanySupply.Instance();
         if (agent == null) return GcMissionsRead.NoAgent;
+        if (!agent->IsAgentActive()) return GcMissionsRead.Inactive;
         var block = agent->SupplyProvisioningData;
         if (block == null) return GcMissionsRead.NoBlock;
         var supply = new GcMissionSlot[GcMissionsPolicy.SupplySlots];
