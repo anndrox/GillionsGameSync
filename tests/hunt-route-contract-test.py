@@ -273,6 +273,10 @@ def check(files):
         'huntRouteOwner.Act();' in between(glue, f'private void {name}(', '\n    }\n')
         for name in ('ClickHuntTarget', 'SkipHuntTarget', 'MarkHuntTarget', 'FlagHuntRouteRow', 'RestoreSkippedHuntRoute')),
          'owner actions: a row click, Skip, Mark only, a route-order flag and Restore')
+    need(page.count('huntRouteOwner.Act();') == 2
+         and 'huntRouteOwner.Act(); // 0.0.128.1: a bill-order row click is an owner action too\n#endif\n                FlagHuntTarget(target, map, name, fateId, following: false);' in page
+         and 'huntRouteOwner.Act(); // 0.0.128.1: a sighting row click is an owner action too' in page,
+         'every Hunts page row click is an owner action: the bill-order row and the sighting row too (Reviewer 1 nit 2)')
     need(0 <= plugin.find('if (!huntRouteHandBack.Accept(r.PlanRevision)) {') < plugin.find('HuntRouteOwnFlags.DropsWebsiteFlag(')
          < plugin.find('return opened;'), 'a website flag is dropped after the C2 check')
     # A live sighting the website holds for the followed target is the better point for the game's one flag.

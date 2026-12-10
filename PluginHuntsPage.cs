@@ -233,7 +233,12 @@ public sealed partial class Plugin {
 #if GILLIONS_TEST_BUILD
             else if (routeView) QueueUiAction(() => FlagHuntRouteRow(target, map, name, fateId));
 #endif
-            else QueueUiAction(() => FlagHuntTarget(target, map, name, fateId, following: false));
+            else QueueUiAction(() => {
+#if GILLIONS_TEST_BUILD
+                huntRouteOwner.Act(); // 0.0.128.1: a bill-order row click is an owner action too
+#endif
+                FlagHuntTarget(target, map, name, fateId, following: false);
+            });
         }
         if (tip && !skipHovered) Tooltip(HuntPageTooltip(row, routeView, following));
 #if GILLIONS_TEST_BUILD
@@ -297,6 +302,9 @@ public sealed partial class Plugin {
             if (hit.Clicked && clickable && pageHold.Click("b:" + mark.TargetId, Environment.TickCount64)) {
                 var name = mark.Name;
                 QueueUiAction(() => {
+#if GILLIONS_TEST_BUILD
+                    huntRouteOwner.Act(); // 0.0.128.1: a sighting row click is an owner action too
+#endif
                     if (ReferenceEquals(point, CurrentHuntTabPoint())) FlagHuntTarget(point!.TargetId, point.MapId, name, 0, following: false);
                 });
             }

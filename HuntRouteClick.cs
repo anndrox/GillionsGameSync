@@ -88,8 +88,8 @@ internal static class HuntRouteOwnFlags {
 }
 
 // 0.0.128.1 (owner 12-09: "When loading the plugin, it automatically showed my next hunt location without me being on the
-// hunt page."; PP ruling 12-09): the follower's own flag needs the owner. Owner actions: a Hunts click, Flag next, Mark only,
-// Skip or Restore in game (Act), a kill advance (Finished), and a Site pin, skip or defer after the first presence since
+// hunt page."; PP ruling 12-09): the follower's own flag needs the owner. Owner actions: any Hunts page or overlay row click,
+// Skip, Mark only or Restore in game (Act), a kill advance (Finished), and a Site pin, skip or defer after the first presence since
 // load or login (the first one only brings back the saved state). Until the first owner action every new target is
 // recorded silently. After it, Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared never do.
 internal sealed class HuntRouteOwnerLatch {

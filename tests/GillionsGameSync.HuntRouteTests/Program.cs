@@ -1089,7 +1089,7 @@ Case("W3 only one flag, the game's: no website flag is shown while the game foll
 });
 
 // ---- 0.0.128.1 (owner 12-09: "When loading the plugin, it automatically showed my next hunt location without me being on the
-// hunt page."; PP ruling 12-09): the follower's own flag needs the owner. A kill advance, a Hunts click, Flag next, Mark only,
+// hunt page."; PP ruling 12-09): the follower's own flag needs the owner. A kill advance, any Hunts row click, Mark only,
 // Skip or Restore, or a Site pin/skip/defer after the first presence, is an owner action. Before the first one after load or
 // login nothing is flagged; after it, Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared never do.
 
@@ -1125,7 +1125,7 @@ Case("W5 the Site's saved preferences arriving at load are not an owner action; 
 
 Case("W6 after an owner action: Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared do not", () => {
     var owner = new HuntRouteOwnerLatch();
-    owner.Act(); // a Hunts click, Flag next, Mark only, Skip or Restore
+    owner.Act(); // any Hunts row click, Mark only, Skip or Restore
     foreach (var change in new[] { RouteChange.Pin, RouteChange.Skip, RouteChange.Defer, RouteChange.Finished, RouteChange.Zone })
         Check(owner.TargetChanged(change), $"after an owner action: {change} flags");
     foreach (var change in new[] { RouteChange.Start, RouteChange.Bill, RouteChange.Quote, RouteChange.Cleared, RouteChange.None })
