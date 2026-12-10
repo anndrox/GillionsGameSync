@@ -54,9 +54,12 @@ internal enum HuntFollowFlag : byte { None, NewTarget, Arrival }
 internal static class HuntRouteOwnFlags {
     // The follower's own flag for the followed target: once when it becomes the target (at once at the nearest spawn point
     // when already on its map), then once on arrival. flaggedKey and arrivalKey are the follower's memory of what it did.
-    internal static HuntFollowFlag Next(string current, bool arrived, ref string? flaggedKey, ref string? arrivalKey) {
+    // 0.0.128.1: announce is HuntRouteOwnerLatch.TargetChanged for the change that made it the target. When false the
+    // target is recorded silently: no map now and no arrival flag later.
+    internal static HuntFollowFlag Next(string current, bool arrived, bool announce, ref string? flaggedKey, ref string? arrivalKey) {
         if (flaggedKey != current) {
             flaggedKey = current;
+            if (!announce) { arrivalKey = current; return HuntFollowFlag.None; }
             if (!arrived) return HuntFollowFlag.NewTarget;
             arrivalKey = current;
             return HuntFollowFlag.Arrival;
@@ -82,5 +85,32 @@ internal static class HuntRouteOwnFlags {
     // The automatic Hunt maps consent is held (the last decision received counts after its 30 s lease) whenever contact is
     // lost, whether or not route reports are flowing; an answer from Gillions or a new pairing still ends it.
     internal static bool HeldConsent(bool contactLost, bool handBackLocal) => contactLost || handBackLocal;
+}
+
+// 0.0.128.1 (owner 12-09: "When loading the plugin, it automatically showed my next hunt location without me being on the
+// hunt page."; PP ruling 12-09): the follower's own flag needs the owner. Owner actions: a Hunts click, Flag next, Mark only,
+// Skip or Restore in game (Act), a kill advance (Finished), and a Site pin, skip or defer after the first presence since
+// load or login (the first one only brings back the saved state). Until the first owner action every new target is
+// recorded silently. After it, Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared never do.
+internal sealed class HuntRouteOwnerLatch {
+    private bool siteSeen;
+    internal bool Acted { get; private set; }
+
+    internal void Act() => Acted = true;
+
+    // Every presence that carried preferences, with what applying them changed (None when nothing).
+    internal void Site(RouteChange change) {
+        if (siteSeen && change != RouteChange.None) Acted = true;
+        siteSeen = true;
+    }
+
+    // The change that made a new target current: whether the follower may flag it.
+    internal bool TargetChanged(RouteChange change) {
+        if (change == RouteChange.Finished) Acted = true;
+        return Acted && change is RouteChange.Pin or RouteChange.Skip or RouteChange.Defer or RouteChange.Finished or RouteChange.Zone;
+    }
+
+    // Logout, login or another character (ResetHuntRouteFollower), and plugin load (a new latch).
+    internal void Reset() => Acted = siteSeen = false;
 }
 #endif

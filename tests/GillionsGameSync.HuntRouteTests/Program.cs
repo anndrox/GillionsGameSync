@@ -1011,16 +1011,16 @@ Case("B4 which source a click flags: the spawn point only when nothing else exis
 
 Case("W1 the follower's own flags: once per target, once on arrival; at once on arrival when already on its map", () => {
     string? flagged = null, arrival = null;
-    Check(HuntRouteOwnFlags.Next("a", false, ref flagged, ref arrival) == HuntFollowFlag.NewTarget, "a new target off its map");
-    Check(HuntRouteOwnFlags.Next("a", false, ref flagged, ref arrival) == HuntFollowFlag.None, "only once");
-    Check(HuntRouteOwnFlags.Next("a", true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "arrival on its map");
-    Check(HuntRouteOwnFlags.Next("a", true, ref flagged, ref arrival) == HuntFollowFlag.None, "arrival only once");
-    Check(HuntRouteOwnFlags.Next("b", true, ref flagged, ref arrival) == HuntFollowFlag.Arrival && flagged == "b" && arrival == "b",
+    Check(HuntRouteOwnFlags.Next("a", false, true, ref flagged, ref arrival) == HuntFollowFlag.NewTarget, "a new target off its map");
+    Check(HuntRouteOwnFlags.Next("a", false, true, ref flagged, ref arrival) == HuntFollowFlag.None, "only once");
+    Check(HuntRouteOwnFlags.Next("a", true, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "arrival on its map");
+    Check(HuntRouteOwnFlags.Next("a", true, true, ref flagged, ref arrival) == HuntFollowFlag.None, "arrival only once");
+    Check(HuntRouteOwnFlags.Next("b", true, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival && flagged == "b" && arrival == "b",
         "the next target on the same map: its nearest spawn point at once, no wait for any website flag");
-    Check(HuntRouteOwnFlags.Next("b", true, ref flagged, ref arrival) == HuntFollowFlag.None, "and not again");
+    Check(HuntRouteOwnFlags.Next("b", true, true, ref flagged, ref arrival) == HuntFollowFlag.None, "and not again");
     // A click flags and records both keys (FlagClickedTarget); the follower never repeats it.
     flagged = "c"; arrival = "c";
-    Check(HuntRouteOwnFlags.Next("c", true, ref flagged, ref arrival) == HuntFollowFlag.None, "a clicked target is not flagged again");
+    Check(HuntRouteOwnFlags.Next("c", true, true, ref flagged, ref arrival) == HuntFollowFlag.None, "a clicked target is not flagged again");
 });
 
 Case("W2 the website unreachable, the Site's switch on, a lapsed lease: the route still advances and flags after a kill", () => {
@@ -1033,14 +1033,14 @@ Case("W2 the website unreachable, the Site's switch on, a lapsed lease: the rout
     string? flagged = null, arrival = null;
     var plan = follower.Choose(Plan(Leg("mythrilcap", 1, 53), Leg("manjusaka", 2, 53), Leg("pephredo", 3, 54)), null, RouteChange.None, out _);
     Check(follower.Current == "mythrilcap", "following Mythrilcap");
-    Check(HuntRouteOwnFlags.Next(follower.Current!, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "on its map: flagged");
+    Check(HuntRouteOwnFlags.Next(follower.Current!, true, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "on its map: flagged");
     // The kill finishes Mythrilcap: the next bill read re-plans without it (kept is null: the followed target is finished).
     plan = follower.Choose(Plan(Leg("manjusaka", 2, 53), Leg("pephredo", 3, 54)), null, RouteChange.None, out var change);
     Check(change == RouteChange.Finished && follower.Current == "manjusaka" && plan.Legs[0].Stop.Key == "manjusaka", "the route advances");
-    Check(HuntRouteOwnFlags.Next(follower.Current!, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival,
+    Check(HuntRouteOwnFlags.Next(follower.Current!, true, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival,
         "the next target is flagged at once (0.0.126.1 flagged nothing: the Site's switch had stopped following)");
     plan = follower.Choose(Plan(Leg("pephredo", 3, 54)), null, RouteChange.None, out change);
-    Check(follower.Current == "pephredo" && HuntRouteOwnFlags.Next(follower.Current!, false, ref flagged, ref arrival) == HuntFollowFlag.NewTarget,
+    Check(follower.Current == "pephredo" && HuntRouteOwnFlags.Next(follower.Current!, false, true, ref flagged, ref arrival) == HuntFollowFlag.NewTarget,
         "a target on another map is flagged as the next target");
     // The automatic Hunt maps consent (kept by the PP ruling) is held through the block, though no route report hands back.
     var issued = new DateTime(2026, 12, 8, 21, 0, 0, DateTimeKind.Utc);
@@ -1086,6 +1086,64 @@ Case("W3 only one flag, the game's: no website flag is shown while the game foll
         "an unmarked website click: shown with auto flags off or no stop, dropped only while the game flags a stop");
     Check(HuntRouteOwnFlags.HeldConsent(true, false) && HuntRouteOwnFlags.HeldConsent(false, true) && !HuntRouteOwnFlags.HeldConsent(false, false),
         "held whenever contact is lost or the hand-back flags");
+});
+
+// ---- 0.0.128.1 (owner 12-09: "When loading the plugin, it automatically showed my next hunt location without me being on the
+// hunt page."; PP ruling 12-09): the follower's own flag needs the owner. A kill advance, a Hunts click, Flag next, Mark only,
+// Skip or Restore, or a Site pin/skip/defer after the first presence, is an owner action. Before the first one after load or
+// login nothing is flagged; after it, Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared never do.
+
+Case("W4 no flag on load or login: every change before the first owner action is recorded silently", () => {
+    var owner = new HuntRouteOwnerLatch();
+    foreach (var change in new[] { RouteChange.Start, RouteChange.Zone, RouteChange.Bill, RouteChange.Quote, RouteChange.Cleared,
+        RouteChange.Pin, RouteChange.Skip, RouteChange.Defer })
+        Check(!owner.TargetChanged(change), $"before any owner action: {change} is silent");
+    Check(!owner.Acted, "none of those is an owner action");
+    // The owner's report: a route kept from an earlier session; the plugin loads, the first plan follows its next target.
+    string? flagged = null, arrival = null;
+    bool announce = owner.TargetChanged(RouteChange.Zone);
+    Check(HuntRouteOwnFlags.Next("6:2:3:660", false, announce, ref flagged, ref arrival) == HuntFollowFlag.None && flagged == "6:2:3:660",
+        "the first plan after load: the key is recorded, no map");
+    Check(HuntRouteOwnFlags.Next("6:2:3:660", true, announce, ref flagged, ref arrival) == HuntFollowFlag.None,
+        "nor an arrival flag for a target recorded silently");
+    flagged = arrival = null;
+    Check(HuntRouteOwnFlags.Next("6:2:3:660", true, false, ref flagged, ref arrival) == HuntFollowFlag.None && arrival == "6:2:3:660",
+        "already on its map at load: no arrival flag either");
+});
+
+Case("W5 the Site's saved preferences arriving at load are not an owner action; a later Site change is", () => {
+    var owner = new HuntRouteOwnerLatch();
+    owner.Site(RouteChange.Pin); // the first presence after load applies the saved /hunts pin
+    Check(!owner.Acted && !owner.TargetChanged(RouteChange.Pin), "the saved pin at load: silent");
+    owner.Site(RouteChange.Skip);
+    Check(owner.Acted && owner.TargetChanged(RouteChange.Skip), "a /hunts skip after that: an owner action, flagged");
+    var quiet = new HuntRouteOwnerLatch();
+    quiet.Site(RouteChange.None); // the first presence: nothing to apply
+    quiet.Site(RouteChange.Pin);
+    Check(quiet.Acted, "a /hunts pin after an empty first presence is an owner action");
+});
+
+Case("W6 after an owner action: Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared do not", () => {
+    var owner = new HuntRouteOwnerLatch();
+    owner.Act(); // a Hunts click, Flag next, Mark only, Skip or Restore
+    foreach (var change in new[] { RouteChange.Pin, RouteChange.Skip, RouteChange.Defer, RouteChange.Finished, RouteChange.Zone })
+        Check(owner.TargetChanged(change), $"after an owner action: {change} flags");
+    foreach (var change in new[] { RouteChange.Start, RouteChange.Bill, RouteChange.Quote, RouteChange.Cleared, RouteChange.None })
+        Check(!owner.TargetChanged(change), $"after an owner action: {change} stays silent");
+    string? flagged = null, arrival = null;
+    Check(HuntRouteOwnFlags.Next("a", false, owner.TargetChanged(RouteChange.Zone), ref flagged, ref arrival) == HuntFollowFlag.NewTarget
+        && HuntRouteOwnFlags.Next("a", true, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "actively hunting: the zone's target and its arrival flag");
+});
+
+Case("W7 a kill advance is an owner action by itself; logout, login or another character starts again", () => {
+    var owner = new HuntRouteOwnerLatch();
+    Check(owner.TargetChanged(RouteChange.Finished) && owner.Acted, "a kill advance flags and counts as acting");
+    Check(owner.TargetChanged(RouteChange.Zone), "so the next zone's target flags too");
+    owner.Site(RouteChange.None);
+    owner.Reset(); // ResetHuntRouteFollower: logout, login or another character
+    Check(!owner.Acted && !owner.TargetChanged(RouteChange.Zone), "after a reset: silent again");
+    owner.Site(RouteChange.Pin);
+    Check(!owner.Acted, "and the Site's saved preferences are the first presence again");
 });
 
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
