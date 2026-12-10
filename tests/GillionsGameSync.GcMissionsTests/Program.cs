@@ -16,6 +16,9 @@ var at = new DateTime(2026, 12, 9, 18, 30, 0, DateTimeKind.Utc);
 Check(GcMissionsPolicy.Valid(S(1, 1)) && GcMissionsPolicy.Valid(S(1, 999)), "valid: quantity 1 and 999");
 Check(!GcMissionsPolicy.Valid(S(0, 5)), "invalid: item 0");
 Check(!GcMissionsPolicy.Valid(S(5, 0)) && !GcMissionsPolicy.Valid(S(5, 1000)) && !GcMissionsPolicy.Valid(S(5, -1)), "invalid: quantity 0, 1000, -1");
+// 0.0.129.0: the Site's itemId bound (MAX_ITEM_ID 2147483647); a row past it would get the whole upload refused.
+Check(GcMissionsPolicy.Valid(S(int.MaxValue, 1)) && !GcMissionsPolicy.Valid(S((uint)int.MaxValue + 1, 1)) && !GcMissionsPolicy.Valid(S(uint.MaxValue, 1)),
+    "valid: itemId up to 2147483647, not past it");
 
 // Build.
 Check(GcMissionsPolicy.Build(GcMissionsRead.NoAgent, at) is null, "build: no agent is nothing");
@@ -81,6 +84,59 @@ Check(!payload.Contains("seal", StringComparison.OrdinalIgnoreCase) && !payload.
     && !payload.Contains("reward", StringComparison.OrdinalIgnoreCase), "payload: no seals, experience or rewards");
 Check(GcMissionsPolicy.Resource == "gc_missions" && GcMissionsPolicy.SchemaVersion == 1, "payload: category gc_missions, schema 1");
 
+// 0.0.129.0 (PP 12-10): every payload the plugin can build passes the Site's intake rules (FFXIV-Gillions #1268,
+// apps/web/src/features/game-sync/gc-missions-intake.mjs), mirrored here without the clock check.
+{
+    string[] topKeys = ["character", "schemaVersion", "capturedAt", "complete", "supply", "provisioning"];
+    string[] rowKeys = ["itemId", "quantity", "classJobId", "hqBonus", "turnedIn"];
+    bool NullOrBool(JsonElement v) => v.ValueKind is JsonValueKind.Null or JsonValueKind.True or JsonValueKind.False;
+    bool RowOk(JsonElement row, int jobMin, int jobMax) =>
+        row.ValueKind == JsonValueKind.Object && row.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(rowKeys.Order())
+        && row.GetProperty("itemId").TryGetInt64(out var item) && item is >= 1 and <= int.MaxValue
+        && row.GetProperty("quantity").TryGetInt64(out var quantity) && quantity is >= 1 and <= 999
+        && (row.GetProperty("classJobId").ValueKind == JsonValueKind.Null || row.GetProperty("classJobId").TryGetInt32(out var job) && job >= jobMin && job <= jobMax)
+        && NullOrBool(row.GetProperty("hqBonus")) && NullOrBool(row.GetProperty("turnedIn"));
+    bool SiteAccepts(JsonElement p) =>
+        p.ValueKind == JsonValueKind.Object && p.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(topKeys.Order())
+        && p.GetProperty("schemaVersion").ValueKind == JsonValueKind.Number && p.GetProperty("schemaVersion").GetInt32() == 1
+        && System.Text.RegularExpressions.Regex.IsMatch(p.GetProperty("capturedAt").GetString() ?? "", @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$")
+        && p.GetProperty("complete").ValueKind is JsonValueKind.True or JsonValueKind.False
+        && p.GetProperty("supply") is { ValueKind: JsonValueKind.Array } supply && supply.GetArrayLength() <= 8 && supply.EnumerateArray().All(r => RowOk(r, 8, 15))
+        && p.GetProperty("provisioning") is { ValueKind: JsonValueKind.Array } prov && prov.GetArrayLength() <= 3 && prov.EnumerateArray().All(r => RowOk(r, 16, 18));
+    JsonElement Sent(GcMissionsRead read) => JsonDocument.Parse(JsonSerializer.Serialize(
+        GcMissionsPolicy.Payload(GcMissionsPolicy.Build(read, at)!, new { name = "A B", world = "W" }))).RootElement;
+    var edge = FullSupply(); edge[0] = S(int.MaxValue, 999); edge[1] = S((uint)int.MaxValue + 1, 1); edge[2] = S(5, 1000); edge[3] = S(uint.MaxValue, 0);
+    var reads = new (string Name, GcMissionsRead Read)[] {
+        ("full", Full()), ("one gap", new(true, true, gapSupply, FullProvisioning())), ("provisioning only", new(true, true, new GcMissionSlot[8], FullProvisioning())),
+        ("supply only", new(true, true, FullSupply(), new GcMissionSlot[3])), ("edge values", new(true, true, edge, FullProvisioning())),
+    };
+    foreach (var (name, read) in reads) Check(SiteAccepts(Sent(read)), "site intake: accepts the " + name + " payload");
+    var edgeSent = Sent(new(true, true, edge, FullProvisioning()));
+    Check(edgeSent.GetProperty("supply").GetArrayLength() == 5 && !edgeSent.GetProperty("complete").GetBoolean(),
+        "site intake: rows past the Site's bounds are left out and the capture is not complete");
+    // The mirror itself refuses what the Site refuses, so the checks above can fail.
+    Check(!SiteAccepts(JsonDocument.Parse("{\"schemaVersion\":1,\"capturedAt\":\"2026-12-09T18:30:00Z\",\"complete\":true,\"supply\":[],\"provisioning\":[],\"extra\":1}").RootElement)
+        && !SiteAccepts(JsonDocument.Parse("{\"character\":{},\"schemaVersion\":1,\"capturedAt\":\"2026-12-09T18:30:00Z\",\"complete\":true,\"supply\":[{\"itemId\":1,\"quantity\":1,\"classJobId\":null,\"hqBonus\":null}],\"provisioning\":[]}").RootElement)
+        && !SiteAccepts(JsonDocument.Parse("{\"character\":{},\"schemaVersion\":1,\"capturedAt\":\"2026-12-09 18:30:00\",\"complete\":true,\"supply\":[],\"provisioning\":[]}").RootElement),
+        "site intake mirror: refuses an extra key, a missing row key and a non-UTC time");
+}
+
+// 0.0.129.0 (PP 12-10): a 400 INVALID_GC_MISSIONS refusal is not retried; other answers keep the ordinary rules.
+Check(GcMissionsPolicy.ShapeRefused(400, "INVALID_GC_MISSIONS") && GcMissionsPolicy.RefusalCode == "INVALID_GC_MISSIONS", "refusal: 400 INVALID_GC_MISSIONS is the shape refusal");
+Check(!GcMissionsPolicy.ShapeRefused(400, "INVALID_PAYLOAD") && !GcMissionsPolicy.ShapeRefused(400, "") && !GcMissionsPolicy.ShapeRefused(400, "invalid_gc_missions"),
+    "refusal: another 400 code is not");
+Check(!GcMissionsPolicy.ShapeRefused(401, "INVALID_GC_MISSIONS") && !GcMissionsPolicy.ShapeRefused(409, "INVALID_GC_MISSIONS")
+    && !GcMissionsPolicy.ShapeRefused(429, "INVALID_GC_MISSIONS") && !GcMissionsPolicy.ShapeRefused(503, "INVALID_GC_MISSIONS"), "refusal: another status is not");
+{
+    var uploads = new GcMissionsUploadGate();
+    Check(uploads.Allows("A") && uploads.Allows(""), "upload gate: nothing refused allows every revision");
+    uploads.Refuse("A");
+    Check(!uploads.Allows("A") && !uploads.Allows("A") && uploads.Allows("B"), "upload gate: a refused revision stays held; another goes");
+    uploads.Refuse("B");
+    Check(!uploads.Allows("A") && !uploads.Allows("B") && uploads.Allows("C"), "upload gate: every refused revision stays held");
+    Check(uploads.Allows("a"), "upload gate: revisions compare exactly");
+}
+
 // Diagnostic lines.
 Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, GcMissionsRead.NoAgent) == "Gillions GC missions: timers window open: no supply agent.", "line: no agent");
 Check(GcMissionsPolicy.Line(GcMissionsWindow.Supply, GcMissionsMoment.AfterClose, GcMissionsRead.NoBlock) == "Gillions GC missions: supply window after_close: agent has no missions block.", "line: no block after close");
@@ -135,10 +191,12 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
     GcAtkValue[] wide = [
         new(4, 0x0040000012345678, null), new(6, 4294967296, null), new(6, 4294967295, null), new(4, -2147483648, null),
         new(4, -2147483649, null), new(36, 0x0040000012345678, null), new(4, 3000000000, null),
+        // Reviewer 1 (0.0.128.2 note): a UInt64 with the top bit set is still past the 32-bit range (an unsigned compare).
+        new(6, unchecked((long)0x8000000000000001), null),
         new(10, 0, "Requested"), new(9, 0, "Bell Pepper"), new(41, 0, "abc"), new(42, 0, "Qty."),
     ];
     var wideTokens = GcTimersDump.Tokens(wide, Item);
-    Check(wideTokens.SequenceEqual(["t4", "t6", "4294967295", "-2147483648", "t4", "t4", "3000000000", "c9", "i4787", "w3", "c4"]),
+    Check(wideTokens.SequenceEqual(["t4", "t6", "4294967295", "-2147483648", "t4", "t4", "3000000000", "t6", "c9", "i4787", "w3", "c4"]),
         "dump: 64-bit values outside the 32-bit range are masked; text tokens carry their type; got " + string.Join(",", wideTokens));
     var tokens = GcTimersDump.Tokens(values, Item);
     Check(tokens.SequenceEqual(["5", "-1", "42", "1", "0", "-7", "9", "i4787", "s15", "i36157", "w0", "t7", "t11", "t0", "t1", "s11", "12"]),

@@ -42,9 +42,19 @@ internal static class SyncSectionReport {
         ("inventory", "Inventory"), ("currencies", "Currencies"), ("achievements", "Achievements"), ("collectibles", "Collections"),
         ("character", "Character"), ("quest_journal", "Quest journal"), ("reputation", "Allied societies"), ("shared_fates", "Shared FATEs"),
         ("glamour_plates", "Glamour plates"), ("gil_ledger", "Gil history"), ("retainer_ventures", "Retainer ventures"),
+        // Testing 0.0.129.0: only a Testing build syncs it; the name keeps its lines and the Sync now message readable.
+        ("gc_missions", "Grand Company missions"),
     ];
 
-    private static readonly HashSet<string> OpenInGameSections = new(StringComparer.Ordinal) { "glamour_plates", "shared_fates", "quest_journal", "reputation" };
+    // GC missions load only while their window is open, like the other open-in-game sections.
+    private static readonly HashSet<string> OpenInGameSections = new(StringComparer.Ordinal) { "glamour_plates", "shared_fates", "quest_journal", "reputation", "gc_missions" };
+
+    // The sections the Site's sync_status_v1 accepts (section-status.mjs SECTIONS). It refuses a whole report that names
+    // any other, so a section outside this list (gc_missions, 0.0.129.0) stays in the local report and is not sent.
+    private static readonly HashSet<string> SiteStatusSections = new(StringComparer.Ordinal) {
+        "inventory", "currencies", "achievements", "collectibles", "character", "quest_journal", "reputation", "shared_fates",
+        "glamour_plates", "gil_ledger", "retainer_ventures",
+    };
 
     internal static IEnumerable<string> Resources => Sections.Select(section => section.Resource);
     internal static IEnumerable<string> Names => Sections.Select(section => section.Name);
@@ -209,10 +219,15 @@ internal static class SyncSectionReport {
 
     // The status Gillions may receive after a sync, only when it advertises sync_status_v1. It carries the same fixed
     // codes; the character identity is the snapshot's own, so Gillions files it under the right character.
+    // True when the report holds nothing for the Site beyond sections it doesn't know (a GC-missions-only sync): sending
+    // it would only post an empty list. An empty report is sent as before.
+    internal static bool OnlyLocalSections(IReadOnlyList<SyncSectionStatus> statuses) =>
+        statuses.Count > 0 && statuses.All(status => !SiteStatusSections.Contains(status.Resource));
+
     internal static object SiteStatus(object identity, IReadOnlyList<SyncSectionStatus> statuses) => new {
         character = identity,
         schemaVersion = 1,
-        sections = statuses.Select(status => new {
+        sections = statuses.Where(status => SiteStatusSections.Contains(status.Resource)).Select(status => new {
             section = status.Resource,
             outcome = OutcomeWord(status.Outcome),
             reason = status.Reason,

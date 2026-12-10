@@ -70,6 +70,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Hunt route fixtures failed.' }
 # Testing 0.0.128.0: the GC missions capture policy (slots, change rule, the payload agreed with Crafting Lists).
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.GcMissionsTests/GillionsGameSync.GcMissionsTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'GC missions fixtures failed.' }
+# Testing 0.0.129.0: the gc_missions upload wiring (Testing-only scope, on change, no retry of a shape refusal).
+python (Join-Path $root 'tests/gc-missions-upload-contract-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'GC missions upload wiring failed.' }
 # Hunt routing phase 2: local only, flags behind the Hunt maps permission, the Site's poll off while In game is on.
 python (Join-Path $root 'tests/hunt-route-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }

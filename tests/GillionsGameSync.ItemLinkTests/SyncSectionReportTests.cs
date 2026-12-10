@@ -145,6 +145,29 @@ internal static class SyncSectionReportTests {
             && collections.GetProperty("lists")[0].GetProperty("row").GetUInt32() == 123 && collections.GetProperty("lists")[1].GetProperty("row").ValueKind == JsonValueKind.Null,
             "site status: each left-out list with its sheet and row");
         Check(site.EnumerateObject().Select(p => p.Name).SequenceEqual(["character", "schemaVersion", "sections"]), "site status carries no payload");
+        // Testing 0.0.129.0: gc_missions has a local name and line, but the Site's sync_status_v1 refuses a report naming a
+        // section outside its list (section-status.mjs SECTIONS), so it is never sent; a GC-missions-only report isn't posted.
+        string[] siteSections = ["inventory", "currencies", "achievements", "collectibles", "character", "quest_journal", "reputation", "shared_fates",
+            "glamour_plates", "gil_ledger", "retainer_ventures"];
+        var gc = SyncSectionReport.Build(["gc_missions", "inventory"], new HashSet<string> { "inventory" }, ["gc_missions:NotLoaded"], noParks, now, none);
+        Check(SyncSectionReport.Name("gc_missions") == "Grand Company missions" && SyncSectionReport.LogLine(gc[0])
+            == "Gillions Game Sync: Grand Company missions skipped, not loaded in game right now, Gillions keeps the last copy.", "gc_missions: named, and not loaded is the open-in-game reason");
+        Check(SyncSectionReport.Message(gc, anySent: true) == "Sync completed.", "gc_missions: a window not opened doesn't cost Sync completed");
+        var gcSite = JsonSerializer.SerializeToElement(SyncSectionReport.SiteStatus(new { name = "Fixture Adventurer", world = "Fixture World" }, gc));
+        Check(gcSite.GetProperty("sections").GetArrayLength() == 1 && gcSite.GetProperty("sections")[0].GetProperty("section").GetString() == "inventory",
+            "gc_missions: left out of the status the Site receives");
+        var everySection = SyncSectionReport.Build([.. SyncSectionReport.Resources], new HashSet<string>(SyncSectionReport.Resources), [], noParks, now, none);
+        var everySent = JsonSerializer.SerializeToElement(SyncSectionReport.SiteStatus(new { name = "A", world = "W" }, everySection)).GetProperty("sections")
+            .EnumerateArray().Select(section => section.GetProperty("section").GetString()).ToArray();
+        Check(everySent.SequenceEqual(siteSections), "site status: only and every sync_status_v1 section, at most 11");
+        var gcRefused = SyncSectionReport.Build(["gc_missions"], new HashSet<string>(), [],
+            new Dictionary<string, SyncSectionPark> { ["gc_missions"] = new(400, "INVALID_GC_MISSIONS", false) }, now, none);
+        Check(SyncSectionReport.OnlyLocalSections(gcRefused) && !SyncSectionReport.OnlyLocalSections(gc) && !SyncSectionReport.OnlyLocalSections([]),
+            "site status: a GC-missions-only report is not posted; a mixed or empty one is as before");
+        var refusedMessage = SyncSectionReport.Message(gcRefused, anySent: false);
+        Check(refusedMessage == "Gillions paused updates for Grand Company missions. Game Sync will retry." && SyncSectionReport.IsMessage(refusedMessage)
+            && SyncSectionReport.LogLine(gcRefused[0]) == "Gillions Game Sync: Grand Company missions skipped, Gillions refused it (HTTP 400, INVALID_GC_MISSIONS).",
+            "gc_missions: a shape refusal is named in the log line and the Sync now message");
         Check(SyncSectionReport.SiteSupportsStatus("{\"ok\":true,\"syncStatusContract\":\"sync_status_v1\"}"), "a Site that names sync_status_v1 receives the status");
         Check(!SyncSectionReport.SiteSupportsStatus("{\"ok\":true}") && !SyncSectionReport.SiteSupportsStatus("{\"syncStatusContract\":\"sync_status_v2\"}")
             && !SyncSectionReport.SiteSupportsStatus("not json") && !SyncSectionReport.SiteSupportsStatus("[]"), "older or other Sites never receive it");

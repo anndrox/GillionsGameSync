@@ -197,7 +197,7 @@ public static class DirectGameSnapshotCollector {
         }
 #if GILLIONS_TEST_BUILD
         // Testing 0.0.128.0 (PP 12-09): today's GC missions as last read for this character, sent on change (the payload
-        // hash). Held back: gc_missions is not in SyncScopes until the Site registers it, so this is never selected yet.
+        // hash). 0.0.129.0: selected, since gc_missions is in the Testing SyncScopes (the Site registered it in #1268).
         if (selected.Contains(GcMissionsPolicy.Resource)) {
             var missions = GcMissionsStore.For(GcMissionsLocal.ContentId());
             if (missions is null) withheld?.Add(GcMissionsPolicy.Resource + ":" + NativeAvailability.NotLoaded);

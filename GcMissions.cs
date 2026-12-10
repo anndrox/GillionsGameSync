@@ -30,13 +30,22 @@ internal sealed record GcMissionsRead(bool Agent, bool Block, GcMissionSlot[] Su
 internal sealed record GcMissionsCapture(DateTime CapturedAtUtc, bool Complete, GcMissionSlot[] Supply, GcMissionSlot[] Provisioning);
 
 internal static class GcMissionsPolicy {
-    // The Game Sync category agreed with Crafting Lists (GC-MISSIONS-SYNC-PLAN-20261209.md). Not in SyncScopes
-    // in 0.0.128.0: the upload stays held back until the Site registers it.
+    // The Game Sync category agreed with Crafting Lists (GC-MISSIONS-SYNC-PLAN-20261209.md). In the Testing SyncScopes
+    // from 0.0.129.0: the Site registered it (FFXIV-Gillions #1268, validator gc-missions-intake.mjs).
     internal const string Resource = "gc_missions";
     internal const int SupplySlots = 8, ProvisioningSlots = 3, MaxQuantity = 999;
+    // The Site's bound for itemId (MAX_ITEM_ID): a row past it would make the Site refuse the whole upload, so it is
+    // dropped here like any other invalid slot (the capture is then not complete).
+    internal const uint MaxItemId = int.MaxValue;
     internal const int SchemaVersion = 1;
+    // The Site refuses any other shape with HTTP 400 and this code, and stores nothing.
+    internal const string RefusalCode = "INVALID_GC_MISSIONS";
 
-    internal static bool Valid(GcMissionSlot slot) => slot.ItemId != 0 && slot.Quantity is >= 1 and <= MaxQuantity;
+    internal static bool Valid(GcMissionSlot slot) => slot.ItemId is not 0 and <= MaxItemId && slot.Quantity is >= 1 and <= MaxQuantity;
+
+    // 0.0.129.0 (PP 12-10): a payload the Site refused for its shape is never sent again; resending the same bytes can
+    // only be refused again. Any other refusal or failure keeps the ordinary retry rules.
+    internal static bool ShapeRefused(int status, string code) => status == 400 && code == RefusalCode;
 
     // Null when the read holds nothing usable: no agent, no block, the wrong slot counts, or no valid row.
     internal static GcMissionsCapture? Build(GcMissionsRead read, DateTime capturedAtUtc) {
@@ -147,6 +156,18 @@ internal sealed class GcChangeGate {
     }
 
     internal void Reset() => last = null;
+}
+
+// 0.0.129.0 (PP 12-10): the gc_missions upload's own stop. A payload revision (its hash) the Site refused with
+// 400 INVALID_GC_MISSIONS is held for the rest of the session: the sync skips it without a request. A new capture is a
+// new revision (capturedAt is in the payload) and goes as usual. Framework thread only.
+// A session holds few captures (one per change of rows or missions day), so every refused revision is kept.
+internal sealed class GcMissionsUploadGate {
+    private readonly HashSet<string> refused = new(StringComparer.Ordinal);
+
+    internal bool Allows(string revision) => !refused.Contains(revision);
+
+    internal void Refuse(string revision) => refused.Add(revision);
 }
 
 // The kept capture for the logged-in character. Framework thread only; cleared on logout.
