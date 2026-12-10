@@ -89,6 +89,60 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Supply, GcMissionsMoment.Open, GcMi
 Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(true, true, gapSupply, FullProvisioning()))
     == "Gillions GC missions: timers window open: supply 7/8 [0=5061x2 1=5062x3 2=0x0 3=5064x1 4=5065x4 5=5066x1 6=5067x2 7=5068x1], provisioning 3/3 [0=5111x10 1=5112x20 2=5113x5].", "line: slots in order with counts");
 
+// 0.0.128.1 (owner log 12-10: the Timers detail re-read about 4 times a second, 26 identical lines in 6 s): a read is logged
+// only when it differs from the last one logged. A kept capture always logs; a window opening starts again.
+{
+    var gate = new GcMissionsLogGate();
+    var timers = GcMissionsWindow.Timers;
+    var open = GcMissionsMoment.Open;
+    Check(gate.Logs(timers, open, GcMissionsRead.Inactive, false), "log gate: the first read logs");
+    Check(!gate.Logs(timers, open, GcMissionsRead.Inactive, false) && !gate.Logs(timers, open, GcMissionsRead.Inactive, false),
+        "log gate: the same read again does not");
+    Check(gate.Logs(timers, open, GcMissionsRead.NoBlock, false), "log gate: the agent becoming active logs");
+    Check(gate.Logs(GcMissionsWindow.Supply, open, GcMissionsRead.NoBlock, false), "log gate: another window logs");
+    Check(gate.Logs(GcMissionsWindow.Supply, GcMissionsMoment.AfterClose, GcMissionsRead.NoBlock, false), "log gate: another moment logs");
+    Check(gate.Logs(GcMissionsWindow.Supply, open, Full(), false) && !gate.Logs(GcMissionsWindow.Supply, open, Full(), false),
+        "log gate: the rows appearing log once");
+    var changed = FullSupply(); changed[3] = S(5064, 2);
+    Check(gate.Logs(GcMissionsWindow.Supply, open, new(true, true, changed, FullProvisioning()), false), "log gate: one quantity changing logs");
+    var item = FullProvisioning(); item[2] = S(5114, 5);
+    Check(gate.Logs(GcMissionsWindow.Supply, open, new(true, true, changed, item), false), "log gate: one provisioning item changing logs");
+    Check(gate.Logs(GcMissionsWindow.Supply, open, new(true, true, changed, item), true), "log gate: a kept capture always logs");
+    var failure = GcMissionsRead.Failed(new InvalidOperationException("x"));
+    Check(gate.Logs(GcMissionsWindow.Supply, open, failure, false) && !gate.Logs(GcMissionsWindow.Supply, open, GcMissionsRead.Failed(new InvalidOperationException("y")), false),
+        "log gate: a failed read logs once per exception type");
+    Check(gate.Logs(GcMissionsWindow.Supply, open, GcMissionsRead.Failed(new NullReferenceException()), false), "log gate: another exception type logs");
+    gate.Reset();
+    Check(gate.Logs(GcMissionsWindow.Supply, open, GcMissionsRead.Failed(new NullReferenceException()), false), "log gate: after a window opens (reset) the first read logs again");
+    Check(gate.Logs(timers, open, GcMissionsRead.NoAgent, false) && gate.Logs(timers, open, GcMissionsRead.Inactive, false),
+        "log gate: no agent and an inactive agent are different reads");
+    Check(gate.Logs(timers, open, GcMissionsRead.NoAgent, false) && gate.Logs(timers, open, GcMissionsRead.NoBlock, false),
+        "log gate: no agent and an active agent without a block are different reads");
+}
+
+// 0.0.128.1 (owner 12-10: the Timers Supply & Provisioning popup lists all 11 rows while the supply agent is inactive;
+// PP 12-10): a local dump of that popup's AtkValues as fixed tokens, to learn whether the rows can be read from it.
+// Numbers stay numbers; a text is an item row id when it is exactly an item's name ("i<id>"), else only its length.
+{
+    uint? Item(string name) => name switch { "Bell Pepper" => 4787, "Claro Walnut Sandals of Crafting" => 36157, _ => null };
+    GcAtkValue[] values = [
+        new(3, 5, null), new(3, -1, null), new(5, 42, null), new(2, 1, null), new(2, 0, null), new(4, -7, null), new(6, 9, null),
+        new(8, 0, "Bell Pepper"), new(40, 0, "Supply Missions"), new(10, 0, "Claro Walnut Sandals of Crafting"), new(9, 0, ""),
+        new(7, 3, null), new(11, 0, null), new(0, 0, null), new(1, 0, null), new(8, 0, "bell pepper"), new(35, 12, null),
+    ];
+    var tokens = GcTimersDump.Tokens(values, Item);
+    Check(tokens.SequenceEqual(["5", "-1", "42", "1", "0", "-7", "9", "i4787", "s15", "i36157", "s0", "t7", "t11", "t0", "t1", "s11", "12"]),
+        "dump: numbers, bools, item names as ids, other text as its length, other types by type, the managed flag ignored; got " + string.Join(",", tokens));
+    var many = Enumerable.Range(0, GcTimersDump.MaxValues + 40).Select(i => new GcAtkValue(3, i, null)).ToArray();
+    Check(GcTimersDump.Tokens(many, Item).Length == GcTimersDump.MaxValues, "dump: capped at MaxValues");
+    Check(GcTimersDump.Tokens([], Item).Length == 0, "dump: no values, no tokens");
+    Check(!GcTimersDump.Tokens([new(8, 0, "player@example.com")], Item).Any(t => t.Contains('@')), "dump: text never leaves as text");
+    var gate = new GcChangeGate();
+    Check(gate.Changed("a") && !gate.Changed("a") && gate.Changed("b") && gate.Changed("a"), "change gate: logs only a change");
+    gate.Reset();
+    Check(gate.Changed("a"), "change gate: after a reset the same dump logs again");
+}
+
 foreach (var name in failed) Console.WriteLine("FAIL " + name);
 Console.WriteLine($"GC missions policy: {passed} passed, {failed.Count} failed.");
 return failed.Count == 0 ? 0 : 1;

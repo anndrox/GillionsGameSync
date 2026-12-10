@@ -18,7 +18,7 @@ namespace GillionsGameSync;
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
 // email, IP or exception message can be written. The frame thread only enqueues.
 
-internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions }
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
 // Typed facts: game sheet row ids, gil, quantities and fixed words only. One reference field (Route) holds any of them,
@@ -35,6 +35,10 @@ internal sealed record JournalRouteReport(long Revision, RouteChangeWord Reason)
 // Testing 0.0.128.0 (PP 12-09): one read of the GC supply agent's missions block. Fixed words, item row ids and
 // requested quantities only (slot order; 8 supply then 3 provisioning); an exception type name, never its message.
 internal sealed record JournalGcMissions(string Window, string Moment, bool Agent, bool Block, bool Kept, uint[] Items, int[] Quantities, string? Error, bool Active = true) : JournalFact;
+// Testing 0.0.128.1 (PP 12-10): a GrandCompany* window set up or closing (its addon name only), and the Timers Supply &
+// Provisioning popup's values as fixed tokens (GcTimersDump): numbers, "i<item id>", "s<length>", "t<type>".
+internal sealed record JournalGcAddon(string Addon, string When) : JournalFact;
+internal sealed record JournalGcValues(string Addon, int Count, string[] Tokens) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
@@ -89,6 +93,12 @@ internal static class Journal {
 
     internal static string? SafeCode(string? code) => code is not null && CodePattern.IsMatch(code) ? code : null;
     internal static string? SafeId(string? id) => id is not null && IdPattern.IsMatch(id) ? id : null;
+    // 0.0.128.1: a GrandCompany* addon name or the Timers detail popup; anything else is "other".
+    private static readonly Regex AddonPattern = new("^(GrandCompany[A-Za-z0-9]{0,40}|ContentsInfoDetail)$", RegexOptions.CultureInvariant);
+    private static readonly Regex NumberToken = new("^-?[0-9]{1,19}$", RegexOptions.CultureInvariant);
+    private static readonly Regex FixedToken = new("^[ist][0-9]{1,10}$", RegexOptions.CultureInvariant);
+    private const int GcValuesMax = 160;
+    internal static string SafeAddon(string? name) => name is not null && AddonPattern.IsMatch(name) ? name : "other";
     // Release B: a .NET exception type name only (never a message), and a component name from the registry only.
     private static readonly Regex ErrorTypePattern = new("^[A-Z][A-Za-z0-9]{0,54}Exception$", RegexOptions.CultureInvariant);
     internal const string TotalFeature = "all features";
@@ -135,7 +145,7 @@ internal static class Journal {
         w.WriteString("t", e.At.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
         w.WriteString("c", e.Category is { } c ? CategoryText(c) : e.Event is JournalEvent.Lost or JournalEvent.Back ? "contact"
             : e.Event is JournalEvent.Paused or JournalEvent.Slow or JournalEvent.UnderBudget ? "feature"
-            : e.Event is JournalEvent.Fare or JournalEvent.Target ? "route" : e.Event is JournalEvent.GcMissions ? "gc" : "sync");
+            : e.Event is JournalEvent.Fare or JournalEvent.Target ? "route" : e.Event is JournalEvent.GcMissions or JournalEvent.GcAddon or JournalEvent.GcValues ? "gc" : "sync");
         w.WriteString("e", EventText(e.Event));
         if (SafeId(e.Id) is { } id) w.WriteString("id", id);
         if (e.Queue is { } q) w.WriteNumber("q", q);
@@ -193,6 +203,21 @@ internal static class Journal {
             w.WriteEndArray();
             w.WriteStartArray("qty");
             foreach (var quantity in gc.Quantities.Take(11)) w.WriteNumberValue(Math.Clamp(quantity, 0, 999));
+            w.WriteEndArray();
+        }
+        if (e.Route is JournalGcAddon opened) {
+            w.WriteString("addon", SafeAddon(opened.Addon));
+            w.WriteString("when", opened.When is "setup" or "close" ? opened.When : "other");
+        }
+        if (e.Route is JournalGcValues values) {
+            w.WriteString("addon", SafeAddon(values.Addon));
+            w.WriteNumber("n", Math.Max(0, values.Count));
+            w.WriteStartArray("v");
+            foreach (var token in values.Tokens.Take(GcValuesMax)) {
+                if (NumberToken.IsMatch(token) && long.TryParse(token, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var number))
+                    w.WriteNumberValue(number);
+                else w.WriteStringValue(FixedToken.IsMatch(token) ? token : "x");
+            }
             w.WriteEndArray();
         }
         if (e.Route is JournalRouteReport report) {

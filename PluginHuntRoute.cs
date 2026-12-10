@@ -51,6 +51,9 @@ public sealed partial class Plugin {
     private readonly HuntRouteFollower huntRouteFollower = new();
     private string? huntRouteFlaggedKey; // the target the last automatic or pinned flag was for
     private string? huntRouteArrivalKey; // the target whose arrival flag was placed
+    // 0.0.128.1 (owner 12-09, PP ruling 12-09): the follower flags only after an owner action since load or login.
+    private readonly HuntRouteOwnerLatch huntRouteOwner = new();
+    private bool huntRouteAnnounce; // whether the change that made the current target may flag it (HuntRouteOwnerLatch)
     private RouteChange huntRoutePendingTrigger;
     // 0.0.127 (design v9.1 sections 2 and 7): what a row click leaves for the follower (HuntRouteClick.cs).
     private readonly HuntRouteClickLatch huntRouteClick = new();
@@ -211,6 +214,7 @@ public sealed partial class Plugin {
         }
         QueueHuntRouteReport(HuntRouteReport.Reason(change, trigger)); // sent only when the plan's signature changed
         if (change == RouteChange.None) return;
+        huntRouteAnnounce = huntRouteOwner.TargetChanged(change);
         var stop = plan.Legs.FirstOrDefault()?.Stop;
         JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Target) {
             Route = new JournalRouteTarget((int)(stop?.TargetId ?? 0), (int)(stop?.TerritoryId ?? 0), (int)(stop?.MapId ?? 0),
@@ -252,7 +256,8 @@ public sealed partial class Plugin {
         // Once per target and once on arrival, even if the map did not open. 0.0.127.1 (owner 12-08; PP ruling 12-08): the
         // game flags both itself, in contact or not, with the Site's switch on or off, and never waits for a website flag.
         // Supersedes the 0.0.123 Site agreement (the website flagged a new target in contact; the arrival waited up to 15 s).
-        var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);
+        // 0.0.128.1: and only when an owner action since load or login made it the target (no flag on load, owner 12-09).
+        var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, huntRouteAnnounce, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);
         if (flag == HuntFollowFlag.None) return;
         if (FlagHuntRouteLeg(current) == HuntFlagResult.Placed)
             chatGui.Print(flag == HuntFollowFlag.Arrival ? $"{current.Stop.Name}: nearest spawn point marked on your map." : $"Next Hunt target {current.Stop.Name} marked on your map.", "Gillions");
@@ -284,6 +289,7 @@ public sealed partial class Plugin {
     // Framework thread (QueueUiAction): a Hunts page or overlay row, checked again here, when the click runs. While Gillions
     // follows: its route leg, else (a skipped target) a pin the next plan flags, else flag only. Otherwise flag only.
     private void ClickHuntTarget(uint targetId, uint mapId, string name, uint fateId) {
+        huntRouteOwner.Act(); // 0.0.128.1: a Hunts click is an owner action
         if (!HuntRouteActive) { FlagHuntTarget(targetId, mapId, name, fateId, following: false); return; }
         var fares = huntRouteGeography is { IsCompletedSuccessfully: true } geography ? geography.Result.Fares : null;
         var (leg, pin) = HuntProgressChoice.Choose(huntRoutePlan, huntRouteSkipped, fares, targetId, mapId);
@@ -337,16 +343,20 @@ public sealed partial class Plugin {
         huntRoutePlan.Legs.FirstOrDefault(leg => leg.Stop.TargetId == targetId && leg.Stop.MapId == mapId);
 
     // Hunts page and overlay menus (framework thread): Skip and Mark only use the leg's own key, found by (TargetId, MapId).
+    // 0.0.128.1: each of these (Skip, Mark only, a route-order flag, Restore) is an owner action.
     private void SkipHuntTarget(uint targetId, uint mapId) {
+        huntRouteOwner.Act();
         if (HuntRouteActive && HuntRouteLegFor(targetId, mapId) is { } leg) SkipHuntRoute(leg.Stop.Key);
     }
 
     private void MarkHuntTarget(uint targetId, uint mapId) {
+        huntRouteOwner.Act();
         if (HuntRouteLegFor(targetId, mapId) is { } leg) MarkHuntRouteLeg(leg);
     }
 
     // Route order while Gillions does not follow: flag only, from the "does not follow" sources, then the leg's own point.
     private void FlagHuntRouteRow(uint targetId, uint mapId, string name, uint fateId) {
+        huntRouteOwner.Act();
         if (HuntRouteLegFor(targetId, mapId) is not { } leg) { FlagHuntTarget(targetId, mapId, name, fateId, following: false); return; }
         var link = HuntRouteLegLink(leg, out var noPoint);
         FlagHuntTarget(targetId, mapId, name, fateId, following: false, link, noPoint);
@@ -360,6 +370,7 @@ public sealed partial class Plugin {
     }
 
     private void RestoreSkippedHuntRoute() {
+        huntRouteOwner.Act();
         huntRouteFollower.RestoreSkipped();
         huntRouteSignature = "";
         huntRouteNextCheck = 0;
@@ -369,6 +380,8 @@ public sealed partial class Plugin {
         huntRouteFollower.Reset();
         huntRouteClick.Reset();
         huntRouteFlaggedKey = huntRouteArrivalKey = null;
+        huntRouteOwner.Reset(); // 0.0.128.1: logout, login or another character: no flag until the next owner action
+        huntRouteAnnounce = false;
         huntRoutePendingTrigger = RouteChange.None;
         huntRouteSignature = "";
         huntRouteNextCheck = 0;
@@ -391,6 +404,7 @@ public sealed partial class Plugin {
         }
         if (state.Preferences is not { } preferences) return;
         var change = huntRouteFollower.ApplySite(preferences);
+        huntRouteOwner.Site(change); // 0.0.128.1: the first presence brings back the saved /hunts state; later changes are owner actions
         if (change == RouteChange.None) return;
         huntRoutePendingTrigger = change;
         huntRouteSignature = "";

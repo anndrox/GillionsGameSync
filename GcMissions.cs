@@ -85,6 +85,64 @@ internal static class GcMissionsPolicy {
     }
 }
 
+// 0.0.128.1 (owner log 12-10: the Timers detail re-read about 4 times a second, 26 identical lines in 6 s): a read is
+// logged (diagnostics, Dalamud log, sync log) only when it differs from the last one logged: window, moment, agent,
+// active, block, exception type or any slot. A kept capture always logs. A window opening (PostSetup) resets it, so each
+// visit logs its first read. Reading and keeping are unchanged; only the logging is gated. Framework thread only.
+internal sealed class GcMissionsLogGate {
+    private string? last;
+
+    internal bool Logs(GcMissionsWindow window, GcMissionsMoment moment, GcMissionsRead read, bool kept) {
+        var key = string.Create(CultureInfo.InvariantCulture,
+            $"{(int)window}|{(int)moment}|{read.Agent}|{read.Active}|{read.Block}|{read.Error}|{string.Join(' ', read.Supply)}|{string.Join(' ', read.Provisioning)}");
+        if (!kept && key == last) return false;
+        last = key;
+        return true;
+    }
+
+    internal void Reset() => last = null;
+}
+
+// 0.0.128.1 (owner 12-10: the Timers Supply & Provisioning popup, ContentsInfoDetail, lists all 11 rows while the supply
+// agent is inactive; PP 12-10): one AtkValue of that popup as the dump sees it. Type is the game's AtkValueType number;
+// Number holds an int, uint or bool; Text holds a string value's plain text.
+internal readonly record struct GcAtkValue(int Type, long Number, string? Text);
+
+// The popup's values as fixed tokens for the local sync log: a number stays a number; a text becomes "i<item row id>"
+// when it is exactly an item's name, else "s<length>" (the text itself never leaves); any other type is "t<type>".
+// Diagnostics only: it answers whether the rows (and which item ids) can be read from the popup itself.
+internal static class GcTimersDump {
+    internal const int MaxValues = 160;
+
+    internal static string[] Tokens(IReadOnlyList<GcAtkValue> values, Func<string, uint?> item) {
+        var tokens = new string[Math.Min(values.Count, MaxValues)];
+        for (var i = 0; i < tokens.Length; i++) tokens[i] = Token(values[i], item);
+        return tokens;
+    }
+
+    private static string Token(GcAtkValue value, Func<string, uint?> item) {
+        if (value.Text is { } text)
+            return item(text) is { } id ? string.Create(CultureInfo.InvariantCulture, $"i{id}") : string.Create(CultureInfo.InvariantCulture, $"s{text.Length}");
+        var type = value.Type & 0xF;
+        return type is 2 or 3 or 4 or 5 or 6
+            ? value.Number.ToString(CultureInfo.InvariantCulture)
+            : string.Create(CultureInfo.InvariantCulture, $"t{type}");
+    }
+}
+
+// Logs a diagnostic only when its key changed since the last one logged; Reset starts again. Framework thread only.
+internal sealed class GcChangeGate {
+    private string? last;
+
+    internal bool Changed(string key) {
+        if (key == last) return false;
+        last = key;
+        return true;
+    }
+
+    internal void Reset() => last = null;
+}
+
 // The kept capture for the logged-in character. Framework thread only; cleared on logout.
 internal static class GcMissionsStore {
     private static ulong keptFor;

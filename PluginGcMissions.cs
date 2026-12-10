@@ -18,5 +18,21 @@ public sealed partial class Plugin {
                 [.. slots.Select(slot => slot.ItemId)], [.. slots.Select(slot => slot.Quantity)], read.Error, read.Active),
         });
     }
+
+    // 0.0.128.1 (PP 12-10): local diagnostics only. A GrandCompany* window set up or closing, by addon name.
+    private void ReportGcAddon(string addon, string when) {
+        var line = $"Gillions GC missions: window {addon} {when}.";
+        RecordDiagnostic(line);
+        log.Information("{Line}", line);
+        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcAddon) { Route = new JournalGcAddon(addon, when) });
+    }
+
+    // The Timers Supply & Provisioning popup's values as fixed tokens (numbers, item ids, text lengths, types).
+    private void ReportGcValues(int count, string[] tokens) {
+        var line = $"Gillions GC missions: Timers popup values ({count}): {string.Join(" ", tokens)}";
+        RecordDiagnostic(line);
+        log.Information("{Line}", line);
+        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcValues) { Route = new JournalGcValues("ContentsInfoDetail", count, tokens) });
+    }
 }
 #endif

@@ -250,13 +250,33 @@ def check(files):
     need(follow.count('FlagHuntRouteLeg(') == 1 and 0 <= gated < follow.find('FlagHuntRouteLeg('), 'the automatic flag is behind the gate')
     # 0.0.127.1 (owner 12-08; PP ruling 12-08): the game flags a new target and the arrival itself, in contact or not, with
     # the Site's switch on or off, and never waits for a website flag (supersedes the 0.0.123 Site agreement and Reviewer D3).
-    need('var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);' in follow
+    need('var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, huntRouteAnnounce, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);' in follow
          and not any(word in '\n'.join(line.split('//')[0] for line in follow.split('\n'))
                      for word in ('LocalFlags', 'contact', 'huntRouteSiteWebsite', 'Sharing', 'HandBack', 'Website')),
          'the follower flags from local state only')
-    own = between(latch, 'internal static HuntFollowFlag Next(string current, bool arrived, ref string? flaggedKey, ref string? arrivalKey) {', '\n    }\n')
+    own = between(latch, 'internal static HuntFollowFlag Next(string current, bool arrived, bool announce, ref string? flaggedKey, ref string? arrivalKey) {', '\n    }\n')
     need('if (!arrived) return HuntFollowFlag.NewTarget;' in own and 'if (!arrived || arrivalKey == current) return HuntFollowFlag.None;' in own,
          'once per target, once on arrival')
+    # 0.0.128.1 (owner 12-09: a Hunt flag appeared on plugin load; PP ruling 12-09): the follower's own flag needs an owner
+    # action since load or login. A target recorded silently gets no arrival flag either.
+    need(0 <= own.find('if (!announce) { arrivalKey = current; return HuntFollowFlag.None; }') < own.find('if (!arrived) return HuntFollowFlag.NewTarget;'),
+         'a target recorded silently: no map now, no arrival flag later')
+    apply = between(glue, 'private void ApplyHuntRoute(HuntRouteResult result, RouteChange trigger, bool local) {', '\n    }\n')
+    need(0 <= apply.find('if (change == RouteChange.None) return;') < apply.find('huntRouteAnnounce = huntRouteOwner.TargetChanged(change);'),
+         'each new target takes its flag decision from the change that made it')
+    presence = between(glue, 'private void ApplyHuntRoutePresence(string json) {', '\n    }\n')
+    need(0 <= presence.find('huntRouteOwner.Site(change);') < presence.find('if (change == RouteChange.None) return;'),
+         'every presence with preferences reaches the latch, so the first one (the saved state) is not an action')
+    reset = between(glue, 'private void ResetHuntRouteFollower() {', '\n    }\n')
+    need('huntRouteOwner.Reset();' in reset and 'huntRouteAnnounce = false;' in reset, 'logout, login or another character starts again')
+    need(glue.count('huntRouteOwner.Act();') == 5 and all(
+        'huntRouteOwner.Act();' in between(glue, f'private void {name}(', '\n    }\n')
+        for name in ('ClickHuntTarget', 'SkipHuntTarget', 'MarkHuntTarget', 'FlagHuntRouteRow', 'RestoreSkippedHuntRoute')),
+         'owner actions: a row click, Skip, Mark only, a route-order flag and Restore')
+    need(page.count('huntRouteOwner.Act();') == 2
+         and 'huntRouteOwner.Act(); // 0.0.128.1: a bill-order row click is an owner action too\n#endif\n                FlagHuntTarget(target, map, name, fateId, following: false);' in page
+         and 'huntRouteOwner.Act(); // 0.0.128.1: a sighting row click is an owner action too' in page,
+         'every Hunts page row click is an owner action: the bill-order row and the sighting row too (Reviewer 1 nit 2)')
     need(0 <= plugin.find('if (!huntRouteHandBack.Accept(r.PlanRevision)) {') < plugin.find('HuntRouteOwnFlags.DropsWebsiteFlag(')
          < plugin.find('return opened;'), 'a website flag is dropped after the C2 check')
     # A live sighting the website holds for the followed target is the better point for the game's one flag.

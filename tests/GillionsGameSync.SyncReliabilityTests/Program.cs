@@ -227,6 +227,15 @@ await Case("T18 no secrets in the journal or the export", async () => {
                 [5061, 0, 5062, 5063, 5064, 5065, 5066, 5067, 5111, 5112, 5113, 9999], [2, 0, 3, 1, 1, 1, 1, 1, 10, 20, 1000, 5], null) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("supply", "open", true, false, false, [], [], null, false) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("player@example.com", "Bearer", false, false, false, [], [], "Bearer zz9xy8wv7") });
+            // 0.0.128.1: a GrandCompany* window opening or closing, and the Timers popup's values as fixed tokens.
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcAddon) { Route = new JournalGcAddon("GrandCompanySupplyList", "setup") });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcAddon) { Route = new JournalGcAddon("player@example.com", "Bearer zz9xy8wv7") });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcValues) {
+                Route = new JournalGcValues("ContentsInfoDetail", 300, ["3", "-1", "i5061", "s12", "t11", "Bearer zz9xy8wv7", "123456789012345678901", "player@example.com", "+5", " 7"]),
+            });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcValues) {
+                Route = new JournalGcValues("Bearer", 2, [.. Enumerable.Range(0, 200).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))]),
+            });
             zipPath = journal.Export(dir, new JournalHeader("1.0.31.20", "Stable", DateTime.UtcNow, "player@example.com", "Bearer zz9xy8wv7"));
         }
         using var zip = ZipFile.OpenRead(zipPath);
@@ -247,6 +256,12 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"supply\",\"when\":\"open\",\"agent\":true,\"active\":false,\"block\":false,\"kept\":false,\"items\":[],\"qty\":[]}")
             && text.Split('\n').Count(l => l.Contains("\"active\":")) == 1, "GC missions inactive line (active written only when false)");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"other\",\"when\":\"other\",\"agent\":false,\"block\":false,\"kept\":false,\"items\":[],\"qty\":[]}"), "GC missions free text must become fixed words");
+        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"GrandCompanySupplyList\",\"when\":\"setup\"}"), "GC addon line missing");
+        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"other\",\"when\":\"other\"}"), "GC addon free text must become fixed words");
+        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"ContentsInfoDetail\",\"n\":300,\"v\":[3,-1,\"i5061\",\"s12\",\"t11\",\"x\",\"x\",\"x\",\"x\",\"x\"]}"),
+            "GC values line missing (numbers as numbers, fixed tokens, anything else x)");
+        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"other\",\"n\":2,\"v\":[" + string.Join(",", Enumerable.Range(0, 160)) + "]}"),
+            "GC values: an unknown addon is other and at most 160 values are written");
         using var header = JsonDocument.Parse(new StreamReader(zip.GetEntry("header.json")!.Open()).ReadToEnd());
         Check(header.RootElement.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["channel", "dalamud", "exportedUtc", "game", "plugin", "schema", "selfCheck"]), "header keys");
         Check(header.RootElement.GetProperty("selfCheck").GetString() == "not yet", "header self-check without a check");
