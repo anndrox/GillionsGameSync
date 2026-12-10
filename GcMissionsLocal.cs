@@ -1,11 +1,17 @@
 #if GILLIONS_TEST_BUILD
 using System;
+using System.Collections.Generic;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Excel.Sheets;
+using Lumina.Text.ReadOnly;
 
 namespace GillionsGameSync;
 
@@ -25,13 +31,25 @@ internal sealed class GcMissionsLocal : IDisposable {
     private readonly IDataManager data;
     private readonly IClientState client;
     private readonly Action<GcMissionsWindow, GcMissionsMoment, GcMissionsRead, bool> report;
+    private readonly GcMissionsLogGate logGate = new(); // 0.0.128.1: log a read only when it changed
+    // 0.0.128.1 (PP 12-10): local diagnostics only. Every GrandCompany* window set up or closing (its name), and the
+    // Timers popup's values as fixed tokens (GcTimersDump), logged only when they change.
+    private const string GrandCompanyPrefix = "GrandCompany";
+    private readonly Action<string, string> reportAddon;
+    private readonly Action<int, string[]> reportValues;
+    private readonly GcChangeGate valuesGate = new();
+    private volatile Dictionary<string, uint>? itemNames;
+    private int itemNamesStarted;
     private bool disposed;
 
     internal GcMissionsLocal(IAddonLifecycle lifecycle, IFramework framework, IDataManager data, IClientState client,
-        Action<GcMissionsWindow, GcMissionsMoment, GcMissionsRead, bool> report) {
+        Action<GcMissionsWindow, GcMissionsMoment, GcMissionsRead, bool> report, Action<string, string> reportAddon, Action<int, string[]> reportValues) {
         this.lifecycle = lifecycle; this.framework = framework; this.data = data; this.client = client; this.report = report;
+        this.reportAddon = reportAddon; this.reportValues = reportValues;
         foreach (var kind in OpenEvents) lifecycle.RegisterListener(kind, Addons, OnOpen);
         lifecycle.RegisterListener(AddonEvent.PreFinalize, Addons, OnClose);
+        lifecycle.RegisterListener(AddonEvent.PostSetup, OnAnySetup);
+        lifecycle.RegisterListener(AddonEvent.PreFinalize, OnAnyClose);
         client.Logout += OnLogout;
     }
 
@@ -40,9 +58,75 @@ internal sealed class GcMissionsLocal : IDisposable {
     private bool Compatible() => data.GameData.Repositories.TryGetValue("ffxiv", out var game)
         && GcMissionsCompatibility.SupportsRuntime(game.Version);
 
-    private void OnOpen(AddonEvent _, AddonArgs args) {
+    private void OnOpen(AddonEvent kind, AddonArgs args) {
         if (disposed || !framework.IsInFrameworkUpdateThread) return;
-        Take(WindowOf(args.AddonName), GcMissionsMoment.Open);
+        if (kind == AddonEvent.PostSetup) { logGate.Reset(); valuesGate.Reset(); } // each visit logs its first read
+        var window = WindowOf(args.AddonName);
+        Take(window, GcMissionsMoment.Open);
+        if (window == GcMissionsWindow.Timers) Dump(args);
+    }
+
+    private void OnAnySetup(AddonEvent _, AddonArgs args) => Opened(args.AddonName, "setup");
+    private void OnAnyClose(AddonEvent _, AddonArgs args) => Opened(args.AddonName, "close");
+
+    private void Opened(string name, string when) {
+        if (disposed || !framework.IsInFrameworkUpdateThread || !name.StartsWith(GrandCompanyPrefix, StringComparison.Ordinal)) return;
+        try {
+            reportAddon(name, when);
+        } catch (Exception error) when (error is not OutOfMemoryException) {
+            // Diagnostics never break a window.
+        }
+    }
+
+    // The Timers popup's own values, read while it is set up or refreshing (framework thread, the addon is live).
+    private unsafe void Dump(AddonArgs args) {
+        try {
+            if (!client.IsLoggedIn || !Compatible()) return;
+            var unit = (AtkUnitBase*)args.Addon.Address;
+            if (unit == null || unit->AtkValues == null) return;
+            int count = unit->AtkValuesCount;
+            var values = new GcAtkValue[Math.Min(count, GcTimersDump.MaxValues)];
+            for (var i = 0; i < values.Length; i++) values[i] = ValueOf(unit->AtkValues + i);
+            var names = ItemNames();
+            var tokens = GcTimersDump.Tokens(values, name => names is not null && names.TryGetValue(name, out var id) ? id : null);
+            if (valuesGate.Changed(count + ":" + string.Join(',', tokens))) reportValues(count, tokens);
+        } catch (Exception error) when (error is not OutOfMemoryException) {
+            // Diagnostics never break a window.
+        }
+    }
+
+    private static unsafe GcAtkValue ValueOf(AtkValue* value) {
+        var type = (int)value->Type;
+        return (type & 0xF) switch {
+            2 => new(type, value->Bool ? 1 : 0, null),
+            3 => new(type, value->Int, null),
+            4 => new(type, value->Int64, null),
+            5 => new(type, value->UInt, null),
+            6 => new(type, unchecked((long)value->UInt64), null),
+            8 or 10 => new(type, 0, value->String.HasValue ? new ReadOnlySeStringSpan(value->String.AsSpan()).ExtractText() : ""),
+            9 => new(type, 0, value->WideString != null ? new string(value->WideString) : ""),
+            _ => new(type, 0, null),
+        };
+    }
+
+    // Item names to row ids, built once off the framework thread the first time the popup opens. Until it is ready a
+    // name is logged by length; the next refresh then logs the ids, since the tokens changed.
+    private Dictionary<string, uint>? ItemNames() {
+        if (itemNames is { } ready) return ready;
+        if (Interlocked.Exchange(ref itemNamesStarted, 1) == 0)
+            Task.Run(() => {
+                try {
+                    var map = new Dictionary<string, uint>(StringComparer.Ordinal);
+                    foreach (var row in data.GetExcelSheet<Item>()) {
+                        var name = row.Name.ExtractText();
+                        if (name.Length > 0) map.TryAdd(name, row.RowId);
+                    }
+                    itemNames = map;
+                } catch (Exception error) when (error is not OutOfMemoryException) {
+                    // No names: texts stay as lengths.
+                }
+            });
+        return null;
     }
 
     // Read once more as it closes, while the addon still exists; only an active agent's block is followed.
@@ -51,7 +135,10 @@ internal sealed class GcMissionsLocal : IDisposable {
         Take(WindowOf(args.AddonName), GcMissionsMoment.Open);
     }
 
-    private void OnLogout(int _, int __) => GcMissionsStore.Clear();
+    private void OnLogout(int _, int __) {
+        GcMissionsStore.Clear();
+        logGate.Reset();
+    }
 
     private void Take(GcMissionsWindow window, GcMissionsMoment moment) {
         try {
@@ -61,10 +148,11 @@ internal sealed class GcMissionsLocal : IDisposable {
             var read = Read();
             var capture = GcMissionsPolicy.Build(read, DateTime.UtcNow);
             var kept = capture is not null && GcMissionsStore.Offer(contentId, capture);
-            report(window, moment, read, kept);
+            if (logGate.Logs(window, moment, read, kept)) report(window, moment, read, kept);
         } catch (Exception error) when (error is not OutOfMemoryException) {
-            // A failed read keeps the last capture and is reported by type only.
-            report(window, moment, GcMissionsRead.Failed(error), false);
+            // A failed read keeps the last capture and is reported by type only (once until something changes).
+            var failed = GcMissionsRead.Failed(error);
+            if (logGate.Logs(window, moment, failed, false)) report(window, moment, failed, false);
         }
     }
 
@@ -91,6 +179,8 @@ internal sealed class GcMissionsLocal : IDisposable {
         disposed = true;
         foreach (var kind in OpenEvents) lifecycle.UnregisterListener(kind, Addons, OnOpen);
         lifecycle.UnregisterListener(AddonEvent.PreFinalize, Addons, OnClose);
+        lifecycle.UnregisterListener(AddonEvent.PostSetup, OnAnySetup);
+        lifecycle.UnregisterListener(AddonEvent.PreFinalize, OnAnyClose);
         client.Logout -= OnLogout;
         GcMissionsStore.Clear();
     }

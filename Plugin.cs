@@ -368,7 +368,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         appearanceCollector = new CharacterAppearanceCollector(clientState, objects, travelPlayerState, dataManager, marketConditions);
         desynthesisSource = new DesynthesisResultSource(addonLifecycle, gameGui, dataManager, framework, AuthorizeDesynthesisCapture, desynthesisQueue);
-        gcMissionsLocal = new GcMissionsLocal(addonLifecycle, framework, dataManager, clientState, ReportGcMissions);
+        gcMissionsLocal = new GcMissionsLocal(addonLifecycle, framework, dataManager, clientState, ReportGcMissions, ReportGcAddon, ReportGcValues);
 #endif
         fateLocal = new FateLocalView(pluginInterface,commands,clientState,travelPlayerState,dataManager,marketConditions,fateTable,framework);
 #if GILLIONS_TEST_BUILD
