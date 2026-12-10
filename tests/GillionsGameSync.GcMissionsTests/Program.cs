@@ -130,11 +130,22 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
         new(8, 0, "Bell Pepper"), new(40, 0, "Supply Missions"), new(10, 0, "Claro Walnut Sandals of Crafting"), new(9, 0, ""),
         new(7, 3, null), new(11, 0, null), new(0, 0, null), new(1, 0, null), new(8, 0, "bell pepper"), new(35, 12, null),
     ];
+    // 0.0.128.2 (PP 12-10; Reviewer 1 note): a 64-bit value outside the 32-bit range (it could be a content id) is its type only;
+    // a text token names its type: s (string), w (wide string), c (const string); an item name is i<id> whatever its type.
+    GcAtkValue[] wide = [
+        new(4, 0x0040000012345678, null), new(6, 4294967296, null), new(6, 4294967295, null), new(4, -2147483648, null),
+        new(4, -2147483649, null), new(36, 0x0040000012345678, null), new(4, 3000000000, null),
+        new(10, 0, "Requested"), new(9, 0, "Bell Pepper"), new(41, 0, "abc"), new(42, 0, "Qty."),
+    ];
+    var wideTokens = GcTimersDump.Tokens(wide, Item);
+    Check(wideTokens.SequenceEqual(["t4", "t6", "4294967295", "-2147483648", "t4", "t4", "3000000000", "c9", "i4787", "w3", "c4"]),
+        "dump: 64-bit values outside the 32-bit range are masked; text tokens carry their type; got " + string.Join(",", wideTokens));
     var tokens = GcTimersDump.Tokens(values, Item);
-    Check(tokens.SequenceEqual(["5", "-1", "42", "1", "0", "-7", "9", "i4787", "s15", "i36157", "s0", "t7", "t11", "t0", "t1", "s11", "12"]),
+    Check(tokens.SequenceEqual(["5", "-1", "42", "1", "0", "-7", "9", "i4787", "s15", "i36157", "w0", "t7", "t11", "t0", "t1", "s11", "12"]),
         "dump: numbers, bools, item names as ids, other text as its length, other types by type, the managed flag ignored; got " + string.Join(",", tokens));
     var many = Enumerable.Range(0, GcTimersDump.MaxValues + 40).Select(i => new GcAtkValue(3, i, null)).ToArray();
     Check(GcTimersDump.Tokens(many, Item).Length == GcTimersDump.MaxValues, "dump: capped at MaxValues");
+    Check(GcTimersDump.MaxValues == 400, "dump: the cap is 400 (the popup has 313 values; owner log 12-10)");
     Check(GcTimersDump.Tokens([], Item).Length == 0, "dump: no values, no tokens");
     Check(!GcTimersDump.Tokens([new(8, 0, "player@example.com")], Item).Any(t => t.Contains('@')), "dump: text never leaves as text");
     var gate = new GcChangeGate();

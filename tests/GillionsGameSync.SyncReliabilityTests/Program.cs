@@ -231,10 +231,10 @@ await Case("T18 no secrets in the journal or the export", async () => {
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcAddon) { Route = new JournalGcAddon("GrandCompanySupplyList", "setup") });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcAddon) { Route = new JournalGcAddon("player@example.com", "Bearer zz9xy8wv7") });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcValues) {
-                Route = new JournalGcValues("ContentsInfoDetail", 300, ["3", "-1", "i5061", "s12", "t11", "Bearer zz9xy8wv7", "123456789012345678901", "player@example.com", "+5", " 7"]),
+                Route = new JournalGcValues("ContentsInfoDetail", 300, ["3", "-1", "i5061", "s12", "t11", "Bearer zz9xy8wv7", "123456789012345678901", "player@example.com", "+5", " 7", "w3", "c7", "q5"]),
             });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcValues) {
-                Route = new JournalGcValues("Bearer", 2, [.. Enumerable.Range(0, 200).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))]),
+                Route = new JournalGcValues("Bearer", 2, [.. Enumerable.Range(0, 500).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))]),
             });
             zipPath = journal.Export(dir, new JournalHeader("1.0.31.20", "Stable", DateTime.UtcNow, "player@example.com", "Bearer zz9xy8wv7"));
         }
@@ -258,10 +258,10 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"other\",\"when\":\"other\",\"agent\":false,\"block\":false,\"kept\":false,\"items\":[],\"qty\":[]}"), "GC missions free text must become fixed words");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"GrandCompanySupplyList\",\"when\":\"setup\"}"), "GC addon line missing");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"other\",\"when\":\"other\"}"), "GC addon free text must become fixed words");
-        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"ContentsInfoDetail\",\"n\":300,\"v\":[3,-1,\"i5061\",\"s12\",\"t11\",\"x\",\"x\",\"x\",\"x\",\"x\"]}"),
+        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"ContentsInfoDetail\",\"n\":300,\"v\":[3,-1,\"i5061\",\"s12\",\"t11\",\"x\",\"x\",\"x\",\"x\",\"x\",\"w3\",\"c7\",\"x\"]}"),
             "GC values line missing (numbers as numbers, fixed tokens, anything else x)");
-        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"other\",\"n\":2,\"v\":[" + string.Join(",", Enumerable.Range(0, 160)) + "]}"),
-            "GC values: an unknown addon is other and at most 160 values are written");
+        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"other\",\"n\":2,\"v\":[" + string.Join(",", Enumerable.Range(0, 400)) + "]}"),
+            "GC values: an unknown addon is other and at most 400 values are written");
         using var header = JsonDocument.Parse(new StreamReader(zip.GetEntry("header.json")!.Open()).ReadToEnd());
         Check(header.RootElement.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["channel", "dalamud", "exportedUtc", "game", "plugin", "schema", "selfCheck"]), "header keys");
         Check(header.RootElement.GetProperty("selfCheck").GetString() == "not yet", "header self-check without a check");

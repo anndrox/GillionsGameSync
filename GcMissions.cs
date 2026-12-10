@@ -109,10 +109,13 @@ internal sealed class GcMissionsLogGate {
 internal readonly record struct GcAtkValue(int Type, long Number, string? Text);
 
 // The popup's values as fixed tokens for the local sync log: a number stays a number; a text becomes "i<item row id>"
-// when it is exactly an item's name, else "s<length>" (the text itself never leaves); any other type is "t<type>".
-// Diagnostics only: it answers whether the rows (and which item ids) can be read from the popup itself.
+// when it is exactly an item's name, else its type letter and length (the text itself never leaves); any other type is
+// "t<type>". Diagnostics only: it answers whether the rows (and which item ids) can be read from the popup itself.
+// 0.0.128.2 (owner log 12-10: the popup holds 313 values, and the 160 cap cut it before the rows; PP 12-10): the cap is 400;
+// a text token names its type, s (string), w (wide string) or c (const string); and a 64-bit value outside the 32-bit
+// range is its type only, since it could be a content id (Reviewer 1's 0.0.128.1 note).
 internal static class GcTimersDump {
-    internal const int MaxValues = 160;
+    internal const int MaxValues = 400;
 
     internal static string[] Tokens(IReadOnlyList<GcAtkValue> values, Func<string, uint?> item) {
         var tokens = new string[Math.Min(values.Count, MaxValues)];
@@ -121,9 +124,12 @@ internal static class GcTimersDump {
     }
 
     private static string Token(GcAtkValue value, Func<string, uint?> item) {
-        if (value.Text is { } text)
-            return item(text) is { } id ? string.Create(CultureInfo.InvariantCulture, $"i{id}") : string.Create(CultureInfo.InvariantCulture, $"s{text.Length}");
         var type = value.Type & 0xF;
+        if (value.Text is { } text)
+            return item(text) is { } id ? string.Create(CultureInfo.InvariantCulture, $"i{id}")
+                : string.Create(CultureInfo.InvariantCulture, $"{(type == 9 ? 'w' : type == 10 ? 'c' : 's')}{text.Length}");
+        if ((type == 4 && value.Number is < int.MinValue or > uint.MaxValue) || (type == 6 && unchecked((ulong)value.Number) > uint.MaxValue))
+            return string.Create(CultureInfo.InvariantCulture, $"t{type}");
         return type is 2 or 3 or 4 or 5 or 6
             ? value.Number.ToString(CultureInfo.InvariantCulture)
             : string.Create(CultureInfo.InvariantCulture, $"t{type}");

@@ -36,7 +36,7 @@ internal sealed record JournalRouteReport(long Revision, RouteChangeWord Reason)
 // requested quantities only (slot order; 8 supply then 3 provisioning); an exception type name, never its message.
 internal sealed record JournalGcMissions(string Window, string Moment, bool Agent, bool Block, bool Kept, uint[] Items, int[] Quantities, string? Error, bool Active = true) : JournalFact;
 // Testing 0.0.128.1 (PP 12-10): a GrandCompany* window set up or closing (its addon name only), and the Timers Supply &
-// Provisioning popup's values as fixed tokens (GcTimersDump): numbers, "i<item id>", "s<length>", "t<type>".
+// Provisioning popup's values as fixed tokens (GcTimersDump): numbers, "i<item id>", "s/w/c<length>" (0.0.128.2: by text type), "t<type>".
 internal sealed record JournalGcAddon(string Addon, string When) : JournalFact;
 internal sealed record JournalGcValues(string Addon, int Count, string[] Tokens) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
@@ -96,8 +96,8 @@ internal static class Journal {
     // 0.0.128.1: a GrandCompany* addon name or the Timers detail popup; anything else is "other".
     private static readonly Regex AddonPattern = new("^(GrandCompany[A-Za-z0-9]{0,40}|ContentsInfoDetail)$", RegexOptions.CultureInvariant);
     private static readonly Regex NumberToken = new("^-?[0-9]{1,19}$", RegexOptions.CultureInvariant);
-    private static readonly Regex FixedToken = new("^[ist][0-9]{1,10}$", RegexOptions.CultureInvariant);
-    private const int GcValuesMax = 160;
+    private static readonly Regex FixedToken = new("^[iscwt][0-9]{1,10}$", RegexOptions.CultureInvariant);
+    private const int GcValuesMax = 400; // 0.0.128.2: the popup holds 313 values
     internal static string SafeAddon(string? name) => name is not null && AddonPattern.IsMatch(name) ? name : "other";
     // Release B: a .NET exception type name only (never a message), and a component name from the registry only.
     private static readonly Regex ErrorTypePattern = new("^[A-Z][A-Za-z0-9]{0,54}Exception$", RegexOptions.CultureInvariant);
