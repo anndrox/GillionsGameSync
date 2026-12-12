@@ -16,6 +16,9 @@
     <GillionsPublicBaseUrl Condition="'$(GillionsPublicBaseUrl)' == ''">https://gillions.app</GillionsPublicBaseUrl>
     <GillionsRepositoryUrl Condition="'$(GillionsRepositoryUrl)' == ''">https://github.com/anndrox/GillionsGameSync</GillionsRepositoryUrl>
     <GillionsStableIconUrl Condition="'$(GillionsStableIconUrl)' == ''">https://raw.githubusercontent.com/anndrox/GillionsGameSync/main/assets/GillionsGameSync-icon-v4.png</GillionsStableIconUrl>
+    <!-- XivpfContributionUrl is a build guard only, not where Party Finder listings go. Both builds check it equals
+         GillionsPartyFinderContributor.Endpoint, then send to SessionEndpoint(the paired origin): gillions.app for a
+         Stable pairing, test.gillions.app for Testing. Changing it alone turns PF contribution off (PP 12-12). -->
     <XivpfContributionUrl Condition="'$(XivpfContributionUrl)' == '' and '$(GillionsTestBuild)' != 'true'">https://test.gillions.app/api/game-sync/party-finder/contribute</XivpfContributionUrl>
     <XivpfContributionUrl Condition="'$(XivpfContributionUrl)' == '' and '$(GillionsTestBuild)' == 'true'">https://test.gillions.app/api/game-sync/party-finder/contribute</XivpfContributionUrl>
     <RepositoryUrl>$(GillionsRepositoryUrl)</RepositoryUrl>
