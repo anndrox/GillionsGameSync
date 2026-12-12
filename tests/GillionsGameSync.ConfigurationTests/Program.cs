@@ -84,6 +84,7 @@ await DeviceRevocationPackagedTests.RunAsync(pluginAssembly);
 var nativeCapabilities = pluginAssembly.GetType("GillionsGameSync.FateLocalView") is not null;
 FatePackagedTests.Run(pluginAssembly,testingProduct,fixturePath);
 PermissionPackagedTests.Run(pluginAssembly);
+GcDiagnosticsPackagedTests.Run(pluginAssembly, testingProduct);
 MapFlagPackagedTests.Run(pluginAssembly);
 await PersonalUploadAndPairingPackagedTests.Run(pluginAssembly, testingProduct);
 DutyPausePackagedTests.Run(pluginAssembly);
