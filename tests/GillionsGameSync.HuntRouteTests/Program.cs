@@ -121,15 +121,17 @@ Case("P1 the standard fares in the synthetic world", () => {
     Check(world.Standard(10, 30) == 300, "relay: 100 + 100 + 100");
 });
 
-Case("P2 a region is finished before the route jumps, even when another region's zone is nearer next", () => {
-    // Territory 22 (region B) is the cheapest teleport from 11, cheaper than 12 in the player's own region.
+Case("P2 (0.0.128.3) regions no longer go in blocks: a cheaper zone in another region comes first; a region met again is a new group", () => {
+    // Territory 22 (region B) is the cheapest teleport from 11, cheaper than 10 and 12 in the player's own region.
     Check(world.Standard(11, 22) < world.Standard(11, 12) && world.Standard(11, 22) < world.Standard(11, 10), "the setup: B is nearer next");
     var plan = HuntRoutePlanner.Plan(Input(new(11, 111, new(10, 10)),
         [Stop("a10", 10, (12, 12)), Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)), Stop("b22", 22, (12, 12)), Stop("b21", 21, (12, 12))]));
-    var regions = plan.Legs.Select(leg => leg.Stop.Key[0]).ToArray();
-    Check(new string(regions) is "aaabb", "regions visited in blocks: " + Order(plan));
+    Check(new string(plan.Legs.Select(leg => leg.Stop.Key[0]).ToArray()) is "abaab", "cheapest first, across regions: " + Order(plan));
     Check(plan.Legs[0].Stop.Key == "a11" && plan.Legs[0].Fare == RouteFare.Here && plan.Legs[0].Gil == 0, "starts where the player is, by air: " + Order(plan));
-    Check(plan.Groups.Length == 2 && plan.Groups[0].Label == "Region A" && plan.Groups[1].Label == "Region B" && plan.Groups.Sum(g => g.Stops) == 5, "two zone groups");
+    Check(plan.Groups.Select(g => g.Label).SequenceEqual(["Region A", "Region B", "Region A", "Region B"]) && plan.Groups.Sum(g => g.Stops) == 5,
+        "a group per run of one region: " + string.Join(", ", plan.Groups.Select(g => g.Label)));
+    Check(plan.Groups.Select(g => g.Gil).SequenceEqual([0, 104, 280, 623]), "each group's fares from 11: " + string.Join(", ", plan.Groups.Select(g => g.Gil)));
+    Check(plan.Legs.Select(leg => leg.Group).SequenceEqual([0, 1, 2, 2, 3]), "each leg names its own group: " + string.Join(" ", plan.Legs.Select(leg => leg.Group)));
     Check(plan.Exact, "small plan is exact");
 });
 
@@ -158,6 +160,72 @@ Case("P5 a zone is entered at the aetheryte that makes the whole zone cheapest",
     // Territory 11 has aetherytes 2 at (10,10) and 7 at (30,30); the stops sit by aetheryte 7.
     var plan = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("n", 11, (29, 29)), Stop("m", 11, (31, 31))]));
     Check(plan.Legs[0].Entry?.Id == 7 && plan.Legs[1].Fare == RouteFare.Here, "entry 7 then fly: " + plan.Legs[0].Entry?.Id);
+});
+
+// ---- 0.0.128.3 (owner 12-11, Forgejo #1274, "Cheapest from here"): zones by their teleport fare from where you stand ----
+string Fares(HuntRoutePlan plan) => string.Join(" ", plan.Legs.Where(leg => leg.Entry is not null || leg.Fare != RouteFare.Here || leg == plan.Legs[0])
+    .Select(leg => $"{leg.Stop.Key}:{leg.Fare}:{leg.Gil}"));
+
+Case("O1 zones go from the cheapest teleport from where you stand to the most expensive; regions don't block", () => {
+    // From 11: 22 (region B) 104, 10 and 12 140 each (a tie, by zone name), 21 (region B, far) 623.
+    Check(world.Standard(11, 22) == 104 && world.Standard(11, 10) == 140 && world.Standard(11, 12) == 140 && world.Standard(11, 21) == 623, "the setup's fares");
+    var plan = HuntRoutePlanner.Plan(Input(new(11, 111, new(10, 10)),
+        [Stop("a10", 10, (12, 12)), Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)), Stop("b22", 22, (12, 12)), Stop("b21", 21, (12, 12))]));
+    Check(Order(plan) == "a11 b22 a10 a12 b21", "Here, then by fare from 11: " + Fares(plan));
+    Check(plan.Legs[0].Fare == RouteFare.Here && plan.Legs[0].Gil == 0, "starts where the player is, by air");
+    Check(plan.Legs.Skip(1).Select(leg => leg.Gil).SequenceEqual([104, 140, 140, 623]), "each zone's fare is its fare from 11: " + Fares(plan));
+    Check(plan.Legs.Skip(1).All(leg => leg.Fare == RouteFare.Estimate && leg.Entry is not null), "each a teleport from here");
+    // The total is the route as travelled, re-sorted after each teleport: 11, then 22 (104), 12 (136 from 22), 10 (180 from 12), 21 (651 from 10).
+    Check(world.Standard(22, 12) < world.Standard(22, 10) && world.Standard(22, 10) < world.Standard(22, 21) && world.Standard(12, 10) < world.Standard(12, 21), "the chain's picks");
+    int travelled = world.Standard(11, 22)!.Value + world.Standard(22, 12)!.Value + world.Standard(12, 10)!.Value + world.Standard(10, 21)!.Value;
+    Check(plan.Gil == travelled, $"gil as travelled {travelled}, got {plan.Gil}");
+    // The follower's score is the same route in gil-equivalents: its gil plus 10 per second (one aetheryte per zone here, so
+    // the travelled route's seconds are the list's).
+    Check(Math.Abs(plan.Score - (travelled + HuntRoutePlanner.GilPerSecond * plan.Seconds)) < 1e-6, $"score {plan.Score:F1} = gil + 10/s");
+    Check(plan.Exact, "a sort is exact");
+});
+
+Case("O2 after a teleport the remaining zones re-sort by fare from the new zone", () => {
+    // a11 killed; the player teleports to 22 (b22's zone): from 22, 12 is 136 and 10 is 144, so 12 now comes before 10.
+    var plan = HuntRoutePlanner.Plan(Input(new(22, 122, new(10, 10)),
+        [Stop("a10", 10, (12, 12)), Stop("a12", 12, (12, 12)), Stop("b22", 22, (12, 12)), Stop("b21", 21, (12, 12))]));
+    Check(Order(plan) == "b22 a12 a10 b21", "Here, then by fare from 22: " + Fares(plan));
+    Check(plan.Legs.Skip(1).Select(leg => leg.Gil).SequenceEqual([world.Standard(22, 12), world.Standard(22, 10), world.Standard(22, 21)]), "fares from 22: " + Fares(plan));
+});
+
+Case("O3 equal fares: by zone name, then territory and map (never the stop key)", () => {
+    // 10 and 12 are both 140 from 11. Named so that the name order is not the territory or key order.
+    RouteStop Named(string key, uint territory, string zone) => new(key, (uint)key.GetHashCode() & 0xFFFF, key, zone, territory, territory + 100, [new(12, 12)], false);
+    var plan = HuntRoutePlanner.Plan(Input(new(11, 111, null), [Named("a", 10, "Zzz"), Named("b", 12, "Aaa")]));
+    Check(Order(plan) == "b a", "Aaa (12) before Zzz (10): " + Fares(plan));
+    var same = HuntRoutePlanner.Plan(Input(new(11, 111, null), [Named("b", 12, "Same"), Named("a", 10, "Same")]));
+    Check(Order(same) == "a b", "same name: territory 10 before 12: " + Fares(same));
+});
+
+Case("O4 a zone with no fare goes last, after every priced zone; a free teleport is 0 and goes first", () => {
+    // Territory 40 is on relay 2, which has no relay row: no fare.
+    var unknownPlaces = new Dictionary<uint, TelepoPlace>(places) { [40] = new(60, 60, 0, 2) };
+    var unknownWorld = new TeleportFares(unknownPlaces, relays);
+    Check(unknownWorld.Standard(11, 40) is null && unknownWorld.Region(40) is not null, "the setup: 40 is routable with no fare");
+    var input = Input(new(11, 111, null), [Stop("x40", 40, (12, 12)), Stop("a12", 12, (12, 12)), Stop("b21", 21, (12, 12)), Stop("a10", 10, (12, 12))], free: 3)
+        with { Fares = unknownWorld, Aetherytes = [.. aetherytes, Aeth(9, 40, 10, 10)] };
+    var plan = HuntRoutePlanner.Plan(input);
+    Check(Order(plan) == "a12 a10 b21 x40", "free 12 first, priced next, no fare last: " + Fares(plan));
+    Check(plan.Legs[0].Fare == RouteFare.Free && plan.Legs[^1].Fare == RouteFare.Unknown && plan.UnknownFares == 1, "fares: " + Fares(plan));
+});
+
+Case("O5 PlanAll: the player's own map is first even when a free teleport is also 0", () => {
+    // Aetheryte 1 (territory 10, "Zone 10", before "Zone 11" by name) is free; the player stands in 11.
+    var plan = HuntRoutePlanner.PlanAll(Input(new(11, 111, new(10, 10)), [Stop("a10", 10, (12, 12)), Stop("a11", 11, (11, 11))], free: 1), TimeSpan.FromSeconds(1));
+    Check(Order(plan) == "a11 a10" && plan.Legs[0].Fare == RouteFare.Here && plan.Legs[1].Fare == RouteFare.Free, "Here, then free: " + Fares(plan));
+});
+
+Case("O6 inside a zone the targets keep the shortest flying order, and a zone's targets stay together", () => {
+    // Three targets in 12 along a line, one in 10: 12 is a tie with 10 from 11, so by name 10 ("Zone 10") goes first.
+    var plan = HuntRoutePlanner.Plan(Input(new(11, 111, null),
+        [Stop("c", 12, (30, 10)), Stop("a", 12, (12, 10)), Stop("b", 12, (20, 10)), Stop("z", 10, (12, 12))]));
+    Check(Order(plan) == "z a b c", "zone 10, then 12 from its aetheryte at (10,10) outwards: " + Order(plan));
+    Check(plan.Legs[2].Fare == RouteFare.Here && plan.Legs[3].Fare == RouteFare.Here, "one teleport into 12, then fly");
 });
 
 Case("P6 the in-zone order is the shortest open path (Held-Karp against brute force)", () => {
@@ -201,11 +269,13 @@ Case("P7 ninety stops over five regions: every stop once, inside the 50 ms budge
     clock.Stop();
     Check(plan.Legs.Select(leg => leg.Stop.Key).Order().SequenceEqual(stops.Select(s => s.Key)), "every stop exactly once");
     Check(clock.Elapsed < TimeSpan.FromMilliseconds(150), $"planning took {clock.Elapsed.TotalMilliseconds:F1} ms");
-    // 0.0.125: the stops on the player's map (territory 3, map 103) come first; after them each region is one block.
+    // 0.0.125: the stops on the player's map (territory 3, map 103) come first. 0.0.128.3: after them, each zone is entered
+    // once, cheapest teleport from territory 3 first.
     int here = plan.Legs.TakeWhile(leg => leg.Stop.TerritoryId == 3 && leg.Stop.MapId == 103).Count();
     Check(here == stops.Count(s => s.TerritoryId == 3) && here > 0, $"the {here} stops on the player's map come first");
-    var regions = plan.Legs.Skip(here).Select(leg => bigPlaces[leg.Stop.TerritoryId].Expansion).ToArray();
-    Check(regions.Zip(regions.Skip(1)).Count(pair => pair.First != pair.Second) == 4, "after them, each of the five regions is one block");
+    var teleports = plan.Legs.Skip(here).Where(leg => leg.Fare != RouteFare.Here).ToArray();
+    Check(teleports.Length == 24 && teleports.Select(leg => leg.Stop.TerritoryId).Distinct().Count() == 24, "each of the other 24 zones entered once");
+    Check(teleports.Zip(teleports.Skip(1)).All(pair => pair.First.Gil <= pair.Second.Gil), "fares from territory 3 ascending");
     Check(Order(HuntRoutePlanner.Plan(input)) == Order(plan), "the same input gives the same route");
     Console.WriteLine($"     90 stops: {clock.Elapsed.TotalMilliseconds:F1} ms, exact {plan.Exact}, {plan.Gil} gil, {plan.Seconds / 60:F0} min");
 });
@@ -679,9 +749,12 @@ Case("R1 the 12-06 19:08Z case: in Coerthas with Klythios open the route keeps K
     Check(change == RouteChange.Finished && plan.Legs[0].Stop.TerritoryId == 1189, "the next target is in Yak T'el, not Coerthas: " + Route(plan));
 });
 
-Case("R2 cross-region bills from Thavnair: Ilsabard is finished before the jump to Yanxia (the Namai teleport)", () => {
+Case("R2 cross-region bills from Thavnair: Thavnair first, then the cheapest teleport from there (0.0.128.3: Yanxia before Garlemald)", () => {
     // The design's example (DESIGN-LOCAL-HUNT-ROUTING 12-05): the old picker sent the owner from Thavnair to Namai for a
-    // 617-gil teleport with hunts still open nearby.
+    // 617-gil teleport with hunts still open nearby. Thavnair's own targets still come first. Until 0.0.128.2 Ilsabard was
+    // then finished as a block (Garlemald); the owner's 12-11 rule ("Cheapest from here", Forgejo #1274) takes Yanxia,
+    // the cheaper teleport from Thavnair (1,029 against Garlemald's 1,221).
+    Check(fares.Standard(957, 614) == 1029 && fares.Standard(957, 958) == 1221, "the fares from Thavnair");
     const string pisaca = "14:218:1:588", kacchapa = "14:219:1:589", almasty = "14:218:4:605", bear = "14:219:4:606";
     const string minobi = "7:128:0:424", beetle = "7:129:0:425";
     var all = new[] { pisaca, kacchapa, almasty, bear, minobi, beetle };
@@ -689,8 +762,8 @@ Case("R2 cross-region bills from Thavnair: Ilsabard is finished before the jump 
     var plan = Follow(follower, Scenario(957, 696, (10.97, 22.22), all), RouteChange.None, out var change);
     Console.WriteLine("  R2 at The Great Work: " + Route(plan));
     Check(change == RouteChange.Start && plan.Legs[0].Stop.TerritoryId == 957 && plan.Legs[0].Fare == RouteFare.Here, "a Thavnair target first, by air: " + Route(plan));
-    Check(plan.Legs.Select(leg => leg.Stop.TerritoryId).SequenceEqual([957u, 957u, 958u, 958u, 614u, 614u]), "Thavnair, Garlemald, then Yanxia: " + Route(plan));
-    Check(plan.Groups.Select(g => g.Label).SequenceEqual(["Ilsabard", "Othard"]), "two region blocks: " + string.Join(", ", plan.Groups.Select(g => g.Label)));
+    Check(plan.Legs.Select(leg => leg.Stop.TerritoryId).SequenceEqual([957u, 957u, 614u, 614u, 958u, 958u]), "Thavnair, Yanxia, then Garlemald: " + Route(plan));
+    Check(plan.Groups.Select(g => g.Label).SequenceEqual(["Ilsabard", "Othard", "Ilsabard"]), "a group per region run: " + string.Join(", ", plan.Groups.Select(g => g.Label)));
     Check(plan.Legs.Count(leg => leg.Stop.Zone == "Yanxia" && leg.Entry is not null) == 1, "one teleport into Yanxia");
     var first = follower.Current!;
     Check(!follower.Observe(696, 696), "arrived");
@@ -700,7 +773,7 @@ Case("R2 cross-region bills from Thavnair: Ilsabard is finished before the jump 
     left = [almasty, bear, minobi, beetle];
     plan = Follow(follower, Scenario(957, 696, (20.0, 20.0), left), RouteChange.Bill, out change);
     Console.WriteLine("  R2 Thavnair done: " + Route(plan));
-    Check(change == RouteChange.Finished && plan.Legs[0].Stop.TerritoryId == 958, "Garlemald next, not Yanxia: " + Route(plan));
+    Check(change == RouteChange.Finished && plan.Legs[0].Stop.TerritoryId == 614 && plan.Legs[0].Gil == 1029, "Yanxia next, the cheaper teleport: " + Route(plan));
 });
 
 Case("R3 the 12-06 23:02Z case: Lesser Apollyon finished in Kozama'uka; the next target is in Kozama'uka, not Living Memory", () => {
@@ -724,9 +797,11 @@ Case("R3 the 12-06 23:02Z case: Lesser Apollyon finished in Kozama'uka; the next
         Check(plan.Score <= before.Score + 1e-6, $"at {at}: no dearer than before ({plan.Score:F1} against {before.Score:F1})");
     }
     var old = HuntRoutePlanner.PlanAll(Scenario(1188, 858, (32.33, 25.58), open), TimeSpan.FromSeconds(1));
-    Console.WriteLine("  R3 0.0.124 at Many Fires: " + Route(old));
-    Console.WriteLine("  R3 0.0.125 at Many Fires: " + Route(HuntRoutePlanner.Plan(Scenario(1188, 858, (32.33, 25.58), open), TimeSpan.FromSeconds(1))));
-    Check(old.Legs[0].Stop.Key == brownie, "the fixture reproduces 0.0.124's choice: " + Route(old));
+    Console.WriteLine("  R3 PlanAll at Many Fires: " + Route(old));
+    Console.WriteLine("  R3 Plan at Many Fires: " + Route(HuntRoutePlanner.Plan(Scenario(1188, 858, (32.33, 25.58), open), TimeSpan.FromSeconds(1))));
+    // 0.0.124 chose Brownie here (the region blocks). 0.0.128.3 has no region blocks, and Kozama'uka is the cheapest teleport
+    // from Kozama'uka, so even PlanAll, without 0.0.125's own-map split, starts in Kozama'uka.
+    Check(old.Legs[0].Stop.Key != brownie && old.Legs[0].Stop.TerritoryId == 1188, "0.0.124's choice can't come back: " + Route(old));
     // The finish itself, through the follower: Lesser Apollyon pinned, then 3/3.
     var follower = new HuntRouteFollower();
     follower.Pin(apollyon);
@@ -737,6 +812,20 @@ Case("R3 the 12-06 23:02Z case: Lesser Apollyon finished in Kozama'uka; the next
     plan2 = Follow(follower, Scenario(1188, 858, (32.33, 25.58), open), RouteChange.Bill, out change);
     Check(change == RouteChange.Finished && plan2.Legs[0].Stop.TerritoryId == 1188 && follower.Pinned is null,
         "finished: the next target is in Kozama'uka: " + Route(plan2));
+});
+
+Case("O7 real game data: from The Great Work every zone's fare is at least the one before (the owner's 12-11 screenshot rule)", () => {
+    var keys = scenarioRoot.GetProperty("targets").EnumerateObject().Select(p => p.Name).ToArray();
+    foreach (var (territory, map, at) in new (uint, uint, (double, double))[] { (957, 696, (10.97, 22.22)), (155, 53, (19.7, 26.0)), (1188, 858, (32.33, 25.58)) }) {
+        var plan = HuntRoutePlanner.Plan(Scenario(territory, map, at, keys), TimeSpan.FromSeconds(1));
+        var firsts = plan.Legs.Where(leg => leg.Fare != RouteFare.Here).ToArray(); // each zone's teleport leg
+        Check(firsts.Length > 3, "several zones");
+        var priced = firsts.TakeWhile(leg => leg.Fare != RouteFare.Unknown).Select(leg => leg.Gil!.Value).ToArray();
+        Check(priced.Zip(priced.Skip(1)).All(pair => pair.First <= pair.Second), $"ascending from {territory}: " + string.Join(" ", priced));
+        Check(firsts.SkipWhile(leg => leg.Fare != RouteFare.Unknown).All(leg => leg.Fare == RouteFare.Unknown), "no-fare zones last");
+        Check(plan.Legs.Select(leg => (leg.Stop.TerritoryId, leg.Stop.MapId)).Distinct().Count() == firsts.Length + (plan.Legs[0].Fare == RouteFare.Here ? 1 : 0),
+            "each zone entered once, its targets together");
+    }
 });
 
 Case("P12 a Hunt row click, by (TargetId, MapId): a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3; 0.0.127)", () => {
@@ -902,17 +991,17 @@ Case("K4 offline, one click gives one map: right after a pin the follower's Curr
 });
 
 // ---- 0.0.127 Hunts page headings (PP 12-08): one plain heading per zone, never the planner's region groups ----
-Case("Z1 the R2 route is headed by zone (Thavnair, Garlemald, Yanxia), not by its two region blocks (Ilsabard, Othard)", () => {
+Case("Z1 the R2 route is headed by zone (Thavnair, Yanxia, Garlemald), not by its region groups (Ilsabard, Othard, Ilsabard)", () => {
     var plan = HuntRoutePlanner.Plan(Scenario(957, 696, (10.97, 22.22),
         "14:218:1:588", "14:219:1:589", "14:218:4:605", "14:219:4:606", "7:128:0:424", "7:129:0:425"));
-    Check(plan.Groups.Select(g => g.Label).SequenceEqual(["Ilsabard", "Othard"]), "the planner's groups: " + string.Join(", ", plan.Groups.Select(g => g.Label)));
+    Check(plan.Groups.Select(g => g.Label).SequenceEqual(["Ilsabard", "Othard", "Ilsabard"]), "the planner's groups: " + string.Join(", ", plan.Groups.Select(g => g.Label)));
     string[] zones = [.. plan.Legs.Select(leg => leg.Stop.Zone)];
     string[] tips = [.. plan.Legs.Select(leg => $"{leg.Stop.Key} {leg.Fare}")];
     var headings = HuntListHeadings.Runs(zones, tips);
-    Check(headings.Select(h => h.Label).SequenceEqual(["Thavnair", "Garlemald", "Yanxia"]), "zone headings: " + string.Join(", ", headings.Select(h => h.Label)));
+    Check(headings.Select(h => h.Label).SequenceEqual(["Thavnair", "Yanxia", "Garlemald"]), "zone headings: " + string.Join(", ", headings.Select(h => h.Label)));
     Check(headings.Select(h => h.Row).SequenceEqual([0, 2, 4]), "each heading opens its zone's first row");
     Check(headings.All(h => h.Tooltip == tips[h.Row]), "each tooltip is the zone's first row's (how you reach that zone)");
-    Check(headings[1].Tooltip.EndsWith(" Estimate") || headings[1].Tooltip.EndsWith(" Quote"), "Garlemald is reached by a teleport: " + headings[1].Tooltip);
+    Check(headings[1].Tooltip.EndsWith(" Estimate") || headings[1].Tooltip.EndsWith(" Quote"), "Yanxia is reached by a teleport: " + headings[1].Tooltip);
 });
 
 Case("Z2 a zone the route comes back to is headed again, in route order, never merged with its first visit", () => {
