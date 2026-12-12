@@ -5,6 +5,8 @@ using Dalamud.Plugin.Services;
 // Stable 1.0.31.22 (Reviewer 1, PP 12-12): the GC missions window and Timers-values traces are diagnostics.
 // Stable writes neither (no Dalamud log line, no diagnostic line, no journal entry) unless diagnostic recording
 // is on; Testing always records. Recording on in Stable must write both, so the gate is not simply closed.
+// Recording on: 4 log calls (RecordDiagnostic logs its own "[Gillions diagnostics]" line, then each report its line)
+// and 2 diagnostic lines (R1 12-12).
 internal static class GcDiagnosticsPackagedTests {
     internal static void Run(Assembly assembly, bool testingProduct) {
         const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -31,10 +33,10 @@ internal static class GcDiagnosticsPackagedTests {
 
         var byDefault = Report(recording: false);
         if (testingProduct)
-            Check(byDefault == (2, 2), "Testing logs and records both GC traces");
+            Check(byDefault == (4, 2), "Testing logs and records both GC traces");
         else
             Check(byDefault == (0, 0), "Stable writes neither GC trace while diagnostic recording is off");
-        Check(Report(recording: true) == (2, 2), "both GC traces are written while diagnostic recording is on");
+        Check(Report(recording: true) == (4, 2), "both GC traces are written while diagnostic recording is on");
         Console.WriteLine($"GC diagnostics packaged tests passed: {count}.");
     }
 }
