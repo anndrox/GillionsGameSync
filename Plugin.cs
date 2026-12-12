@@ -194,7 +194,14 @@ public sealed partial class Plugin : IDalamudPlugin {
 #else
     private const string CommandName = "/gillionssync";
 #endif
-    private static readonly string[] SyncScopes = ["inventory", "currencies", "achievements", "collectibles", "character", "quest_journal", "reputation", "shared_fates", "glamour_plates"];
+#if GILLIONS_TEST_BUILD
+    // Testing 0.0.129.0 (PP 12-10): today's GC missions, now that the Site registers gc_missions (FFXIV-Gillions #1268).
+    // Declared before SyncScopes, which reads it.
+    private static readonly string[] TestingOnlySyncScopes = [GcMissionsPolicy.Resource];
+#else
+    private static readonly string[] TestingOnlySyncScopes = [];
+#endif
+    private static readonly string[] SyncScopes = ["inventory", "currencies", "achievements", "collectibles", "character", "quest_journal", "reputation", "shared_fates", "glamour_plates", .. TestingOnlySyncScopes];
 #if GILLIONS_TEST_BUILD
     private static readonly RetainerClientProfile RetainerClient = RetainerClientPolicy.Testing;
 #else
@@ -874,6 +881,14 @@ public sealed partial class Plugin : IDalamudPlugin {
             _ = SyncAutomaticallyAsync([RetainerClientPolicy.ResourceType]);
             return;
         }
+#if GILLIONS_TEST_BUILD
+        // 0.0.129.0: a newly kept GC missions capture goes out now, not on its turn in the scope rotation.
+        if (now >= nextGcMissionsUploadUtc) {
+            nextGcMissionsUploadUtc = DateTime.MaxValue;
+            _ = SyncAutomaticallyAsync([GcMissionsPolicy.Resource]);
+            return;
+        }
+#endif
         if (state.PendingGilLedgerEvents.Count > 0 && nextGilLedgerUploadUtc == DateTime.MaxValue) nextGilLedgerUploadUtc = now;
         if (now >= nextGilLedgerUploadUtc) {
             nextGilLedgerUploadUtc = DateTime.MaxValue;
@@ -1881,6 +1896,13 @@ public sealed partial class Plugin : IDalamudPlugin {
                 var semanticRevision = snapshot.SemanticHash is { } retainerHash
                     ? retainerHash + ":" + string.Join(",", snapshot.SentResultFingerprints.Values.Order(StringComparer.Ordinal))
                     : snapshot.PayloadHash;
+#if GILLIONS_TEST_BUILD
+                // 0.0.129.0: a GC missions payload the Site refused for its shape is not sent again (no request).
+                if (snapshot.ResourceType == GcMissionsPolicy.Resource && !await GcMissionsUploadAllowedAsync(captured.Permit, semanticRevision, parks)) {
+                    parked.Add(snapshot.ResourceType);
+                    continue;
+                }
+#endif
                 if (!await OrdinaryReadyAsync(captured.Permit, snapshot.ResourceType, semanticRevision, parks)) {
                     parked.Add(snapshot.ResourceType);
                     continue;
@@ -1987,7 +2009,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (!background) settingsMessage = SyncSectionReport.Message(sectionReport, submitted > 0);
             });
             // Not awaited: the status never holds the sync open (Reviewer 1); it fails silently on its own.
-            if (sendSectionReport && sectionReport is not null)
+            if (sendSectionReport && sectionReport is not null && !SyncSectionReport.OnlyLocalSections(sectionReport))
                 _ = SendSectionStatusAsync(captured.Permit, captured.CharacterName, captured.CharacterWorld, sectionReport);
         } catch (SyncNotStartedException notStarted) {
             if (!disposed) await framework.RunOnFrameworkThread(() => {
@@ -2220,6 +2242,9 @@ public sealed partial class Plugin : IDalamudPlugin {
         uiState = PluginUiSnapshot.Empty;
         uiRefreshPolicy.Reset();
         gilLedgerDirty = false; inventoryUploads.Reset(); nextGilLedgerUploadUtc = DateTime.MaxValue;
+#if GILLIONS_TEST_BUILD
+        nextGcMissionsUploadUtc = DateTime.MaxValue;
+#endif
     }
 
     private void OnLogin() { frameworkTickContentId = null; logoutPending = false; huntProgress.Invalidate(endTerritorySession: true); ResetSessionContext(); loginJournalPending = true; selfCheckState = 0; }

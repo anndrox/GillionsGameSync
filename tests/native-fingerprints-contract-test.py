@@ -25,8 +25,9 @@ for name in listed:
 # ItemFinderModule's dresser cache for outfit pieces). Ordinary sync is not fingerprinted:
 # TEST admits it by exact client version.
 # DeviceCredential.cs uses Windows DPAPI buffers and reads no game memory.
-# GcMissionsLocal.cs (Testing 0.0.128.0) is local only: gc_missions isn't uploaded until the Site registers it;
-# its exact-runtime gate and layout are pinned by the packaged native compatibility test instead.
+# GcMissionsLocal.cs (Testing 0.0.128.0) reads the GC missions; from 0.0.129.0 they go up through ordinary sync
+# (gc_missions), which is not fingerprinted, as for DirectGameSnapshotCollector.cs. Its exact-runtime gate and layout
+# are pinned by the packaged native compatibility test instead.
 outside = {'Plugin.cs', 'DirectGameSnapshotCollector.cs', 'BeastmasterLocalView.cs', 'DashboardLocalView.cs', 'DeviceCredential.cs', 'GcMissionsLocal.cs'}
 for path in sorted(r.glob('*.cs')):
     text = path.read_text(encoding='utf-8')

@@ -226,6 +226,11 @@ await Case("T18 no secrets in the journal or the export", async () => {
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("timers", "after_close", true, true, false,
                 [5061, 0, 5062, 5063, 5064, 5065, 5066, 5067, 5111, 5112, 5113, 9999], [2, 0, 3, 1, 1, 1, 1, 1, 10, 20, 1000, 5], null) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("supply", "open", true, false, false, [], [], null, false) });
+            // 0.0.129.0: a Timers popup read names its source and its rows' jobs (capped to 11, clamped to 0-99).
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("timers", "open", false, true, true,
+                [43277, 44005], [1, 20], null, true, true, [8, 16]) });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("timers", "open", false, true, false,
+                [5], [1], null, true, true, [-3, 150]) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("player@example.com", "Bearer", false, false, false, [], [], "Bearer zz9xy8wv7") });
             // 0.0.128.1: a GrandCompany* window opening or closing, and the Timers popup's values as fixed tokens.
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcAddon) { Route = new JournalGcAddon("GrandCompanySupplyList", "setup") });
@@ -256,6 +261,10 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"supply\",\"when\":\"open\",\"agent\":true,\"active\":false,\"block\":false,\"kept\":false,\"items\":[],\"qty\":[]}")
             && text.Split('\n').Count(l => l.Contains("\"active\":")) == 1, "GC missions inactive line (active written only when false)");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"other\",\"when\":\"other\",\"agent\":false,\"block\":false,\"kept\":false,\"items\":[],\"qty\":[]}"), "GC missions free text must become fixed words");
+        Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"timers\",\"when\":\"open\",\"agent\":false,\"block\":true,\"kept\":true,\"items\":[43277,44005],\"qty\":[1,20],\"src\":\"popup\",\"jobs\":[8,16]}"),
+            "GC missions popup line missing (src popup, jobs)");
+        Check(text.Contains("\"items\":[5],\"qty\":[1],\"src\":\"popup\",\"jobs\":[0,99]}"), "GC missions popup jobs are clamped to 0-99 (Reviewer 1 nit)");
+        Check(!text.Contains("\"src\":\"popup\",\"jobs\":[]") && text.Split("\"src\"").Length == 3, "GC missions: only the popup reads name a source");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"GrandCompanySupplyList\",\"when\":\"setup\"}"), "GC addon line missing");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"other\",\"when\":\"other\"}"), "GC addon free text must become fixed words");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"ContentsInfoDetail\",\"n\":300,\"v\":[3,-1,\"i5061\",\"s12\",\"t11\",\"x\",\"x\",\"x\",\"x\",\"x\",\"w3\",\"c7\",\"x\"]}"),
