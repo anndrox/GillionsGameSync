@@ -54,13 +54,12 @@ Assert(configurationType.GetProperty("HuntRouteInGame") is null, "No build expos
     Assert(upgraded is not null && !JsonConvert.SerializeObject(upgraded).Contains("HuntRouteInGame"),
         "A saved 0.0.122 Route planner value loads and is dropped on the next save.");
 }
+// Both builds since Stable 1.0.31.22 (PP 12-12): watched FATE alerts and the Sonar relay.
 foreach (var (name, defaultValue) in awarenessSettings) {
     var property = configurationType.GetProperty(name);
-    if (pluginAssembly.GetName().Name == "GillionsGameSyncTest") {
-        Assert(property is not null && Equals(property.GetValue(Activator.CreateInstance(configurationType)), defaultValue)
-            && Equals(property.GetValue(JsonConvert.DeserializeObject("{\"AutomaticSync\":true}", configurationType)), defaultValue),
-            $"Testing Hunt awareness setting {name} defaults for new and existing configurations.");
-    } else Assert(property is null, $"Public must not expose Testing Hunt awareness setting {name}.");
+    Assert(property is not null && Equals(property.GetValue(Activator.CreateInstance(configurationType)), defaultValue)
+        && Equals(property.GetValue(JsonConvert.DeserializeObject("{\"AutomaticSync\":true}", configurationType)), defaultValue),
+        $"Hunt awareness setting {name} defaults for new and existing configurations.");
 }
 var pluginType = pluginAssembly.GetType("GillionsGameSync.Plugin", throwOnError: true)!;
 var partyFinderOptIn = configurationType.GetProperty("EnablePartyFinderContributions")!;
