@@ -36,7 +36,7 @@ internal sealed record JournalRouteReport(long Revision, RouteChangeWord Reason)
 // requested quantities only (slot order; 8 supply then 3 provisioning); an exception type name, never its message.
 // 0.0.129.0: Popup marks a read of the Timers popup's values (not the agent); Jobs are its rows' ClassJob ids.
 internal sealed record JournalGcMissions(string Window, string Moment, bool Agent, bool Block, bool Kept, uint[] Items, int[] Quantities, string? Error, bool Active = true,
-    bool Popup = false, int[]? Jobs = null) : JournalFact;
+    bool Popup = false, int[]? Jobs = null, int[]? Hq = null, uint[]? Done = null) : JournalFact;
 // Testing 0.0.128.1 (PP 12-10): a GrandCompany* window set up or closing (its addon name only), and the Timers Supply &
 // Provisioning popup's values as fixed tokens (GcTimersDump): numbers, "i<item id>", "s/w/c<length>" (0.0.128.2: by text type), "t<type>".
 internal sealed record JournalGcAddon(string Addon, string When) : JournalFact;
@@ -211,6 +211,15 @@ internal static class Journal {
                 w.WriteStartArray("jobs");
                 foreach (var job in (gc.Jobs ?? []).Take(11)) w.WriteNumberValue(Math.Clamp(job, 0, 99));
                 w.WriteEndArray();
+                // 0.0.129.1 (PP 12-12): each slot's star, 1, 0 or -1 (not known), and the turned-in item ids.
+                w.WriteStartArray("hq");
+                foreach (var star in (gc.Hq ?? []).Take(11)) w.WriteNumberValue(Math.Clamp(star, -1, 1));
+                w.WriteEndArray();
+                if (gc.Done is { Length: > 0 } done) {
+                    w.WriteStartArray("done");
+                    foreach (var item in done.Take(3)) w.WriteNumberValue(item);
+                    w.WriteEndArray();
+                }
             }
         }
         if (e.Route is JournalGcAddon opened) {

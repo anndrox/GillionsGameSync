@@ -29,15 +29,20 @@ public sealed partial class Plugin {
 
     // Testing 0.0.128.0 (PP 12-09): each GC missions read goes to the diagnostics, the Dalamud log and the sync log
     // (Support > Export sync log). 0.0.129.0: a read kept as today's missions is queued for upload.
+    // 0.0.129.1 (PP 12-12): a popup read also logs its stars (hq), and a kept capture its turned-in rows (done, item ids).
     private void ReportGcMissions(GcMissionsWindow window, GcMissionsMoment moment, GcMissionsRead read, bool kept) {
-        var line = GcMissionsPolicy.Line(window, moment, read) + (kept ? " Kept as today's missions." : "");
+        uint[] done = kept && GcMissionsStore.For(GcMissionsLocal.ContentId()) is { } capture
+            ? [.. capture.Provisioning.Where(slot => slot.TurnedIn == true).Select(slot => slot.ItemId)] : [];
+        var line = GcMissionsPolicy.Line(window, moment, read) + (kept ? " Kept as today's missions." : "")
+            + (done.Length > 0 ? $" Turned in today: provisioning {done.Length}." : "");
         RecordDiagnostic(line);
         log.Information("{Line}", line);
         var slots = read.Supply.Concat(read.Provisioning).ToArray();
         JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) {
             GcMissions = new(GcMissionsPolicy.WindowText(window), GcMissionsPolicy.MomentText(moment), read.Agent, read.Block, kept,
                 [.. slots.Select(slot => slot.ItemId)], [.. slots.Select(slot => slot.Quantity)], read.Error, read.Active,
-                read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null),
+                read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null,
+                read.Popup ? [.. slots.Select(slot => slot.HqBonus switch { true => 1, false => 0, null => -1 })] : null, done),
         });
         if (kept) QueueGcMissionsUpload();
     }
