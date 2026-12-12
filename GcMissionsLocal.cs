@@ -32,6 +32,7 @@ internal sealed class GcMissionsLocal : IDisposable {
     private readonly IClientState client;
     private readonly Action<GcMissionsWindow, GcMissionsMoment, GcMissionsRead, bool> report;
     private readonly GcMissionsLogGate logGate = new(); // 0.0.128.1: log a read only when it changed
+    private readonly GcMissionsLogGate popupGate = new(); // 0.0.129.0: the popup reads' own gate (it alternates with the agent's)
     // 0.0.128.1 (PP 12-10): local diagnostics only. Every GrandCompany* window set up or closing (its name), and the
     // Timers popup's values as fixed tokens (GcTimersDump), logged only when they change.
     private const string GrandCompanyPrefix = "GrandCompany";
@@ -60,7 +61,7 @@ internal sealed class GcMissionsLocal : IDisposable {
 
     private void OnOpen(AddonEvent kind, AddonArgs args) {
         if (disposed || !framework.IsInFrameworkUpdateThread) return;
-        if (kind == AddonEvent.PostSetup) { logGate.Reset(); valuesGate.Reset(); } // each visit logs its first read
+        if (kind == AddonEvent.PostSetup) { logGate.Reset(); valuesGate.Reset(); popupGate.Reset(); } // each visit logs its first read
         var window = WindowOf(args.AddonName);
         Take(window, GcMissionsMoment.Open);
         if (window == GcMissionsWindow.Timers) Dump(args);
@@ -90,9 +91,26 @@ internal sealed class GcMissionsLocal : IDisposable {
             var names = ItemNames();
             var tokens = GcTimersDump.Tokens(values, name => names is not null && names.TryGetValue(name, out var id) ? id : null);
             if (valuesGate.Changed(count + ":" + string.Join(',', tokens))) reportValues(count, tokens);
+            TakePopup(count, values);
         } catch (Exception error) when (error is not OutOfMemoryException) {
             // Diagnostics never break a window.
         }
+    }
+
+    // 0.0.129.0 (PP 12-12): today's rows from the popup's own values (GcTimersPopup), kept and reported like an agent read.
+    // A layout that isn't recognised keeps the last capture and is reported once until something changes.
+    private void TakePopup(int count, GcAtkValue[] values) {
+        var contentId = ContentId();
+        if (contentId == 0) return;
+        GcMissionsRead read;
+        try {
+            read = GcTimersPopup.Read(count, values);
+        } catch (Exception error) when (error is not OutOfMemoryException) {
+            read = GcMissionsRead.Failed(error) with { Popup = true };
+        }
+        var capture = GcMissionsPolicy.Build(read, DateTime.UtcNow);
+        var kept = capture is not null && GcMissionsStore.Offer(contentId, capture);
+        if (popupGate.Logs(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept)) report(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept);
     }
 
     private static unsafe GcAtkValue ValueOf(AtkValue* value) {
@@ -138,6 +156,7 @@ internal sealed class GcMissionsLocal : IDisposable {
     private void OnLogout(int _, int __) {
         GcMissionsStore.Clear();
         logGate.Reset();
+        popupGate.Reset();
     }
 
     private void Take(GcMissionsWindow window, GcMissionsMoment moment) {

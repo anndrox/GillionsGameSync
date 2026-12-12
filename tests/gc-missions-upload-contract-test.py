@@ -10,6 +10,7 @@ import re
 r = Path(__file__).resolve().parents[1]
 def read(name): return (r / name).read_text(encoding='utf-8').replace('\r\n', '\n')
 plugin, retries, gc, report, collector = read('Plugin.cs'), read('PluginUploadRetries.cs'), read('PluginGcMissions.cs'), read('SyncSectionReport.cs'), read('DirectGameSnapshotCollector.cs')
+local = read('GcMissionsLocal.cs')
 
 # 1. Testing only: the scope is appended to SyncScopes in the Testing build, and the Stable/Public list is unchanged.
 testing = '#if GILLIONS_TEST_BUILD\n'
@@ -59,5 +60,23 @@ assert listed == site, listed
 assert 'sections = statuses.Where(status => SiteStatusSections.Contains(status.Resource)).Select(status => new {' in report
 assert 'if (sendSectionReport && sectionReport is not null && !SyncSectionReport.OnlyLocalSections(sectionReport))' in plugin
 
+# 5. 0.0.129.0 (PP 12-12): the Timers popup's rows. They are read from the same values the dump just read (the addon is
+#    live, framework thread, exact runtime only), kept through the store like an agent read and reported through their own
+#    log gate, which every popup setup and every logout resets. The read is inside the dump's catch, so it never breaks the
+#    window, and a refused layout is reported, never kept.
+dump = local.split('private unsafe void Dump(AddonArgs args) {', 1)[1].split('\n    }\n', 1)[0]
+assert 'TakePopup(count, values);' in dump, 'the dump must read the popup rows from its values'
+assert dump.index('if (!client.IsLoggedIn || !Compatible()) return;') < dump.index('reportValues(count, tokens);') < dump.index('TakePopup(count, values);')
+assert dump.index('TakePopup(count, values);') < dump.index('} catch (Exception error) when (error is not OutOfMemoryException) {')
+assert local.count('TakePopup(') == 2 and local.count('GcTimersPopup.Read(') == 1
+take = local.split('private void TakePopup(int count, GcAtkValue[] values) {', 1)[1].split('\n    }\n', 1)[0]
+assert take.index('if (contentId == 0) return;') < take.index('read = GcTimersPopup.Read(count, values);')
+assert 'read = GcMissionsRead.Failed(error) with { Popup = true };' in take
+assert 'var kept = capture is not null && GcMissionsStore.Offer(contentId, capture);' in take
+assert 'if (popupGate.Logs(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept)) report(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept);' in take
+assert 'if (kind == AddonEvent.PostSetup) { logGate.Reset(); valuesGate.Reset(); popupGate.Reset(); }' in local
+assert 'popupGate.Reset();' in local.split('private void OnLogout(int _, int __) {', 1)[1].split('\n    }\n', 1)[0]
+assert 'read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null),' in gc
+
 print('GC missions upload wiring PASS: Testing-only scope, on-change queue after the refusal gate, no retry of a shape refusal, '
-      'Site status limited to its 11 sections.')
+      'Site status limited to its 11 sections, the Timers popup rows read inside the dump and kept like an agent read.')

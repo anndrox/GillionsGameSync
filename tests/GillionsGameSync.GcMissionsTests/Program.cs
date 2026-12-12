@@ -212,6 +212,120 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
     Check(gate.Changed("a"), "change gate: after a reset the same dump logs again");
 }
 
+// 0.0.129.0 (PP 12-12): the rows read from the Timers popup's own values. The two layouts are the owner's 0.0.128.2 sync
+// logs' full dumps, value for value: 12-12 00:54Z (8 supply + 3 provisioning) and 12-10 22:24Z (another character, 8 + 2).
+// Every other value in those dumps is undefined (t0). Names are texts (s, then i once the item sheet loads).
+{
+    GcAtkValue N(long n) => new(3, n, null);
+    GcAtkValue T(string text) => new(8, 0, text);
+    GcAtkValue C() => new(10, 0, "");
+    GcAtkValue U() => new(0, 0, null);
+    GcAtkValue[] Popup(uint[] supply, int[] supplyQty, int[] supplyFlagA, uint[] provisioning, int[] provisioningQty, int[] provisioningFlagA, int?[] provisioningFlagB) {
+        var v = Enumerable.Range(0, GcTimersPopup.Values).Select(_ => U()).ToArray();
+        v[0] = N(2); v[56] = N(supply.Length); v[57] = N(provisioning.Length);
+        void Section(int start, int slots, int firstJob, uint[] ids, int[] qty, int[] flagA, int?[] flagB) {
+            for (var i = 0; i < ids.Length; i++) {
+                v[start + i] = T("item " + ids[i]);
+                v[start + slots + i] = N(ids[i]);
+                v[start + 2 * slots + i] = N(62000 + firstJob + i);
+                v[start + 3 * slots + i] = N(qty[i]);
+                v[start + 4 * slots + i] = T("text");
+                v[start + 5 * slots + i] = C();
+                v[start + 6 * slots + i] = N(flagA[i]);
+                v[start + 7 * slots + i] = flagB[i] is { } b ? N(b) : U();
+            }
+        }
+        Section(225, 8, 8, supply, supplyQty, supplyFlagA, [1, 1, 1, 1, 1, 1, 1, 1]);
+        Section(289, 3, 16, provisioning, provisioningQty, provisioningFlagA, provisioningFlagB);
+        return v;
+    }
+    GcMissionsRead Read(int count, GcAtkValue[] values) {
+        try { return GcTimersPopup.Read(count, values); } catch (Exception error) { return GcMissionsRead.Failed(error) with { Popup = true }; }
+    }
+    uint[] todaySupply = [43277, 42467, 42480, 42466, 42482, 42502, 44159, 44103];
+    GcAtkValue[] Today() => Popup(todaySupply, [1, 1, 1, 1, 1, 1, 3, 3], [1, 0, 0, 0, 0, 0, 0, 0], [44005, 43983, 43845], [20, 20, 5], [1, 0, 0], [2, 2, null]);
+    var today = Read(313, Today());
+    Check(today is { Popup: true, Block: true, Agent: false, Error: null } && today.Supply.Length == 8 && today.Provisioning.Length == 3,
+        "popup: the owner's 12-12 popup reads as 8 supply and 3 provisioning slots");
+    Check(today.Supply.Select(s => s.ItemId).SequenceEqual(todaySupply) && today.Supply.Select(s => s.Quantity).SequenceEqual([1, 1, 1, 1, 1, 1, 3, 3])
+        && today.Supply.Select(s => s.ClassJobId).SequenceEqual(Enumerable.Range(8, 8).Select(j => (int?)j)),
+        "popup: supply ids, requested counts and jobs CRP..CUL (8-15) from the id, count and icon columns");
+    Check(today.Provisioning.SequenceEqual([new GcMissionSlot(44005, 20, 16), new GcMissionSlot(43983, 20, 17), new GcMissionSlot(43845, 5, 18)]),
+        "popup: provisioning 44005x20 MIN, 43983x20 BTN, 43845x5 FSH");
+    var kept = GcMissionsPolicy.Build(today, at);
+    Check(kept is { Complete: true } && kept.Supply.Length == 8 && kept.Provisioning.Length == 3, "popup: all 11 rows make a complete capture");
+    var sentRows = kept is null ? [] : JsonDocument.Parse(JsonSerializer.Serialize(GcMissionsPolicy.Payload(kept, new { name = "A B", world = "W" }))).RootElement
+        is var sent ? sent.GetProperty("supply").EnumerateArray().Concat(sent.GetProperty("provisioning").EnumerateArray()).ToArray() : [];
+    Check(sentRows.Select(r => r.GetProperty("classJobId") is { ValueKind: JsonValueKind.Number } job ? job.GetInt32() : -1).SequenceEqual(Enumerable.Range(8, 11))
+        && sentRows.All(r => r.GetProperty("hqBonus").ValueKind == JsonValueKind.Null && r.GetProperty("turnedIn").ValueKind == JsonValueKind.Null),
+        "popup payload: classJobId 8-15 and 16-18 (the Site's bounds), hqBonus and turnedIn null (flags not mapped, PP 12-12)");
+    // The flag columns are never read: changing them changes nothing.
+    var flags = Popup(todaySupply, [1, 1, 1, 1, 1, 1, 3, 3], [0, 1, 1, 1, 1, 1, 1, 1], [44005, 43983, 43845], [20, 20, 5], [0, 1, 1], [0, 0, 0]);
+    Check(Read(313, flags) == today || Read(313, flags) is { } f && f.Supply.SequenceEqual(today.Supply) && f.Provisioning.SequenceEqual(today.Provisioning),
+        "popup: the flag columns are not read");
+    var lowLevel = Read(313, Popup([1937, 2440, 3883, 4272, 3423, 3698, 4567, 4646], [1, 1, 1, 1, 1, 1, 3, 3], [0, 0, 0, 0, 0, 0, 0, 0],
+        [12552, 5055], [10, 10], [1, 1], [2, 2]));
+    Check(lowLevel is { Block: true } && lowLevel.Provisioning[..2].SequenceEqual([new GcMissionSlot(12552, 10, 16), new GcMissionSlot(5055, 10, 17)])
+        && lowLevel.Provisioning.Length == 3 && lowLevel.Provisioning[2] == default, "popup: the owner's 12-10 popup (2 provisioning rows) reads, the third slot empty");
+    Check(GcMissionsPolicy.Build(lowLevel, at) is { Complete: false } o && o.Provisioning.Length == 2 && o.Supply.Length == 8,
+        "popup: 8 + 2 rows are kept, not complete");
+    Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, today)
+        == "Gillions GC missions: timers window open popup: supply 8/8 [0=43277x1j8 1=42467x1j9 2=42480x1j10 3=42466x1j11 4=42482x1j12 5=42502x1j13 6=44159x3j14 7=44103x3j15], provisioning 3/3 [0=44005x20j16 1=43983x20j17 2=43845x5j18].",
+        "popup line: ids, counts and jobs: " + GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, today));
+
+    // Anything else refuses the whole read rather than guess.
+    (string Name, int Count, Action<GcAtkValue[]> Change)[] refusals = [
+        ("the count is not 313", 314, _ => { }),
+        ("the count is 312", 312, _ => { }),
+        ("[0] is not 2 sections", 313, v => v[0] = N(3)),
+        ("[0] is a text", 313, v => v[0] = T("2")),
+        ("9 supply rows", 313, v => v[56] = N(9)),
+        ("4 provisioning rows", 313, v => v[57] = N(4)),
+        ("a negative row count", 313, v => v[57] = N(-1)),
+        ("the supply count is undefined", 313, v => v[56] = U()),
+        ("7 supply rows but an eighth id", 313, v => v[56] = N(7)),
+        ("2 provisioning rows but a third id", 313, v => v[57] = N(2)),
+        ("an id is a text", 313, v => v[233] = T("43277")),
+        ("an id is 0", 313, v => v[233] = N(0)),
+        ("an id past the Site's bound", 313, v => v[234] = new(5, (long)int.MaxValue + 1, null)),
+        ("an id is 64-bit", 313, v => v[235] = new(4, 43277, null)),
+        ("a supply job below CRP (icon 62007)", 313, v => v[241] = N(62007)),
+        ("a supply job is a gatherer (icon 62016)", 313, v => v[248] = N(62016)),
+        ("a provisioning job is a crafter (icon 62015)", 313, v => v[295] = N(62015)),
+        ("a provisioning job past FSH (icon 62019)", 313, v => v[297] = N(62019)),
+        ("a job twice", 313, v => v[242] = N(62008)),
+        ("a requested count of 0", 313, v => v[249] = N(0)),
+        ("a requested count of 1000", 313, v => v[298] = N(1000)),
+        ("a used row's name is not a text", 313, v => v[225] = N(1)),
+        ("the provisioning section shifted by one", 313, v => { for (var i = 312; i > 289; i--) v[i] = v[i - 1]; v[289] = U(); }),
+    ];
+    foreach (var (name, count, change) in refusals) {
+        var values = Today();
+        change(values);
+        var read = Read(count, values);
+        Check(read == GcMissionsRead.PopupNotRecognised || read is { Popup: true, Block: false, Supply.Length: 0, Provisioning.Length: 0 },
+            "popup refuses: " + name);
+        Check(GcMissionsPolicy.Build(read, at) is null, "popup refuses, nothing is kept: " + name);
+    }
+    Check(Read(313, Today()[..312]) is { Block: false }, "popup refuses: fewer values than the count");
+    Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, GcMissionsRead.PopupNotRecognised)
+        == "Gillions GC missions: timers window open: popup layout not recognised, not read.", "popup line: a refused layout says so");
+
+    // On change: the agent's rows (no job) never replace the popup's (with jobs); the popup's add the jobs.
+    var agentRows = new GcMissionsRead(true, true, [.. today.Supply.Select(s => s with { ClassJobId = null })], [.. today.Provisioning.Select(s => s with { ClassJobId = null })]);
+    var fromAgent = GcMissionsPolicy.Build(agentRows, at)!;
+    Check(kept is not null && !GcMissionsPolicy.Changed(kept, fromAgent), "on change: the same rows from the agent (no jobs) keep the popup's capture");
+    Check(kept is not null && GcMissionsPolicy.Changed(fromAgent, kept), "on change: the popup's jobs replace the agent's capture of the same rows");
+    var moved = GcMissionsPolicy.Build(Read(313, Popup(todaySupply, [1, 1, 1, 1, 1, 1, 3, 2], [1, 0, 0, 0, 0, 0, 0, 0], [44005, 43983, 43845], [20, 20, 5], [1, 0, 0], [2, 2, null])), at);
+    var again = GcMissionsPolicy.Build(today, at.AddMinutes(5));
+    Check(kept is not null && moved is not null && again is not null && GcMissionsPolicy.Changed(kept, moved) && !GcMissionsPolicy.Changed(kept, again),
+        "on change: a different count is a change; the same popup again is not");
+    var gate = new GcMissionsLogGate();
+    Check(gate.Logs(GcMissionsWindow.Timers, GcMissionsMoment.Open, today, false) && !gate.Logs(GcMissionsWindow.Timers, GcMissionsMoment.Open, Read(313, Today()), false)
+        && gate.Logs(GcMissionsWindow.Timers, GcMissionsMoment.Open, GcMissionsRead.PopupNotRecognised, false),
+        "popup log gate: the same rows again don't log; a refusal does");
+}
+
 foreach (var name in failed) Console.WriteLine("FAIL " + name);
 Console.WriteLine($"GC missions policy: {passed} passed, {failed.Count} failed.");
 return failed.Count == 0 ? 0 : 1;

@@ -36,7 +36,8 @@ public sealed partial class Plugin {
         var slots = read.Supply.Concat(read.Provisioning).ToArray();
         JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) {
             GcMissions = new(GcMissionsPolicy.WindowText(window), GcMissionsPolicy.MomentText(moment), read.Agent, read.Block, kept,
-                [.. slots.Select(slot => slot.ItemId)], [.. slots.Select(slot => slot.Quantity)], read.Error, read.Active),
+                [.. slots.Select(slot => slot.ItemId)], [.. slots.Select(slot => slot.Quantity)], read.Error, read.Active,
+                read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null),
         });
         if (kept) QueueGcMissionsUpload();
     }
