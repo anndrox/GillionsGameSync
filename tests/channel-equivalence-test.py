@@ -47,6 +47,9 @@ def preprocess(text, symbols, name):
     active = True
     for line in text.replace('\r\n', '\n').split('\n'):
         s = line.strip()
+        # #define/#undef change the symbols this checker assumes per channel; fail closed (R1 nit, 1.0.31.22).
+        if re.match(r'#\s*(define|undef)\b', s):
+            raise ValueError(f'{name}: #define/#undef is not supported by this check')
         m = re.match(r'#\s*(if|elif|else|endif)\b(.*)', s)
         if m:
             kind, rest = m.group(1), m.group(2).split('//', 1)[0].strip()
