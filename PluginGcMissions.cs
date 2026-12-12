@@ -1,4 +1,4 @@
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -51,7 +51,12 @@ public sealed partial class Plugin {
             + (read.Popup && read.Supply.Concat(read.Provisioning).Count(slot => slot.Bonus == true) is var starred and > 2
                 ? $" Star bonus on {starred} rows (usually 2); sent as read." : "");
         RecordDiagnostic(line);
+#if GILLIONS_TEST_BUILD
         log.Information("{Line}", line);
+#else
+        // Stable 1.0.31.22 (R1): the read line is a diagnostic; Information only while recording is on. The journal entry and upload stay.
+        if (IsDiagnosticRecording) log.Information("{Line}", line); else log.Debug("{Line}", line);
+#endif
         var slots = read.Supply.Concat(read.Provisioning).ToArray();
         JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) {
             GcMissions = new(GcMissionsPolicy.WindowText(window), GcMissionsPolicy.MomentText(moment), read.Agent, read.Block, kept,
@@ -64,6 +69,10 @@ public sealed partial class Plugin {
 
     // 0.0.128.1 (PP 12-10): local diagnostics only. A GrandCompany* window set up or closing, by addon name.
     private void ReportGcAddon(string addon, string when) {
+#if !GILLIONS_TEST_BUILD
+        // Stable 1.0.31.22 (R1): a diagnostic, so Stable logs and journals it only while recording is on (Support).
+        if (!IsDiagnosticRecording) return;
+#endif
         var line = $"Gillions GC missions: window {addon} {when}.";
         RecordDiagnostic(line);
         log.Information("{Line}", line);
@@ -72,6 +81,10 @@ public sealed partial class Plugin {
 
     // The Timers Supply & Provisioning popup's values as fixed tokens (numbers, item ids, text lengths, types).
     private void ReportGcValues(int count, string[] tokens) {
+#if !GILLIONS_TEST_BUILD
+        // Stable 1.0.31.22 (R1): a diagnostic, so Stable logs and journals it only while recording is on (Support).
+        if (!IsDiagnosticRecording) return;
+#endif
         var line = $"Gillions GC missions: Timers popup values ({count}): {string.Join(" ", tokens)}";
         RecordDiagnostic(line);
         log.Information("{Line}", line);

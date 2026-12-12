@@ -125,7 +125,7 @@ internal sealed class TravelContextLocalView : IDisposable {
             var map = data.GetExcelSheet<Lumina.Excel.Sheets.Map>().GetRowOrDefault(mapId);
             if (local == null || map is null || territory == 0 || map.Value.TerritoryType.RowId != territory
                 || map.Value.SizeFactor == 0) { Unavailable("Map/player correspondence unavailable; no coordinates."); return; }
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             var currentWorldId = local.CurrentWorld.RowId;
 #endif
             var position = local.Position;
@@ -134,12 +134,12 @@ internal sealed class TravelContextLocalView : IDisposable {
             var destinations = ReadDestinations();
             var observation = new TravelObservation(territory,mapId,TravelPolicy.Round(coordinates.X),TravelPolicy.Round(coordinates.Y),
                 now,GameVersion(),native,version,destinations.Length == 0 ? "UNAVAILABLE" : "OBSERVED_PARTIAL",destinations)
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 { CurrentWorldId = currentWorldId }
 #endif
                 ;
             if (player.ContentId != character || client.MapId != mapId || client.TerritoryType != territory
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 || objects.LocalPlayer?.CurrentWorld.RowId != currentWorldId
 #endif
                 || !state.Observe(character,observation,now)) { Unavailable("Invalid/changing context; fail closed."); return; }

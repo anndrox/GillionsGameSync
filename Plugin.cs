@@ -64,6 +64,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
     private readonly BeastmasterLocalView beastmasterLocal;
     private readonly DashboardLocalView dashboardLocal;
+#endif
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     // Testing 0.0.128.0 (PP 12-09): today's GC supply and provisioning missions, local only until the Site registers gc_missions.
     private readonly GcMissionsLocal gcMissionsLocal;
 #endif
@@ -194,7 +196,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #else
     private const string CommandName = "/gillionssync";
 #endif
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     // Testing 0.0.129.0 (PP 12-10): today's GC missions, now that the Site registers gc_missions (FFXIV-Gillions #1268).
     // Declared before SyncScopes, which reads it.
     private static readonly string[] TestingOnlySyncScopes = [GcMissionsPolicy.Resource];
@@ -241,6 +243,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         "Testing Party Finder contribution requires fresh Testing pairing with site permission and a separate local opt-in. Public listings go to Gillions HTTPS, not directly to xivpf.com or localhost.",
         "Gillions keeps only an expiring, runtime current-listing cache; the paired token is used only for Gillions Authorization, never listing data. Permission denials stay stopped across logout/reload until fresh pairing.",
 #else
+        "One Gillions window with Hunts, Status, Settings and Support pages. Hunts: the game plans your route from the cheapest teleport, flags it, and keeps going without the website. Grand Company missions for Crafting Lists, watched FATE alerts and the glamour dresser. Appearance and desynthesis sharing arrive when Gillions turns them on.",
         "Game Sync starts more smoothly: it gets ready in the background before its first frame, then starts in small steps. Presence is built off the game's frame, a feature that keeps failing pauses on its own while everything else keeps syncing, and busy features slow down until they are fast again (Settings > Advanced > Frame time). Hunt uploads keep working after an update, and if Gillions refuses an upload, dalamud.log says why.",
         "Hunt kills keep syncing through connection drops: retries at 5, 15, 30 and 60 seconds, a quick resend when Gillions finds a sample late, no permission reset on a brief drop, and an \"Export sync log\" button in Advanced for support. A dot in the window header shows sync health; hover it for details.",
         "Hunt Progress supports the current 7.57 hotfix game version with Dalamud 15.0.3.9. Each Hunt, submarine, routing and FATE reader still checks its own exact compatibility first.",
@@ -285,11 +288,11 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         , IAddonLifecycle addonLifecycle, IMarketBoard marketBoard, IGameGui gameGui, IPlayerState travelPlayerState, IFateTable fateTable
 #endif
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         , INotificationManager notificationManager
 #endif
     ) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         watchedFateNotifications = notificationManager;
 #endif
         this.pluginInterface = pluginInterface;
@@ -372,14 +375,14 @@ public sealed partial class Plugin : IDalamudPlugin {
             gameGui, marketConditions, addonLifecycle, configuration.DashboardFacts, () => { RequestConfigurationSave(); FlushConfigurationSave(); });
 #endif
         travelLocal = new TravelContextLocalView(pluginInterface,clientState,objects,travelPlayerState,dataManager,gameGui,marketConditions);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         appearanceCollector = new CharacterAppearanceCollector(clientState, objects, travelPlayerState, dataManager, marketConditions);
         desynthesisSource = new DesynthesisResultSource(addonLifecycle, gameGui, dataManager, framework, AuthorizeDesynthesisCapture, desynthesisQueue);
         gcMissionsLocal = new GcMissionsLocal(addonLifecycle, framework, dataManager, clientState, ReportGcMissions, ReportGcAddon, ReportGcValues,
             pluginInterface.GetPluginConfigDirectory());
 #endif
         fateLocal = new FateLocalView(pluginInterface,commands,clientState,travelPlayerState,dataManager,marketConditions,fateTable,framework);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         huntFateTable = fateTable;
         huntPlayerState = travelPlayerState;
 #endif
@@ -527,7 +530,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             var permissionRequestStarted = Stopwatch.GetTimestamp();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             var requestFocus = frame.RequestFocus;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             uint awarenessPresenceWorld = 0;
 #endif
             if (requestFocus) request.Headers.Add(HuntFocusState.Header, HuntFocusState.Contract);
@@ -541,7 +544,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 request.Headers.Add("X-Gillions-Personal-Contract", PersonalSyncPolicy.Contract);
                 request.Headers.Add("X-Gillions-Personal-Capability", TravelSyncPolicy.Capability);
                 request.Headers.Add(PersonalSyncPolicy.HuntCoverageHeader, PersonalSyncPolicy.HuntCoverageCapability);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 awarenessPresenceWorld = frame.AwarenessWorld;
                 request.Headers.Add("X-Gillions-Appearance-Capability",AppearancePolicy.Capability);
                 request.Headers.Add("X-Gillions-Desynthesis-Capability", DesynthesisResults.Capability);
@@ -593,7 +596,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (huntCoverageAccepted) personalAccepted.Add("hunt_bills");
                 travelAccepted = NativeProduct.TransportOrigin(permit.Origin) && TravelSyncPolicy.Compatible(responseJson, permit.Origin);
                 if (!travelAccepted) ClearTravelPending();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 if (permissionsAccepted) {
                     ApplySharingStatus(responseJson, permit);
                     desynthesisSupported = DesynthesisResults.Compatible(responseJson, permit.Origin);
@@ -611,7 +614,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
                 if (requestFocus && focusClock is not null) huntFocus.Apply(responseJson, focusClock.UtcNow, HuntFocusEligible() && personalAccepted.Contains("hunt_bills"), DateTime.UtcNow);
                 else huntFocus.Clear();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 // FATE sharing turned back on: end a Site idle wait so discovery asks now.
                 if (NativeProduct.TransportOrigin(permit.Origin) && FateIdleDiscovery.PresenceAuthorized(responseJson)) fateSender.Wake(Environment.TickCount64);
 #endif
@@ -637,7 +640,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     log.Information("{Line}", RetainerPresencePolicy.LostLine(error.GetType().Name, (error as GillionsHttpException)?.Status));
                 if (!transportBlip) ClearRetainerServerAcceptance();
                 presenceFailureCount++;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 PauseAppearance();
                 SuspendHuntAwareness();
 #endif
@@ -678,7 +681,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             ItemLinks: Local("itemLinks", configuration.EnableItemLinkRequests),
             PartyFinderLinks: Local("partyFinderLinks", configuration.EnableItemLinkRequests && configuration.EnablePartyFinderLinkRequests),
             AutomaticHuntMaps: Local("automaticHuntMaps", configuration.AutomaticallyShowHuntMap),
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             DesynthesisResults: Local("desynthesisResults", false)
 #else
             DesynthesisResults: null
@@ -715,7 +718,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         // (as SendPersonalAsync does). The document holds only records and fresh or static read-only arrays.
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         var frame = new PresenceFrameInputs(NativeProduct.TransportOrigin(permit.Origin) && HuntFocusEligible(),
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             AwarenessWorld());
 #else
             0);
@@ -793,7 +796,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         Observe("FATE upload", now, static (plugin, at) => plugin.TickFateSender(at));
         Observe("travel observation", now, static (plugin, at) => plugin.travelLocal.Tick(at));
         Observe("travel upload", now, static (plugin, at) => plugin.TickTravelSync(at));
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         Observe("appearance permission", now, static (plugin, at) => {
             if (!plugin.AppearanceAuthorized(at) && plugin.appearanceGrant is not null) plugin.PauseAppearance();
         });
@@ -818,7 +821,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             Observe("presence", now, static (plugin, at) =>
                 plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at, SyncRequestMode.Personal));
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         Observe("Hunt bills", now, static (plugin, at) => plugin.TickHuntSplit(at));
 #endif
         Observe("private permission changes", now, static (plugin, _) => plugin.ApplyPrivatePermissionChanges());
@@ -882,7 +885,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             _ = SyncAutomaticallyAsync([RetainerClientPolicy.ResourceType]);
             return;
         }
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // 0.0.129.0: a newly kept GC missions capture goes out now, not on its turn in the scope rotation.
         if (now >= nextGcMissionsUploadUtc) {
             nextGcMissionsUploadUtc = DateTime.MaxValue;
@@ -900,7 +903,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private bool TickHuntObservation(DateTime now) {
         huntLocal.ProgressRequested = configuration.ShowHuntProgress
             || Environment.TickCount64 < Volatile.Read(ref huntTabRequestedUntil);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (HuntRouteActive) huntLocal.ProgressRequested = true; // the route reads the bills it follows (0.0.123: always)
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -1127,7 +1130,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     }
 
     private void PollHuntMap(DateTime now) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (huntRouteHandBack.HoldPoll) return; // 0.0.123 C2: no hunt-map poll between contact return and the "contact" ack
 #endif
         if (HuntReceivingEnabled && NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin)
@@ -1156,19 +1159,19 @@ public sealed partial class Plugin : IDalamudPlugin {
         && !marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51];
     private void ClearHuntMapRequests() {
         CancelHuntMapPoll();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         ForgetAwareHunt();
 #endif
         huntTabMap = null;
         huntMapNegotiation.Reset();
-#if !GILLIONS_TEST_BUILD
+#if !GILLIONS_TEST_BUILD && !GILLIONS_PUBLIC_BUILD
         huntMapProcessor = new();
 #endif
         huntMapStatus = "No active Hunt map request; local observations preserved.";
     }
     private void CancelHuntMapPoll() {
         huntMapCancellation.Cancel(); huntMapCancellation.Dispose(); huntMapCancellation = new();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         RetireAwareHuntFlag();
 #endif
     }
@@ -1191,7 +1194,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             using var linked = HuntMapTransport.Deadline(permit.Cancellation, context.Token);
             var cancellation = linked.Token;
             HuntDeferAction? action = null;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             if (context.Capability == HuntMapPolicy.CapabilityV2) action = await framework.RunOnFrameworkThread(() => PlanHuntDefer());
 #endif
             using var request = Request("/api/game-sync/item-links/poll", permit, action?.Body() ?? new { capability = context.Capability });
@@ -1201,7 +1204,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (response.StatusCode != HttpStatusCode.OK) {
                 await framework.RunOnFrameworkThread(() => {
                     if (!HuntMapPermitted(permit, cancellation)) return;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     if (action is not null) {
                         if (response.StatusCode == HttpStatusCode.Conflict && ReferenceEquals(action.Command, huntDefer.Current)) ForgetAwareHunt();
                         return;
@@ -1233,7 +1236,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             }
             // Contact only once the body is a valid Gillions poll answer (Reviewer 12-05: a 200 portal page is not).
             _ = framework.RunOnFrameworkThread(() => { huntMapBackoff.Clear(); SyncSucceeded(SyncCategory.HuntMap); });
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             await framework.RunOnFrameworkThread(() => {
                 if (!HuntMapPermitted(permit, cancellation)) return;
                 if (action is not null) {
@@ -1253,7 +1256,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 async r => { timing.ConsumeStarted(); try { return await ConsumeHuntMapAsync(permit, r, cancellation, commandClock, timing); } finally { timing.ConsumeFinished(); } },
                 r => framework.RunOnFrameworkThread(() => {
                     if (!HuntMapPermitted(permit, cancellation) || !HuntMapPolicy.Valid(r, commandClock.UtcNow)) return false;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     // 0.0.123 C2 and the Site agreement: a flag from a followed plan only when it is the newest acknowledged
                     // plan, and none at all between contact return and the "contact" ack. Clicks (no planRevision) as today.
                     if (!huntRouteHandBack.Accept(r.PlanRevision)) {
@@ -1265,7 +1268,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     // Supported public API, human-readable map XY. No native
                     // offsets, callbacks, teleport, movement or targeting.
                     timing.MapStarted();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     var exact = BeginAwareHunt(r, commandClock);
                     // 0.0.127 (design v9.1 section 2): the first plan flag for a stop the player just clicked shows no second
                     // map. 0.0.127.1 (owner 12-08; PP rulings 12-08, superseding the 0.0.123 Site agreement on next-target
@@ -1290,7 +1293,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
                         huntMapGui.OpenMapWithMapLink(new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY));
                     if (opened) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                         var tabPoint = exact;
 #else
                         MapLinkPayload? tabPoint = null;
@@ -1300,7 +1303,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     timing.MapFinished();
                     RecordDiagnostic($"Hunt command timing: command {r.RequestId[..8]}; focus={(HuntFocusActive(DateTime.UtcNow) ? "active" : "background")}; {timing.Describe()}. Consume precedes presentation; no browser/queue timing inferred.");
                     RecordDiagnostic($"Hunt map: new one-time Site request consumed; target ID {r.TargetId}, candidate {r.CandidateId}, revision {r.Revision[..12]}; presentation={(opened ? "shown" : "unavailable")}. No Native target inference.");
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     if (exact is null && opened) chatGui.Print(r.Guidance, "Gillions");
 #else
                     if (opened) chatGui.Print(r.Guidance, "Gillions");
@@ -1332,7 +1335,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         await framework.RunOnFrameworkThread(() => {
             RequireDispatch(request, permit);
             if (!HuntMapPermitted(permit, cancellation)) throw new OperationCanceledException();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             if (action is not null) {
                 var current = PlanHuntDefer(recheckObjectTable: true);
                 if (current is null || !ReferenceEquals(current.Command, action.Command) || current.Reason != action.Reason)
@@ -1437,7 +1440,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     }
 
     private void OnChatMessage(IHandleableChatMessage message) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         ReadSonarChat(message);
 #endif
         if (!CanCaptureLedgerEvidence() || message.LogKind is not (XivChatType.SystemMessage or XivChatType.RetainerSale)) return;
@@ -1897,7 +1900,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 var semanticRevision = snapshot.SemanticHash is { } retainerHash
                     ? retainerHash + ":" + string.Join(",", snapshot.SentResultFingerprints.Values.Order(StringComparer.Ordinal))
                     : snapshot.PayloadHash;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 // 0.0.129.0: a GC missions payload the Site refused for its shape is not sent again (no request).
                 if (snapshot.ResourceType == GcMissionsPolicy.Resource && !await GcMissionsUploadAllowedAsync(captured.Permit, semanticRevision, parks)) {
                     parked.Add(snapshot.ResourceType);
@@ -1916,7 +1919,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 using var response = await SendAsync(request, captured.Permit);
                 failureHttpStatus = (int)response.StatusCode; failureStage = "snapshot_status";
                 if (!await OrdinaryResponseAcceptedAsync(response, captured.Permit, snapshot.ResourceType, semanticRevision, parks)) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     // 0.0.129.1 (PP 12-12): a refused gc_missions send, with the Site's status and code.
                     if (snapshot.ResourceType == GcMissionsPolicy.Resource && parks.GetValueOrDefault(GcMissionsPolicy.Resource) is { Waiting: false } gcRefusal)
                         await framework.RunOnFrameworkThread(() => JournalGcUpload(snapshot.PayloadUtf8, gcRefusal.HttpStatus, gcRefusal.Code));
@@ -1950,7 +1953,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (snapshot.InventoryComponentHashes is not null) state.LastInventoryComponentHashes = snapshot.InventoryComponentHashes;
                     state.LastSyncUtc = DateTime.UtcNow;
                     AfterAcknowledgedDrain(retired);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     // 0.0.129.1 (PP 12-12): an accepted gc_missions send, with its counts.
                     if (snapshot.ResourceType == GcMissionsPolicy.Resource) JournalGcUpload(snapshot.PayloadUtf8, null, null);
 #endif
@@ -2146,7 +2149,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         var now = DateTime.UtcNow;
         if (now < nextPublicUiUtc) return;
         nextPublicUiUtc = now.AddMilliseconds(250);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         Observe("appearance status", now, static (plugin, at) => plugin.appearanceSharingStatus = plugin.AppearanceStatus(at));
 #endif
         settingsVisible = publicUi.Visible;
@@ -2172,7 +2175,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             plugin.huntOverlayPoint = point;
             string? siteMarkKey = point is not null ? RowFor(point.TargetId, point.MapId) : null;
             string? followedKey = null;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             if (freshRows && plugin.HuntRouteGold && plugin.HuntRouteFollowedStop() is { } stop) followedKey = RowFor(stop.TargetId, stop.MapId);
 #endif
             plugin.huntProgress.Update(show, territory, sample, tick, targetNpcNameId, siteMarkKey, followedKey);
@@ -2252,7 +2255,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         uiState = PluginUiSnapshot.Empty;
         uiRefreshPolicy.Reset();
         gilLedgerDirty = false; inventoryUploads.Reset(); nextGilLedgerUploadUtc = DateTime.MaxValue;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         nextGcMissionsUploadUtc = DateTime.MaxValue;
 #endif
     }
@@ -2268,7 +2271,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         requestLifetime.Invalidate(); ClearTransientState(); ClearRetainerServerAcceptance(); retainerUploadedAtUtc = DateTime.MinValue; ClearCharacterFailure();
         lastPresenceSuccessUtc = null; // A new session proves contact again with its own presence.
         permissionAuthority.Bind("", ""); permissionTransitions.Clear(); permissionFreshFrom.Clear(); permissionGranted.Clear();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         backgroundObservation.Run("appearance reset", (Plugin: this, ContentId: nextContentId, SamePairing: samePairing), now,
             static (state, _) => state.Plugin.ResetAppearance(state.ContentId, state.SamePairing));
         Observe("Watched FATE reset", now, static (plugin, _) => plugin.watchedFatePoll.ClearSession());
@@ -2290,7 +2293,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             plugin.travelRetries.Clear();
         });
         Observe("FATE reset", now, static (plugin, _) => plugin.fateLocal.ClearAuthorization());
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         huntMapProcessor = new();
 #endif
         Observe("Hunt map reset", now, static (plugin, _) => plugin.ClearHuntMapRequests());
@@ -2302,7 +2305,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         personalCancellation.Clear(); privateRetries?.Clear(); nextPersonalUtc = DateTime.MinValue; personalRetryUtc = DateTime.MinValue;
         huntCoverageSync.Clear();
         Observe("Hunt coverage reset", now, static (plugin, _) => plugin.huntLocal.ClearCoverage());
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         ResetHuntSplit();
 #endif
 #endif
@@ -2517,7 +2520,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 ?? (response.Headers.RetryAfter?.Date is { } at ? (at-DateTimeOffset.UtcNow).TotalSeconds : null);
             var text=await SyncResponsePolicy.ReadAsync(response.Content,deadline.Token);
             var now=DateTime.UtcNow;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             // Testing: a valid "no" may carry the Site's idle delay (FFXIV-Gillions#745).
             var parsed=response.StatusCode==HttpStatusCode.OK ? FateIdleDiscovery.Parse(text,permit.Session!.Generation,permit.Session.DeviceId,source,now,permit.Origin) : null;
             var grant=parsed?.Grant; var idleRetry=parsed?.RetryAfterSeconds ?? 5;
@@ -2727,7 +2730,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         var admitted = TravelAdmitted();
         var binding = travelBinding;
         var due = travelSync.Maintain(binding,admitted,now);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // 0.0.123 C1: while route reports flow the website follows the game's plan, so the location goes every 60 s. When
         // they stop (contact, a stale plan, the Site's switch, a route error) this gate is gone and the usual 15 s applies.
         if (now < travelRouteNextUtc && HuntRouteReportsFlowing) due = false;
@@ -2749,14 +2752,14 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (binding != TravelBinding(permit)) { ClearTravelPending(); return; }
         var featureToken = prepared.Lifetime.Token;
         travelSync.Dispatched(now); travelInFlight = true; personalPacer.Record(Environment.TickCount64);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         travelRouteNextUtc = now.AddSeconds(HuntRouteLocationSeconds);
 #endif
         _ = Task.Run(() => SendTravelAsync(permit, prepared, featureToken, revision));
     }
 
     private DateTime travelRevisionAt;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     private DateTime travelRouteNextUtc; // C1: the next location upload while hunt route reports flow
 #endif
     private string travelRevision = "";
@@ -2849,7 +2852,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private void TickPersonalSync(DateTime now, bool prompt = false) {
         // Also a core component of its own ("private permission changes"), so it runs while this feature is paused.
         ApplyPrivatePermissionChanges();
-#if !GILLIONS_TEST_BUILD
+#if !GILLIONS_TEST_BUILD && !GILLIONS_PUBLIC_BUILD
         // P6: Hunts have their own lane, deadline and retry state. Release B: a refused lane stays paused.
         if (!PrivateLanePaused("hunt_bills")) TickHuntCoverage(now, prompt);
 #endif
@@ -2931,7 +2934,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (error is not GillionsHttpException { HuntCoverageNotCurrent: true } || huntNotCurrentTries > 3) LogHuntRetry(error, delay);
     }
 
-#if !GILLIONS_TEST_BUILD
+#if !GILLIONS_TEST_BUILD && !GILLIONS_PUBLIC_BUILD
     private void TickHuntCoverage(DateTime now, bool prompt) {
         if (huntInFlight || !huntCoverageAccepted || !PersonalEnabled("hunt_bills") || !personalAccepted.Contains("hunt_bills")) return;
         if (!NativeProduct.TransportOrigin(configuration.ActiveSession!.Origin) || !ContactReady(SyncCategory.Hunt)) return;
@@ -3247,6 +3250,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         beastmasterLocal.Dispose();
         dashboardLocal.Dispose();
+#endif
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         desynthesisSource.Dispose();
         gcMissionsLocal.Dispose();
 #endif
@@ -3268,7 +3273,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         }
         disposed = true; requestLifetime.Dispose(); ClearTransientState();
         journal?.Dispose(); // Drains queued journal lines (bounded to 200 ms).
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         appearanceCancellation.Cancel();appearanceCancellation.Dispose();appearanceQueue.Clear();
         ResetDesynthesis();
 #endif
@@ -3355,7 +3360,7 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public bool EnablePartyFinderLinkRequests { get; set; }
     public bool AutomaticallyShowHuntMap { get; set; }
 #endif
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     public bool TrackedFateAlerts { get; set; } = true;
     public bool TrackedFateAlertSound { get; set; } = true;
     public int TrackedFateChatTab { get; set; }

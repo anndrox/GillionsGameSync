@@ -83,7 +83,7 @@ assert 'request => ConsumeItemLinkRequestAsync(permit, request\n#if GILLIONS_TES
 print('Exact-origin bounded issuer timeline/parser/consume/presentation/monotonic focus boundaries PASS')
 
 awareness=(root/'PluginHuntAwareness.cs').read_text(encoding='utf-8')
-assert awareness.startswith('#if GILLIONS_TEST_BUILD\n')
+assert awareness.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n')  # both builds since Stable 1.0.31.22
 assert 'var exact = BeginAwareHunt(r, commandClock)' in hunt and 'exact is not null ? OpenExactHuntFlag(r, exact)' in hunt
 assert 'HuntMapPolicy.Consumed(' in hunt and 'if (action is not null && parsed is null) return;' in hunt
 assert '!huntDeferSupported' in awareness and 'HuntReceivingEnabled' in awareness

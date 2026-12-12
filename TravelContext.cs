@@ -34,7 +34,7 @@ internal static class TravelPolicy {
     internal static bool Coordinate(double value) => double.IsFinite(value) && value is > 0 and <= 100 && Round(value) == value;
     internal static bool Valid(TravelObservation? value) => value is not null
         && value.TerritoryId is > 0 and <= 65535 && value.MapId is > 0 and <= 65535
-#if GILLIONS_TEST_BUILD || GILLIONS_TRAVEL_TESTS
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_TRAVEL_TESTS
         && value.CurrentWorldId is > 0 and <= 65535
 #endif
         && Coordinate(value.MapX) && Coordinate(value.MapY)

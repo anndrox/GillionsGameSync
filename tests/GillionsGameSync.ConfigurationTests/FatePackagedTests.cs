@@ -9,10 +9,10 @@ internal static class FatePackagedTests {
         string[] names=["FateLocalView","FatePolicy","FatePrepared","FateEpochState","FateTransportPolicy","FateAdmission","FateMeasurements","FateDiscovery","FateGrant","FateSenderState"];
         foreach(var name in names) Check((assembly.GetType("GillionsGameSync."+name)!=null)==true,"FATE Testing/Stable type boundary: "+name);
         var plugin=assembly.GetType("GillionsGameSync.Plugin",true)!;
-        Check(plugin.GetConstructors().Single().GetParameters().Any(p=>p.ParameterType==typeof(Dalamud.Plugin.Services.IFateTable))==true,"FATE service injection must be Testing only.");
+        Check(plugin.GetConstructors().Single().GetParameters().Any(p=>p.ParameterType==typeof(Dalamud.Plugin.Services.IFateTable))==true,"FATE service injection missing.");
         var config=assembly.GetType("GillionsGameSync.PluginConfiguration",true)!;
         var fateProperties = config.GetProperties().Where(p => p.Name.Contains("Fate", StringComparison.OrdinalIgnoreCase)).Select(p => p.Name).ToHashSet();
-        Check(fateProperties.SetEquals(testing ? ["TrackedFateAlerts", "TrackedFateAlertSound", "TrackedFateChatTab"] : []),
+        Check(fateProperties.SetEquals(["TrackedFateAlerts", "TrackedFateAlertSound", "TrackedFateChatTab"]), // both builds since Stable 1.0.31.22
             "Only local alert settings may persist. FATE collection has no configuration permission or history.");
 
         Type T(string name) => assembly.GetType("GillionsGameSync."+name,true)!;

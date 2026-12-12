@@ -33,8 +33,7 @@ internal static class WireContractPackagedTests {
         var destinations = Array.CreateInstance(T("TravelDestination"), 1);
         destinations.SetValue(New("TravelDestination", 52U, 134U, "OBSERVED_IN_PERSONAL_LIST", "UNKNOWN", 200U, null, null, null, null), 0);
         var observation = New("TravelObservation", 134U, 15U, 22.1, 21.2, observed, game, sdk, version, "OBSERVED_PARTIAL", destinations);
-        if (assembly.GetName().Name == "GillionsGameSyncTest")
-            T("TravelObservation").GetProperty("CurrentWorldId")!.SetValue(observation, 21U);
+        T("TravelObservation").GetProperty("CurrentWorldId")!.SetValue(observation, 21U); // both builds since Stable 1.0.31.22
         using var travel = (IDisposable)New("TravelPrepared", "synthetic", observation, observed);
         var travelPayload = (string)T("TravelPrepared").GetProperty("Payload", Instance)!.GetValue(travel)!;
         using (var request = Request("travel_context", travelPayload)) {

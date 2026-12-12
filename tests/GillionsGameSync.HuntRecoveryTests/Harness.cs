@@ -32,6 +32,10 @@ internal static class MarketContributor {internal static bool Compatible(string 
 internal static class MapFlagPolicy {internal const string PermissionKey="mapFlags";}
 internal static class FateIdleDiscovery {internal static bool PresenceAuthorized(string s)=>false;}
 internal static class TravelSyncPolicy {internal const string Capability="travel_context_v1";internal static bool Compatible(string s,string o)=>false;}
+// Stable 1.0.31.22 (PP 12-12): the presence path's capability headers and hooks compile in Stable too; inert stubs.
+internal static class AppearancePolicy {internal const string Capability="appearance_v1";}
+internal static class DesynthesisResults {internal const string Capability="desynthesis_results_v1";internal const string Permission="desynthesisResults";internal static bool Compatible(string j,string o)=>false;}
+internal static class HuntRoutePresence {internal const string Header="x-gillions-hunt-route-capability";internal const string Capabilities="follow,report";internal const string RevisionHeader="x-gillions-hunt-route-revision";}
 internal static class HuntFocusState {internal const string Header="X-Synthetic-Focus",Contract="none";}
 internal static class HuntMapTransport { internal static CancellationTokenSource Deadline(CancellationToken a,CancellationToken b)=>CancellationTokenSource.CreateLinkedTokenSource(a,b); }
 internal sealed class WebsiteResponseClock {internal DateTime UtcNow=>DateTime.UtcNow;}
@@ -92,6 +96,16 @@ public sealed partial class Plugin : IDisposable {
     private readonly HttpClient personalHttp;
     internal readonly FakeHandler Handler=new();
     private readonly RetainerClientProfile RetainerClient=new(NativeProduct.Name,true);
+    private const string HuntDeferHeader="x-gillions-hunt-defer-capability",TrackedFatesHeader="x-gillions-tracked-fates-capability";
+    private bool desynthesisSupported;
+    private long? HuntRoutePresenceRevision=>null;
+    private void ApplySharingStatus(string json,SyncRequestPermit permit){}
+    private void PauseAppearance(){}
+    private void ApplyHuntAwareness(string json,uint world){}
+    private void SuspendHuntAwareness(){}
+    private void ApplyHuntRoutePresence(string json){}
+    private void ResetDesynthesis(){}
+    private void ResetHuntSplit(){}
     private string nextPresence="";
     private string responseOrigin="https://gillions.app";
     private bool HuntFocusEligible()=>false;

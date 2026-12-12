@@ -1,0 +1,13 @@
+BeastmasterLocalView.cs testing-only 147 d08ceeb2e69866ec stable-only 0 e3b0c44298fc1c14
+BeastmasterReadiness.cs testing-only 16 a7e840b81bb01b04 stable-only 0 e3b0c44298fc1c14
+ConfigurationCheckpoint.cs testing-only 2 0662c01c2bfd2042 stable-only 0 e3b0c44298fc1c14
+DashboardFacts.cs testing-only 244 70ff75b5686247bc stable-only 0 e3b0c44298fc1c14
+DashboardLocalView.cs testing-only 323 510ed3d8d19b05bc stable-only 0 e3b0c44298fc1c14
+FateLocalView.cs testing-only 27 cf5dec4675a06446 stable-only 0 e3b0c44298fc1c14
+HuntBillLocalView.cs testing-only 39 a7b1ede64346a428 stable-only 0 e3b0c44298fc1c14
+NativeProduct.cs testing-only 1 5ca464b1dcf21817 stable-only 2 14ddb4490ad11562
+Plugin.cs testing-only 46 fb3ab913972fc706 stable-only 14 ec9044d66da0cf0e
+PluginGcMissions.cs testing-only 1 6435277176507973 stable-only 6 be3603d76a3ecc4e
+PluginPublicUi.cs testing-only 18 06e2db8b08acd5a5 stable-only 1 9368978278b9fe34
+SubmarineLocalView.cs testing-only 51 d1cb39ae4d750533 stable-only 3 d033bff3eaed2070
+TravelContextLocalView.cs testing-only 19 e574a280126dbdaf stable-only 0 e3b0c44298fc1c14
