@@ -348,68 +348,91 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
         && gate.Logs(GcMissionsWindow.Timers, GcMissionsMoment.Open, GcMissionsRead.PopupNotRecognised, false),
         "popup log gate: the same rows again don't log; a refusal does");
 
-    // 0.0.129.1 (PP 12-12): turned-in provisioning rows, from the owner's logs for one character (089c51e9): 12-12 02:04Z
-    // (0.0.128.2) listed MIN 12631x10 and BTN 5414x10; 07:20Z (0.0.128.3, a new login) listed none, and the screenshot
-    // read "No more deliveries are being accepted today". Supply was the same 8 rows, starred on rows 3 and 4.
+    // 0.0.129.1 (PP 12-12): turned-in rows, from the owner's logs for one character (089c51e9), 12-12:
+    // 02:04Z (0.0.128.2) listed 8 supply rows and MIN 12631x10, BTN 5414x10; 07:20Z (0.0.128.3, a new login) the same 8
+    // supply rows and no provisioning ("No more deliveries are being accepted today"); 07:53Z, after delivering Cobalt
+    // Barbut (2859, ARM, starred), 7 supply rows, the others closing up. The officer's window at 07:53:29Z, after that
+    // delivery, still listed all 8 supply rows and both delivered provisioning rows.
     uint[] supply0720 = [1867, 2440, 2859, 4266, 3423, 3473, 4608, 4747];
     int[] supplyQty = [1, 1, 1, 1, 1, 1, 3, 3];
     int[] stars0720 = [0, 0, 1, 1, 0, 0, 0, 0];
     var at0204 = new DateTime(2026, 12, 12, 2, 4, 7, DateTimeKind.Utc);
     var at0720 = new DateTime(2026, 12, 12, 7, 20, 6, DateTimeKind.Utc);
+    var at0753 = new DateTime(2026, 12, 12, 7, 53, 37, DateTimeKind.Utc);
     var rollover = new DateTime(2026, 12, 12, 20, 0, 0, DateTimeKind.Utc);
     var read0204 = Read(313, Popup(supply0720, supplyQty, stars0720, [12631, 5414], [10, 10], [0, 0], [2, 2]));
     var read0720 = Read(313, Popup(supply0720, supplyQty, stars0720, [], [], [], []));
+    var values0753 = Popup([1867, 2440, 4266, 3423, 3473, 4608, 4747], [1, 1, 1, 1, 1, 3, 3], [0, 0, 1, 0, 0, 0, 0], [], [], [], []);
+    for (var i = 2; i < 7; i++) values0753[225 + 2 * 8 + i] = N(62000 + 9 + i); // jobs 8, 9, then 11-15: ARM's row is gone
+    var read0753 = Read(313, values0753);
     Check(read0720 is { Block: true } && read0720.Provisioning.All(slot => slot == default)
         && read0720.Supply.Select(slot => slot.HqBonus).SequenceEqual(stars0720.Select(star => (bool?)(star == 1))),
         "owner 07:20Z popup: 8 supply rows starred on rows 3 and 4 (Cobalt Barbut, Spinel Earrings), no provisioning rows");
     Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, read0720)
         == "Gillions GC missions: timers window open popup: supply 8/8 [0=1867x1j8 1=2440x1j9 2=2859x1j10* 3=4266x1j11* 4=3423x1j12 5=3473x1j13 6=4608x3j14 7=4747x3j15], provisioning 0/3 [0=0x0 1=0x0 2=0x0].",
         "owner 07:20Z popup line: the two stars");
+    Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, read0753)
+        == "Gillions GC missions: timers window open popup: supply 7/8 [0=1867x1j8 1=2440x1j9 2=4266x1j11* 3=3423x1j12 4=3473x1j13 5=4608x3j14 6=4747x3j15 7=0x0], provisioning 0/3 [0=0x0 1=0x0 2=0x0].",
+        "owner 07:53Z popup line: 7 supply rows, the star moved with Spinel Earrings");
     GcMissionSlot[] turnedIn0204 = [new(12631, 10, 16, null, true), new(5414, 10, 17, null, true)];
+    GcMissionSlot[] listed0720 = [.. read0720.Supply.Select(slot => slot with { TurnedIn = false })];
+    string RowJson(uint id, int quantity, int job, string star) =>
+        "{\"itemId\":" + id + ",\"quantity\":" + quantity + ",\"classJobId\":" + job + ",\"hqBonus\":" + star + "}";
+    var supplyJson = string.Join(",", Enumerable.Range(0, 8).Select(i => RowJson(supply0720[i], supplyQty[i], 8 + i, stars0720[i] == 1 ? "true" : "false")));
+    var provisioningJson = RowJson(12631, 10, 16, "null") + "," + RowJson(5414, 10, 17, "null");
+    string Good(string key, string day, string supplyRows, string provisioningRows) => "{\"version\":1,\"entries\":[{\"key\":\"" + key + "\",\"day\":\"" + day
+        + "\",\"supply\":[" + supplyRows + "],\"provisioning\":[" + provisioningRows + "]}]}";
     var folder = Path.Combine(Path.GetTempPath(), "gillions-gc-day-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(folder);
     try {
         var file = Path.Combine(folder, GcMissionsDay.FileName);
+        string Text() => File.Exists(file) ? File.ReadAllText(file) : "";
         const ulong owner = 0x0040000012345678, otherChar = 0x0040000087654321;
         var ownerKey = GcMissionsDay.CharacterKey(owner);
         var first = new GcMissionsDay(file).Take(owner, read0204, at0204);
         Check(first is { Popup: true, Complete: false } && first.Provisioning.SequenceEqual([new GcMissionSlot(12631, 10, 16, null, false), new GcMissionSlot(5414, 10, 17, null, false)])
-            && first.Supply.All(slot => slot.TurnedIn is null), "day: the 02:04Z rows are listed, turnedIn false; supply turnedIn stays null");
-        var written = File.Exists(file) ? File.ReadAllText(file) : "";
-        Check(written == "{\"version\":1,\"entries\":[{\"key\":\"" + ownerKey + "\",\"day\":\"2026-12-12\",\"provisioning\":["
-            + "{\"itemId\":12631,\"quantity\":10,\"classJobId\":16},{\"itemId\":5414,\"quantity\":10,\"classJobId\":17}]}]}",
-            "day file: the hashed key, the missions day, item id, quantity and job, nothing else; got " + written);
+            && first.Supply.SequenceEqual(listed0720), "day: the 02:04Z rows are listed, turnedIn false, supply with its stars");
+        var written = Text();
+        Check(written == Good(ownerKey, "2026-12-12", supplyJson, provisioningJson),
+            "day file: the hashed key, the missions day, and item id, quantity, job and star per row, nothing else; got " + written);
         Check(System.Text.RegularExpressions.Regex.IsMatch(ownerKey, "^[0-9a-f]{64}$") && !written.Contains(owner.ToString(System.Globalization.CultureInfo.InvariantCulture))
             && !written.Contains(owner.ToString("x", System.Globalization.CultureInfo.InvariantCulture)) && ownerKey != GcMissionsDay.CharacterKey(otherChar),
             "day file: the content id never appears; each character has its own key");
         Check(Directory.GetFiles(folder).SequenceEqual([file]), "day file: written by rename, no temporary file left");
         var second = new GcMissionsDay(file).Take(owner, read0720, at0720); // a new login: a new instance, the file only
-        Check(second is { Popup: true, Complete: false } && second.Provisioning.SequenceEqual(turnedIn0204)
-            && second.Supply.SequenceEqual(read0720.Supply) && second.Supply.All(slot => slot.TurnedIn is null),
+        Check(second is { Popup: true, Complete: false } && second.Provisioning.SequenceEqual(turnedIn0204) && second.Supply.SequenceEqual(listed0720),
             "day: the 02:04Z -> 07:20Z pair gives the 2 provisioning rows with turnedIn true, across logins");
-        var sentDay = second is null ? "" : JsonSerializer.Serialize(GcMissionsPolicy.Payload(second, new { name = "A B", world = "W" }));
+        var third = new GcMissionsDay(file).Take(owner, read0753, at0753);
+        Check(third is { Popup: true, Complete: false } && third.Supply.Length == 8 && third.Supply[2] == new GcMissionSlot(2859, 1, 10, true, true)
+            && third.Supply.Where((_, i) => i != 2).SequenceEqual(listed0720.Where((_, i) => i != 2)) && third.Provisioning.SequenceEqual(turnedIn0204),
+            "day: the 07:20Z -> 07:53Z pair gives Cobalt Barbut (2859, ARM) turnedIn true, in job order; the 7 listed rows false");
+        Check(third is not null && third.Supply[2].HqBonus == true && third.Supply.Count(slot => slot.HqBonus == true) == 2,
+            "day: 2859, starred at 07:20Z, keeps its star when carried as turned in at 07:53Z (PP 12-12)");
+        var sentDay = third is null ? "" : JsonSerializer.Serialize(GcMissionsPolicy.Payload(third, new { name = "A B", world = "W" }));
         Check(sentDay.Contains("\"provisioning\":[{\"itemId\":12631,\"quantity\":10,\"classJobId\":16,\"hqBonus\":null,\"turnedIn\":true},"
             + "{\"itemId\":5414,\"quantity\":10,\"classJobId\":17,\"hqBonus\":null,\"turnedIn\":true}]}")
-            && sentDay.Contains("{\"itemId\":2859,\"quantity\":1,\"classJobId\":10,\"hqBonus\":true,\"turnedIn\":null}")
-            && sentDay.Contains("{\"itemId\":1867,\"quantity\":1,\"classJobId\":8,\"hqBonus\":false,\"turnedIn\":null}"),
-            "day payload: turned-in rows with turnedIn true, the star as hqBonus; got " + sentDay);
-        Check(new GcMissionsDay(file).Take(owner, read0720, at0720.AddMinutes(30))?.Provisioning.SequenceEqual(turnedIn0204) == true
-            && GcMissionsDay.Entries(file, GcMissionsPolicy.MissionsDay(at0720)).Today is [{ Rows.Length: 2 }],
+            && sentDay.Contains("{\"itemId\":2859,\"quantity\":1,\"classJobId\":10,\"hqBonus\":true,\"turnedIn\":true}")
+            && sentDay.Contains("{\"itemId\":4266,\"quantity\":1,\"classJobId\":11,\"hqBonus\":true,\"turnedIn\":false}")
+            && sentDay.Contains("{\"itemId\":1867,\"quantity\":1,\"classJobId\":8,\"hqBonus\":false,\"turnedIn\":false}"),
+            "day payload: turned-in rows with turnedIn true, listed rows false, the supply star as hqBonus; got " + sentDay);
+        Check(new GcMissionsDay(file).Take(owner, read0753, at0753.AddMinutes(30)) is { } later && later.Supply.SequenceEqual(third!.Supply) && later.Provisioning.SequenceEqual(turnedIn0204)
+            && GcMissionsDay.Entries(file, GcMissionsPolicy.MissionsDay(at0720)).Today is [{ Rows.Supply.Length: 8, Rows.Provisioning.Length: 2 }],
             "day: the turned-in rows stay for the rest of the day; the file keeps them");
-        Check(new GcMissionsDay(file).Take(otherChar, read0720, at0720) is { } stranger && stranger.Provisioning.Length == 0,
-            "day: a different character never inherits rows");
+        Check(new GcMissionsDay(file).Take(otherChar, read0753, at0753) is { } stranger && stranger.Provisioning.Length == 0 && stranger.Supply.Length == 7
+            && stranger.Supply.All(slot => slot.TurnedIn == false), "day: a different character never inherits rows");
         var session = new GcMissionsDay(file);
-        Check(session.Take(otherChar, read0720, at0720)?.Provisioning.Length == 0 && session.Take(owner, read0720, at0720)?.Provisioning.SequenceEqual(turnedIn0204) == true
-            && session.Take(otherChar, read0720, at0720)?.Provisioning.Length == 0, "day: switching characters in one session keeps each character's own rows");
-        Check(session.Take(owner, read0720, rollover) is { } nextDay && nextDay.Provisioning.Length == 0 && !File.Exists(file),
-            "day: the 20:00 UTC rollover drops the carried rows, and the old day's entry is deleted");
+        Check(session.Take(otherChar, read0753, at0753)?.Supply.Length == 7 && session.Take(owner, read0753, at0753)?.Supply.Length == 8
+            && session.Take(otherChar, read0753, at0753)?.Supply.Length == 7, "day: switching characters in one session keeps each character's own rows");
+        Check(session.Take(owner, read0753, rollover) is { } nextDay && nextDay.Provisioning.Length == 0 && nextDay.Supply.Length == 7 && nextDay.Supply.All(slot => slot.TurnedIn == false)
+            && GcMissionsDay.Entries(file, GcMissionsPolicy.MissionsDay(rollover)) is { Clean: true, Today: [{ Rows.Supply.Length: 7, Rows.Provisioning.Length: 0 }] },
+            "day: the 20:00 UTC rollover drops the carried rows, and the old day's entries are deleted");
         var rolled = new GcMissionsDay(file);
         rolled.Take(owner, read0204, at0204);
         Check(rolled.Take(owner, read0720, rollover.AddSeconds(-1))?.Provisioning.SequenceEqual(turnedIn0204) == true
             && rolled.Take(owner, read0720, rollover)?.Provisioning.Length == 0, "day: one session across the rollover starts clean on the new day");
         File.Delete(file);
 
-        // Part of a day: one of three rows delivered, by job; a job whose item changes is not a turn-in; supply rows never carry.
+        // Part of a day: one of three delivered, by job; a job whose item changes is not a turn-in.
         var all3 = Popup(supply0720, supplyQty, stars0720, [44005, 43983, 43845], [20, 20, 5], [1, 0, 0], [2, 2, null]);
         var two = Popup(supply0720, supplyQty, stars0720, [44005, 43845], [20, 5], [1, 0], [2, null]);
         two[289 + 2 * 3 + 1] = N(62018);
@@ -422,14 +445,17 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
         Check(part.Take(owner, Read(313, swapped), at0720) is { } sw && sw.Provisioning.All(slot => slot.TurnedIn == false)
             && sw.Provisioning.Select(slot => slot.ItemId).SequenceEqual<uint>([99999, 43983, 43845]),
             "day: a job's row with another item replaces it; nothing is a turn-in");
-        var seven = Read(313, Popup(supply0720[..7], supplyQty[..7], stars0720[..7], [], [], [], []));
-        Check(seven is { Block: true } && part.Take(owner, seven, at0720) is { } sv && sv.Supply.Length == 7 && sv.Supply.All(slot => slot.TurnedIn is null),
-            "day: a supply row that leaves is not carried (supply turnedIn stays null until proven)");
+        var sevenThree = Popup([1867, 2440, 4266, 3423, 3473, 4608, 4747], [1, 1, 1, 1, 1, 3, 3], [0, 0, 1, 0, 0, 0, 0], [99999, 43983, 43845], [20, 20, 5], [0, 0, 0], [2, 2, null]);
+        for (var i = 2; i < 7; i++) sevenThree[225 + 2 * 8 + i] = N(62000 + 9 + i);
+        Check(part.Take(owner, Read(313, sevenThree), at0753) is { Complete: true } s7 && s7.Supply.Length == 8 && s7.Supply[2] == new GcMissionSlot(2859, 1, 10, true, true)
+            && s7.Provisioning.All(slot => slot.TurnedIn == false), "day: 7 supply rows listed and 1 turned in, with 3 provisioning, is complete");
         Check(part.Take(owner, GcMissionsRead.PopupNotRecognised, at0720) is null && part.Take(owner, agentRows, at0720) is { Popup: false } ag
-            && ag.Provisioning.All(slot => slot.TurnedIn is null && slot.HqBonus is null), "day: a refused popup keeps nothing; an agent read is built as before");
-        Check(GcMissionsDay.Apply(read0720, at0720, []) is { Capture: { Provisioning.Length: 0, Supply.Length: 8 }, Seen.Length: 0 }
-            && GcMissionsDay.Apply(Read(313, Popup([], [], [], [], [], [], [])), at0720, []) is { Capture: null, Seen.Length: 0 }
-            && GcMissionsDay.Apply(Read(313, Popup([], [], [], [], [], [], [])), at0720, [new(12631, 10, 16)]) is { Capture.Provisioning: [{ TurnedIn: true }] },
+            && ag.Provisioning.All(slot => slot.TurnedIn is null && slot.HqBonus is null) && ag.Supply.All(slot => slot.TurnedIn is null),
+            "day: a refused popup keeps nothing; an agent read is built as before");
+        var empty = Read(313, Popup([], [], [], [], [], [], []));
+        Check(GcMissionsDay.Apply(read0720, at0720, GcMissionsDayRows.Empty) is { Capture: { Provisioning.Length: 0, Supply.Length: 8 }, Seen: { Supply.Length: 8, Provisioning.Length: 0 } }
+            && GcMissionsDay.Apply(empty, at0720, GcMissionsDayRows.Empty) is { Capture: null, Seen.None: true }
+            && GcMissionsDay.Apply(empty, at0720, new([new(2859, 1, 10, true)], [])) is { Capture.Supply: [{ TurnedIn: true, HqBonus: true }] },
             "day: an empty popup keeps nothing unless the day has turned-in rows");
         File.Delete(file);
 
@@ -438,14 +464,15 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
             && GcMissionsPolicy.Changed(second, GcMissionsPolicy.Build(new(true, true, [.. read0720.Supply.Select(slot => slot with { ClassJobId = null, HqBonus = null })], new GcMissionSlot[3]), rollover)!),
             "on change: an agent read keeps the popup's capture that day; the next missions day replaces it");
         // 0.0.129.1 behaviour change (PP 12-12): through the store, the popup first and then the officer's window the same
-        // day (its agent read: no jobs, stars or turned-in rows, and fewer provisioning rows after a delivery) keeps the
-        // popup's capture; the next missions day's officer read replaces it.
+        // day keeps the popup's capture. The officer's read at 07:53:29Z, after delivering Cobalt Barbut, still listed all 8
+        // supply rows and both delivered provisioning rows, without jobs or stars. The next missions day's read replaces it.
         GcMissionsStore.Clear();
-        var officer = new GcMissionsRead(true, true, [.. read0720.Supply.Select(slot => slot with { ClassJobId = null, HqBonus = null })], new GcMissionSlot[3]);
-        Check(second is not null && GcMissionsStore.Offer(owner, second) && !GcMissionsStore.Offer(owner, GcMissionsPolicy.Build(officer, at0720.AddMinutes(10))!)
-            && GcMissionsStore.For(owner) == second && GcMissionsStore.For(owner)!.Provisioning.SequenceEqual(turnedIn0204)
-            && GcMissionsStore.Offer(owner, GcMissionsPolicy.Build(officer, rollover)!) && GcMissionsStore.For(owner) is { Popup: false, Provisioning.Length: 0 },
-            "store: popup first, then the officer window the same day keeps the popup's capture; the next day's officer read replaces it");
+        var officer = new GcMissionsRead(true, true, [.. supply0720.Select((id, i) => new GcMissionSlot(id, supplyQty[i]))],
+            [new(12631, 10), new(5414, 10), default]);
+        Check(third is not null && GcMissionsStore.Offer(owner, third) && !GcMissionsStore.Offer(owner, GcMissionsPolicy.Build(officer, at0753.AddSeconds(-8))!)
+            && GcMissionsStore.For(owner) == third && GcMissionsStore.For(owner)!.Supply[2].TurnedIn == true
+            && GcMissionsStore.Offer(owner, GcMissionsPolicy.Build(officer, rollover)!) && GcMissionsStore.For(owner) is { Popup: false, Supply.Length: 8 } o2 && o2.Supply.All(slot => slot.TurnedIn is null),
+            "store: the 07:53Z popup, then the officer window the same day (it still lists the delivered rows), keeps the popup's capture; the next day's officer read replaces it");
         GcMissionsStore.Clear();
         var starless = GcMissionsPolicy.Build(read0720, at0720)!;
         var starred = starless with { Supply = [.. starless.Supply.Select(slot => slot with { HqBonus = !slot.HqBonus })] };
@@ -455,45 +482,52 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
 
         // The file: anything not exactly the shape is ignored as a whole and cleaned up; another day's entry is dropped.
         void Plant(string text) => File.WriteAllText(file, text);
-        string Good(string key, string day, string rows) => "{\"version\":1,\"entries\":[{\"key\":\"" + key + "\",\"day\":\"" + day + "\",\"provisioning\":[" + rows + "]}]}";
-        const string goodRows = "{\"itemId\":12631,\"quantity\":10,\"classJobId\":16},{\"itemId\":5414,\"quantity\":10,\"classJobId\":17}";
-        Plant(Good(ownerKey, "2026-12-12", goodRows));
+        var good = Good(ownerKey, "2026-12-12", supplyJson, provisioningJson);
+        Plant(good);
         Check(new GcMissionsDay(file).Take(owner, read0720, at0720)?.Provisioning.SequenceEqual(turnedIn0204) == true, "day file: a planted good file is read (the control)");
         (string Name, string Text)[] badFiles = [
-            ("not JSON", "garbage"), ("cut off mid-write", Good(ownerKey, "2026-12-12", goodRows)[..60]), ("version 2", Good(ownerKey, "2026-12-12", goodRows).Replace("\"version\":1", "\"version\":2")),
-            ("an extra key", Good(ownerKey, "2026-12-12", goodRows).Replace("{\"version\":1,", "{\"version\":1,\"x\":0,")),
-            ("a name", Good(ownerKey, "2026-12-12", goodRows).Replace("\"day\":", "\"name\":\"A B\",\"day\":")),
-            ("an upper-case key", Good(ownerKey.ToUpperInvariant(), "2026-12-12", goodRows)), ("a short key", Good(ownerKey[..63], "2026-12-12", goodRows)),
-            ("a bad day", Good(ownerKey, "2026-13-40", goodRows)), ("a numeric day", Good(ownerKey, "2026-12-12", goodRows).Replace("\"2026-12-12\"", "20261212")),
-            ("no rows", Good(ownerKey, "2026-12-12", "")), ("4 rows", Good(ownerKey, "2026-12-12", goodRows + "," + goodRows.Replace("16", "18").Replace("17", "19"))),
-            ("a crafter job", Good(ownerKey, "2026-12-12", goodRows.Replace(":16}", ":15}"))), ("a job past FSH", Good(ownerKey, "2026-12-12", goodRows.Replace(":17}", ":19}"))),
-            ("a job twice", Good(ownerKey, "2026-12-12", goodRows.Replace(":17}", ":16}"))), ("a quantity of 0", Good(ownerKey, "2026-12-12", goodRows.Replace("\"quantity\":10,\"classJobId\":16", "\"quantity\":0,\"classJobId\":16"))),
-            ("an item id as text", Good(ownerKey, "2026-12-12", goodRows.Replace("12631", "\"12631\""))), ("a row key missing", Good(ownerKey, "2026-12-12", goodRows.Replace(",\"classJobId\":17", ""))),
-            ("a key twice", Good(ownerKey, "2026-12-12", goodRows).Replace("]}]}", "]},{\"key\":\"" + ownerKey + "\",\"day\":\"2026-12-12\",\"provisioning\":[" + goodRows + "]}]}")),
-            ("17 entries", "{\"version\":1,\"entries\":[" + string.Join(",", Enumerable.Range(0, 17).Select(i => Good(GcMissionsDay.CharacterKey((ulong)i), "2026-12-12", goodRows)[27..^2])) + "]}"),
-            ("too large", Good(ownerKey, "2026-12-12", goodRows) + new string(' ', GcMissionsDay.MaximumBytes)),
+            ("not JSON", "garbage"), ("cut off mid-write", good[..60]), ("version 2", good.Replace("\"version\":1", "\"version\":2")),
+            ("an extra key", good.Replace("{\"version\":1,", "{\"version\":1,\"x\":0,")), ("a name", good.Replace("\"day\":", "\"name\":\"A B\",\"day\":")),
+            ("an upper-case key", Good(ownerKey.ToUpperInvariant(), "2026-12-12", supplyJson, provisioningJson)), ("a short key", Good(ownerKey[..63], "2026-12-12", supplyJson, provisioningJson)),
+            ("a bad day", Good(ownerKey, "2026-13-40", supplyJson, provisioningJson)), ("a numeric day", good.Replace("\"2026-12-12\"", "20261212")),
+            ("an entry with no rows, beside another character's good one", Good(GcMissionsDay.CharacterKey(otherChar), "2026-12-12", "", provisioningJson)
+                .Replace("]}]}", "]},{\"key\":\"" + ownerKey + "\",\"day\":\"2026-12-12\",\"supply\":[],\"provisioning\":[]}]}")), ("no supply list", good.Replace("\"supply\":[" + supplyJson + "],", "")),
+            ("9 supply rows", Good(ownerKey, "2026-12-12", supplyJson + "," + RowJson(5, 1, 9, "false"), provisioningJson)),
+            ("4 provisioning rows", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson + "," + RowJson(1, 1, 18, "null") + "," + RowJson(2, 1, 18, "null"))),
+            ("a gatherer job in supply", Good(ownerKey, "2026-12-12", supplyJson.Replace("\"classJobId\":8,", "\"classJobId\":16,"), provisioningJson)),
+            ("a crafter job in provisioning", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"classJobId\":16,", "\"classJobId\":15,"))),
+            ("a job past FSH", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"classJobId\":17,", "\"classJobId\":19,"))),
+            ("a job twice", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"classJobId\":17,", "\"classJobId\":16,"))),
+            ("a quantity of 0", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"quantity\":10,\"classJobId\":16", "\"quantity\":0,\"classJobId\":16"))),
+            ("an item id as text", good.Replace("12631", "\"12631\"")), ("a row key missing", good.Replace(",\"classJobId\":17,\"hqBonus\":null", "")),
+            ("a provisioning star", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"classJobId\":16,\"hqBonus\":null", "\"classJobId\":16,\"hqBonus\":true"))),
+            ("a star as text", good.Replace("\"classJobId\":10,\"hqBonus\":true", "\"classJobId\":10,\"hqBonus\":\"1\"")),
+            ("a key twice", good.Replace("]}]}", "]},{\"key\":\"" + ownerKey + "\",\"day\":\"2026-12-12\",\"supply\":[],\"provisioning\":[" + provisioningJson + "]}]}")),
+            ("17 entries", "{\"version\":1,\"entries\":[" + string.Join(",", Enumerable.Range(0, 17).Select(i => Good(GcMissionsDay.CharacterKey((ulong)i), "2026-12-12", "", provisioningJson)[27..^2])) + "]}"),
+            ("too large", good + new string(' ', GcMissionsDay.MaximumBytes)),
         ];
         foreach (var (name, text) in badFiles) {
             Plant(text);
             var ignored = new GcMissionsDay(file).Take(owner, read0720, at0720);
-            Check(ignored is { } i && i.Provisioning.Length == 0 && !File.Exists(file), "day file ignored and removed: " + name);
+            Check(ignored is { } i && i.Provisioning.Length == 0 && i.Supply.SequenceEqual(listed0720) && Text() == Good(ownerKey, "2026-12-12", supplyJson, ""),
+                "day file ignored and replaced by this read's rows: " + name);
         }
-        Plant(Good(GcMissionsDay.CharacterKey(otherChar), "2026-12-11", goodRows).Replace("]}]}", "]},{\"key\":\"" + ownerKey + "\",\"day\":\"2026-12-12\",\"provisioning\":[" + goodRows + "]}]}"));
-        Check(new GcMissionsDay(file).Take(owner, read0720, at0720)?.Provisioning.SequenceEqual(turnedIn0204) == true
-            && (File.Exists(file) ? File.ReadAllText(file) : "") == Good(ownerKey, "2026-12-12", goodRows),
+        Plant(Good(GcMissionsDay.CharacterKey(otherChar), "2026-12-11", "", provisioningJson).Replace("]}]}", "]},{\"key\":\"" + ownerKey + "\",\"day\":\"2026-12-12\",\"supply\":[" + supplyJson + "],\"provisioning\":[" + provisioningJson + "]}]}"));
+        Check(new GcMissionsDay(file).Take(owner, read0720, at0720)?.Provisioning.SequenceEqual(turnedIn0204) == true && Text() == good,
             "day file: another day's entry is deleted on load; today's stays");
         File.Delete(file);
-        for (var i = 0; i < 17; i++) GcMissionsDay.Save(file, GcMissionsDay.CharacterKey((ulong)i + 1), new DateOnly(2026, 12, 12), [new(12631, 10, 16)]);
+        for (var i = 0; i < 17; i++) GcMissionsDay.Save(file, GcMissionsDay.CharacterKey((ulong)i + 1), new DateOnly(2026, 12, 12), new([], [new(12631, 10, 16)]));
         var capped = GcMissionsDay.Entries(file, new DateOnly(2026, 12, 12));
         Check(capped.Clean && capped.Today.Count == GcMissionsDay.MaximumCharacters && capped.Today[0].Key == GcMissionsDay.CharacterKey(2)
             && capped.Today[^1].Key == GcMissionsDay.CharacterKey(17), "day file: at most 16 characters; the longest unchanged goes first");
-        GcMissionsDay.Save(file, GcMissionsDay.CharacterKey(2), new DateOnly(2026, 12, 12), []);
+        GcMissionsDay.Save(file, GcMissionsDay.CharacterKey(2), new DateOnly(2026, 12, 12), GcMissionsDayRows.Empty);
         Check(GcMissionsDay.Entries(file, new DateOnly(2026, 12, 12)).Today.Count == 15, "day file: a character with no rows has no entry");
         File.Delete(file);
-        Plant(Good(ownerKey, "2026-12-12", goodRows));
+        Plant(good);
         File.SetAttributes(file, FileAttributes.ReadOnly);
         var locked = new GcMissionsDay(file);
-        Check(locked.Take(owner, read0720, at0720)?.Provisioning.SequenceEqual(turnedIn0204) == true, "day file: a read-only file is still read");
+        Check(locked.Take(owner, read0753, at0753) is { } lk && lk.Provisioning.SequenceEqual(turnedIn0204) && lk.Supply[2].TurnedIn == true,
+            "day file: a read-only file is still read");
         File.SetAttributes(file, FileAttributes.Normal);
         File.Delete(file);
         var nowhere = new GcMissionsDay(Path.Combine(folder, "missing", GcMissionsDay.FileName));

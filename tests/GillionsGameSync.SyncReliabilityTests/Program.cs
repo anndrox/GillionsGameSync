@@ -231,6 +231,8 @@ await Case("T18 no secrets in the journal or the export", async () => {
                 [43277, 44005], [1, 20], null, true, true, [8, 16], [1, -1], [12631, 5414]) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("timers", "open", false, true, false,
                 [5], [1], null, true, true, [-3, 150], [-5, 9, 0], []) });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("timers", "open", false, true, true,
+                [7], [1], null, true, true, [8], [0], [.. Enumerable.Range(1, 12).Select(i => (uint)i)]) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("player@example.com", "Bearer", false, false, false, [], [], "Bearer zz9xy8wv7") });
             // 0.0.128.1: a GrandCompany* window opening or closing, and the Timers popup's values as fixed tokens.
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcAddon) { Route = new JournalGcAddon("GrandCompanySupplyList", "setup") });
@@ -265,7 +267,9 @@ await Case("T18 no secrets in the journal or the export", async () => {
             "GC missions popup line missing (src popup, jobs; 0.0.129.1: stars hq, turned-in done)");
         Check(text.Contains("\"items\":[5],\"qty\":[1],\"src\":\"popup\",\"jobs\":[0,99],\"hq\":[-1,1,0]}"),
             "GC missions popup jobs are clamped to 0-99 (Reviewer 1 nit); stars to -1..1, no done when none (0.0.129.1)");
-        Check(!text.Contains("\"src\":\"popup\",\"jobs\":[]") && text.Split("\"src\"").Length == 3, "GC missions: only the popup reads name a source");
+        Check(text.Contains("\"items\":[7],\"qty\":[1],\"src\":\"popup\",\"jobs\":[8],\"hq\":[0],\"done\":[1,2,3,4,5,6,7,8,9,10,11]}"),
+            "GC missions turned-in ids: supply and provisioning, at most 11 (0.0.129.1)");
+        Check(!text.Contains("\"src\":\"popup\",\"jobs\":[]") && text.Split("\"src\"").Length == 4, "GC missions: only the popup reads name a source");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"GrandCompanySupplyList\",\"when\":\"setup\"}"), "GC addon line missing");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"other\",\"when\":\"other\"}"), "GC addon free text must become fixed words");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"ContentsInfoDetail\",\"n\":300,\"v\":[3,-1,\"i5061\",\"s12\",\"t11\",\"x\",\"x\",\"x\",\"x\",\"x\",\"w3\",\"c7\",\"x\"]}"),

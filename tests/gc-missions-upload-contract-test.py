@@ -78,7 +78,7 @@ assert 'if (kind == AddonEvent.PostSetup) { logGate.Reset(); valuesGate.Reset();
 assert 'popupGate.Reset();' in local.split('private void OnLogout(int _, int __) {', 1)[1].split('\n    }\n', 1)[0]
 assert 'read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null,' in gc
 
-# 6. 0.0.129.1 (PP 12-12): turned-in provisioning rows. The popup capture goes through the day's rows (GcMissionsDay),
+# 6. 0.0.129.1 (PP 12-12): turned-in supply and provisioning rows. The popup capture goes through the day's rows (GcMissionsDay),
 #    whose file is in the plugin's own config folder; agent reads stay as they were.
 assert 'var capture = day.Take(contentId, read, DateTime.UtcNow);' in take, 'the popup capture must carry the day rows'
 assert local.count('day.Take(') == 1 and local.count('GcMissionsPolicy.Build(read, DateTime.UtcNow)') == 1, 'only the popup read goes through the day rows'
@@ -87,7 +87,8 @@ assert 'ReportGcMissions, ReportGcAddon, ReportGcValues,\n            pluginInte
 assert 'internal const string FileName = "gc-missions-today.json";' in policy, 'the day file name'
 assert 'File.Move(temporary, path, overwrite: true);' in policy and 'File.WriteAllBytes(temporary, buffer.ToArray());' in policy and 'File.WriteAllBytes(path' not in policy, 'the day file must be written by rename'
 assert 'hqBonus = slot.HqBonus, turnedIn = slot.TurnedIn,' in policy, 'the payload must send the star and turned in'
-assert '? [.. capture.Provisioning.Where(slot => slot.TurnedIn == true).Select(slot => slot.ItemId)] : [];' in gc, 'the sync log must name the turned-in rows'
+assert 'uint[] done = [.. supplyDone.Concat(provisioningDone).Select(slot => slot.ItemId)];' in gc and 'GcMissionSlot[] supplyDone = [.. (capture?.Supply ?? []).Where(slot => slot.TurnedIn == true)];' in gc \
+    and 'GcMissionSlot[] provisioningDone = [.. (capture?.Provisioning ?? []).Where(slot => slot.TurnedIn == true)];' in gc, 'the sync log must name the turned-in rows of both sections'
 
 print('GC missions upload wiring PASS: Testing-only scope, on-change queue after the refusal gate, no retry of a shape refusal, '
       'Site status limited to its 11 sections, the Timers popup rows read inside the dump and kept like an agent read, '

@@ -217,7 +217,7 @@ internal static class Journal {
                 w.WriteEndArray();
                 if (gc.Done is { Length: > 0 } done) {
                     w.WriteStartArray("done");
-                    foreach (var item in done.Take(3)) w.WriteNumberValue(item);
+                    foreach (var item in done.Take(11)) w.WriteNumberValue(item);
                     w.WriteEndArray();
                 }
             }

@@ -40,7 +40,7 @@ internal sealed class GcMissionsLocal : IDisposable {
     private readonly Action<string, string> reportAddon;
     private readonly Action<int, string[]> reportValues;
     private readonly GcChangeGate valuesGate = new();
-    private readonly GcMissionsDay day; // 0.0.129.1: the day's provisioning rows, for turned in
+    private readonly GcMissionsDay day; // 0.0.129.1: the day's supply and provisioning rows, for turned in
     private volatile Dictionary<string, uint>? itemNames;
     private int itemNamesStarted;
     private bool disposed;
@@ -103,7 +103,7 @@ internal sealed class GcMissionsLocal : IDisposable {
 
     // 0.0.129.0 (PP 12-12): today's rows from the popup's own values (GcTimersPopup), kept and reported like an agent read.
     // A layout that isn't recognised keeps the last capture and is reported once until something changes.
-    // 0.0.129.1 (PP 12-12): a recognised read carries the day's turned-in provisioning rows (GcMissionsDay).
+    // 0.0.129.1 (PP 12-12): a recognised read carries the day's turned-in rows (GcMissionsDay).
     private void TakePopup(int count, GcAtkValue[] values) {
         var contentId = ContentId();
         if (contentId == 0) return;

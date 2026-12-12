@@ -29,12 +29,15 @@ public sealed partial class Plugin {
 
     // Testing 0.0.128.0 (PP 12-09): each GC missions read goes to the diagnostics, the Dalamud log and the sync log
     // (Support > Export sync log). 0.0.129.0: a read kept as today's missions is queued for upload.
-    // 0.0.129.1 (PP 12-12): a popup read also logs its stars (hq), and a kept capture its turned-in rows (done, item ids).
+    // 0.0.129.1 (PP 12-12): a popup read also logs its stars (hq), and a kept capture its turned-in rows (done, item ids,
+    // supply then provisioning).
     private void ReportGcMissions(GcMissionsWindow window, GcMissionsMoment moment, GcMissionsRead read, bool kept) {
-        uint[] done = kept && GcMissionsStore.For(GcMissionsLocal.ContentId()) is { } capture
-            ? [.. capture.Provisioning.Where(slot => slot.TurnedIn == true).Select(slot => slot.ItemId)] : [];
+        var capture = kept ? GcMissionsStore.For(GcMissionsLocal.ContentId()) : null;
+        GcMissionSlot[] supplyDone = [.. (capture?.Supply ?? []).Where(slot => slot.TurnedIn == true)];
+        GcMissionSlot[] provisioningDone = [.. (capture?.Provisioning ?? []).Where(slot => slot.TurnedIn == true)];
+        uint[] done = [.. supplyDone.Concat(provisioningDone).Select(slot => slot.ItemId)];
         var line = GcMissionsPolicy.Line(window, moment, read) + (kept ? " Kept as today's missions." : "")
-            + (done.Length > 0 ? $" Turned in today: provisioning {done.Length}." : "");
+            + (done.Length > 0 ? $" Turned in today: supply {supplyDone.Length}, provisioning {provisioningDone.Length}." : "");
         RecordDiagnostic(line);
         log.Information("{Line}", line);
         var slots = read.Supply.Concat(read.Provisioning).ToArray();
