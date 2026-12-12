@@ -40,6 +40,7 @@ GillionsGameSync.FeatureIsolation	release B: BuildRefusalCodes HashSet of consta
 GillionsGameSync.FeatureIsolation+<>c	release B: lambda singleton
 GillionsGameSync.FeatureRegistry	release B: the registry array of constant records and its dictionary; 0.0.121: the stagger-frame dictionary of constants
 GillionsGameSync.FeatureRegistry+<>c	release B: lambda singleton
+GillionsGameSync.GcMissionsDay+<>c	static fields: <>c,Func`2 (Testing 0.0.129.1: cached lambdas; no file, service or game read)
 GillionsGameSync.GcMissionsLocal	static fields: String[],AddonEvent[],TimeSpan (Testing 0.0.128.0: addon names, lifecycle events, the after-close delay)
 GillionsGameSync.GcMissionsPolicy+<>c	static fields: <>c,Func`2 (Testing 0.0.128.0: cached lambdas)
 GillionsGameSync.GilLedgerPolicy	static fields: Regex,HashSet`1

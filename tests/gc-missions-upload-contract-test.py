@@ -82,7 +82,7 @@ assert 'read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)]
 #    whose file is in the plugin's own config folder; agent reads stay as they were.
 assert 'var capture = day.Take(contentId, read, DateTime.UtcNow);' in take, 'the popup capture must carry the day rows'
 assert local.count('day.Take(') == 1 and local.count('GcMissionsPolicy.Build(read, DateTime.UtcNow)') == 1, 'only the popup read goes through the day rows'
-assert 'day = new GcMissionsDay(Path.Combine(configDirectory, GcMissionsDay.FileName));' in local, 'the day file must be in the config folder'
+assert 'day = new GcMissionsDay(string.IsNullOrEmpty(configDirectory) ? null : Path.Combine(configDirectory, GcMissionsDay.FileName));' in local, 'the day file must be in the config folder'
 assert 'ReportGcMissions, ReportGcAddon, ReportGcValues,\n            pluginInterface.GetPluginConfigDirectory());' in plugin, 'the plugin must pass its config folder'
 assert 'internal const string FileName = "gc-missions-today.json";' in policy, 'the day file name'
 assert 'File.Move(temporary, path, overwrite: true);' in policy and 'File.WriteAllBytes(temporary, buffer.ToArray());' in policy and 'File.WriteAllBytes(path' not in policy, 'the day file must be written by rename'

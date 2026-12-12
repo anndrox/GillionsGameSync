@@ -47,10 +47,10 @@ internal sealed class GcMissionsLocal : IDisposable {
 
     internal GcMissionsLocal(IAddonLifecycle lifecycle, IFramework framework, IDataManager data, IClientState client,
         Action<GcMissionsWindow, GcMissionsMoment, GcMissionsRead, bool> report, Action<string, string> reportAddon, Action<int, string[]> reportValues,
-        string configDirectory) {
+        string? configDirectory) {
         this.lifecycle = lifecycle; this.framework = framework; this.data = data; this.client = client; this.report = report;
         this.reportAddon = reportAddon; this.reportValues = reportValues;
-        day = new GcMissionsDay(Path.Combine(configDirectory, GcMissionsDay.FileName));
+        day = new GcMissionsDay(string.IsNullOrEmpty(configDirectory) ? null : Path.Combine(configDirectory, GcMissionsDay.FileName));
         foreach (var kind in OpenEvents) lifecycle.RegisterListener(kind, Addons, OnOpen);
         lifecycle.RegisterListener(AddonEvent.PreFinalize, Addons, OnClose);
         lifecycle.RegisterListener(AddonEvent.PostSetup, OnAnySetup);

@@ -181,8 +181,9 @@ internal static class GcTimersDump {
 // Only the id, icon and count columns are used. Anything that doesn't match exactly (the count, a row count, a column's
 // type or range, a used slot past the row count, a job twice) refuses the whole read rather than guess.
 // 0.0.129.1 (PP 12-12, owner screenshot 12-12 07:20Z): the first flag column is the star left of a row (1 on exactly the
-// two starred rows, Cobalt Barbut and Spinel Earrings), read as HqBonus: 1 true, 0 false, anything else null (the row
-// is still read). The second flag column is the same for every row of a section (1 supply, 2 provisioning, or undefined):
+// two starred rows, Cobalt Barbut and Spinel Earrings), read as HqBonus for supply rows: 1 true, 0 false, anything else
+// null (the row is still read). Provisioning rows keep HqBonus null until a screenshot shows a starred provisioning row
+// (PP 12-12: refuse rather than guess). The second flag column is the same for every row of a section (1 supply, 2 provisioning, or undefined):
 // a column-type marker, not read. Turned-in rows leave the popup (owner 12-12: "No more deliveries are being accepted
 // today"); GcMissionsDay carries them.
 internal static class GcTimersPopup {
@@ -191,13 +192,13 @@ internal static class GcTimersPopup {
 
     internal static GcMissionsRead Read(int count, IReadOnlyList<GcAtkValue> values) {
         if (count != Values || values.Count != Values || Number(values[0]) != Sections) return GcMissionsRead.PopupNotRecognised;
-        var supply = Section(values, Number(values[SupplyCount]), SupplyStart, GcMissionsPolicy.SupplySlots, SupplyJobs);
-        var provisioning = Section(values, Number(values[ProvisioningCount]), ProvisioningStart, GcMissionsPolicy.ProvisioningSlots, ProvisioningJobs);
+        var supply = Section(values, Number(values[SupplyCount]), SupplyStart, GcMissionsPolicy.SupplySlots, SupplyJobs, stars: true);
+        var provisioning = Section(values, Number(values[ProvisioningCount]), ProvisioningStart, GcMissionsPolicy.ProvisioningSlots, ProvisioningJobs, stars: false);
         return supply is null || provisioning is null ? GcMissionsRead.PopupNotRecognised : new(false, true, supply, provisioning, Popup: true);
     }
 
     // The slots of one section, an empty slot past the row count; null when the section doesn't match the layout.
-    private static GcMissionSlot[]? Section(IReadOnlyList<GcAtkValue> values, long? rows, int start, int slots, int firstJob) {
+    private static GcMissionSlot[]? Section(IReadOnlyList<GcAtkValue> values, long? rows, int start, int slots, int firstJob, bool stars) {
         if (rows is not { } used || used < 0 || used > slots) return null;
         var result = new GcMissionSlot[slots];
         var jobs = new HashSet<int>();
@@ -214,7 +215,7 @@ internal static class GcTimersPopup {
                 || requested is not ({ } quantity and >= 1 and <= GcMissionsPolicy.MaxQuantity)
                 || icon is not { } iconId || iconId - IconBase < firstJob || iconId - IconBase >= firstJob + slots || !jobs.Add((int)(iconId - IconBase)))
                 return null;
-            var star = Number(values[start + 6 * slots + i]);
+            var star = stars ? Number(values[start + 6 * slots + i]) : null;
             result[i] = new((uint)item, (int)quantity, (int)(iconId - IconBase), star switch { 1 => true, 0 => false, _ => null });
         }
         return result;
@@ -279,7 +280,7 @@ internal static class GcMissionsStore {
 // one that fails the shape check and is ignored; an entry of another day is dropped on load. Never sent. Framework thread only.
 internal sealed record GcMissionsDayRow(uint ItemId, int Quantity, int ClassJobId);
 
-internal sealed class GcMissionsDay(string path) {
+internal sealed class GcMissionsDay(string? path) { // no path (no config folder): this session only
     internal const string FileName = "gc-missions-today.json";
     internal const int MaximumCharacters = 16, MaximumBytes = 16 * 1024, FileVersion = 1;
     private string? key;
@@ -298,7 +299,7 @@ internal sealed class GcMissionsDay(string path) {
         var readDay = GcMissionsPolicy.MissionsDay(nowUtc);
         if (readKey != key || readDay != day) {
             key = readKey; day = readDay; seen = [];
-            try {
+            if (path is not null) try {
                 var (entries, clean) = Entries(path, readDay);
                 seen = entries.FirstOrDefault(entry => entry.Key == readKey)?.Rows ?? [];
                 if (!clean) Write(path, readDay, entries);
@@ -309,7 +310,7 @@ internal sealed class GcMissionsDay(string path) {
         var (capture, next) = Apply(read, nowUtc, seen);
         if (!next.SequenceEqual(seen)) {
             seen = next;
-            try {
+            if (path is not null) try {
                 Save(path, readKey, readDay, next);
             } catch (Exception error) when (error is not OutOfMemoryException) {
                 // Not saved: this session only.
