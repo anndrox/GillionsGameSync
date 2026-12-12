@@ -86,9 +86,21 @@ assert 'day = new GcMissionsDay(string.IsNullOrEmpty(configDirectory) ? null : P
 assert 'ReportGcMissions, ReportGcAddon, ReportGcValues,\n            pluginInterface.GetPluginConfigDirectory());' in plugin, 'the plugin must pass its config folder'
 assert 'internal const string FileName = "gc-missions-today.json";' in policy, 'the day file name'
 assert 'File.Move(temporary, path, overwrite: true);' in policy and 'File.WriteAllBytes(temporary, buffer.ToArray());' in policy and 'File.WriteAllBytes(path' not in policy, 'the day file must be written by rename'
-assert 'hqBonus = slot.HqBonus, turnedIn = slot.TurnedIn,' in policy, 'the payload must send the star and turned in'
+assert 'hqBonus = slot.Bonus, turnedIn = slot.TurnedIn,' in policy, 'the payload must send the star bonus as hqBonus (the Site contract) and turned in'
 assert 'uint[] done = [.. supplyDone.Concat(provisioningDone).Select(slot => slot.ItemId)];' in gc and 'GcMissionSlot[] supplyDone = [.. (capture?.Supply ?? []).Where(slot => slot.TurnedIn == true)];' in gc \
     and 'GcMissionSlot[] provisioningDone = [.. (capture?.Provisioning ?? []).Where(slot => slot.TurnedIn == true)];' in gc, 'the sync log must name the turned-in rows of both sections'
+
+# 7. 0.0.129.1 (PP 12-12): a gc_missions send Gillions answered is journaled: accepted after the commit, refused with the
+#    Site's status and code (the section's park). A held payload sends nothing and writes nothing.
+send = plugin.split('foreach (var snapshot in preparedSnapshots) {', 1)[1].split('foreach (var events in captured.GilEvents.Chunk(200)) {', 1)[0]
+refused = send.split('if (!await OrdinaryResponseAcceptedAsync(response, captured.Permit, snapshot.ResourceType, semanticRevision, parks)) {', 1)[1].split('continue;', 1)[0]
+assert 'if (snapshot.ResourceType == GcMissionsPolicy.Resource && parks.GetValueOrDefault(GcMissionsPolicy.Resource) is { Waiting: false } gcRefusal)' in refused \
+    and 'JournalGcUpload(snapshot.PayloadUtf8, gcRefusal.HttpStatus, gcRefusal.Code)' in refused, 'a refused gc_missions send must be journaled with its status and code'
+committed = send.split('await CommitAsync(captured.Permit, state => {', 1)[1].split('});', 1)[0]
+assert 'if (snapshot.ResourceType == GcMissionsPolicy.Resource) JournalGcUpload(snapshot.PayloadUtf8, null, null);' in committed, 'an accepted gc_missions send must be journaled after the commit'
+assert send.count('JournalGcUpload(') == 2, 'only the two answered outcomes are journaled'
+assert 'read.Supply.Concat(read.Provisioning).Count(slot => slot.Bonus == true) is var starred and > 2' in gc \
+    and '? $" Star bonus on {starred} rows (usually 2); sent as read." : "");' in gc, 'more than 2 star bonus rows must be named in the line'
 
 print('GC missions upload wiring PASS: Testing-only scope, on-change queue after the refusal gate, no retry of a shape refusal, '
       'Site status limited to its 11 sections, the Timers popup rows read inside the dump and kept like an agent read, '

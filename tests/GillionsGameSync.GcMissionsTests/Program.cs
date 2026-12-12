@@ -267,16 +267,16 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
     Check(Read(313, flagB) is { } f && f.Supply.SequenceEqual(today.Supply) && f.Provisioning.SequenceEqual(today.Provisioning),
         "popup: the second flag column is not read");
     var flagA = Popup(todaySupply, [1, 1, 1, 1, 1, 1, 3, 3], [0, 1, 1, 1, 1, 1, 1, 1], [44005, 43983, 43845], [20, 20, 5], [0, 1, 1], [2, 2, null]);
-    Check(Read(313, flagA) is { } g && g.Supply.Select(s => s.HqBonus).SequenceEqual([false, true, true, true, true, true, true, true])
+    Check(Read(313, flagA) is { } g && g.Supply.Select(s => s.Bonus).SequenceEqual([false, true, true, true, true, true, true, true])
         && g.Supply.Select(s => s.ItemId).SequenceEqual(todaySupply),
         "popup: the first flag column is each supply row's star");
-    Check(Read(313, flagA) is { } pr && pr.Provisioning.All(s => s.HqBonus is null) && Read(313, Today()).Provisioning.All(s => s.HqBonus is null)
+    Check(Read(313, flagA) is { } pr && pr.Provisioning.All(s => s.Bonus is null) && Read(313, Today()).Provisioning.All(s => s.Bonus is null)
         && pr.Provisioning.Select(s => s.ItemId).SequenceEqual<uint>([44005, 43983, 43845]),
         "popup: a provisioning row's star is not read until a screenshot proves it (PP 12-12): hqBonus null, the row still read");
     var oddStar = Today();
     oddStar[225 + 6 * 8 + 1] = N(2); oddStar[225 + 6 * 8 + 2] = T("1"); oddStar[289 + 6 * 3] = U(); oddStar[225 + 6 * 8 + 3] = N(-1);
-    Check(Read(313, oddStar) is { Block: true } h && h.Supply.Select(s => s.HqBonus).SequenceEqual([true, null, null, null, false, false, false, false])
-        && h.Provisioning[0].HqBonus is null && h.Supply.Select(s => s.ItemId).SequenceEqual(todaySupply),
+    Check(Read(313, oddStar) is { Block: true } h && h.Supply.Select(s => s.Bonus).SequenceEqual([true, null, null, null, false, false, false, false])
+        && h.Provisioning[0].Bonus is null && h.Supply.Select(s => s.ItemId).SequenceEqual(todaySupply),
         "popup: a star that isn't 0 or 1 is not known (null), and the row is still read");
     var lowLevel = Read(313, Popup([1937, 2440, 3883, 4272, 3423, 3698, 4567, 4646], [1, 1, 1, 1, 1, 1, 3, 3], [0, 0, 0, 0, 0, 0, 0, 0],
         [12552, 5055], [10, 10], [1, 1], [2, 2]));
@@ -334,8 +334,8 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
         == "Gillions GC missions: timers window open: popup layout not recognised, not read.", "popup line: a refused layout says so");
 
     // On change: the agent's rows (no job) never replace the popup's (with jobs); the popup's add the jobs.
-    var agentRows = new GcMissionsRead(true, true, [.. today.Supply.Select(s => s with { ClassJobId = null, HqBonus = null })],
-        [.. today.Provisioning.Select(s => s with { ClassJobId = null, HqBonus = null })]);
+    var agentRows = new GcMissionsRead(true, true, [.. today.Supply.Select(s => s with { ClassJobId = null, Bonus = null })],
+        [.. today.Provisioning.Select(s => s with { ClassJobId = null, Bonus = null })]);
     var fromAgent = GcMissionsPolicy.Build(agentRows, at)!;
     Check(kept is not null && !GcMissionsPolicy.Changed(kept, fromAgent), "on change: the same rows from the agent (no jobs) keep the popup's capture");
     Check(kept is not null && GcMissionsPolicy.Changed(fromAgent, kept), "on change: the popup's jobs replace the agent's capture of the same rows");
@@ -366,7 +366,7 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
     for (var i = 2; i < 7; i++) values0753[225 + 2 * 8 + i] = N(62000 + 9 + i); // jobs 8, 9, then 11-15: ARM's row is gone
     var read0753 = Read(313, values0753);
     Check(read0720 is { Block: true } && read0720.Provisioning.All(slot => slot == default)
-        && read0720.Supply.Select(slot => slot.HqBonus).SequenceEqual(stars0720.Select(star => (bool?)(star == 1))),
+        && read0720.Supply.Select(slot => slot.Bonus).SequenceEqual(stars0720.Select(star => (bool?)(star == 1))),
         "owner 07:20Z popup: 8 supply rows starred on rows 3 and 4 (Cobalt Barbut, Spinel Earrings), no provisioning rows");
     Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, read0720)
         == "Gillions GC missions: timers window open popup: supply 8/8 [0=1867x1j8 1=2440x1j9 2=2859x1j10* 3=4266x1j11* 4=3423x1j12 5=3473x1j13 6=4608x3j14 7=4747x3j15], provisioning 0/3 [0=0x0 1=0x0 2=0x0].",
@@ -377,7 +377,7 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
     GcMissionSlot[] turnedIn0204 = [new(12631, 10, 16, null, true), new(5414, 10, 17, null, true)];
     GcMissionSlot[] listed0720 = [.. read0720.Supply.Select(slot => slot with { TurnedIn = false })];
     string RowJson(uint id, int quantity, int job, string star) =>
-        "{\"itemId\":" + id + ",\"quantity\":" + quantity + ",\"classJobId\":" + job + ",\"hqBonus\":" + star + "}";
+        "{\"itemId\":" + id + ",\"quantity\":" + quantity + ",\"classJobId\":" + job + ",\"bonus\":" + star + "}";
     var supplyJson = string.Join(",", Enumerable.Range(0, 8).Select(i => RowJson(supply0720[i], supplyQty[i], 8 + i, stars0720[i] == 1 ? "true" : "false")));
     var provisioningJson = RowJson(12631, 10, 16, "null") + "," + RowJson(5414, 10, 17, "null");
     string Good(string key, string day, string supplyRows, string provisioningRows) => "{\"version\":1,\"entries\":[{\"key\":\"" + key + "\",\"day\":\"" + day
@@ -406,7 +406,7 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
         Check(third is { Popup: true, Complete: false } && third.Supply.Length == 8 && third.Supply[2] == new GcMissionSlot(2859, 1, 10, true, true)
             && third.Supply.Where((_, i) => i != 2).SequenceEqual(listed0720.Where((_, i) => i != 2)) && third.Provisioning.SequenceEqual(turnedIn0204),
             "day: the 07:20Z -> 07:53Z pair gives Cobalt Barbut (2859, ARM) turnedIn true, in job order; the 7 listed rows false");
-        Check(third is not null && third.Supply[2].HqBonus == true && third.Supply.Count(slot => slot.HqBonus == true) == 2,
+        Check(third is not null && third.Supply[2].Bonus == true && third.Supply.Count(slot => slot.Bonus == true) == 2,
             "day: 2859, starred at 07:20Z, keeps its star when carried as turned in at 07:53Z (PP 12-12)");
         var sentDay = third is null ? "" : JsonSerializer.Serialize(GcMissionsPolicy.Payload(third, new { name = "A B", world = "W" }));
         Check(sentDay.Contains("\"provisioning\":[{\"itemId\":12631,\"quantity\":10,\"classJobId\":16,\"hqBonus\":null,\"turnedIn\":true},"
@@ -415,6 +415,10 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
             && sentDay.Contains("{\"itemId\":4266,\"quantity\":1,\"classJobId\":11,\"hqBonus\":true,\"turnedIn\":false}")
             && sentDay.Contains("{\"itemId\":1867,\"quantity\":1,\"classJobId\":8,\"hqBonus\":false,\"turnedIn\":false}"),
             "day payload: turned-in rows with turnedIn true, listed rows false, the supply star as hqBonus; got " + sentDay);
+        Check(third is not null && GcMissionsPolicy.UploadCounts(JsonSerializer.SerializeToUtf8Bytes(GcMissionsPolicy.Payload(third, new { name = "A B", world = "W" }))) == (8, 2, 3)
+            && GcMissionsPolicy.UploadCounts(JsonSerializer.SerializeToUtf8Bytes(GcMissionsPolicy.Payload(first!, new { name = "A B", world = "W" }))) == (8, 2, 0)
+            && GcMissionsPolicy.UploadCounts("garbage"u8.ToArray()) == (0, 0, 0) && GcMissionsPolicy.UploadCounts("{\"supply\":[]}"u8.ToArray()) == (0, 0, 0),
+            "send line counts: rows per section and turned in, from the payload sent; anything else counts nothing");
         Check(new GcMissionsDay(file).Take(owner, read0753, at0753.AddMinutes(30)) is { } later && later.Supply.SequenceEqual(third!.Supply) && later.Provisioning.SequenceEqual(turnedIn0204)
             && GcMissionsDay.Entries(file, GcMissionsPolicy.MissionsDay(at0720)).Today is [{ Rows.Supply.Length: 8, Rows.Provisioning.Length: 2 }],
             "day: the turned-in rows stay for the rest of the day; the file keeps them");
@@ -450,18 +454,18 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
         Check(part.Take(owner, Read(313, sevenThree), at0753) is { Complete: true } s7 && s7.Supply.Length == 8 && s7.Supply[2] == new GcMissionSlot(2859, 1, 10, true, true)
             && s7.Provisioning.All(slot => slot.TurnedIn == false), "day: 7 supply rows listed and 1 turned in, with 3 provisioning, is complete");
         Check(part.Take(owner, GcMissionsRead.PopupNotRecognised, at0720) is null && part.Take(owner, agentRows, at0720) is { Popup: false } ag
-            && ag.Provisioning.All(slot => slot.TurnedIn is null && slot.HqBonus is null) && ag.Supply.All(slot => slot.TurnedIn is null),
+            && ag.Provisioning.All(slot => slot.TurnedIn is null && slot.Bonus is null) && ag.Supply.All(slot => slot.TurnedIn is null),
             "day: a refused popup keeps nothing; an agent read is built as before");
         var empty = Read(313, Popup([], [], [], [], [], [], []));
         Check(GcMissionsDay.Apply(read0720, at0720, GcMissionsDayRows.Empty) is { Capture: { Provisioning.Length: 0, Supply.Length: 8 }, Seen: { Supply.Length: 8, Provisioning.Length: 0 } }
             && GcMissionsDay.Apply(empty, at0720, GcMissionsDayRows.Empty) is { Capture: null, Seen.None: true }
-            && GcMissionsDay.Apply(empty, at0720, new([new(2859, 1, 10, true)], [])) is { Capture.Supply: [{ TurnedIn: true, HqBonus: true }] },
+            && GcMissionsDay.Apply(empty, at0720, new([new(2859, 1, 10, true)], [])) is { Capture.Supply: [{ TurnedIn: true, Bonus: true }] },
             "day: an empty popup keeps nothing unless the day has turned-in rows");
         File.Delete(file);
 
         // An agent read never replaces the popup's capture of the same day (it has no jobs, stars or turned-in rows).
-        Check(second is not null && !GcMissionsPolicy.Changed(second, GcMissionsPolicy.Build(new(true, true, [.. read0720.Supply.Select(slot => slot with { ClassJobId = null, HqBonus = null })], new GcMissionSlot[3]), at0720)!)
-            && GcMissionsPolicy.Changed(second, GcMissionsPolicy.Build(new(true, true, [.. read0720.Supply.Select(slot => slot with { ClassJobId = null, HqBonus = null })], new GcMissionSlot[3]), rollover)!),
+        Check(second is not null && !GcMissionsPolicy.Changed(second, GcMissionsPolicy.Build(new(true, true, [.. read0720.Supply.Select(slot => slot with { ClassJobId = null, Bonus = null })], new GcMissionSlot[3]), at0720)!)
+            && GcMissionsPolicy.Changed(second, GcMissionsPolicy.Build(new(true, true, [.. read0720.Supply.Select(slot => slot with { ClassJobId = null, Bonus = null })], new GcMissionSlot[3]), rollover)!),
             "on change: an agent read keeps the popup's capture that day; the next missions day replaces it");
         // 0.0.129.1 behaviour change (PP 12-12): through the store, the popup first and then the officer's window the same
         // day keeps the popup's capture. The officer's read at 07:53:29Z, after delivering Cobalt Barbut, still listed all 8
@@ -475,7 +479,7 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
             "store: the 07:53Z popup, then the officer window the same day (it still lists the delivered rows), keeps the popup's capture; the next day's officer read replaces it");
         GcMissionsStore.Clear();
         var starless = GcMissionsPolicy.Build(read0720, at0720)!;
-        var starred = starless with { Supply = [.. starless.Supply.Select(slot => slot with { HqBonus = !slot.HqBonus })] };
+        var starred = starless with { Supply = [.. starless.Supply.Select(slot => slot with { Bonus = !slot.Bonus })] };
         Check(GcMissionsPolicy.Changed(starless, starred) && GcMissionsPolicy.Changed(second!, starless), "on change: a star or turned-in row changing is a change");
         Check(first is not null && second is not null && GcMissionsPolicy.Changed(first, second) && !GcMissionsPolicy.Changed(second, second with { CapturedAtUtc = at0720.AddMinutes(1) }),
             "on change: the same rows becoming turned in is a change; the same turned-in rows again are not");
@@ -499,9 +503,9 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
             ("a job past FSH", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"classJobId\":17,", "\"classJobId\":19,"))),
             ("a job twice", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"classJobId\":17,", "\"classJobId\":16,"))),
             ("a quantity of 0", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"quantity\":10,\"classJobId\":16", "\"quantity\":0,\"classJobId\":16"))),
-            ("an item id as text", good.Replace("12631", "\"12631\"")), ("a row key missing", good.Replace(",\"classJobId\":17,\"hqBonus\":null", "")),
-            ("a provisioning star", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"classJobId\":16,\"hqBonus\":null", "\"classJobId\":16,\"hqBonus\":true"))),
-            ("a star as text", good.Replace("\"classJobId\":10,\"hqBonus\":true", "\"classJobId\":10,\"hqBonus\":\"1\"")),
+            ("an item id as text", good.Replace("12631", "\"12631\"")), ("a row key missing", good.Replace(",\"classJobId\":17,\"bonus\":null", "")),
+            ("a provisioning star", Good(ownerKey, "2026-12-12", supplyJson, provisioningJson.Replace("\"classJobId\":16,\"bonus\":null", "\"classJobId\":16,\"bonus\":true"))),
+            ("a star as text", good.Replace("\"classJobId\":10,\"bonus\":true", "\"classJobId\":10,\"bonus\":\"1\"")),
             ("a key twice", good.Replace("]}]}", "]},{\"key\":\"" + ownerKey + "\",\"day\":\"2026-12-12\",\"supply\":[],\"provisioning\":[" + provisioningJson + "]}]}")),
             ("17 entries", "{\"version\":1,\"entries\":[" + string.Join(",", Enumerable.Range(0, 17).Select(i => Good(GcMissionsDay.CharacterKey((ulong)i), "2026-12-12", "", provisioningJson)[27..^2])) + "]}"),
             ("too large", good + new string(' ', GcMissionsDay.MaximumBytes)),

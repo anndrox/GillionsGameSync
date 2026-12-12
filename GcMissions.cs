@@ -16,10 +16,12 @@ namespace GillionsGameSync;
 // 8 supply rows and 3 provisioning rows. Item row ids and requested quantities only: never names, seals,
 // experience or anything about other players. No game types here, so the policy runs in plain tests.
 // 0.0.129.0: ClassJobId is the row's job, known only from the Timers popup (its icon); null from the supply agent.
-// 0.0.129.1 (PP 12-12, owner screenshot 12-12): HqBonus is the popup's star (its first flag column), null from the agent.
+// 0.0.129.1 (PP 12-12, owner screenshot 12-12): Bonus is the popup's star (its first flag column), null from the agent.
+// The star marks the day's bonus turn-in (extra experience; owner 12-12: "The star identifies the item turn in as extra
+// experience"), not HQ. Usually 2 a day, not enforced.
 // TurnedIn is known only for the rows of a popup read (GcMissionsDay): false for a row the popup lists, true
 // for a row an earlier popup read listed the same missions day and the popup no longer does; otherwise null.
-internal readonly record struct GcMissionSlot(uint ItemId, int Quantity, int? ClassJobId = null, bool? HqBonus = null, bool? TurnedIn = null);
+internal readonly record struct GcMissionSlot(uint ItemId, int Quantity, int? ClassJobId = null, bool? Bonus = null, bool? TurnedIn = null);
 
 // Which window was open when the block was read, and whether it was read while open or again after it closed.
 internal enum GcMissionsWindow : byte { Supply, Timers }
@@ -88,11 +90,13 @@ internal static class GcMissionsPolicy {
     private static bool SameRows(GcMissionSlot[] kept, GcMissionSlot[] next) =>
         kept.Length == next.Length && kept.Zip(next).All(pair => pair.First.ItemId == pair.Second.ItemId && pair.First.Quantity == pair.Second.Quantity
             && (pair.Second.ClassJobId is null || pair.First.ClassJobId == pair.Second.ClassJobId)
-            && (pair.Second.HqBonus is null || pair.First.HqBonus == pair.Second.HqBonus)
+            && (pair.Second.Bonus is null || pair.First.Bonus == pair.Second.Bonus)
             && (pair.Second.TurnedIn is null || pair.First.TurnedIn == pair.Second.TurnedIn));
 
     // The agreed payload. 0.0.129.0: classJobId comes from the Timers popup (null from the agent).
-    // 0.0.129.1 (PP 12-12): hqBonus is the popup's star; turnedIn as GcMissionsDay proves it; otherwise both stay null.
+    // 0.0.129.1 (PP 12-12): the wire field hqBonus carries the star bonus (Bonus). The name is the Site contract's
+    // (FFXIV-Gillions #1268) and is kept so nothing changes on the wire; it is the bonus-experience turn-in, not HQ.
+    // turnedIn as GcMissionsDay proves it; otherwise both stay null.
     internal static object Payload(GcMissionsCapture capture, object character) => new {
         character,
         schemaVersion = SchemaVersion,
@@ -103,8 +107,24 @@ internal static class GcMissionsPolicy {
     };
 
     private static object Row(GcMissionSlot slot) => new {
-        itemId = slot.ItemId, quantity = slot.Quantity, classJobId = slot.ClassJobId, hqBonus = slot.HqBonus, turnedIn = slot.TurnedIn,
+        itemId = slot.ItemId, quantity = slot.Quantity, classJobId = slot.ClassJobId, hqBonus = slot.Bonus, turnedIn = slot.TurnedIn,
     };
+
+    // 0.0.129.1 (PP 12-12): the rows a sent payload holds per section and how many were turned in, for the sync log.
+    // The payload is this plugin's own (Payload above); anything else counts as nothing.
+    internal static (int Supply, int Provisioning, int TurnedIn) UploadCounts(byte[] payload) {
+        try {
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("supply", out var supply) || supply.ValueKind != JsonValueKind.Array
+                || !root.TryGetProperty("provisioning", out var provisioning) || provisioning.ValueKind != JsonValueKind.Array) return (0, 0, 0);
+            var turnedIn = supply.EnumerateArray().Concat(provisioning.EnumerateArray())
+                .Count(row => row.ValueKind == JsonValueKind.Object && row.TryGetProperty("turnedIn", out var done) && done.ValueKind == JsonValueKind.True);
+            return (supply.GetArrayLength(), provisioning.GetArrayLength(), turnedIn);
+        } catch (JsonException) {
+            return (0, 0, 0);
+        }
+    }
 
     internal static string WindowText(GcMissionsWindow window) => window == GcMissionsWindow.Timers ? "timers" : "supply";
     internal static string MomentText(GcMissionsMoment moment) => moment == GcMissionsMoment.AfterClose ? "after_close" : "open";
@@ -117,7 +137,7 @@ internal static class GcMissionsPolicy {
         if (!read.Active) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: supply agent not active, not read.";
         if (!read.Block) return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}: agent has no missions block.";
         static string Slots(GcMissionSlot[] slots) => string.Join(" ", slots.Select((s, i) =>
-            string.Create(CultureInfo.InvariantCulture, $"{i}={s.ItemId}x{s.Quantity}{(s.ClassJobId is { } job ? $"j{job}" : "")}{(s.HqBonus == true ? "*" : "")}")));
+            string.Create(CultureInfo.InvariantCulture, $"{i}={s.ItemId}x{s.Quantity}{(s.ClassJobId is { } job ? $"j{job}" : "")}{(s.Bonus == true ? "*" : "")}")));
         return $"Gillions GC missions: {WindowText(window)} window {MomentText(moment)}{(read.Popup ? " popup" : "")}: supply {read.Supply.Count(Valid)}/{SupplySlots} [{Slots(read.Supply)}], provisioning {read.Provisioning.Count(Valid)}/{ProvisioningSlots} [{Slots(read.Provisioning)}].";
     }
 }
@@ -181,8 +201,8 @@ internal static class GcTimersDump {
 // Only the id, icon and count columns are used. Anything that doesn't match exactly (the count, a row count, a column's
 // type or range, a used slot past the row count, a job twice) refuses the whole read rather than guess.
 // 0.0.129.1 (PP 12-12, owner screenshot 12-12 07:20Z): the first flag column is the star left of a row (1 on exactly the
-// two starred rows, Cobalt Barbut and Spinel Earrings), read as HqBonus for supply rows: 1 true, 0 false, anything else
-// null (the row is still read). Provisioning rows keep HqBonus null until a screenshot shows a starred provisioning row
+// two starred rows, Cobalt Barbut and Spinel Earrings), read as Bonus for supply rows: 1 true, 0 false, anything else
+// null (the row is still read). Provisioning rows keep Bonus null until a screenshot shows a starred provisioning row
 // (PP 12-12: refuse rather than guess). The second flag column is the same for every row of a section (1 supply, 2 provisioning, or undefined):
 // a column-type marker, not read. Turned-in rows leave the popup (owner 12-12: "No more deliveries are being accepted
 // today"); GcMissionsDay carries them.
@@ -280,7 +300,7 @@ internal static class GcMissionsStore {
 // row's item id, quantity, job and star and nothing else. It is written to a temporary file and renamed, so a crash
 // mid-write leaves the old file or one that fails the shape check and is ignored; an entry of another day is dropped on
 // load. Never sent. Framework thread only.
-internal sealed record GcMissionsDayRow(uint ItemId, int Quantity, int ClassJobId, bool? HqBonus = null);
+internal sealed record GcMissionsDayRow(uint ItemId, int Quantity, int ClassJobId, bool? Bonus = null);
 
 // The day's rows for one character, by section.
 internal sealed record GcMissionsDayRows(GcMissionsDayRow[] Supply, GcMissionsDayRow[] Provisioning) {
@@ -342,11 +362,11 @@ internal sealed class GcMissionsDay(string? path) { // no path (no config folder
     private static (GcMissionSlot[] Slots, GcMissionsDayRow[] Seen) Carry(GcMissionSlot[] read, GcMissionsDayRow[] seen) {
         var listed = read.Where(slot => GcMissionsPolicy.Valid(slot) && slot.ClassJobId is not null).ToArray();
         var rows = seen.Where(row => !listed.Any(slot => slot.ClassJobId == row.ClassJobId))
-            .Concat(listed.Select(slot => new GcMissionsDayRow(slot.ItemId, slot.Quantity, slot.ClassJobId!.Value, slot.HqBonus)))
+            .Concat(listed.Select(slot => new GcMissionsDayRow(slot.ItemId, slot.Quantity, slot.ClassJobId!.Value, slot.Bonus)))
             .OrderBy(row => row.ClassJobId).ToArray();
         var slots = rows.Select(row => listed.Any(slot => slot.ClassJobId == row.ClassJobId)
             ? listed.First(slot => slot.ClassJobId == row.ClassJobId) with { TurnedIn = false }
-            : new GcMissionSlot(row.ItemId, row.Quantity, row.ClassJobId, row.HqBonus, true)).ToArray();
+            : new GcMissionSlot(row.ItemId, row.Quantity, row.ClassJobId, row.Bonus, true)).ToArray();
         return (slots, rows);
     }
 
@@ -397,11 +417,11 @@ internal sealed class GcMissionsDay(string? path) { // no path (no config folder
         if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > slots) return null;
         var parsed = new List<GcMissionsDayRow>();
         foreach (var row in list.EnumerateArray()) {
-            if (!Keys(row, "itemId", "quantity", "classJobId", "hqBonus") || !row.GetProperty("itemId").TryGetUInt32(out var itemId)
+            if (!Keys(row, "itemId", "quantity", "classJobId", "bonus") || !row.GetProperty("itemId").TryGetUInt32(out var itemId)
                 || !row.GetProperty("quantity").TryGetInt32(out var quantity) || !row.GetProperty("classJobId").TryGetInt32(out var job)
                 || !GcMissionsPolicy.Valid(new(itemId, quantity)) || job < firstJob || job >= firstJob + slots
                 || parsed.Any(other => other.ClassJobId == job)) return null;
-            bool? star = row.GetProperty("hqBonus").ValueKind switch {
+            bool? star = row.GetProperty("bonus").ValueKind switch {
                 JsonValueKind.True when stars => true, JsonValueKind.False when stars => false, JsonValueKind.Null => null, _ => throw new InvalidOperationException(),
             };
             parsed.Add(new(itemId, quantity, job, star));
@@ -447,7 +467,7 @@ internal sealed class GcMissionsDay(string? path) { // no path (no config folder
             writer.WriteNumber("itemId", row.ItemId);
             writer.WriteNumber("quantity", row.Quantity);
             writer.WriteNumber("classJobId", row.ClassJobId);
-            if (row.HqBonus is { } star) writer.WriteBoolean("hqBonus", star); else writer.WriteNull("hqBonus");
+            if (row.Bonus is { } star) writer.WriteBoolean("bonus", star); else writer.WriteNull("bonus");
             writer.WriteEndObject();
         }
         writer.WriteEndArray();

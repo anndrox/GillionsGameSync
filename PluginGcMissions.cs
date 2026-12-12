@@ -27,9 +27,19 @@ public sealed partial class Plugin {
             return false;
         });
 
+    // 0.0.129.1 (PP 12-12): one sync-log line per gc_missions send Gillions answered, accepted (status null) or refused with
+    // its HTTP status and code, with the counts the payload held. A payload held after a shape refusal sends nothing and
+    // writes nothing.
+    private void JournalGcUpload(byte[] payload, int? status, string? code) {
+        var (supply, provisioning, turnedIn) = GcMissionsPolicy.UploadCounts(payload);
+        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcUpload) {
+            Status = status, Code = code, Route = new JournalGcUpload(status is null, supply, provisioning, turnedIn),
+        });
+    }
+
     // Testing 0.0.128.0 (PP 12-09): each GC missions read goes to the diagnostics, the Dalamud log and the sync log
     // (Support > Export sync log). 0.0.129.0: a read kept as today's missions is queued for upload.
-    // 0.0.129.1 (PP 12-12): a popup read also logs its stars (hq), and a kept capture its turned-in rows (done, item ids,
+    // 0.0.129.1 (PP 12-12): a popup read also logs its star bonus per slot (bonus), and a kept capture its turned-in rows (done, item ids,
     // supply then provisioning).
     private void ReportGcMissions(GcMissionsWindow window, GcMissionsMoment moment, GcMissionsRead read, bool kept) {
         var capture = kept ? GcMissionsStore.For(GcMissionsLocal.ContentId()) : null;
@@ -37,7 +47,9 @@ public sealed partial class Plugin {
         GcMissionSlot[] provisioningDone = [.. (capture?.Provisioning ?? []).Where(slot => slot.TurnedIn == true)];
         uint[] done = [.. supplyDone.Concat(provisioningDone).Select(slot => slot.ItemId)];
         var line = GcMissionsPolicy.Line(window, moment, read) + (kept ? " Kept as today's missions." : "")
-            + (done.Length > 0 ? $" Turned in today: supply {supplyDone.Length}, provisioning {provisioningDone.Length}." : "");
+            + (done.Length > 0 ? $" Turned in today: supply {supplyDone.Length}, provisioning {provisioningDone.Length}." : "")
+            + (read.Popup && read.Supply.Concat(read.Provisioning).Count(slot => slot.Bonus == true) is var starred and > 2
+                ? $" Star bonus on {starred} rows (usually 2); sent as read." : "");
         RecordDiagnostic(line);
         log.Information("{Line}", line);
         var slots = read.Supply.Concat(read.Provisioning).ToArray();
@@ -45,7 +57,7 @@ public sealed partial class Plugin {
             GcMissions = new(GcMissionsPolicy.WindowText(window), GcMissionsPolicy.MomentText(moment), read.Agent, read.Block, kept,
                 [.. slots.Select(slot => slot.ItemId)], [.. slots.Select(slot => slot.Quantity)], read.Error, read.Active,
                 read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null,
-                read.Popup ? [.. slots.Select(slot => slot.HqBonus switch { true => 1, false => 0, null => -1 })] : null, done),
+                read.Popup ? [.. slots.Select(slot => slot.Bonus switch { true => 1, false => 0, null => -1 })] : null, done),
         });
         if (kept) QueueGcMissionsUpload();
     }

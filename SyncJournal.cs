@@ -18,7 +18,7 @@ namespace GillionsGameSync;
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
 // email, IP or exception message can be written. The frame thread only enqueues.
 
-internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues }
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
 // Typed facts: game sheet row ids, gil, quantities and fixed words only. One reference field (Route) holds any of them,
@@ -36,10 +36,13 @@ internal sealed record JournalRouteReport(long Revision, RouteChangeWord Reason)
 // requested quantities only (slot order; 8 supply then 3 provisioning); an exception type name, never its message.
 // 0.0.129.0: Popup marks a read of the Timers popup's values (not the agent); Jobs are its rows' ClassJob ids.
 internal sealed record JournalGcMissions(string Window, string Moment, bool Agent, bool Block, bool Kept, uint[] Items, int[] Quantities, string? Error, bool Active = true,
-    bool Popup = false, int[]? Jobs = null, int[]? Hq = null, uint[]? Done = null) : JournalFact;
+    bool Popup = false, int[]? Jobs = null, int[]? Bonus = null, uint[]? Done = null) : JournalFact;
 // Testing 0.0.128.1 (PP 12-10): a GrandCompany* window set up or closing (its addon name only), and the Timers Supply &
 // Provisioning popup's values as fixed tokens (GcTimersDump): numbers, "i<item id>", "s/w/c<length>" (0.0.128.2: by text type), "t<type>".
 internal sealed record JournalGcAddon(string Addon, string When) : JournalFact;
+// 0.0.129.1 (PP 12-12): a gc_missions send Gillions answered: accepted, or refused (the entry's Status and Code). Counts only:
+// the rows sent per section and how many of them were turned in.
+internal sealed record JournalGcUpload(bool Accepted, int Supply, int Provisioning, int TurnedIn) : JournalFact;
 internal sealed record JournalGcValues(string Addon, int Count, string[] Tokens) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
@@ -147,7 +150,7 @@ internal static class Journal {
         w.WriteString("t", e.At.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
         w.WriteString("c", e.Category is { } c ? CategoryText(c) : e.Event is JournalEvent.Lost or JournalEvent.Back ? "contact"
             : e.Event is JournalEvent.Paused or JournalEvent.Slow or JournalEvent.UnderBudget ? "feature"
-            : e.Event is JournalEvent.Fare or JournalEvent.Target ? "route" : e.Event is JournalEvent.GcMissions or JournalEvent.GcAddon or JournalEvent.GcValues ? "gc" : "sync");
+            : e.Event is JournalEvent.Fare or JournalEvent.Target ? "route" : e.Event is JournalEvent.GcMissions or JournalEvent.GcAddon or JournalEvent.GcValues or JournalEvent.GcUpload ? "gc" : "sync");
         w.WriteString("e", EventText(e.Event));
         if (SafeId(e.Id) is { } id) w.WriteString("id", id);
         if (e.Queue is { } q) w.WriteNumber("q", q);
@@ -211,16 +214,27 @@ internal static class Journal {
                 w.WriteStartArray("jobs");
                 foreach (var job in (gc.Jobs ?? []).Take(11)) w.WriteNumberValue(Math.Clamp(job, 0, 99));
                 w.WriteEndArray();
-                // 0.0.129.1 (PP 12-12): each slot's star, 1, 0 or -1 (not known), and the turned-in item ids.
-                w.WriteStartArray("hq");
-                foreach (var star in (gc.Hq ?? []).Take(11)) w.WriteNumberValue(Math.Clamp(star, -1, 1));
+                // 0.0.129.1 (PP 12-12): each slot's star bonus (the bonus-experience turn-in, not HQ), 1, 0 or -1 (not
+                // known), and the turned-in item ids. Usually 2 starred rows a day; more is written as "bonus_rows" (and still
+                // sent), never refused.
+                w.WriteStartArray("bonus");
+                foreach (var star in (gc.Bonus ?? []).Take(11)) w.WriteNumberValue(Math.Clamp(star, -1, 1));
                 w.WriteEndArray();
+                var starred = 0; // a loop, not a lambda: no new static constructor in any build (release-b-cctor-test)
+                foreach (var star in (gc.Bonus ?? []).Take(11)) if (star == 1) starred++;
+                if (starred > 2) w.WriteNumber("bonus_rows", starred);
                 if (gc.Done is { Length: > 0 } done) {
                     w.WriteStartArray("done");
                     foreach (var item in done.Take(11)) w.WriteNumberValue(item);
                     w.WriteEndArray();
                 }
             }
+        }
+        if (e.Route is JournalGcUpload upload) {
+            w.WriteString("result", upload.Accepted ? "accepted" : "refused");
+            w.WriteNumber("supply", Math.Clamp(upload.Supply, 0, 8));
+            w.WriteNumber("provisioning", Math.Clamp(upload.Provisioning, 0, 3));
+            w.WriteNumber("turnedin", Math.Clamp(upload.TurnedIn, 0, 11));
         }
         if (e.Route is JournalGcAddon opened) {
             w.WriteString("addon", SafeAddon(opened.Addon));
