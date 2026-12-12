@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.22 (Stable candidate)
+
+Everything Testing has had since 0.0.122: one Gillions window, Hunts routing in game, Grand Company missions, watched FATE alerts, appearance and desynthesis sharing, and the glamour dresser. See the [release notes](releases/v1.0.31.22.md).
+
 ## 1.0.31.21 (Stable candidate)
 
 Smoother load, cheaper presence, a failing feature pauses alone, frame budgets, and Hunt uploads that keep working after an update. See the [release notes](releases/v1.0.31.21.md).
