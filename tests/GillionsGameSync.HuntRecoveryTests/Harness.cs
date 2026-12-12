@@ -34,7 +34,7 @@ internal static class FateIdleDiscovery {internal static bool PresenceAuthorized
 internal static class TravelSyncPolicy {internal const string Capability="travel_context_v1";internal static bool Compatible(string s,string o)=>false;}
 // Stable 1.0.31.22 (PP 12-12): the presence path's capability headers and hooks compile in Stable too; inert stubs.
 internal static class AppearancePolicy {internal const string Capability="appearance_v1";}
-internal static class DesynthesisResults {internal const string Capability="desynthesis_results_v1";internal static bool Compatible(string j,string o)=>false;}
+internal static class DesynthesisResults {internal const string Capability="desynthesis_results_v1";internal const string Permission="desynthesisResults";internal static bool Compatible(string j,string o)=>false;}
 internal static class HuntRoutePresence {internal const string Header="x-gillions-hunt-route-capability";internal const string Capabilities="follow,report";internal const string RevisionHeader="x-gillions-hunt-route-revision";}
 internal static class HuntFocusState {internal const string Header="X-Synthetic-Focus",Contract="none";}
 internal static class HuntMapTransport { internal static CancellationTokenSource Deadline(CancellationToken a,CancellationToken b)=>CancellationTokenSource.CreateLinkedTokenSource(a,b); }
@@ -104,6 +104,8 @@ public sealed partial class Plugin : IDisposable {
     private void ApplyHuntAwareness(string json,uint world){}
     private void SuspendHuntAwareness(){}
     private void ApplyHuntRoutePresence(string json){}
+    private void ResetDesynthesis(){}
+    private void ResetHuntSplit(){}
     private string nextPresence="";
     private string responseOrigin="https://gillions.app";
     private bool HuntFocusEligible()=>false;
