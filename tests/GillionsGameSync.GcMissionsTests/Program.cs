@@ -285,6 +285,8 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
         ("the supply count is undefined", 313, v => v[56] = U()),
         ("7 supply rows but an eighth id", 313, v => v[56] = N(7)),
         ("2 provisioning rows but a third id", 313, v => v[57] = N(2)),
+        ("7 supply rows but an eighth icon (Reviewer 1 nit)", 313, v => { v[56] = N(7); v[240] = U(); v[256] = U(); }),
+        ("7 supply rows but an eighth count (Reviewer 1 nit)", 313, v => { v[56] = N(7); v[240] = U(); v[248] = U(); }),
         ("an id is a text", 313, v => v[233] = T("43277")),
         ("an id is 0", 313, v => v[233] = N(0)),
         ("an id past the Site's bound", 313, v => v[234] = new(5, (long)int.MaxValue + 1, null)),
@@ -308,6 +310,11 @@ Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, new(
         Check(GcMissionsPolicy.Build(read, at) is null, "popup refuses, nothing is kept: " + name);
     }
     Check(Read(313, Today()[..312]) is { Block: false }, "popup refuses: fewer values than the count");
+    // The inclusive maxima (Reviewer 1 nit): the Site's largest id and a count of 999 are read.
+    var edge = Today();
+    edge[233] = new(5, int.MaxValue, null); edge[298] = N(999);
+    Check(Read(313, edge) is { Block: true } e && e.Supply[0].ItemId == int.MaxValue && e.Provisioning[0].Quantity == 999,
+        "popup reads: item id 2147483647 and a count of 999 (the inclusive maxima)");
     Check(GcMissionsPolicy.Line(GcMissionsWindow.Timers, GcMissionsMoment.Open, GcMissionsRead.PopupNotRecognised)
         == "Gillions GC missions: timers window open: popup layout not recognised, not read.", "popup line: a refused layout says so");
 
