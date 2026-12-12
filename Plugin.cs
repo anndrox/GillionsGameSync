@@ -375,7 +375,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         appearanceCollector = new CharacterAppearanceCollector(clientState, objects, travelPlayerState, dataManager, marketConditions);
         desynthesisSource = new DesynthesisResultSource(addonLifecycle, gameGui, dataManager, framework, AuthorizeDesynthesisCapture, desynthesisQueue);
-        gcMissionsLocal = new GcMissionsLocal(addonLifecycle, framework, dataManager, clientState, ReportGcMissions, ReportGcAddon, ReportGcValues);
+        gcMissionsLocal = new GcMissionsLocal(addonLifecycle, framework, dataManager, clientState, ReportGcMissions, ReportGcAddon, ReportGcValues,
+            pluginInterface.GetPluginConfigDirectory());
 #endif
         fateLocal = new FateLocalView(pluginInterface,commands,clientState,travelPlayerState,dataManager,marketConditions,fateTable,framework);
 #if GILLIONS_TEST_BUILD
@@ -1915,6 +1916,11 @@ public sealed partial class Plugin : IDalamudPlugin {
                 using var response = await SendAsync(request, captured.Permit);
                 failureHttpStatus = (int)response.StatusCode; failureStage = "snapshot_status";
                 if (!await OrdinaryResponseAcceptedAsync(response, captured.Permit, snapshot.ResourceType, semanticRevision, parks)) {
+#if GILLIONS_TEST_BUILD
+                    // 0.0.129.1 (PP 12-12): a refused gc_missions send, with the Site's status and code.
+                    if (snapshot.ResourceType == GcMissionsPolicy.Resource && parks.GetValueOrDefault(GcMissionsPolicy.Resource) is { Waiting: false } gcRefusal)
+                        await framework.RunOnFrameworkThread(() => JournalGcUpload(snapshot.PayloadUtf8, gcRefusal.HttpStatus, gcRefusal.Code));
+#endif
                     parked.Add(snapshot.ResourceType);
                     continue;
                 }
@@ -1944,6 +1950,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (snapshot.InventoryComponentHashes is not null) state.LastInventoryComponentHashes = snapshot.InventoryComponentHashes;
                     state.LastSyncUtc = DateTime.UtcNow;
                     AfterAcknowledgedDrain(retired);
+#if GILLIONS_TEST_BUILD
+                    // 0.0.129.1 (PP 12-12): an accepted gc_missions send, with its counts.
+                    if (snapshot.ResourceType == GcMissionsPolicy.Resource) JournalGcUpload(snapshot.PayloadUtf8, null, null);
+#endif
                     if (captured.RecordDiagnostics) RecordDiagnostic($"Uploaded {snapshot.ResourceType}: HTTP {(int)response.StatusCode}; {snapshot.PayloadUtf8.Length:N0} bytes.");
                 });
                 submitted++;

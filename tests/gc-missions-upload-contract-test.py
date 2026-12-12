@@ -10,7 +10,7 @@ import re
 r = Path(__file__).resolve().parents[1]
 def read(name): return (r / name).read_text(encoding='utf-8').replace('\r\n', '\n')
 plugin, retries, gc, report, collector = read('Plugin.cs'), read('PluginUploadRetries.cs'), read('PluginGcMissions.cs'), read('SyncSectionReport.cs'), read('DirectGameSnapshotCollector.cs')
-local = read('GcMissionsLocal.cs')
+local, policy = read('GcMissionsLocal.cs'), read('GcMissions.cs')
 
 # 1. Testing only: the scope is appended to SyncScopes in the Testing build, and the Stable/Public list is unchanged.
 testing = '#if GILLIONS_TEST_BUILD\n'
@@ -76,7 +76,32 @@ assert 'var kept = capture is not null && GcMissionsStore.Offer(contentId, captu
 assert 'if (popupGate.Logs(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept)) report(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept);' in take
 assert 'if (kind == AddonEvent.PostSetup) { logGate.Reset(); valuesGate.Reset(); popupGate.Reset(); }' in local
 assert 'popupGate.Reset();' in local.split('private void OnLogout(int _, int __) {', 1)[1].split('\n    }\n', 1)[0]
-assert 'read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null),' in gc
+assert 'read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null,' in gc
+
+# 6. 0.0.129.1 (PP 12-12): turned-in supply and provisioning rows. The popup capture goes through the day's rows (GcMissionsDay),
+#    whose file is in the plugin's own config folder; agent reads stay as they were.
+assert 'var capture = day.Take(contentId, read, DateTime.UtcNow);' in take, 'the popup capture must carry the day rows'
+assert local.count('day.Take(') == 1 and local.count('GcMissionsPolicy.Build(read, DateTime.UtcNow)') == 1, 'only the popup read goes through the day rows'
+assert 'day = new GcMissionsDay(string.IsNullOrEmpty(configDirectory) ? null : Path.Combine(configDirectory, GcMissionsDay.FileName));' in local, 'the day file must be in the config folder'
+assert 'ReportGcMissions, ReportGcAddon, ReportGcValues,\n            pluginInterface.GetPluginConfigDirectory());' in plugin, 'the plugin must pass its config folder'
+assert 'internal const string FileName = "gc-missions-today.json";' in policy, 'the day file name'
+assert 'File.Move(temporary, path, overwrite: true);' in policy and 'File.WriteAllBytes(temporary, buffer.ToArray());' in policy and 'File.WriteAllBytes(path' not in policy, 'the day file must be written by rename'
+assert 'hqBonus = slot.Bonus, turnedIn = slot.TurnedIn,' in policy, 'the payload must send the star bonus as hqBonus (the Site contract) and turned in'
+assert 'uint[] done = [.. supplyDone.Concat(provisioningDone).Select(slot => slot.ItemId)];' in gc and 'GcMissionSlot[] supplyDone = [.. (capture?.Supply ?? []).Where(slot => slot.TurnedIn == true)];' in gc \
+    and 'GcMissionSlot[] provisioningDone = [.. (capture?.Provisioning ?? []).Where(slot => slot.TurnedIn == true)];' in gc, 'the sync log must name the turned-in rows of both sections'
+
+# 7. 0.0.129.1 (PP 12-12): a gc_missions send Gillions answered is journaled: accepted after the commit, refused with the
+#    Site's status and code (the section's park). A held payload sends nothing and writes nothing.
+send = plugin.split('foreach (var snapshot in preparedSnapshots) {', 1)[1].split('foreach (var events in captured.GilEvents.Chunk(200)) {', 1)[0]
+refused = send.split('if (!await OrdinaryResponseAcceptedAsync(response, captured.Permit, snapshot.ResourceType, semanticRevision, parks)) {', 1)[1].split('continue;', 1)[0]
+assert 'if (snapshot.ResourceType == GcMissionsPolicy.Resource && parks.GetValueOrDefault(GcMissionsPolicy.Resource) is { Waiting: false } gcRefusal)' in refused \
+    and 'JournalGcUpload(snapshot.PayloadUtf8, gcRefusal.HttpStatus, gcRefusal.Code)' in refused, 'a refused gc_missions send must be journaled with its status and code'
+committed = send.split('await CommitAsync(captured.Permit, state => {', 1)[1].split('});', 1)[0]
+assert 'if (snapshot.ResourceType == GcMissionsPolicy.Resource) JournalGcUpload(snapshot.PayloadUtf8, null, null);' in committed, 'an accepted gc_missions send must be journaled after the commit'
+assert send.count('JournalGcUpload(') == 2, 'only the two answered outcomes are journaled'
+assert 'read.Supply.Concat(read.Provisioning).Count(slot => slot.Bonus == true) is var starred and > 2' in gc \
+    and '? $" Star bonus on {starred} rows (usually 2); sent as read." : "");' in gc, 'more than 2 star bonus rows must be named in the line'
 
 print('GC missions upload wiring PASS: Testing-only scope, on-change queue after the refusal gate, no retry of a shape refusal, '
-      'Site status limited to its 11 sections, the Timers popup rows read inside the dump and kept like an agent read.')
+      'Site status limited to its 11 sections, the Timers popup rows read inside the dump and kept like an agent read, '
+      'the popup capture carrying the day rows from the config folder.')

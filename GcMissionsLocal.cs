@@ -1,6 +1,7 @@
 #if GILLIONS_TEST_BUILD
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -39,14 +40,17 @@ internal sealed class GcMissionsLocal : IDisposable {
     private readonly Action<string, string> reportAddon;
     private readonly Action<int, string[]> reportValues;
     private readonly GcChangeGate valuesGate = new();
+    private readonly GcMissionsDay day; // 0.0.129.1: the day's supply and provisioning rows, for turned in
     private volatile Dictionary<string, uint>? itemNames;
     private int itemNamesStarted;
     private bool disposed;
 
     internal GcMissionsLocal(IAddonLifecycle lifecycle, IFramework framework, IDataManager data, IClientState client,
-        Action<GcMissionsWindow, GcMissionsMoment, GcMissionsRead, bool> report, Action<string, string> reportAddon, Action<int, string[]> reportValues) {
+        Action<GcMissionsWindow, GcMissionsMoment, GcMissionsRead, bool> report, Action<string, string> reportAddon, Action<int, string[]> reportValues,
+        string? configDirectory) {
         this.lifecycle = lifecycle; this.framework = framework; this.data = data; this.client = client; this.report = report;
         this.reportAddon = reportAddon; this.reportValues = reportValues;
+        day = new GcMissionsDay(string.IsNullOrEmpty(configDirectory) ? null : Path.Combine(configDirectory, GcMissionsDay.FileName));
         foreach (var kind in OpenEvents) lifecycle.RegisterListener(kind, Addons, OnOpen);
         lifecycle.RegisterListener(AddonEvent.PreFinalize, Addons, OnClose);
         lifecycle.RegisterListener(AddonEvent.PostSetup, OnAnySetup);
@@ -99,6 +103,7 @@ internal sealed class GcMissionsLocal : IDisposable {
 
     // 0.0.129.0 (PP 12-12): today's rows from the popup's own values (GcTimersPopup), kept and reported like an agent read.
     // A layout that isn't recognised keeps the last capture and is reported once until something changes.
+    // 0.0.129.1 (PP 12-12): a recognised read carries the day's turned-in rows (GcMissionsDay).
     private void TakePopup(int count, GcAtkValue[] values) {
         var contentId = ContentId();
         if (contentId == 0) return;
@@ -108,7 +113,7 @@ internal sealed class GcMissionsLocal : IDisposable {
         } catch (Exception error) when (error is not OutOfMemoryException) {
             read = GcMissionsRead.Failed(error) with { Popup = true };
         }
-        var capture = GcMissionsPolicy.Build(read, DateTime.UtcNow);
+        var capture = day.Take(contentId, read, DateTime.UtcNow);
         var kept = capture is not null && GcMissionsStore.Offer(contentId, capture);
         if (popupGate.Logs(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept)) report(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept);
     }
