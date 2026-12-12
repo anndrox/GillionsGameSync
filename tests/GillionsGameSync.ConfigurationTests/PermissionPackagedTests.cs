@@ -138,6 +138,9 @@ internal static class PermissionPackagedTests {
         pluginType.GetField("log", instance)!.SetValue(plugin, log);
         pluginType.GetField("diagnostics", instance)!.SetValue(plugin, diagnostics);
         pluginType.GetField("diagnosticsLock", instance)!.SetValue(plugin, new object());
+        // Stable records diagnostic lines only while recording is on (Testing always records); turn it on, as a
+        // Stable user does from Support, so both products check the same line (Stable 1.0.31.22).
+        pluginType.GetField("diagnosticRecordingUntilUtc", instance)!.SetValue(plugin, DateTime.MaxValue);
 
         string[] categories = ["marketContribution", "partyFinderContribution", "fateContribution", "personalHunts",
             "huntRoutingLocation", "automaticHuntMaps", "personalSubmarines", "itemLinks", "partyFinderLinks", "appearance"];
