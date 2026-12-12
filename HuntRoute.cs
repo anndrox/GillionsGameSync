@@ -201,15 +201,20 @@ internal static class HuntRoutePlanner {
 
     // Phase 2: the best route that starts with one given stop (the target being followed, or a pinned one).
     // The first stop is planned alone from the start; the rest from that stop's middle point. Null when it is not routable.
+    // 0.0.128.3 (Reviewer 1, #107): the page shows this plan while the target is kept, so the rows after it are ordered and
+    // priced from where the player stands (the rest planned from the start, Plan), as the fresh plan's are. Its gil and score
+    // stay the trip as travelled (the target, then the rest from that stop's middle point), so the follower still compares
+    // a kept trip with a fresh one.
     internal static HuntRoutePlan? PlanFrom(HuntRouteInput input, string firstKey, TimeSpan budget) {
         var first = input.Stops.FirstOrDefault(stop => stop.Key == firstKey);
         if (first is null) return null;
         var head = Plan(input with { Stops = [first] }, budget / 2);
         if (head.Legs.Length != 1) return null;
         var after = first.Points.Length > 0 ? Medoid(first.Points) : head.Legs[0].Entry?.Position;
-        var rest = Plan(input with { Start = new(first.TerritoryId, first.MapId, after),
-            Stops = input.Stops.Where(stop => stop.Key != firstKey).ToArray() }, budget / 2);
-        return Join(head, rest);
+        var others = input.Stops.Where(stop => stop.Key != firstKey).ToArray();
+        var travelled = Plan(input with { Start = new(first.TerritoryId, first.MapId, after), Stops = others }, budget / 4);
+        var shown = Plan(input with { Stops = others }, budget / 4);
+        return Join(head, shown) with { Gil = head.Gil + travelled.Gil, Score = head.Score + travelled.Score };
     }
 
     // 0.0.125 (owner 12-06: "it told me to go to another zone rather than kill what is currently in the zone"): the open

@@ -405,7 +405,21 @@ Case("H8 a new bill's targets are routed while the followed target is kept (Revi
     Check(plan.Legs.Select(l => l.Stop.Key).Order().SequenceEqual(["a10", "a11", "a12", "b21", "b22"]), "and the new bill's targets are in the route: " + Order(plan));
 });
 
-Case("H7 PlanFrom starts with the given target and routes the rest from there", () => {
+// The cheapest-first route as travelled over territories (one stop each, no aetheryte choice): each time the cheapest
+// teleport from where you are; equal fares by territory (the synthetic zones are named "Zone <territory>").
+int Travelled(uint from, IEnumerable<uint> territories) {
+    var left = territories.ToList();
+    int gil = 0;
+    while (left.Count > 0) {
+        var next = left.OrderBy(t => world.Standard(from, t)!.Value).ThenBy(t => t).First();
+        gil += world.Standard(from, next)!.Value;
+        left.Remove(next);
+        from = next;
+    }
+    return gil;
+}
+
+Case("H7 PlanFrom starts with the given target; 0.0.128.3: the rows after it are priced from where you stand, the gil is as travelled", () => {
     var stops = new[] { Stop("a10", 10, (12, 12)), Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)), Stop("b22", 22, (12, 12)), Stop("b21", 21, (12, 12)) };
     var input = Input(new(11, 111, new(10, 10)), stops);
     var fresh = HuntRoutePlanner.Plan(input);
@@ -415,6 +429,13 @@ Case("H7 PlanFrom starts with the given target and routes the rest from there", 
     var pinned = HuntRoutePlanner.PlanFrom(input, "b21", HuntRoutePlanner.Budget)!;
     Check(pinned.Legs[0].Stop.Key == "b21" && pinned.Legs.Select(l => l.Stop.Key).Order().SequenceEqual(stops.Select(s => s.Key).Order()), "b21 first, every stop once: " + Order(pinned));
     Check(pinned.Score > fresh.Score, "a worse start costs more");
+    // 0.0.128.3 (Reviewer 1, #107): the page shows this plan while b21 is kept, so the rows after it read from 11, where the
+    // player stands (Here, then 22 104, 10 140, 12 140), not from 21. Its gil is the trip as travelled: 21, then the cheapest
+    // from each zone in turn.
+    Check(Order(pinned) == "b21 a11 b22 a10 a12", "after the pin, cheapest from 11: " + Order(pinned));
+    Check(pinned.Legs.Skip(1).Select(leg => leg.Gil).SequenceEqual([0, 104, 140, 140]), "the rows' fares from 11: " + string.Join(" ", pinned.Legs.Select(l => l.Gil)));
+    int trip = world.Standard(11, 21)!.Value + Travelled(21, [10, 11, 12, 22]);
+    Check(pinned.Gil == trip, $"gil as travelled {trip}, got {pinned.Gil}");
     Check(HuntRoutePlanner.PlanFrom(input, "gone", HuntRoutePlanner.Budget) is null, "an unknown target has no plan");
     Check(HuntRoutePlanner.PlanFrom(Input(new(10, 110, null), [Stop("x99", 99, (12, 12)), Stop("a12", 12, (12, 12))]), "x99", HuntRoutePlanner.Budget) is null, "an unroutable target has no plan");
     Check(fresh.Score > 0, "plans carry their score");
@@ -826,6 +847,42 @@ Case("O7 real game data: from The Great Work every zone's fare is at least the o
         Check(plan.Legs.Select(leg => (leg.Stop.TerritoryId, leg.Stop.MapId)).Distinct().Count() == firsts.Length + (plan.Legs[0].Fare == RouteFare.Here ? 1 : 0),
             "each zone entered once, its targets together");
     }
+});
+
+Case("H13 the follower's shown plan: no targets on your map, a kept or pinned target first, then fares from where you stand ascending (Reviewer 1, #107)", () => {
+    // Ul'dah (130, map 73) has no Hunt target in the fixture: every row is a teleport. Choose, re-plan with the target kept
+    // (PlanFrom), and pin the dearest zone's target: in each the rows after the first are priced from 130 and ascend.
+    var keys = scenarioRoot.GetProperty("targets").EnumerateObject().Select(p => p.Name).ToArray();
+    var input = Scenario(130, 73, (11.0, 11.0), keys);
+    Check(input.Stops.All(stop => !HuntRoutePlanner.OnPlayerMap(stop, input.Start)), "the setup: nothing on the player's map");
+    void Ascending(HuntRoutePlan plan, string what) {
+        var rows = plan.Legs.Skip(1).Where(leg => leg.Fare != RouteFare.Here).ToArray();
+        var priced = rows.TakeWhile(leg => leg.Fare != RouteFare.Unknown).Select(leg => leg.Gil!.Value).ToArray();
+        Check(priced.Zip(priced.Skip(1)).All(pair => pair.First <= pair.Second), what + ": the rows after the first ascend: " + string.Join(" ", priced));
+        Check(rows.All(leg => leg.Fare is RouteFare.Unknown || leg.Gil == fares.Standard(130, leg.Stop.TerritoryId)), what + ": each row's fare is its fare from Ul'dah");
+    }
+    var follower = new HuntRouteFollower();
+    var plan = Follow(follower, input, RouteChange.None, out var change);
+    var first = follower.Current!;
+    Check(change == RouteChange.Start && plan.Legs[0].Stop.Key == first, "the first plan starts following");
+    Ascending(plan, "fresh");
+    plan = Follow(follower, input, RouteChange.Quote, out change);
+    Check(change == RouteChange.None && plan.Legs[0].Stop.Key == first, "re-planned, the target is kept");
+    Ascending(plan, "kept");
+    var dearest = plan.Legs.Where(leg => leg.Fare == RouteFare.Estimate).MaxBy(leg => leg.Gil)!.Stop.Key;
+    follower.Pin(dearest);
+    plan = Follow(follower, input, RouteChange.Pin, out change);
+    Check(change == RouteChange.Pin && plan.Legs[0].Stop.Key == dearest, "the pinned target first");
+    Ascending(plan, "pinned");
+    // The kept plan's gil and score are still the trip as travelled (the pin, then the rest from its middle point), not the
+    // rows' fares from here, so the hysteresis compares trips. (Cheapest-next is not the cheapest trip, so a pin can cost less.)
+    var pin = input.Stops.Single(stop => stop.Key == dearest);
+    var head = HuntRoutePlanner.Plan(input with { Stops = [pin] }, TimeSpan.FromSeconds(1));
+    var after = HuntRoutePlanner.Plan(input with { Start = new(pin.TerritoryId, pin.MapId, pin.Points.Length > 0 ? HuntRoutePlanner.Medoid(pin.Points) : head.Legs[0].Entry?.Position),
+        Stops = input.Stops.Where(stop => stop.Key != dearest).ToArray() }, TimeSpan.FromSeconds(1));
+    Check(plan.Gil == head.Gil + after.Gil && Math.Abs(plan.Score - (head.Score + after.Score)) < 1e-6,
+        $"the trip as travelled: gil {plan.Gil} = {head.Gil} + {after.Gil}, score {plan.Score:F1} = {head.Score + after.Score:F1}");
+    Check(plan.Gil != plan.Legs.Sum(leg => leg.Gil ?? 0), "not the rows' fares from here");
 });
 
 Case("P12 a Hunt row click, by (TargetId, MapId): a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3; 0.0.127)", () => {

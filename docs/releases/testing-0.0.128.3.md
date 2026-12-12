@@ -8,6 +8,7 @@
   - a zone with no known fare goes last;
   - equal fares go by zone name;
   - after each teleport, the remaining zones re-sort by fare from the zone you're in;
+  - while you're heading to a target (kept or pinned), it stays first, and the rows after it are priced from where you stand too;
   - inside a zone, the targets keep the shortest flying order, and a zone's targets stay together;
   - regions no longer go in blocks. For example, from Thavnair the route now takes Yanxia (1,029 gil) before Garlemald (1,221 gil).
   - The "~N gil in teleports" total is the route as you'll travel it, re-sorting after each teleport.
@@ -25,7 +26,7 @@
 
 - Game build 2026.11.25.0000.0000, Dalamud 15.0.4.2 (`2a7b31cb`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`). Unchanged from 0.0.128.2.
 - No native-family, fingerprinted or sync-scope change. The Site's TEST server must admit this version (0.0.128.3) first.
-- Proven offline (`tests/GillionsGameSync.HuntRouteTests`), O1-O7:
+- Proven offline (`tests/GillionsGameSync.HuntRouteTests`), O1-O7, H7 and H13 (a kept or pinned target first, then fares from where you stand, through the follower):
   - cheapest first across regions;
   - the re-sort from a new zone;
   - ties by zone name;
