@@ -31,7 +31,7 @@ Draft (PP 12-10, reader PP 12-12): today's Grand Company missions, read from the
 
 ## Compatibility and acceptance
 
-- Game build 2026.11.25.0000.0000, Dalamud 15.0.4.2 (`2a7b31cb`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`). Unchanged from 0.0.128.2.
+- Game build 2026.11.25.0000.0000, Dalamud 15.0.4.2 (`2a7b31cb`, API 15), ClientStructs 7.58.1.9524 (`7a01d7b1`). Unchanged from 0.0.128.3, which this build includes (the Hunts route from the cheapest teleport).
 - No native-family or fingerprinted file changes. One sync-scope change: `gc_missions`, Testing only. The Site's TEST server must admit this version (0.0.129.0) first, and must carry the `gc_missions` intake (#1268).
 - Proven offline:
   - `tests/GillionsGameSync.GcMissionsTests`: the popup reader on both of your logged layouts (8 + 3 and 8 + 2 rows), each refusal (value count, sections, row counts, a column's type or range, a used slot past the count, a job twice, a shifted section), the flag columns ignored, and the agent's rows never replacing the popup's jobs; every payload the plugin can build passes a mirror of the Site's intake rules; rows past the Site's bounds are left out; only 400 `INVALID_GC_MISSIONS` is the shape refusal; a refused revision stays held while another goes.
@@ -41,4 +41,4 @@ Draft (PP 12-10, reader PP 12-12): today's Grand Company missions, read from the
 
 ## Rollback
 
-- Rolling the Testing feed back to 0.0.128.2 stops the upload. A `gc_missions` snapshot already on TEST stays until the next upload replaces it; Crafting Lists treats it like any other stored capture.
+- Rolling the Testing feed back to 0.0.128.3 stops the upload. A `gc_missions` snapshot already on TEST stays until the next upload replaces it; Crafting Lists treats it like any other stored capture.
