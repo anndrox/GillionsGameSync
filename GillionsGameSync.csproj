@@ -39,8 +39,8 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="assets/GillionsGameSync-icon-v4.png" LogicalName="GillionsGameSync.Branding.png" />
-    <!-- Hunt routing phase 1: community spawn points, Testing build only (scripts/make-hunt-spawn-points.py). -->
-    <EmbeddedResource Condition="'$(GillionsTestBuild)' == 'true'" Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />
+    <!-- Hunt routing phase 1: community spawn points, both builds since Stable 1.0.31.22 (scripts/make-hunt-spawn-points.py). -->
+    <EmbeddedResource Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />
     <Compile Remove="tests\**\*.cs" />
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>GillionsPublicBaseUrl</_Parameter1>

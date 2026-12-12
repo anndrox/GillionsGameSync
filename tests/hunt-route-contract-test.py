@@ -1,4 +1,4 @@
-"""Hunt routing (Testing only). 0.0.123 is design v3: no Route planner setting; the plugin always routes and reports its
+"""Hunt routing (Testing, and Stable since 1.0.31.22). 0.0.123 is design v3: no Route planner setting; the plugin always routes and reports its
 plan, the website flags while it is reachable, the plugin flags only while contact is lost, and hands back after the
 "contact" report is acknowledged (C2). The report is the only network call and lives in PluginHuntRouteReport.cs."""
 import re
@@ -30,9 +30,9 @@ def check(files):
     page = files['PluginHuntsPage.cs']
     latch = files['HuntRouteClick.cs']
     heads = files['HuntListHeadings.cs']
-    need(route.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_HUNT_ROUTE_TESTS\n'), 'HuntRoute.cs is Testing or test-only')
-    need(glue.startswith('#if GILLIONS_TEST_BUILD\n'), 'PluginHuntRoute.cs is Testing only')
-    need(report.startswith('#if GILLIONS_TEST_BUILD\n'), 'PluginHuntRouteReport.cs is Testing only')
+    need(route.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_HUNT_ROUTE_TESTS\n'), 'HuntRoute.cs is in both builds or test-only')
+    need(glue.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n'), 'PluginHuntRoute.cs is in both builds')
+    need(report.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n'), 'PluginHuntRouteReport.cs is in both builds')
     # The planner and the route glue talk to no server; the report file has exactly one send, to the report path.
     for name, text in (('HuntRoute.cs', route), ('PluginHuntRoute.cs', glue)):
         for word in ('HttpClient', 'HttpRequestMessage', 'SendAsync', 'personalHttp', 'Request(', 'WebRequest', 'Socket', 'new Uri('):
@@ -53,7 +53,7 @@ def check(files):
     need('HuntRouteInGame' not in plugin.replace('A HuntRouteInGame value saved by 0.0.122 is not read', '') and 'HuntRouteInGame' not in glue,
          'no Route planner setting')
     # 0.0.127 (design v9.1 section 3.1): the route status is the Hunts page notice line, Testing only.
-    need('#if GILLIONS_TEST_BUILD\n        if (HuntRouteNotice() is { } notice) {' in page, 'the route notice is drawn in Testing only')
+    need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        if (HuntRouteNotice() is { } notice) {' in page, 'the route notice is drawn in both builds')
     # 0.0.127 (PP 12-08): the route view is headed by zone, one heading per run of rows (a returning zone is headed again),
     # with the run's first row's fare line as its tooltip; never the planner's region groups. Display only.
     need('live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,' in page and 'Groups' not in page,
@@ -77,16 +77,16 @@ def check(files):
          "the Site's switch leaves following as it is")
     # C2: the Site's Hunt map poll is held between contact return and the "contact" ack, and only then.
     poll = between(plugin, 'private void PollHuntMap(DateTime now) {\n', '\n    }\n')
-    need(poll.startswith('#if GILLIONS_TEST_BUILD\n        if (huntRouteHandBack.HoldPoll) return;'), 'PollHuntMap is held during the hand-back')
+    need(poll.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        if (huntRouteHandBack.HoldPoll) return;'), 'PollHuntMap is held during the hand-back')
     need('!huntMapPollInFlight && ContactReady(SyncCategory.HuntMap) && huntMapPoll.TryBegin(now, HuntFocusActive(now))' in poll, 'the poll itself is unchanged')
     # C2 and the Site agreement: a hunt_map is applied only when the hand-back accepts its planRevision, before it is shown.
     shown = between(plugin, 'if (!HuntMapPermitted(permit, cancellation) || !HuntMapPolicy.Valid(r, commandClock.UtcNow)) return false;', 'timing.MapStarted();')
-    need('#if GILLIONS_TEST_BUILD\n' in shown and 'if (!huntRouteHandBack.Accept(r.PlanRevision)) {' in shown and 'return false;' in shown,
+    need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n' in shown and 'if (!huntRouteHandBack.Accept(r.PlanRevision)) {' in shown and 'return false;' in shown,
          'stale or held hunt_map flags are not shown')
     # R1/A3 and REQUEST-SHAPE-v2 1.1: both capabilities and the held revision, Testing only; huntRoute is applied only
     # from a successful, current, same-origin presence; a successful presence without huntRoute means website (1.3).
-    need(re.search(r'#if GILLIONS_TEST_BUILD\n(?:(?!#endif)[^\n]*\n)*?                request\.Headers\.Add\(HuntRoutePresence\.Header, HuntRoutePresence\.Capabilities\);', plugin) is not None,
-         'the follow and report capabilities are sent by Testing only')
+    need(re.search(r'#if GILLIONS_TEST_BUILD \|\| GILLIONS_PUBLIC_BUILD\n(?:(?!#endif)[^\n]*\n)*?                request\.Headers\.Add\(HuntRoutePresence\.Header, HuntRoutePresence\.Capabilities\);', plugin) is not None,
+         'the follow and report capabilities are sent by both builds')
     need('request.Headers.Add(HuntRoutePresence.RevisionHeader, heldPlan.ToString(System.Globalization.CultureInfo.InvariantCulture));' in plugin
          and 'if (HuntRoutePresenceRevision is { } heldPlan)' in plugin, 'the held plan revision, only when one is held')
     need(plugin.count('ApplyHuntRoutePresence(') == 1 and 'if (permissionsAccepted && request.Headers.Contains(HuntRoutePresence.Header)\n                    && response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority) == permit.Origin)\n                    ApplyHuntRoutePresence(responseJson);' in plugin, 'huntRoute is applied from an accepted presence only')
@@ -100,7 +100,7 @@ def check(files):
     # A kill that does not finish a target does not re-plan (Reviewer N1).
     rows = between(glue, 'private static string HuntRouteRows(HuntRouteCapture capture) {', '\n    }\n')
     need('Current' not in rows and 'Required' not in rows and 'Complete' in rows, 'the signature holds open/finished, not kill counts')
-    need(re.search(r'#if GILLIONS_TEST_BUILD\n        if \(HuntRouteActive\) huntLocal\.ProgressRequested = true;', plugin) is not None, 'bills are read for routing, Testing only')
+    need(re.search(r'#if GILLIONS_TEST_BUILD \|\| GILLIONS_PUBLIC_BUILD\n        if \(HuntRouteActive\) huntLocal\.ProgressRequested = true;', plugin) is not None, 'bills are read for routing, both builds')
     # Automatic flags need routing and the existing automatic Hunt maps permission; a new target is flagged by the game
     # only while contact is lost or the hand-back is not acknowledged; the arrival flag is always the game's.
     gate = between(glue, 'private bool HuntRouteAutoFlags => ', ';\n')
@@ -186,8 +186,8 @@ def check(files):
     # 0.0.125 (PP ruling 3) -> 0.0.127 (design v9.1 sections 2 and 7): every actionable overlay row is clickable. Routing
     # actions are Testing only and for open rows; the click is queued, never a map call in Draw.
     progress = between(ui, 'private void DrawHuntOverlay() {', '\n    }\n')
-    need('#if GILLIONS_TEST_BUILD\n        bool following=HuntRouteActive;' in progress and 'if(!row.Complete && row.TargetId!=0) {' in progress,
-         'routing actions only in Testing, and only on open rows')
+    need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        bool following=HuntRouteActive;' in progress and 'if(!row.Complete && row.TargetId!=0) {' in progress,
+         'routing actions in both builds, and only on open rows')
     need('ImGui.PushID(row.Key);' in progress and 'ImGui.PopID();' in progress, 'an id per row key (R2)')
     need('if(hit.Clicked && overlayHold.Click(row.Key,now)) {' in progress and 'QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));' in progress
          and 'OpenMapWithMapLink' not in ui and 'IsMouseClicked' not in progress, 'the click is queued, on release, once per second (R1, repeat clicks)')
@@ -322,14 +322,14 @@ def check(files):
     # C1: the 60 s location cadence only while reports flow; it ends at once when they stop.
     need('internal const int HuntRouteLocationSeconds = 60;' in report, 'C1 cadence')
     travel = between(plugin, 'private void TickTravelSync(DateTime now) {', '\n    }\n')
-    need(re.search(r'#if GILLIONS_TEST_BUILD\n(?:        //[^\n]*\n)*        if \(now < travelRouteNextUtc && HuntRouteReportsFlowing\) due = false;\n#endif', travel) is not None,
+    need(re.search(r'#if GILLIONS_TEST_BUILD \|\| GILLIONS_PUBLIC_BUILD\n(?:        //[^\n]*\n)*        if \(now < travelRouteNextUtc && HuntRouteReportsFlowing\) due = false;\n#endif', travel) is not None,
          'the 60 s gate only while reports flow')
     need('travelRouteNextUtc = now.AddSeconds(HuntRouteLocationSeconds);' in travel
          and travel.find('travelSync.Dispatched(now);') < travel.find('travelRouteNextUtc = now'), 'the gate starts at each upload')
     flowing = between(report, 'private bool HuntRouteReportsFlowing => ', ';\n')
     need('HuntRouteSharing != false' in flowing and '!contact.Lost' in flowing and '!huntRouteHandBack.AwaitingAck' in flowing and 'acked == huntRouteRevision' in flowing, 'flowing means the Site holds the newest plan')
-    # The spawn file ships in the Testing build only.
-    need('<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />' in project, 'the spawn file is Testing only')
+    # The spawn file ships in both builds (Stable 1.0.31.22, PP 12-12).
+    need('<EmbeddedResource Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />' in project, 'the spawn file ships in both builds')
     # The journal's route lines hold numbers and a reason word only.
     journal = files['SyncJournal.cs']
     target = between(journal, 'if (e.Route is JournalRouteTarget chosen) {', '\n        }\n')
@@ -342,8 +342,8 @@ def check(files):
     # some point exists; a click that finds none says so (never silent). No new map call: FlagHuntTarget's is the one used.
     tab, choice = files['PluginHuntsTab.cs'], files['HuntFlagChoice.cs']
     flag = between(tab, 'private bool FlagHuntTarget(', '\n    }\n')
-    need('#if GILLIONS_TEST_BUILD\n        if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink(targetId, mapId, fateId);\n#endif' in flag,
-         'the spawn fallback is Testing only and only when no other source exists')
+    need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink(targetId, mapId, fateId);\n#endif' in flag,
+         'the spawn fallback is in both builds and only when no other source exists')
     need('HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,\n            legLink is not null, spawn is not null)' in flag,
          'FlagHuntTarget takes its source from HuntFlagChoice')
     need('chatGui.Print(noPoint ?? $"{name}: no map point right now. Search the zone.", "Gillions");' in flag, 'a click with no point says so')
@@ -354,12 +354,12 @@ def check(files):
     need('var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, row.FateId);' in glue,
          'a route stop and a bill row flag the same points')
     need('return HuntSpawnFile.MapCoordinate(point) ? point : null;' in route, 'a bill spawn point is a map coordinate')
-    need('#if GILLIONS_TEST_BUILD\n                    // 0.0.127.1: else its own spawn point (FlagHuntTarget\'s last source); a row with no point draws no flag.\n'
+    need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n                    // 0.0.127.1: else its own spawn point (FlagHuntTarget\'s last source); a row with no point draws no flag.\n'
          '                    clickable = clickable || HuntBillSpawnKnown(row.TargetId, row.MapId, row.FateId);\n#endif' in page,
-         'a bill row with a spawn point draws its flag (Testing)')
-    need('#if GILLIONS_TEST_BUILD\n                // 0.0.127.1: else its own spawn point (FlagHuntTarget\'s last source); a row with no point stays plain.\n'
+         'a bill row with a spawn point draws its flag (both builds)')
+    need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n                // 0.0.127.1: else its own spawn point (FlagHuntTarget\'s last source); a row with no point stays plain.\n'
          '                else if(HuntBillSpawnKnown(row.TargetId,row.MapId,row.FateId)) action=OverlayAction.Flag;\n#endif' in ui,
-         'an overlay row with a spawn point is clickable (Testing)')
+         'an overlay row with a spawn point is clickable (both builds)')
     need('if (!local && !tabOpen && huntProgress.Display.Rows.Length == 0\n' in glue, 'the overlay builds the spawn data too')
     need('AllowWhenDisabled' not in page + tab + glue and ui.count('AllowWhenDisabled') == 1
          and 'if(!uiState.Model.CanSync && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))' in ui,
@@ -419,7 +419,7 @@ mutants = {
     'queued on press (0.0.125 D1)': ('PluginPublicUi.cs', 'if(hit.Clicked && overlayHold.Click(row.Key,now)) {', 'if(hit.Hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left) && overlayHold.Click(row.Key,now)) {'),
     'no item claims the press (0.0.125 D1)': ('PluginPublicUi.cs', 'clicked=ImGui.Selectable("##row",false,ImGuiSelectableFlags.AllowItemOverlap,size);', 'clicked=ImGui.IsMouseReleased(ImGuiMouseButton.Left);'),
     'row click maps in Draw (0.0.125)': ('PluginPublicUi.cs', 'QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));', 'ClickHuntRow(target,map,name,fateId);'),
-    'route actions in Stable (0.0.125)': ('PluginPublicUi.cs', '#if GILLIONS_TEST_BUILD\n        bool following=HuntRouteActive;', '        bool following=HuntRouteActive;'),
+    'route actions Testing-only again (Stable 1.0.31.22)': ('PluginPublicUi.cs', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        bool following=HuntRouteActive;', '#if GILLIONS_TEST_BUILD\n        bool following=HuntRouteActive;'),
     'complete rows clickable (0.0.125)': ('PluginPublicUi.cs', 'if(!row.Complete && row.TargetId!=0) {', 'if(row.TargetId!=0) {'),
     'a drag clicks (0.0.127)': ('PluginPublicUi.cs', 'if(clicked && Vector2.Distance(huntRowPressedAt,ImGui.GetMousePos())>=4*s) clicked=false;', ''),
     'repeat click flags again (0.0.127)': ('PluginPublicUi.cs', 'if(hit.Clicked && overlayHold.Click(row.Key,now)) {', 'if(hit.Clicked) {'),
@@ -452,7 +452,7 @@ mutants = {
     'disabled ignored': ('PluginHuntRouteReport.cs', 'code == "HUNT_ROUTE_DISABLED"', 'code == "NEVER"'),
     'always slow location': ('Plugin.cs', 'if (now < travelRouteNextUtc && HuntRouteReportsFlowing) due = false;', 'if (now < travelRouteNextUtc) due = false;'),
     'setting back': ('PluginHuntRoute.cs', 'private (string Short, string Full)? HuntRouteNotice() {', 'private (string Short, string Full)? HuntRouteNotice() { ImGui.Combo("Route planner", ref planner, "");'),
-    'resource in Stable': ('GillionsGameSync.csproj', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt', '<EmbeddedResource Include="data/hunt'),
+    'resource Testing-only again (Stable 1.0.31.22)': ('GillionsGameSync.csproj', '<EmbeddedResource Include="data/hunt', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt'),
     'network in the glue': ('PluginHuntRoute.cs', 'private void ResetHuntRouteFollower() {', 'private void ResetHuntRouteFollower() { _ = personalHttp;'),
     'second send': ('PluginHuntRouteReport.cs', 'private void LeaveHuntRouteFlow() {', 'private void LeaveHuntRouteFlow() { _ = personalHttp.SendAsync(null!);'),
     'error keeps routing': ('PluginHuntRoute.cs', 'HuntRouteActive => !huntRouteBroken && !Isolation', 'HuntRouteActive => !Isolation'),
@@ -490,8 +490,8 @@ mutants = {
     'sighting ignored by the follower (0.0.127.1)': ('PluginHuntRoute.cs', '(sighting ?? HuntRouteLegLink(leg, out noPoint))', '(HuntRouteLegLink(leg, out noPoint))'),
     'gold only with sharing (0.0.127.1)': ('PluginHuntRoute.cs', 'private bool HuntRouteGold => HuntRouteActive;', 'private bool HuntRouteGold => HuntRouteActive && HuntRouteSharing != false;'),
     'arrival wait kept (0.0.127.1)': ('PluginHuntRoute.cs', '    private bool huntRouteBroken;\n', '    private bool huntRouteBroken;\n    private long huntRouteFlaggedTick;\n'),
-    'spawn point in Stable (0.0.127.1)': ('PluginHuntsTab.cs', '#if GILLIONS_TEST_BUILD\n        if (point is null && fate is null && legLink is null) spawn',
-                                          '\n        if (point is null && fate is null && legLink is null) spawn'),
+    'spawn point Testing-only again (Stable 1.0.31.22)': ('PluginHuntsTab.cs', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        if (point is null && fate is null && legLink is null) spawn',
+                                          '#if GILLIONS_TEST_BUILD\n        if (point is null && fate is null && legLink is null) spawn'),
     'spawn point before the others (0.0.127.1)': ('PluginHuntsTab.cs', '        if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink',
                                                   '        spawn = HuntBillSpawnLink'),
     'source order inline again (0.0.127.1)': ('PluginHuntsTab.cs', 'MapLinkPayload? link = HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,\n            legLink is not null, spawn is not null) switch {',

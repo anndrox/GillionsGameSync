@@ -12,9 +12,9 @@ def read(name): return (r / name).read_text(encoding='utf-8').replace('\r\n', '\
 plugin, retries, gc, report, collector = read('Plugin.cs'), read('PluginUploadRetries.cs'), read('PluginGcMissions.cs'), read('SyncSectionReport.cs'), read('DirectGameSnapshotCollector.cs')
 local, policy = read('GcMissionsLocal.cs'), read('GcMissions.cs')
 
-# 1. Testing only: the scope is appended to SyncScopes in the Testing build, and the Stable/Public list is unchanged.
-testing = '#if GILLIONS_TEST_BUILD\n'
-scopes = re.search(r'#if GILLIONS_TEST_BUILD\n(?:    //[^\n]*\n)*    private static readonly string\[\] TestingOnlySyncScopes = \[GcMissionsPolicy\.Resource\];\n'
+# 1. Both builds since Stable 1.0.31.22 (PP 12-12): the scope is appended to SyncScopes in Testing and Stable alike.
+testing = '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n'
+scopes = re.search(r'#if GILLIONS_TEST_BUILD \|\| GILLIONS_PUBLIC_BUILD\n(?:    //[^\n]*\n)*    private static readonly string\[\] TestingOnlySyncScopes = \[GcMissionsPolicy\.Resource\];\n'
                    r'#else\n    private static readonly string\[\] TestingOnlySyncScopes = \[\];\n#endif\n'
                    r'    private static readonly string\[\] SyncScopes = \["inventory", "currencies", "achievements", "collectibles", "character", '
                    r'"quest_journal", "reputation", "shared_fates", "glamour_plates", \.\. TestingOnlySyncScopes\];\n', plugin)
@@ -45,7 +45,7 @@ allowed = gc.split('private Task<bool> GcMissionsUploadAllowedAsync(', 1)[1].spl
 assert 'RequirePermit(permit);' in allowed and 'if (gcMissionsUploads.Allows(revision)) return true;' in allowed
 assert 'parks[GcMissionsPolicy.Resource] = new(400, GcMissionsPolicy.RefusalCode, Waiting: false);' in allowed
 failed = retries.split('retry.Failed(clock, revision, error);', 1)[1].split('RecordDiagnostic(', 1)[0]
-assert ('#if GILLIONS_TEST_BUILD\n'
+assert ('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n'
         '            // 0.0.129.0: a GC missions shape refusal holds this payload for the session and schedules no retry.\n'
         '            if (resource == GcMissionsPolicy.Resource && GcMissionsPolicy.ShapeRefused(error.Status, error.Code)) gcMissionsUploads.Refuse(revision);\n'
         '            else\n#endif\n'
@@ -102,6 +102,6 @@ assert send.count('JournalGcUpload(') == 2, 'only the two answered outcomes are 
 assert 'read.Supply.Concat(read.Provisioning).Count(slot => slot.Bonus == true) is var starred and > 2' in gc \
     and '? $" Star bonus on {starred} rows (usually 2); sent as read." : "");' in gc, 'more than 2 star bonus rows must be named in the line'
 
-print('GC missions upload wiring PASS: Testing-only scope, on-change queue after the refusal gate, no retry of a shape refusal, '
+print('GC missions upload wiring PASS: scope in both builds, on-change queue after the refusal gate, no retry of a shape refusal, '
       'Site status limited to its 11 sections, the Timers popup rows read inside the dump and kept like an agent read, '
       'the popup capture carrying the day rows from the config folder.')

@@ -82,7 +82,7 @@ public static class DirectGameSnapshotCollector {
                     // Additive, ignored by older Sites: the retainer whose selling list was loaded and read in this capture
                     // (empty otherwise), so the Site marks listings "seen now" only after a real re-read, not a cached copy.
                     retainerListingsReadRetainerIds = inventory.RetainerListingsReadRetainerIds };
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 // Testing only: glamour dresser contents beside the armoire, same carry-forward rule.
                 inventoryPayload = GlamourDresserSnapshotPolicy.With(inventoryPayload, GlamourDresserCollector.Read(dataManager));
 #endif
@@ -174,8 +174,8 @@ public static class DirectGameSnapshotCollector {
                 new("orchestrions", () => CollectibleCollector.ReadOrchestrions(dataManager, unlockState, budget)), new("fashions", () => CollectibleCollector.ReadFashions(dataManager, unlockState, budget)), new("blueMageSpells", () => CollectibleCollector.ReadBlueMageSpells(dataManager, unlockState, budget)), new("sightseeingLogIds", () => CollectibleCollector.ReadSightseeingLog(dataManager, unlockState, budget)), new("aetherCurrentIds", () => CollectibleCollector.ReadAetherCurrents(dataManager, unlockState, budget)),
                 new("portraitBackgrounds", () => CollectibleCollector.ReadPortraitBackgrounds(dataManager, unlockState, budget)), new("portraitConditions", () => CollectibleCollector.ReadPortraitConditions(dataManager, unlockState, budget)), new("portraitDecorations", () => CollectibleCollector.ReadPortraitDecorations(dataManager, unlockState, budget)), new("portraitFacials", () => CollectibleCollector.ReadPortraitFacials(dataManager, unlockState, budget)), new("portraitFrames", () => CollectibleCollector.ReadPortraitFrames(dataManager, unlockState, budget)), new("portraitPoses", () => CollectibleCollector.ReadPortraitPoses(dataManager, unlockState, budget)),
                 new("masterRecipeBookIds", () => CollectibleCollector.ReadMasterRecipeBooks(dataManager, unlockState, budget)), new("folkloreBookIds", () => CollectibleCollector.ReadFolkloreBookIds(dataManager, budget)),
-#if GILLIONS_TEST_BUILD
-                // Testing only: gallery ownership keys, after the others as before. A list past the Site's limit, and outfits
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+                // Both builds since Stable 1.0.31.22 (Testing first): gallery ownership keys, after the others as before. A list past the Site's limit, and outfits
                 // until a dresser is loaded this session, are left out (unknown on the Site), never sent empty.
                 new("facewearGlassesIds", () => CollectibleOwnership.WithinLimit(CollectibleCollector.ReadFacewear(dataManager, unlockState, budget))),
                 new("hairstyleUnlockLinks", () => CollectibleOwnership.WithinLimit(CollectibleCollector.ReadHairstyleUnlockLinks(dataManager, unlockState, budget))),
@@ -195,7 +195,7 @@ public static class DirectGameSnapshotCollector {
             if (plates != null) yield return new GameSnapshot("glamour_plates", new { character = identity, complete = true, plates });
             else withheld?.Add("glamour_plates:" + NativeAvailability.NotLoaded);
         }
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // Testing 0.0.128.0 (PP 12-09): today's GC missions as last read for this character, sent on change (the payload
         // hash). 0.0.129.0: selected, since gc_missions is in the Testing SyncScopes (the Site registered it in #1268).
         if (selected.Contains(GcMissionsPolicy.Resource)) {
@@ -806,7 +806,7 @@ internal static class ArmoireCollector {
         return catalog;
     }
 
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     // Null unless the armoire and its catalog are loaded.
     internal static unsafe uint[]? OwnedItemIds(IDataManager dataManager) {
         try {
@@ -841,7 +841,7 @@ internal static class ArmoireCollector {
     }
 }
 internal sealed record ArmoireRead(bool Observed, object[] Items);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
 // Read-only. Dresser slots load only after the player opens a glamour dresser this
 // session; MirageManager can stay allocated afterwards with nothing loaded, so an
 // unloaded or all-empty read is unobserved, never evidence (the glamour plate rule).
@@ -944,7 +944,7 @@ internal static class CollectibleCollector {
     public static long[] ReadPortraitFacials(IDataManager dataManager, IUnlockState unlockState, NativeRowBudget budget) => Read<BannerFacial>(dataManager, unlockState.IsBannerFacialUnlocked, budget);
     public static long[] ReadPortraitFrames(IDataManager dataManager, IUnlockState unlockState, NativeRowBudget budget) => Read<BannerFrame>(dataManager, unlockState.IsBannerFrameUnlocked, budget);
     public static long[] ReadPortraitPoses(IDataManager dataManager, IUnlockState unlockState, NativeRowBudget budget) => Read<BannerTimeline>(dataManager, unlockState.IsBannerTimelineUnlocked, budget);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     // Facewear: every unlocked Glasses row (one per style colour), sent as facewearGlassesIds.
     public static long[] ReadFacewear(IDataManager dataManager, IUnlockState unlockState, NativeRowBudget budget) => Read<Glasses>(dataManager, unlockState.IsGlassesUnlocked, budget);
     // Hairstyles and face paints: one entry per nonzero CharaMakeCustomize.UnlockLink, the Scribe catalog key.

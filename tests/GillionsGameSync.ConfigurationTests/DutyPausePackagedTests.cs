@@ -73,8 +73,8 @@ internal static class DutyPausePackagedTests {
         Set("objects", Service<IObjectTable>((_, _) => localPlayer));
         Set("huntFocus", Activator.CreateInstance(TypeOf("HuntFocusState"), true)!);
         Set("huntMapCancellation", new CancellationTokenSource());
-        var testing = assembly.GetName().Name == "GillionsGameSyncTest";
-        var huntDefer = testing ? Activator.CreateInstance(TypeOf("HuntDeferState"), true)! : null;
+        // Hunt defer and the current world are in both builds since Stable 1.0.31.22.
+        object? huntDefer = Activator.CreateInstance(TypeOf("HuntDeferState"), true)!;
         if (huntDefer is not null) Set("huntDefer", huntDefer);
         var travelSync = Activator.CreateInstance(TypeOf("TravelSyncState"), true)!;
         Set("travelSync", travelSync);
@@ -116,7 +116,7 @@ internal static class DutyPausePackagedTests {
         var observationType = TypeOf("TravelObservation");
         var observation = Activator.CreateInstance(observationType,
             [100u, 200u, 10.1, 20.2, now, gameBuild, sdkVersion, "1.0.0", "UNAVAILABLE", Array.CreateInstance(TypeOf("TravelDestination"), 0)])!;
-        if (testing) observationType.GetProperty("CurrentWorldId")!.SetValue(observation, 79u);
+        observationType.GetProperty("CurrentWorldId")!.SetValue(observation, 79u);
         var flags = new[] { ConditionFlag.BoundByDuty, ConditionFlag.BoundByDuty56, ConditionFlag.BoundByDuty95 };
         var pendingProperty = travelSync.GetType().GetProperty("Pending", Instance)!;
         var travelInFlight = pluginType.GetField("travelInFlight", Instance)!;

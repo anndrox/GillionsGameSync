@@ -4,8 +4,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $collector = Get-Content (Join-Path $root 'DirectGameSnapshotCollector.cs') -Raw
 $readiness = Get-Content (Join-Path $root 'CollectibleReadiness.cs') -Raw
 
-if ($collector -notmatch '(?s)#if GILLIONS_TEST_BUILD\s*\r?\n(?:(?!#endif).)*new\("titleIds",\s*\(\)\s*=>\s*CollectibleOwnership\.WithinLimit\(CollectibleCollector\.ReadTitles\(dataManager, unlockState, budget\)\)\),\s*\r?\n#endif') {
-    throw 'The complete Collectibles payload must expose titleIds, Testing only, within the Site limit.'
+if ($collector -notmatch '(?s)#if GILLIONS_TEST_BUILD \|\| GILLIONS_PUBLIC_BUILD\s*\r?\n(?:(?!#endif).)*new\("titleIds",\s*\(\)\s*=>\s*CollectibleOwnership\.WithinLimit\(CollectibleCollector\.ReadTitles\(dataManager, unlockState, budget\)\)\),\s*\r?\n#endif') {
+    throw 'The complete Collectibles payload must expose titleIds, in both builds (Stable 1.0.31.22), within the Site limit.'
 }
 if ($collector -notmatch 'if \(!unlockState\.IsTitleListLoaded\) throw new CollectibleSourceUnavailableException\("TitleList"\);') {
     throw 'An unloaded title list must be left out and named, never sent empty.'

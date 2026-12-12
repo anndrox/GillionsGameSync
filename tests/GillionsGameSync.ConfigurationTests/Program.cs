@@ -72,9 +72,10 @@ var testingProduct = pluginAssembly.GetName().Name == "GillionsGameSyncTest";
 CollectibleReadinessPackagedTests.Run(pluginAssembly);
 PublicCandidatePackagedTests.Run(pluginAssembly);
 NativeCompatibilityPackagedTests.Run(pluginAssembly,libraryPath);
-if (testingProduct) AppearanceRenderPackagedTests.Run(pluginAssembly);
-if (testingProduct) DesynthesisPackagedTests.Run(pluginAssembly);
-if (testingProduct) AppearanceBackgroundPackagedTests.Run(pluginAssembly);
+// Stable 1.0.31.22 (PP 12-12): appearance and desynthesis ship in both builds, so both products run these.
+AppearanceRenderPackagedTests.Run(pluginAssembly);
+DesynthesisPackagedTests.Run(pluginAssembly);
+AppearanceBackgroundPackagedTests.Run(pluginAssembly);
 if (args.Length != 4 || args[3] != "--skip-channel-uninstall")
     ChannelIsolationPackagedTests.Run(pluginAssembly,fixturePath);
 DistributionManifestPackagedTests.Run(pluginAssembly);
@@ -182,7 +183,7 @@ var appearanceRestart=load.Invoke(configurations,[product])!;
 var appearanceJson=JObject.FromObject(appearanceRestart)["CharacterAppearanceChoices"]!;
 Assert(appearanceJson["fixture-session:123"]!["Pending"]!.Value<bool>()&&!appearanceJson["fixture-session:123"]!["Enabled"]!.Value<bool>(),"Offline opt-out control survives restart.");
 Assert(!appearanceJson.ToString().Contains("customization",StringComparison.OrdinalIgnoreCase)&&!appearanceJson.ToString().Contains("equipment",StringComparison.OrdinalIgnoreCase),"No appearance bytes persisted.");
-Assert((pluginAssembly.GetType("GillionsGameSync.CharacterAppearanceCollector") is not null)==testingProduct,"Appearance reader exists only in Testing.");
+Assert(pluginAssembly.GetType("GillionsGameSync.CharacterAppearanceCollector") is not null,"Appearance reader exists in both builds (Stable 1.0.31.22).");
 Console.WriteLine($"Actual appearance default/upgrade/control restart/no-payload/channel isolation PASS: 5; {product}.");
 HuntWindowPackagedTests.Run(pluginAssembly, testingProduct);
 var marketSetting = configurationType.GetProperty("ContributeObservedMarketData");
