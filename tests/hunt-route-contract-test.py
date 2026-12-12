@@ -176,8 +176,13 @@ def check(files):
          and 'budget / 2' not in plan, 'one budget for the plan: the head takes what it needs, the rest what is left')
     need('stop.TerritoryId != 0 && stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;' in route, 'another floor is not here')
     plan_from = between(route, 'internal static HuntRoutePlan? PlanFrom(', '\n    }\n')
-    need('var head = Plan(input with { Stops = [first] }, budget / 2);' in plan_from and 'var rest = Plan(input with { Start = new(first.TerritoryId' in plan_from
-         and plan_from.rstrip().endswith('return Join(head, rest);'), 'PlanFrom plans its rest through Plan')
+    # 0.0.128.3 (Reviewer 1, #107): the rest is planned twice through Plan, as travelled (from the target) for the gil and
+    # score, and from where the player stands for the rows shown.
+    need('var head = Plan(input with { Stops = [first] }, budget / 2);' in plan_from
+         and 'var travelled = Plan(input with { Start = new(first.TerritoryId, first.MapId, after), Stops = others }, budget / 4);' in plan_from
+         and 'var shown = Plan(input with { Stops = others }, budget / 4);' in plan_from
+         and plan_from.rstrip().endswith('return Join(head, shown) with { Gil = head.Gil + travelled.Gil, Score = head.Score + travelled.Score };'),
+         'PlanFrom plans its rest through Plan')
     # 0.0.125 (PP ruling 3) -> 0.0.127 (design v9.1 sections 2 and 7): every actionable overlay row is clickable. Routing
     # actions are Testing only and for open rows; the click is queued, never a map call in Draw.
     progress = between(ui, 'private void DrawHuntOverlay() {', '\n    }\n')
@@ -406,7 +411,8 @@ mutants = {
     'held uploads (0.0.125)': ('PermissionAuthority.cs', 'internal bool Explicit(string key, long clock) => Fresh(clock) && decisions', 'internal bool Explicit(string key, long clock) => valid && decisions'),
     'here-first split removed (0.0.125)': ('HuntRoute.cs', 'if (here.Count == 0 || here.Count == input.Stops.Length) return PlanAll(input, budget);', 'return PlanAll(input, budget);'),
     'head and rest swapped (0.0.125 C1)': ('HuntRoute.cs', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, left > TimeSpan.Zero ? left : TimeSpan.Zero);\n        return Join(head, rest);', 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, left > TimeSpan.Zero ? left : TimeSpan.Zero);\n        return Join(rest, head);'),
-    "PlanFrom's rest calls PlanAll (0.0.125 C1)": ('HuntRoute.cs', 'var rest = Plan(input with { Start = new(first.TerritoryId', 'var rest = PlanAll(input with { Start = new(first.TerritoryId'),
+    "PlanFrom's rest calls PlanAll (0.0.125 C1)": ('HuntRoute.cs', 'var travelled = Plan(input with { Start = new(first.TerritoryId', 'var travelled = PlanAll(input with { Start = new(first.TerritoryId'),
+    "PlanFrom's shown rest calls PlanAll (0.0.128.3)": ('HuntRoute.cs', 'var shown = Plan(input with { Stops = others }', 'var shown = PlanAll(input with { Stops = others }'),
     'another floor counted as here (0.0.125)': ('HuntRoute.cs', 'stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;', 'stop.TerritoryId == start.TerritoryId;'),
     'halved head budget (0.0.125 CI)': ('HuntRoute.cs', 'here.Contains(stop.Key)).ToArray() }, budget);', 'here.Contains(stop.Key)).ToArray() }, budget / 2);'),
     'rest gets the whole budget again (0.0.125 CI)': ('HuntRoute.cs', 'left > TimeSpan.Zero ? left : TimeSpan.Zero);', 'budget);'),

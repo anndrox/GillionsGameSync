@@ -158,21 +158,22 @@ internal static class HuntBillSpawn {
 }
 
 internal sealed record RouteGroup(string Label, int Gil, int Stops);
-// Score is the planner's own total (gil + 10 per second + region changes), used to compare plans (phase 2 hysteresis).
+// Score is the planner's own total, used to compare plans (phase 2 hysteresis): 0.0.128.3, the route as travelled
+// (cheapest teleport from each zone in turn), in gil plus 10 per second; region changes no longer count.
 internal sealed record HuntRoutePlan(RouteLeg[] Legs, RouteGroup[] Groups, RouteStop[] Unrouted, int Gil, int UnknownFares,
     double Seconds, bool Exact, double Score = 0) {
     internal static readonly HuntRoutePlan Empty = new([], [], [], 0, 0, 0, true);
 }
 
 internal static class HuntRoutePlanner {
-    // Design section 2: 1 map unit = 50 yalms, flying ~20 yalms/s, ~18 s per teleport, 10 gil per second,
-    // 200 per region change. Section 3: exact orders up to 12 stops and 10 zones, every region order up to 6.
+    // Design section 2: 1 map unit = 50 yalms, flying ~20 yalms/s, ~18 s per teleport, 10 gil per second. Section 3: exact
+    // in-zone orders up to 12 stops. 0.0.128.3: zones go cheapest teleport first (PlanAll); the region-change weight and the
+    // exact zone and region orders are gone.
     internal const double SecondsPerMapUnit = 2.5;
     internal const double TeleportSeconds = 18;
     internal const double GilPerSecond = 10;
-    internal const double RegionChange = 200;
     internal const int UnknownFareGil = 1000; // scoring only, when no formula row prices a leg
-    internal const int ExactStops = 12, ExactZones = 10, ExactRegions = 6, MaximumStops = 128;
+    internal const int ExactStops = 12, MaximumStops = 128;
     internal static readonly TimeSpan Budget = TimeSpan.FromMilliseconds(50);
 
     internal static RoutePoint Medoid(RoutePoint[] points) {
@@ -193,29 +194,33 @@ internal static class HuntRoutePlanner {
     }
 
     private sealed record Zone(int Index, uint TerritoryId, uint MapId, RouteStop[] Stops, RoutePoint?[] Anchors,
-        RouteAetheryte[] Entries, (int, int) Region, string RegionName);
+        RouteAetheryte[] Entries, string RegionName);
     private sealed record Visit(double Cost, RouteAetheryte? Entry, RouteFare Fare, int? Gil, double Seconds, int[] Order);
-    private sealed record RegionPlan(double Cost, int[] Zones, uint LastTerritory);
 
     internal static HuntRoutePlan Plan(HuntRouteInput input) => Plan(input, Budget);
 
     // Phase 2: the best route that starts with one given stop (the target being followed, or a pinned one).
     // The first stop is planned alone from the start; the rest from that stop's middle point. Null when it is not routable.
+    // 0.0.128.3 (Reviewer 1, #107): the page shows this plan while the target is kept, so the rows after it are ordered and
+    // priced from where the player stands (the rest planned from the start, Plan), as the fresh plan's are. Its gil and score
+    // stay the trip as travelled (the target, then the rest from that stop's middle point), so the follower still compares
+    // a kept trip with a fresh one.
     internal static HuntRoutePlan? PlanFrom(HuntRouteInput input, string firstKey, TimeSpan budget) {
         var first = input.Stops.FirstOrDefault(stop => stop.Key == firstKey);
         if (first is null) return null;
         var head = Plan(input with { Stops = [first] }, budget / 2);
         if (head.Legs.Length != 1) return null;
         var after = first.Points.Length > 0 ? Medoid(first.Points) : head.Legs[0].Entry?.Position;
-        var rest = Plan(input with { Start = new(first.TerritoryId, first.MapId, after),
-            Stops = input.Stops.Where(stop => stop.Key != firstKey).ToArray() }, budget / 2);
-        return Join(head, rest);
+        var others = input.Stops.Where(stop => stop.Key != firstKey).ToArray();
+        var travelled = Plan(input with { Start = new(first.TerritoryId, first.MapId, after), Stops = others }, budget / 4);
+        var shown = Plan(input with { Stops = others }, budget / 4);
+        return Join(head, shown) with { Gil = head.Gil + travelled.Gil, Score = head.Score + travelled.Score };
     }
 
     // 0.0.125 (owner 12-06: "it told me to go to another zone rather than kill what is currently in the zone"): the open
     // targets on the player's own map come first, from where the player stands; the rest is planned from the last of them.
-    // PlanAll visits each teleport region once, as one block, and the player's zone is "Here" only when its whole region
-    // goes first, so a far region of its own could be put ahead of the targets the player is standing among.
+    // Until 0.0.128.3, PlanAll visited each teleport region once, as one block, and the player's zone was "Here" only when its
+    // whole region went first, so a far region of its own could be put ahead of the targets the player stood among.
     // Another floor (same territory, another map) is not "here". Each part is the unchanged planner (PlanAll).
     internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {
         var here = input.Stops.Where(stop => OnPlayerMap(stop, input.Start)).Select(stop => stop.Key).ToHashSet(StringComparer.Ordinal);
@@ -247,8 +252,8 @@ internal static class HuntRoutePlanner {
             head.Seconds + rest.Seconds, head.Exact && rest.Exact, head.Score + rest.Score);
     }
 
-    // Every region order over every open stop (phase 1). Plan calls it for the player's map and for the rest.
-    // Internal for the tests: the planner as it was before 0.0.125.
+    // Every open stop, zone by zone, cheapest teleport first (0.0.128.3). Plan calls it for the player's map and for the rest.
+    // Internal for the tests: the planner without 0.0.125's own-map split.
     internal static HuntRoutePlan PlanAll(HuntRouteInput input, TimeSpan budget) {
         var deadline = new Deadline(budget);
         var routable = new List<RouteStop>();
@@ -259,19 +264,15 @@ internal static class HuntRoutePlanner {
         var zones = routable.GroupBy(stop => (stop.TerritoryId, stop.MapId)).OrderBy(group => group.Key.TerritoryId).ThenBy(group => group.Key.MapId)
             .Select((group, index) => {
                 var stops = group.ToArray();
-                var region = input.Fares.Region(group.Key.TerritoryId)!.Value;
                 return new Zone(index, group.Key.TerritoryId, group.Key.MapId, stops,
                     stops.Select(stop => stop.Points.Length > 0 ? Medoid(stop.Points) : (RoutePoint?)null).ToArray(),
                     input.Aetherytes.Where(a => a.TerritoryId == group.Key.TerritoryId && a.MapId == group.Key.MapId
                         && HuntSpawnFile.MapCoordinate(a.Position)).OrderBy(a => a.Id).ToArray(),
-                    region, input.RegionNames.GetValueOrDefault(group.Key.TerritoryId, ""));
+                    input.RegionNames.GetValueOrDefault(group.Key.TerritoryId, ""));
             }).ToArray();
-        var regions = zones.GroupBy(zone => zone.Region).OrderBy(group => group.Key).Select(group => group.Select(zone => zone.Index).ToArray()).ToArray();
-        var startRegion = input.Fares.Region(input.Start.TerritoryId);
-
+        var origin = input.Start.TerritoryId;
         var visits = new Dictionary<(uint From, bool Start, int Zone), Visit>();
         var paths = new Dictionary<(int Zone, uint Entry, bool Here), (int[] Order, double Distance)>();
-        var regionPlans = new Dictionary<(int Region, uint From, bool Start), RegionPlan>();
         bool exact = true;
 
         (int[] Order, double Distance) ZonePath(Zone zone, RoutePoint? from, uint entryId, bool here) {
@@ -316,143 +317,64 @@ internal static class HuntRoutePlanner {
             return best!;
         }
 
-        RegionPlan RegionOrder(int region, uint from, bool start) {
-            if (regionPlans.TryGetValue((region, from, start), out var cached)) return cached;
-            var members = regions[region];
-            int n = members.Length;
-            RegionPlan plan;
-            if (n <= ExactZones && !deadline.Passed) {
-                // Held-Karp over the region's zones: an open path from the entry territory, any zone last.
-                var cost = new double[1 << n, n];
-                var parent = new int[1 << n, n];
-                for (int mask = 0; mask < 1 << n; mask++) for (int j = 0; j < n; j++) cost[mask, j] = double.PositiveInfinity;
-                for (int j = 0; j < n; j++) { cost[1 << j, j] = ZoneVisit(from, start, zones[members[j]]).Cost; parent[1 << j, j] = -1; }
-                for (int mask = 1; mask < 1 << n; mask++)
-                    for (int last = 0; last < n; last++) {
-                        if (double.IsPositiveInfinity(cost[mask, last])) continue;
-                        for (int next = 0; next < n; next++) {
-                            if ((mask & (1 << next)) != 0) continue;
-                            double value = cost[mask, last] + ZoneVisit(zones[members[last]].TerritoryId, false, zones[members[next]]).Cost;
-                            int nextMask = mask | (1 << next);
-                            if (value < cost[nextMask, next] - 1e-9) { cost[nextMask, next] = value; parent[nextMask, next] = last; }
-                        }
-                    }
-                int full = (1 << n) - 1, end = 0;
-                for (int j = 1; j < n; j++) if (cost[full, j] < cost[full, end] - 1e-9) end = j;
-                var order = new List<int>();
-                for (int mask = full, at = end; at >= 0;) {
-                    order.Add(members[at]);
-                    int previous = parent[mask, at];
-                    mask &= ~(1 << at);
-                    at = previous;
-                }
-                order.Reverse();
-                plan = new(cost[full, end], [.. order], zones[order[^1]].TerritoryId);
-            } else {
-                exact = false;
-                var left = members.ToList();
-                var order = new List<int>();
-                double total = 0;
-                uint at = from;
-                bool first = start;
-                while (left.Count > 0) {
-                    var next = left.MinBy(index => ZoneVisit(at, first, zones[index]).Cost);
-                    total += ZoneVisit(at, first, zones[next]).Cost;
-                    order.Add(next);
-                    left.Remove(next);
-                    at = zones[next].TerritoryId;
-                    first = false;
-                }
-                plan = new(total, [.. order], at);
-            }
-            regionPlans[(region, from, start)] = plan;
-            return plan;
-        }
+        // 0.0.128.3 (owner 12-11, Forgejo #1274, "Cheapest from here"): zones in the order of their teleport fare from where
+        // the player stands, cheapest first. The player's own map comes first (by air), then priced zones (a free teleport
+        // is 0), then zones with no fare. Equal fares go by zone name, then territory and map. Travel time and region
+        // changes no longer order zones; inside a zone the targets keep the shortest flying order (ZonePath). The plugin
+        // plans again after every teleport (the player's territory and map are in the plan's signature), so the list
+        // re-sorts from the new zone.
+        IEnumerable<Zone> Cheapest(IEnumerable<Zone> candidates, uint from, bool start) => candidates
+            .Select(zone => (Zone: zone, Visit: ZoneVisit(from, start, zone)))
+            .OrderBy(pair => pair.Visit.Fare == RouteFare.Here ? 0 : pair.Visit.Gil is null ? 2 : 1)
+            .ThenBy(pair => pair.Visit.Gil ?? 0)
+            .ThenBy(pair => pair.Zone.Stops[0].Zone, StringComparer.Ordinal)
+            .ThenBy(pair => pair.Zone.TerritoryId)
+            .ThenBy(pair => pair.Zone.MapId)
+            .Select(pair => pair.Zone);
 
-        double Penalty((int, int)? previous, int region) => previous == zones[regions[region][0]].Region ? 0 : RegionChange;
-
-        (double Cost, List<RegionPlan> Plans) Walk(IReadOnlyList<int> regionOrder) {
-            double total = 0;
-            var plans = new List<RegionPlan>();
-            uint from = input.Start.TerritoryId;
-            var previous = startRegion;
-            bool start = true;
-            foreach (var region in regionOrder) {
-                var plan = RegionOrder(region, from, start);
-                total += plan.Cost + Penalty(previous, region);
-                plans.Add(plan);
-                from = plan.LastTerritory;
-                previous = zones[regions[region][0]].Region;
-                start = false;
-            }
-            return (total, plans);
-        }
-
-        // Greedy first (always finished), then every region order when there are few enough regions.
-        var greedy = new List<int>();
+        // The route as travelled, for the gil total and the follower's score: from the start, each time the cheapest zone
+        // from the zone before, as the list re-sorts after each teleport. The score is that route's visit costs (gil, an
+        // unknown fare as UnknownFareGil, plus GilPerSecond per second), the same gil-equivalents the follower compares.
+        int travelledGil = 0;
+        double travelledScore = 0;
         {
-            var left = Enumerable.Range(0, regions.Length).ToList();
-            uint from = input.Start.TerritoryId;
-            var previous = startRegion;
-            bool start = true;
+            var left = zones.ToList();
+            uint at = origin;
+            bool first = true;
             while (left.Count > 0) {
-                int pick = left[0];
-                double pickCost = double.PositiveInfinity;
-                foreach (var region in left) {
-                    double cost = RegionOrder(region, from, start).Cost + Penalty(previous, region);
-                    if (cost < pickCost - 1e-9) { pick = region; pickCost = cost; }
-                }
-                greedy.Add(pick);
-                left.Remove(pick);
-                from = RegionOrder(pick, from, start).LastTerritory;
-                previous = zones[regions[pick][0]].Region;
-                start = false;
+                var next = Cheapest(left, at, first).First();
+                var visit = ZoneVisit(at, first, next);
+                travelledGil += visit.Gil ?? 0;
+                travelledScore += visit.Cost;
+                left.Remove(next);
+                at = next.TerritoryId;
+                first = false;
             }
         }
-        var best = Walk(greedy);
-        var bestOrder = greedy;
-        if (regions.Length > 1 && regions.Length <= ExactRegions) {
-            foreach (var order in Permutations(regions.Length)) {
-                if (deadline.Passed) { exact = false; break; }
-                var walked = Walk(order);
-                if (walked.Cost < best.Cost - 1e-9) { best = walked; bestOrder = [.. order]; }
-            }
-        } else if (regions.Length > ExactRegions) exact = false;
 
+        // The list: every zone with its fare from where the player stands, so the fares read cheapest first. Consecutive
+        // zones with the same region name share one group (the route report's region changes).
         var legs = new List<RouteLeg>();
         var groups = new List<RouteGroup>();
-        {
-            uint from = input.Start.TerritoryId;
-            bool start = true;
-            for (int r = 0; r < bestOrder.Count; r++) {
-                int groupGil = 0, groupStops = 0;
-                var names = new List<string>();
-                foreach (var zoneIndex in best.Plans[r].Zones) {
-                    var zone = zones[zoneIndex];
-                    var visit = ZoneVisit(from, start, zone);
-                    if (zone.RegionName.Length > 0 && !names.Contains(zone.RegionName)) names.Add(zone.RegionName);
-                    RoutePoint? at = visit.Entry?.Position ?? (visit.Fare == RouteFare.Here ? input.Start.Position : null);
-                    var fallback = visit.Entry ?? ZoneVisit(from, false, zone).Entry; // the best teleport into this zone
-                    for (int i = 0; i < visit.Order.Length; i++) {
-                        var stopIndex = visit.Order[i];
-                        var anchor = zone.Anchors[stopIndex];
-                        double seconds = at is { } a && anchor is { } b ? a.To(b) * SecondsPerMapUnit : 0;
-                        if (i == 0) {
-                            legs.Add(new(zone.Stops[stopIndex], groups.Count, visit.Entry, visit.Fare, visit.Gil,
-                                (visit.Fare == RouteFare.Here ? 0 : TeleportSeconds) + seconds, fallback));
-                            groupGil += visit.Gil ?? 0;
-                        } else legs.Add(new(zone.Stops[stopIndex], groups.Count, null, RouteFare.Here, 0, seconds, fallback));
-                        if (anchor is not null) at = anchor;
-                        groupStops++;
-                    }
-                    from = zone.TerritoryId;
-                    start = false;
-                }
-                groups.Add(new(names.Count > 0 ? string.Join(" · ", names) : "Region unknown", groupGil, groupStops));
+        foreach (var zone in Cheapest(zones, origin, true)) {
+            var visit = ZoneVisit(origin, true, zone);
+            var label = zone.RegionName.Length > 0 ? zone.RegionName : "Region unknown";
+            if (groups.Count == 0 || groups[^1].Label != label) groups.Add(new(label, 0, 0));
+            RoutePoint? at = visit.Entry?.Position ?? (visit.Fare == RouteFare.Here ? input.Start.Position : null);
+            var fallback = visit.Entry ?? ZoneVisit(origin, false, zone).Entry; // the best teleport into this zone
+            for (int i = 0; i < visit.Order.Length; i++) {
+                var stopIndex = visit.Order[i];
+                var anchor = zone.Anchors[stopIndex];
+                double seconds = at is { } a && anchor is { } b ? a.To(b) * SecondsPerMapUnit : 0;
+                if (i == 0) legs.Add(new(zone.Stops[stopIndex], groups.Count - 1, visit.Entry, visit.Fare, visit.Gil,
+                    (visit.Fare == RouteFare.Here ? 0 : TeleportSeconds) + seconds, fallback));
+                else legs.Add(new(zone.Stops[stopIndex], groups.Count - 1, null, RouteFare.Here, 0, seconds, fallback));
+                if (anchor is not null) at = anchor;
             }
+            groups[^1] = groups[^1] with { Gil = groups[^1].Gil + (visit.Gil ?? 0), Stops = groups[^1].Stops + visit.Order.Length };
         }
-        return new([.. legs], [.. groups], [.. unrouted], legs.Sum(leg => leg.Gil ?? 0),
-            legs.Count(leg => leg.Fare == RouteFare.Unknown), legs.Sum(leg => leg.Seconds), exact, best.Cost);
+        return new([.. legs], [.. groups], [.. unrouted], travelledGil,
+            legs.Count(leg => leg.Fare == RouteFare.Unknown), legs.Sum(leg => leg.Seconds), exact, travelledScore);
     }
 
     // An open path through the anchors from a start point (or from any anchor when there is none). Anchors with no
@@ -532,18 +454,6 @@ internal static class HuntRoutePlanner {
         }
     }
 
-    private static IEnumerable<int[]> Permutations(int n) {
-        var items = Enumerable.Range(0, n).ToArray();
-        IEnumerable<int[]> Recurse(int index) {
-            if (index == n) { yield return (int[])items.Clone(); yield break; }
-            for (int i = index; i < n; i++) {
-                (items[index], items[i]) = (items[i], items[index]);
-                foreach (var permutation in Recurse(index + 1)) yield return permutation;
-                (items[index], items[i]) = (items[i], items[index]);
-            }
-        }
-        return Recurse(0);
-    }
 }
 
 internal enum RouteChange : byte { None, Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer }
