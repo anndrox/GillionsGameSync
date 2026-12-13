@@ -1,6 +1,6 @@
 # Gillions Game Sync 0.0.129.2 (Testing)
 
-Draft (PP 12-13): Dalamud 15.0.4.3 support. Built on 0.0.129.1.
+Dalamud 15.0.4.3 support. Built on 0.0.129.1.
 
 ## What's changed
 
