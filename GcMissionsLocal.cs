@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -209,16 +210,18 @@ internal sealed class GcMissionsLocal : IDisposable {
         GcMissionsStore.Clear();
     }
 }
-// The read runs only on the exact December runtime (2026.11.25, Dalamud 15.0.4.2, ClientStructs 7.58.1.9524 with
-// their revisions), whose layout the packaged test pins (block at 0x60, rows at 0x40 and 0x580, 0xA8 each). It is not a
+// The read runs only on the exact December runtimes (2026.11.25 with Dalamud 15.0.4.2 / ClientStructs 7.58.1.9524, or
+// Dalamud 15.0.4.3 / ClientStructs 7.58.1.9564, with their revisions), whose layout the packaged test pins (block at
+// 0x60, rows at 0x40 and 0x580, 0xA8 each; unchanged between the two). It is not a
 // NativeFamily on purpose: that table lives in NativeCompatibility.cs, a core file of every fingerprint set the Site
 // admits, and this local-only read must not move them.
 internal static class GcMissionsCompatibility {
-    internal static NativeBuild Qualified => NativeCompatibility.December;
+    internal static NativeBuild[] Qualified => [NativeCompatibility.December, NativeCompatibility.DecemberDalamudUpdate];
 
     internal static bool Matches(string? game, string dalamud, string dalamudRevision, string clientStructs, string clientStructsRevision) =>
-        game is not null && game == Qualified.GameBuild && dalamud == Qualified.DalamudVersion && dalamudRevision == Qualified.DalamudRevision
-        && clientStructs == Qualified.ClientStructsVersion && clientStructsRevision == Qualified.ClientStructsRevision;
+        game is not null && Qualified.Any(build => game == build.GameBuild && dalamud == build.DalamudVersion
+            && dalamudRevision == build.DalamudRevision && clientStructs == build.ClientStructsVersion
+            && clientStructsRevision == build.ClientStructsRevision);
 
     internal static bool SupportsRuntime(string? game) =>
         Matches(game, VersionOf(typeof(IFramework).Assembly), RevisionOf(typeof(IFramework).Assembly),

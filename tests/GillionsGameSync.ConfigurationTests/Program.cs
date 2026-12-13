@@ -222,7 +222,7 @@ if (nativeCapabilities) {
     Assert(!configurationType.GetProperties().Any(p=>p.PropertyType.Name.StartsWith("Travel",StringComparison.Ordinal)),"Configuration must not retain travel data.");
     var native=AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(libraryPath,"FFXIVClientStructs.dll"));
     var installedNativeVersion=native.GetName().Version?.ToString();
-    Assert(installedNativeVersion is "7.56.2.9136" or "7.57.0.9378" or "7.57.0.9414" or "7.57.0.9480" or "7.58.1.9524","Uninspected SDK fixture requires reassessment.");
+    Assert(installedNativeVersion is "7.56.2.9136" or "7.57.0.9378" or "7.57.0.9414" or "7.57.0.9480" or "7.58.1.9524" or "7.58.1.9564","Uninspected SDK fixture requires reassessment.");
     var nativeCompatibility=pluginAssembly.GetType("GillionsGameSync.NativeCompatibility",true)!;
     var nativeFamily=pluginAssembly.GetType("GillionsGameSync.NativeFamily",true)!;
     var supportsTuple=nativeCompatibility.GetMethod("Supports",BindingFlags.Static|BindingFlags.NonPublic)!;
@@ -233,7 +233,7 @@ if (nativeCapabilities) {
     foreach(var family in new[]{"Hunt","Fate","Submarine","Travel","Appearance"})
         Assert(!NativeSupports(family,"2026.10.06.0000.0000") && !NativeSupports(family,"2026.10.16.0000.0000")
             && NativeSupports(family,"2026.11.03.0000.0000") == (installedNativeVersion=="7.57.0.9480")
-            && NativeSupports(family,"2026.11.25.0000.0000") == (installedNativeVersion=="7.58.1.9524"),
+            && NativeSupports(family,"2026.11.25.0000.0000") == (installedNativeVersion is "7.58.1.9524" or "7.58.1.9564"),
             "Retired October runtimes must stay off; November and December follow the installed SDK.");
     var info=native.GetType("FFXIVClientStructs.FFXIV.Client.Game.UI.TeleportInfo",true)!;
     foreach(var name in new[] { "AetheryteId","GilCost","TerritoryId","IsFavourite","IsFreeAetheryte" }) Assert(info.GetField(name) is not null,"Travel field changed.");
