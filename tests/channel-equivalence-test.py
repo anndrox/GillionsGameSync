@@ -1,4 +1,4 @@
-"""Stable 1.0.31.22 (PP 12-12): the Stable build is the Testing build minus Testing's diagnostics and channel identity.
+"""Stable 1.0.31.23 (PP 12-12): the Stable build is the Testing build minus Testing's diagnostics and channel identity.
 
 Source-level proof, no build: every plugin source file is run through the C# preprocessor twice, once with Testing's
 symbols (GILLIONS_TEST_BUILD) and once with Stable's (GILLIONS_PUBLIC_BUILD). Where the two differ, the lines are the
@@ -47,7 +47,7 @@ def preprocess(text, symbols, name):
     active = True
     for line in text.replace('\r\n', '\n').split('\n'):
         s = line.strip()
-        # #define/#undef change the symbols this checker assumes per channel; fail closed (R1 nit, 1.0.31.22).
+        # #define/#undef change the symbols this checker assumes per channel; fail closed (R1 nit, 1.0.31.23).
         if re.match(r'#\s*(define|undef)\b', s):
             raise ValueError(f'{name}: #define/#undef is not supported by this check')
         m = re.match(r'#\s*(if|elif|else|endif)\b(.*)', s)

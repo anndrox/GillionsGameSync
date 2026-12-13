@@ -32,7 +32,7 @@ internal static class MarketContributor {internal static bool Compatible(string 
 internal static class MapFlagPolicy {internal const string PermissionKey="mapFlags";}
 internal static class FateIdleDiscovery {internal static bool PresenceAuthorized(string s)=>false;}
 internal static class TravelSyncPolicy {internal const string Capability="travel_context_v1";internal static bool Compatible(string s,string o)=>false;}
-// Stable 1.0.31.22 (PP 12-12): the presence path's capability headers and hooks compile in Stable too; inert stubs.
+// Stable 1.0.31.23 (PP 12-12): the presence path's capability headers and hooks compile in Stable too; inert stubs.
 internal static class AppearancePolicy {internal const string Capability="appearance_v1";}
 internal static class DesynthesisResults {internal const string Capability="desynthesis_results_v1";internal const string Permission="desynthesisResults";internal static bool Compatible(string j,string o)=>false;}
 internal static class HuntRoutePresence {internal const string Header="x-gillions-hunt-route-capability";internal const string Capabilities="follow,report";internal const string RevisionHeader="x-gillions-hunt-route-revision";}

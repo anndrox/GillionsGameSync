@@ -1,6 +1,6 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>1.0.31.22</Version>
+    <Version>1.0.31.23</Version>
     <DefineConstants Condition="'$(GillionsTestBuild)' != 'true'">$(DefineConstants);GILLIONS_PUBLIC_BUILD</DefineConstants>
     <AssemblyName>GillionsGameSync</AssemblyName>
     <RootNamespace>GillionsGameSync</RootNamespace>
@@ -42,7 +42,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="assets/GillionsGameSync-icon-v4.png" LogicalName="GillionsGameSync.Branding.png" />
-    <!-- Hunt routing phase 1: community spawn points, both builds since Stable 1.0.31.22 (scripts/make-hunt-spawn-points.py). -->
+    <!-- Hunt routing phase 1: community spawn points, both builds since Stable 1.0.31.23 (scripts/make-hunt-spawn-points.py). -->
     <EmbeddedResource Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />
     <Compile Remove="tests\**\*.cs" />
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">

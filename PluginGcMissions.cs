@@ -54,7 +54,7 @@ public sealed partial class Plugin {
 #if GILLIONS_TEST_BUILD
         log.Information("{Line}", line);
 #else
-        // Stable 1.0.31.22 (R1): the read line is a diagnostic; Information only while recording is on. The journal entry and upload stay.
+        // Stable 1.0.31.23 (R1): the read line is a diagnostic; Information only while recording is on. The journal entry and upload stay.
         if (IsDiagnosticRecording) log.Information("{Line}", line); else log.Debug("{Line}", line);
 #endif
         var slots = read.Supply.Concat(read.Provisioning).ToArray();
@@ -70,7 +70,7 @@ public sealed partial class Plugin {
     // 0.0.128.1 (PP 12-10): local diagnostics only. A GrandCompany* window set up or closing, by addon name.
     private void ReportGcAddon(string addon, string when) {
 #if !GILLIONS_TEST_BUILD
-        // Stable 1.0.31.22 (R1): a diagnostic, so Stable logs and journals it only while recording is on (Support).
+        // Stable 1.0.31.23 (R1): a diagnostic, so Stable logs and journals it only while recording is on (Support).
         if (!IsDiagnosticRecording) return;
 #endif
         var line = $"Gillions GC missions: window {addon} {when}.";
@@ -82,7 +82,7 @@ public sealed partial class Plugin {
     // The Timers Supply & Provisioning popup's values as fixed tokens (numbers, item ids, text lengths, types).
     private void ReportGcValues(int count, string[] tokens) {
 #if !GILLIONS_TEST_BUILD
-        // Stable 1.0.31.22 (R1): a diagnostic, so Stable logs and journals it only while recording is on (Support).
+        // Stable 1.0.31.23 (R1): a diagnostic, so Stable logs and journals it only while recording is on (Support).
         if (!IsDiagnosticRecording) return;
 #endif
         var line = $"Gillions GC missions: Timers popup values ({count}): {string.Join(" ", tokens)}";

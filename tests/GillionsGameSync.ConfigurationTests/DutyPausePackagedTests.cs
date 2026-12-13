@@ -73,7 +73,7 @@ internal static class DutyPausePackagedTests {
         Set("objects", Service<IObjectTable>((_, _) => localPlayer));
         Set("huntFocus", Activator.CreateInstance(TypeOf("HuntFocusState"), true)!);
         Set("huntMapCancellation", new CancellationTokenSource());
-        // Hunt defer and the current world are in both builds since Stable 1.0.31.22.
+        // Hunt defer and the current world are in both builds since Stable 1.0.31.23.
         object? huntDefer = Activator.CreateInstance(TypeOf("HuntDeferState"), true)!;
         if (huntDefer is not null) Set("huntDefer", huntDefer);
         var travelSync = Activator.CreateInstance(TypeOf("TravelSyncState"), true)!;

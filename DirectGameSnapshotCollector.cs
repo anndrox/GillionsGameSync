@@ -175,7 +175,7 @@ public static class DirectGameSnapshotCollector {
                 new("portraitBackgrounds", () => CollectibleCollector.ReadPortraitBackgrounds(dataManager, unlockState, budget)), new("portraitConditions", () => CollectibleCollector.ReadPortraitConditions(dataManager, unlockState, budget)), new("portraitDecorations", () => CollectibleCollector.ReadPortraitDecorations(dataManager, unlockState, budget)), new("portraitFacials", () => CollectibleCollector.ReadPortraitFacials(dataManager, unlockState, budget)), new("portraitFrames", () => CollectibleCollector.ReadPortraitFrames(dataManager, unlockState, budget)), new("portraitPoses", () => CollectibleCollector.ReadPortraitPoses(dataManager, unlockState, budget)),
                 new("masterRecipeBookIds", () => CollectibleCollector.ReadMasterRecipeBooks(dataManager, unlockState, budget)), new("folkloreBookIds", () => CollectibleCollector.ReadFolkloreBookIds(dataManager, budget)),
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-                // Both builds since Stable 1.0.31.22 (Testing first): gallery ownership keys, after the others as before. A list past the Site's limit, and outfits
+                // Both builds since Stable 1.0.31.23 (Testing first): gallery ownership keys, after the others as before. A list past the Site's limit, and outfits
                 // until a dresser is loaded this session, are left out (unknown on the Site), never sent empty.
                 new("facewearGlassesIds", () => CollectibleOwnership.WithinLimit(CollectibleCollector.ReadFacewear(dataManager, unlockState, budget))),
                 new("hairstyleUnlockLinks", () => CollectibleOwnership.WithinLimit(CollectibleCollector.ReadHairstyleUnlockLinks(dataManager, unlockState, budget))),

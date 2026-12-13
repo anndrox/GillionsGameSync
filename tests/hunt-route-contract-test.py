@@ -1,4 +1,4 @@
-"""Hunt routing (Testing, and Stable since 1.0.31.22). 0.0.123 is design v3: no Route planner setting; the plugin always routes and reports its
+"""Hunt routing (Testing, and Stable since 1.0.31.23). 0.0.123 is design v3: no Route planner setting; the plugin always routes and reports its
 plan, the website flags while it is reachable, the plugin flags only while contact is lost, and hands back after the
 "contact" report is acknowledged (C2). The report is the only network call and lives in PluginHuntRouteReport.cs."""
 import re
@@ -328,7 +328,7 @@ def check(files):
          and travel.find('travelSync.Dispatched(now);') < travel.find('travelRouteNextUtc = now'), 'the gate starts at each upload')
     flowing = between(report, 'private bool HuntRouteReportsFlowing => ', ';\n')
     need('HuntRouteSharing != false' in flowing and '!contact.Lost' in flowing and '!huntRouteHandBack.AwaitingAck' in flowing and 'acked == huntRouteRevision' in flowing, 'flowing means the Site holds the newest plan')
-    # The spawn file ships in both builds (Stable 1.0.31.22, PP 12-12).
+    # The spawn file ships in both builds (Stable 1.0.31.23, PP 12-12).
     need('<EmbeddedResource Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />' in project, 'the spawn file ships in both builds')
     # The journal's route lines hold numbers and a reason word only.
     journal = files['SyncJournal.cs']
@@ -419,7 +419,7 @@ mutants = {
     'queued on press (0.0.125 D1)': ('PluginPublicUi.cs', 'if(hit.Clicked && overlayHold.Click(row.Key,now)) {', 'if(hit.Hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left) && overlayHold.Click(row.Key,now)) {'),
     'no item claims the press (0.0.125 D1)': ('PluginPublicUi.cs', 'clicked=ImGui.Selectable("##row",false,ImGuiSelectableFlags.AllowItemOverlap,size);', 'clicked=ImGui.IsMouseReleased(ImGuiMouseButton.Left);'),
     'row click maps in Draw (0.0.125)': ('PluginPublicUi.cs', 'QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));', 'ClickHuntRow(target,map,name,fateId);'),
-    'route actions Testing-only again (Stable 1.0.31.22)': ('PluginPublicUi.cs', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        bool following=HuntRouteActive;', '#if GILLIONS_TEST_BUILD\n        bool following=HuntRouteActive;'),
+    'route actions Testing-only again (Stable 1.0.31.23)': ('PluginPublicUi.cs', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        bool following=HuntRouteActive;', '#if GILLIONS_TEST_BUILD\n        bool following=HuntRouteActive;'),
     'complete rows clickable (0.0.125)': ('PluginPublicUi.cs', 'if(!row.Complete && row.TargetId!=0) {', 'if(row.TargetId!=0) {'),
     'a drag clicks (0.0.127)': ('PluginPublicUi.cs', 'if(clicked && Vector2.Distance(huntRowPressedAt,ImGui.GetMousePos())>=4*s) clicked=false;', ''),
     'repeat click flags again (0.0.127)': ('PluginPublicUi.cs', 'if(hit.Clicked && overlayHold.Click(row.Key,now)) {', 'if(hit.Clicked) {'),
@@ -452,7 +452,7 @@ mutants = {
     'disabled ignored': ('PluginHuntRouteReport.cs', 'code == "HUNT_ROUTE_DISABLED"', 'code == "NEVER"'),
     'always slow location': ('Plugin.cs', 'if (now < travelRouteNextUtc && HuntRouteReportsFlowing) due = false;', 'if (now < travelRouteNextUtc) due = false;'),
     'setting back': ('PluginHuntRoute.cs', 'private (string Short, string Full)? HuntRouteNotice() {', 'private (string Short, string Full)? HuntRouteNotice() { ImGui.Combo("Route planner", ref planner, "");'),
-    'resource Testing-only again (Stable 1.0.31.22)': ('GillionsGameSync.csproj', '<EmbeddedResource Include="data/hunt', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt'),
+    'resource Testing-only again (Stable 1.0.31.23)': ('GillionsGameSync.csproj', '<EmbeddedResource Include="data/hunt', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt'),
     'network in the glue': ('PluginHuntRoute.cs', 'private void ResetHuntRouteFollower() {', 'private void ResetHuntRouteFollower() { _ = personalHttp;'),
     'second send': ('PluginHuntRouteReport.cs', 'private void LeaveHuntRouteFlow() {', 'private void LeaveHuntRouteFlow() { _ = personalHttp.SendAsync(null!);'),
     'error keeps routing': ('PluginHuntRoute.cs', 'HuntRouteActive => !huntRouteBroken && !Isolation', 'HuntRouteActive => !Isolation'),
@@ -490,7 +490,7 @@ mutants = {
     'sighting ignored by the follower (0.0.127.1)': ('PluginHuntRoute.cs', '(sighting ?? HuntRouteLegLink(leg, out noPoint))', '(HuntRouteLegLink(leg, out noPoint))'),
     'gold only with sharing (0.0.127.1)': ('PluginHuntRoute.cs', 'private bool HuntRouteGold => HuntRouteActive;', 'private bool HuntRouteGold => HuntRouteActive && HuntRouteSharing != false;'),
     'arrival wait kept (0.0.127.1)': ('PluginHuntRoute.cs', '    private bool huntRouteBroken;\n', '    private bool huntRouteBroken;\n    private long huntRouteFlaggedTick;\n'),
-    'spawn point Testing-only again (Stable 1.0.31.22)': ('PluginHuntsTab.cs', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        if (point is null && fate is null && legLink is null) spawn',
+    'spawn point Testing-only again (Stable 1.0.31.23)': ('PluginHuntsTab.cs', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        if (point is null && fate is null && legLink is null) spawn',
                                           '#if GILLIONS_TEST_BUILD\n        if (point is null && fate is null && legLink is null) spawn'),
     'spawn point before the others (0.0.127.1)': ('PluginHuntsTab.cs', '        if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink',
                                                   '        spawn = HuntBillSpawnLink'),

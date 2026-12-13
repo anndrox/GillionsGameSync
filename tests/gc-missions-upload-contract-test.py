@@ -12,7 +12,7 @@ def read(name): return (r / name).read_text(encoding='utf-8').replace('\r\n', '\
 plugin, retries, gc, report, collector = read('Plugin.cs'), read('PluginUploadRetries.cs'), read('PluginGcMissions.cs'), read('SyncSectionReport.cs'), read('DirectGameSnapshotCollector.cs')
 local, policy = read('GcMissionsLocal.cs'), read('GcMissions.cs')
 
-# 1. Both builds since Stable 1.0.31.22 (PP 12-12): the scope is appended to SyncScopes in Testing and Stable alike.
+# 1. Both builds since Stable 1.0.31.23 (PP 12-12): the scope is appended to SyncScopes in Testing and Stable alike.
 testing = '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n'
 scopes = re.search(r'#if GILLIONS_TEST_BUILD \|\| GILLIONS_PUBLIC_BUILD\n(?:    //[^\n]*\n)*    private static readonly string\[\] TestingOnlySyncScopes = \[GcMissionsPolicy\.Resource\];\n'
                    r'#else\n    private static readonly string\[\] TestingOnlySyncScopes = \[\];\n#endif\n'

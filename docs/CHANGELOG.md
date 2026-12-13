@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.31.22 (Stable candidate)
+## 1.0.31.23 (Stable candidate)
 
-Everything Testing has had since 0.0.122: one Gillions window, Hunts routing in game, Grand Company missions, watched FATE alerts and the glamour dresser. Appearance and desynthesis sharing, and the site's part of Hunt routing, arrive when Gillions turns them on for Stable. See the [release notes](releases/v1.0.31.22.md).
+Everything Testing has had since 0.0.122, including Dalamud 15.0.4.3 support: one Gillions window, Hunts routing in game, Grand Company missions, watched FATE alerts and the glamour dresser. Appearance and desynthesis sharing, and the site's part of Hunt routing, arrive when Gillions turns them on for Stable. See the [release notes](releases/v1.0.31.23.md).
 
 ## 1.0.31.21 (Stable candidate)
 

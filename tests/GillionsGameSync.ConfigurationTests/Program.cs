@@ -54,7 +54,7 @@ Assert(configurationType.GetProperty("HuntRouteInGame") is null, "No build expos
     Assert(upgraded is not null && !JsonConvert.SerializeObject(upgraded).Contains("HuntRouteInGame"),
         "A saved 0.0.122 Route planner value loads and is dropped on the next save.");
 }
-// Both builds since Stable 1.0.31.22 (PP 12-12): watched FATE alerts and the Sonar relay.
+// Both builds since Stable 1.0.31.23 (PP 12-12): watched FATE alerts and the Sonar relay.
 foreach (var (name, defaultValue) in awarenessSettings) {
     var property = configurationType.GetProperty(name);
     Assert(property is not null && Equals(property.GetValue(Activator.CreateInstance(configurationType)), defaultValue)
@@ -71,7 +71,7 @@ var testingProduct = pluginAssembly.GetName().Name == "GillionsGameSyncTest";
 CollectibleReadinessPackagedTests.Run(pluginAssembly);
 PublicCandidatePackagedTests.Run(pluginAssembly);
 NativeCompatibilityPackagedTests.Run(pluginAssembly,libraryPath);
-// Stable 1.0.31.22 (PP 12-12): appearance and desynthesis ship in both builds, so both products run these.
+// Stable 1.0.31.23 (PP 12-12): appearance and desynthesis ship in both builds, so both products run these.
 AppearanceRenderPackagedTests.Run(pluginAssembly);
 DesynthesisPackagedTests.Run(pluginAssembly);
 AppearanceBackgroundPackagedTests.Run(pluginAssembly);
@@ -183,7 +183,7 @@ var appearanceRestart=load.Invoke(configurations,[product])!;
 var appearanceJson=JObject.FromObject(appearanceRestart)["CharacterAppearanceChoices"]!;
 Assert(appearanceJson["fixture-session:123"]!["Pending"]!.Value<bool>()&&!appearanceJson["fixture-session:123"]!["Enabled"]!.Value<bool>(),"Offline opt-out control survives restart.");
 Assert(!appearanceJson.ToString().Contains("customization",StringComparison.OrdinalIgnoreCase)&&!appearanceJson.ToString().Contains("equipment",StringComparison.OrdinalIgnoreCase),"No appearance bytes persisted.");
-Assert(pluginAssembly.GetType("GillionsGameSync.CharacterAppearanceCollector") is not null,"Appearance reader exists in both builds (Stable 1.0.31.22).");
+Assert(pluginAssembly.GetType("GillionsGameSync.CharacterAppearanceCollector") is not null,"Appearance reader exists in both builds (Stable 1.0.31.23).");
 Console.WriteLine($"Actual appearance default/upgrade/control restart/no-payload/channel isolation PASS: 5; {product}.");
 HuntWindowPackagedTests.Run(pluginAssembly, testingProduct);
 var marketSetting = configurationType.GetProperty("ContributeObservedMarketData");
