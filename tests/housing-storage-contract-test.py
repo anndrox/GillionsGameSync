@@ -56,7 +56,7 @@ assert users == ['HousingStorage.cs', 'HousingStorageLocal.cs', 'Plugin.cs', 'Pl
 
 # 3. Read-only: no game action, request, hook, callback, window event or container change.
 forbidden = re.compile(r'MoveToEntry|RequestWardInfo|SetInventoryType|\.Clear\(\)|Callback|FireCallback|SendEvent|ReceiveEvent|ExecuteCommand|'
-                       r'UseAction|Hook|Signature|GameInteropProvider|Marshal\.Write|\*\s*\w+\s*=[^=]|->\w+\s*=[^=]|AddonEvent\.(Pre|Post)ReceiveEvent', re.IGNORECASE)
+                       r'UseAction|Hook|Signature|GameInteropProvider|Marshal\.Write|\*\s*\w+\s*=[^=]|->\w+(\[[^\]]*\])?(\.\w+)*\s*[-+*/|&^]?=[^=]|AddonEvent\.(Pre|Post)ReceiveEvent', re.IGNORECASE)
 for name in ['HousingStorageLocal.cs', 'PluginHousingStorage.cs']:
     hit = forbidden.search(code(housing[name]))
     assert not hit, name + ': read-only, found ' + (hit.group(0) if hit else '')

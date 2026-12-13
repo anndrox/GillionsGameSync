@@ -10,7 +10,7 @@ Housing storage diagnostics. Built on 0.0.129.2.
   - a few item numbers from it.
 
   The point is to learn how the game loads house storage before building a search.
-- **It stays on your PC.** Nothing about your house is sent to Gillions. Nothing reads or records the house's world, ward, plot, apartment or room number, or its name. A house shows up only as a short code made fresh each time the plugin starts, so it can't be traced back to an address.
+- **It stays on your PC.** Nothing about your house is sent to Gillions. Nothing reads or records the house's world, ward, plot, apartment number or room number, or its name. It records only whether the house is an apartment and whether it is a room, as yes/no flags. A house shows up only as a short code made fresh each time the plugin starts, so it can't be traced back to an address.
 - **Read-only.** It never moves furniture, opens a window or touches the housing menus. At a house where you have no permission (someone else's), it notes only that you're there, not what's inside.
 - Nothing else changes from 0.0.129.2.
 
