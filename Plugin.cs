@@ -376,6 +376,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         dashboardLocal = new DashboardLocalView(pluginInterface, commands, framework, clientState, dataManager,
             gameGui, marketConditions, addonLifecycle, configuration.DashboardFacts, () => { RequestConfigurationSave(); FlushConfigurationSave(); });
         housingStorageLocal = new HousingStorageLocal(framework, clientState, dataManager, addonLifecycle, ReportHousing, ReportHousingWindow);
+        WatchSaddlebagOpen(addonLifecycle);
 #endif
         travelLocal = new TravelContextLocalView(pluginInterface,clientState,objects,travelPlayerState,dataManager,gameGui,marketConditions);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -3272,6 +3273,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         beastmasterLocal.Dispose();
         dashboardLocal.Dispose();
+        UnwatchSaddlebagOpen();
         housingStorageLocal.Dispose();
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD

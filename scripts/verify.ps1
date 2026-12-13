@@ -86,6 +86,8 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.ItemOrderTests/Gil
 if ($LASTEXITCODE -ne 0) { throw 'Item order fixtures failed.' }
 python (Join-Path $root 'tests/item-order-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Item order source boundaries failed.' }
+python (Join-Path $root 'tests/saddlebag-open-contract-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Saddlebag-open contract failed.' }
 # Hunt routing phase 2: local only, flags behind the Hunt maps permission, the Site's poll off while In game is on.
 python (Join-Path $root 'tests/hunt-route-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }

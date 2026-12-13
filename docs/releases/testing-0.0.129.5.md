@@ -12,6 +12,7 @@ Yard storage at your own house, saddlebag read times, and where each stack sits 
 - **Storage the game doesn't hold is now named.** The sync log now lists housing storage the game doesn't hold at that moment as "absent", instead of leaving it out. So the log shows the difference between "there is none here" and "not loaded yet".
 - **When your saddlebags were last read (Forgejo #1349).** Saddlebags are read only after you open them in a session; until then Gillions keeps the last read. Each inventory sync now sends Gillions the time each kept bag was last read, so the Site can say how old those counts are.
   - It's the time of the last real read. Before, the only stored time changed only when a bag's contents changed.
+  - Opening the saddlebag window starts a read by itself, about 1.5 seconds later (or when the 10-second spacing between inventory syncs allows), even if nothing in your bags changes. This trigger is in Testing only.
   - The sync log shows the same times on its inventory line, under "carriedAt".
   - Only the bag name and a time are added. No items or counts are added to what was already sent.
   - The time is saved with your settings at most every five minutes. After a restart, a bag's time can be up to five minutes older than its real last read, never newer.
