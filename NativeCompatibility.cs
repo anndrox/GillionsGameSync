@@ -34,18 +34,24 @@ internal static partial class NativeCompatibility {
     // 7.58 hotfix game build with the Dalamud release promoted on 2026-12-01.
     internal static readonly NativeBuild December = new("2026.11.25.0000.0000", "15.0.4.2",
         "2a7b31cb7bd09fc1c9ac87b5052043c1539b2f41", "7.58.1.9524", "7a01d7b1af981801f11367ee0c7e939bb9d9dc1a", "7.7.0", "7.5.1");
+    // Dalamud 15.0.4.3, promoted on 2026-12-12 for the same 2026.11.25 game, ships ClientStructs 7.58.1.9564.
+    // Every family layout equals December's (docs/native-compatibility.md).
+    internal static readonly NativeBuild DecemberDalamudUpdate = December with {
+        DalamudVersion = "15.0.4.3", DalamudRevision = "ccac3bfac84ca2538148ede23ff390c1bf1197e9",
+        ClientStructsVersion = "7.58.1.9564", ClientStructsRevision = "8de5337fa4288a68ff049247619d52a4c92fbaaa",
+    };
 
     // October and OctoberHotfix are retired: the 2026.11.03 patch replaced both
     // game builds, so no client can run them. Their records stay as identities
     // for fail-closed tests and the recorded layout evidence; no family lists them.
     internal static NativeBuild[] Qualified(NativeFamily family) => family switch {
-        NativeFamily.Hunt or NativeFamily.Fate => [September, November, NovemberDalamudUpdate, December],
-        NativeFamily.Appearance => [September, November, December],
-        NativeFamily.Travel => [September, November, NovemberDalamudUpdate, December],
-        NativeFamily.Submarine => [September, November, December],
-        NativeFamily.Beastmaster => [September, November, December],
+        NativeFamily.Hunt or NativeFamily.Fate => [September, November, NovemberDalamudUpdate, December, DecemberDalamudUpdate],
+        NativeFamily.Appearance => [September, November, December, DecemberDalamudUpdate],
+        NativeFamily.Travel => [September, November, NovemberDalamudUpdate, December, DecemberDalamudUpdate],
+        NativeFamily.Submarine => [September, November, December, DecemberDalamudUpdate],
+        NativeFamily.Beastmaster => [September, November, December, DecemberDalamudUpdate],
         NativeFamily.Dashboard => [September],
-        NativeFamily.Desynthesis => [November, December],
+        NativeFamily.Desynthesis => [November, December, DecemberDalamudUpdate],
         _ => [],
     };
 

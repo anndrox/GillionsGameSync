@@ -24,6 +24,42 @@ Dalamud shipping ClientStructs rebuilt for each patch.
 The table is native safety only. Player consent, Site authority, Site source
 admission and capability negotiation stay where they were and are still required.
 
+## Dalamud 15.0.4.3 on 2026.11.25 qualification
+
+The [Dalamud 15.0.4.3 promotion](https://github.com/goatcorp/dalamud-distrib/commit/def51a4c46309bc091803ca4b83df5154387699c)
+landed at 2026-12-12 12:04:41 UTC with no game patch. Its root archive hashes to
+`E91CA4FC52599221DD754F54C9C965B17CA8329479047B7DA75F44082CDCEA96` (SHA-256).
+The runtime is `2026.11.25.0000.0000` (unchanged; ClientStructs `ida/data.yml`),
+Dalamud `15.0.4.3+ccac3bfac84ca2538148ede23ff390c1bf1197e9` (API 15),
+ClientStructs `7.58.1.9564+8de5337fa4288a68ff049247619d52a4c92fbaaa`,
+Lumina `7.7.0` and Lumina.Excel `7.5.1`. Until this entry, players on it saw every family as
+"Game version not supported yet", because the tuple is matched exactly.
+
+- **Layout report:** `--native-layout-report` on that archive gives the same fingerprint as December for all
+  eight families: Hunt `2312d897d65b4177`, Submarine `8c4e37e328c571a9`, Travel `22c25911f7cc88bf`,
+  FATE `6923c1e09b662322`, Appearance `555794b7a8157af9`, Desynthesis `e25c169d60f8290b`,
+  Beastmaster `7984e5ebc96f48c5` and Dashboard `72e3d331203627af`. The full 404-line report is identical
+  apart from its version header.
+- **[ClientStructs comparison](https://github.com/aers/FFXIVClientStructs/compare/7a01d7b1af981801f11367ee0c7e939bb9d9dc1a...8de5337fa4288a68ff049247619d52a4c92fbaaa)**
+  (40 commits, 22 files):
+  - `AgentGrandCompanySupply` adds a pointer at 0x70 and corrects `GrandCompanyItem` from 0x88 on.
+    The agent stays 0x98, `SupplyProvisioningData` stays at 0x60, and `SupplyProvisioningItem` is byte-identical,
+    so the GC missions read is unchanged.
+  - `HousingManager.RequestWardInfo` goes from static to instance; the plugin never calls it.
+  - `LifeSkillContainer`, `AgentWorldTravel` and `InfoProxyDetail` rename or alias fields at the same offsets
+    and sizes.
+  - The rest adds methods, a new addon, ida data and CI files.
+  - No file a family reads changed a field it reads.
+- **[Dalamud comparison](https://github.com/goatcorp/Dalamud/compare/2a7b31cb7bd09fc1c9ac87b5052043c1539b2f41...ccac3bfac84ca2538148ede23ff390c1bf1197e9)**
+  (12 files): title-screen badges, the boot signature scanner (dotall), the version and the ClientStructs
+  submodule. No service the plugin uses changed.
+
+`DecemberDalamudUpdate` is listed for exactly the December families (Hunt, FATE, Travel, Submarine,
+Appearance, Desynthesis and Beastmaster); Dashboard stays September-only. `GcMissionsCompatibility` admits
+both December tuples and no mix of them. CI pins this archive and rechecks the 15.0.4.2 release archive,
+since December stays listed. Physical acceptance on 15.0.4.3 is pending, in the owner's in-game check of the
+Testing build that carries this entry.
+
 ## 2026.11.25 (7.58 hotfix) qualification
 
 The [Dalamud 15.0.4.2 promotion](https://github.com/goatcorp/dalamud-distrib/commit/a30a47dbb11dbab750bacf8d9a647801d1b9efad)
