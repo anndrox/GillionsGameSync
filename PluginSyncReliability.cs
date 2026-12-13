@@ -109,7 +109,7 @@ public sealed partial class Plugin {
         foreach (var (resource, retry) in privateRetries)
             if (retry.ClearTransportWait()) skipped.Add(resource == "hunt_bills" ? SyncCategory.Hunt : SyncCategory.Submarine);
         if (travelRetries.ClearTransportWait()) skipped.Add(SyncCategory.Travel);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (huntSplitRetry.ClearTransportWait()) skipped.Add(SyncCategory.Hunt);
 #endif
         if (fateSender.ClearTransportWait(Environment.TickCount64)) skipped.Add(SyncCategory.Fate);

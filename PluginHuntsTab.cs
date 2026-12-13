@@ -39,7 +39,7 @@ public sealed partial class Plugin {
     private volatile HuntTabMapPoint? huntOverlayPoint;
 
     private void RememberHuntTabMap(HuntMapRequest request, MapLinkPayload link, WebsiteResponseClock clock) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // A relay link is still subject to the source toggle at presentation and click.
         DateTime? relayUntil = huntSonar is { } relay && ReferenceEquals(link, relay.Link) ? relay.Until : null;
 #else
@@ -70,7 +70,7 @@ public sealed partial class Plugin {
         var point = CurrentHuntTabPoint() is { } current && current.Matches(targetId, mapId) ? current : null;
         var fate = LiveFateLink(fateId, mapId);
         MapLinkPayload? spawn = null;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink(targetId, mapId, fateId);
 #endif
         MapLinkPayload? link = HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,
@@ -116,7 +116,7 @@ public sealed partial class Plugin {
             || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas]
             || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51]) return null;
         var point = huntTabMap;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (point?.RelayUntil is { } until && (!configuration.UseSonarChatMessages || until <= DateTime.UtcNow)) return null;
 #endif
         return point?.AppliesTo(playerState.CurrentWorld.RowId, clientState.TerritoryType,
@@ -126,7 +126,7 @@ public sealed partial class Plugin {
     private HuntsTabView ReadHuntsTab(DateTime now) {
         var point = CurrentHuntTabPoint();
         var marks = new List<HuntTabMark>();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (huntDeferSupported && HuntReceivingEnabled && HuntAwarenessReady()) {
             var world = AwarenessWorld();
             var command = CurrentAwareHunt(world);

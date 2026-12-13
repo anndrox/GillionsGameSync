@@ -38,7 +38,7 @@ public sealed partial class Plugin {
             if (!ordinaryRetries.TryGetValue(resource, out var retry)) ordinaryRetries.Add(resource, retry = new());
             var clock = Environment.TickCount64;
             retry.Failed(clock, revision, error);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             // 0.0.129.0: a GC missions shape refusal holds this payload for the session and schedules no retry.
             if (resource == GcMissionsPolicy.Resource && GcMissionsPolicy.ShapeRefused(error.Status, error.Code)) gcMissionsUploads.Refuse(revision);
             else
@@ -63,7 +63,7 @@ public sealed partial class Plugin {
         if (resource == "inventory") inventoryUploads.Requeue(now, wait);
         else if (resource == RetainerClientPolicy.ResourceType) nextRetainerUploadUtc = now.Add(wait);
         else if (resource == "gil_ledger") nextGilLedgerUploadUtc = now.Add(wait);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         else if (resource == GcMissionsPolicy.Resource) nextGcMissionsUploadUtc = now.Add(wait);
 #endif
     }

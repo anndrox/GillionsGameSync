@@ -177,7 +177,7 @@ public sealed partial class Plugin {
         });
 #endif
         if (permissionTransitions.GetValueOrDefault(key) == identity) return;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (key == DesynthesisResults.Permission) ResetDesynthesis();
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -193,7 +193,7 @@ public sealed partial class Plugin {
             if (personalCancellation.Remove(resource, out var previous)) { previous.Cancel(); previous.Dispose(); }
             if (key == "personalHunts") {
                 huntCoverageSync.Clear();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 ResetHuntSplit();
 #endif
             }

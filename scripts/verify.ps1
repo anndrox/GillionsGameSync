@@ -35,6 +35,8 @@ python (Join-Path $root 'tests/presence-local-preferences-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Presence local preferences failed.' }
 python (Join-Path $root 'tests/native-fingerprints-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Native fingerprint sets failed.' }
+python (Join-Path $root 'tests/channel-equivalence-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Stable is not the Testing build minus its diagnostics and identity.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HuntMapTests/GillionsGameSync.HuntMapTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'Hunt map contract/lifecycle/race fixtures failed.' }

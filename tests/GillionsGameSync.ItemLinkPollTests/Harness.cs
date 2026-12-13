@@ -89,7 +89,7 @@ public sealed partial class Plugin : IDisposable {
     private readonly RefusalLineGate refusalLines = new();
     private readonly FeatureIsolation Isolation = new();
     private readonly Dictionary<string, StubRetry> privateRetries = new(StringComparer.Ordinal);
-    private readonly StubRetry travelRetries = new(), fateSender = new();
+    private readonly StubRetry travelRetries = new(), fateSender = new(), huntSplitRetry = new();
     private readonly StubInventory inventoryUploads = new();
     private readonly StubOwned? activeOwnedState = new();
     private int presenceFailureCount, huntFailures;

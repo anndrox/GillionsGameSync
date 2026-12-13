@@ -1,4 +1,4 @@
-#if GILLIONS_TEST_BUILD || GILLIONS_HUNT_ROUTE_TESTS
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_HUNT_ROUTE_TESTS
 namespace GillionsGameSync;
 
 // 0.0.127: the follower's own flag, told apart: placed, no point to place (a line says so), or the map did not open.

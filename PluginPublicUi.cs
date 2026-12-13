@@ -572,12 +572,12 @@ public sealed partial class Plugin {
             ImGui.EndDisabled();
             if(disconnectAttempt is not null) DimLine("Disconnecting from Gillions…");
         }
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if(Section("Sharing",SharingSummary(),collapsible:true,openByDefault:false)) DrawSharingStatus();
 #endif
     }
 
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     // "{n} on · {n} off", counted from the Sharing lines, or "unavailable".
     private string SharingSummary() {
         var status=consentStatus;
@@ -651,12 +651,12 @@ public sealed partial class Plugin {
             QueueUiAction(() => { configuration.EnableMapFlagRequests = mapFlags; RequestConfigurationSave(); });
         SettingsHelp("Marks places you choose on Gillions.");
 #endif
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         DrawAlertSettings();
 #endif
     }
 
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     // The same keys and rules as DrawHuntAwarenessSettings (PluginHuntAwareness.cs, kept unchanged so the hunt native
     // fingerprint does not move): sound and channel stay disabled while FATE alerts is off.
     private void DrawAlertSettings() {
@@ -875,7 +875,7 @@ public sealed partial class Plugin {
     private void ClickHuntRow(uint targetId, uint mapId, string name, uint fateId) {
         // A click on a frozen row resolves against live data: a target that is gone does nothing.
         if(!huntLocal.TabBills.Rows.Any(row => row.TargetId==targetId && row.MapId==mapId && !row.Target.Complete)) return;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         ClickHuntTarget(targetId,mapId,name,fateId);
 #else
         FlagHuntTarget(targetId,mapId,name,fateId,following:false);
@@ -915,7 +915,7 @@ public sealed partial class Plugin {
         if(rows.Any(row => row.FateId!=0)) fateLocal.RequestHunts();
         var point=huntOverlayPoint;
         string? followed=huntProgress.Followed;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         bool following=HuntRouteActive;
         var plan=huntRoutePlan;
         var skipped=huntRouteSkipped;
@@ -930,13 +930,13 @@ public sealed partial class Plugin {
             }
             bool isSkipped=false;
             if(!row.Complete && row.TargetId!=0) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 if(following && plan.Legs.Any(leg => leg.Stop.TargetId==row.TargetId && leg.Stop.MapId==row.MapId)) action=OverlayAction.Follow;
                 else if(following && skipped.Any(stop => stop.TargetId==row.TargetId && stop.MapId==row.MapId)) { action=OverlayAction.Skipped; isSkipped=true; }
                 else
 #endif
                 if(point?.Matches(row.TargetId,row.MapId)==true || fateUp) action=OverlayAction.Flag;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 // 0.0.127.1: else its own spawn point (FlagHuntTarget's last source); a row with no point stays plain.
                 else if(HuntBillSpawnKnown(row.TargetId,row.MapId,row.FateId)) action=OverlayAction.Flag;
 #endif
@@ -981,7 +981,7 @@ public sealed partial class Plugin {
     }
 
     private void DrawOverlayMenu(HuntProgressRow row, OverlayAction action) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if(action==OverlayAction.Follow && ImGui.MenuItem("Skip this target")) {
             uint target=row.TargetId, map=row.MapId;
             QueueUiAction(()=>SkipHuntTarget(target,map));

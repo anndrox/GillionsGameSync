@@ -1,4 +1,4 @@
-#if GILLIONS_TEST_BUILD || GILLIONS_COLLECTIBLE_TESTS
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_COLLECTIBLE_TESTS
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;

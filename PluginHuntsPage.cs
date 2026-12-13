@@ -24,14 +24,14 @@ public sealed partial class Plugin {
     private void DrawHuntsPage() {
         // The Hunts tab's side effects, now the Hunts page's: the bill/route/FATE reads run while it is drawn.
         Volatile.Write(ref huntTabRequestedUntil, Environment.TickCount64 + 1000);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         RequestWatchedFateMarkers();
 #endif
         fateLocal.RequestHunts();
         var view = huntTab;
         var fates = fateLocal.Hunts;
         long tick = Environment.TickCount64;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (HuntRouteNotice() is { } notice) {
             ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(UiAmber.X, UiAmber.Y, UiAmber.Z, .8f));
             Label(notice.Short);
@@ -66,7 +66,7 @@ public sealed partial class Plugin {
         int left = open.GroupBy(row => (row.TargetId, row.MapId, row.TargetId == 0 ? row.Target.Key : "")).Count();
         bool routeView = false, following = false;
         string summary = known ? $"{left} left" : "", tip = "";
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         var plan = huntRoutePlan;
         following = HuntRouteActive;
         routeView = known && plan.Legs.Length > 0 && HuntRoutePlanCurrent;
@@ -79,7 +79,7 @@ public sealed partial class Plugin {
         if (!known || open.Length == 0 && done.Length == 0) { DimLine(NoBillsLine); return; }
 
         var live = new List<HuntPageRow>();
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (routeView) {
             string? followed = HuntRouteGold ? huntRouteFollower.Pinned ?? huntRouteFollower.Current : null;
             int number = 0;
@@ -105,7 +105,7 @@ public sealed partial class Plugin {
                 foreach (var row in group) {
                     bool fateUp = row.FateId != 0 && fates.Map == row.MapId && Array.Find(fates.Rows, fate => fate.Id == row.FateId) is { Position: not null };
                     bool clickable = row.TargetId != 0 && (point?.Matches(row.TargetId, row.MapId) == true || fateUp);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     // 0.0.127.1: else its own spawn point (FlagHuntTarget's last source); a row with no point draws no flag.
                     clickable = clickable || HuntBillSpawnKnown(row.TargetId, row.MapId, row.FateId);
 #endif
@@ -129,7 +129,7 @@ public sealed partial class Plugin {
             DrawHuntPageRow(shown[index], routeView, following, fates, now);
         }
         huntListRect = (listMin, new Vector2(listMin.X + ImGui.GetContentRegionAvail().X, ImGui.GetCursorScreenPos().Y));
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (routeView && plan.Unrouted.Length > 0)
             HuntDimRow("Not routed (zone unknown): " + string.Join(", ", plan.Unrouted.Select(stop => stop.Name)));
         if (following && huntRouteSkipped is { Length: > 0 } skipped) {
@@ -224,24 +224,24 @@ public sealed partial class Plugin {
         uint target = row.TargetId, map = row.MapId, fateId = row.FateId;
         string name = row.Name;
         if (skip && pageHold.Click("skip:" + row.Id, now)) {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             QueueUiAction(() => SkipHuntTarget(target, map));
 #endif
         } else if (hit.Clicked && pageHold.Click(row.Id, now)) {
             // Bill order (no current plan) is always flag only; route order follows while Gillions follows.
             if (routeView && following) QueueUiAction(() => ClickHuntRow(target, map, name, fateId));
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             else if (routeView) QueueUiAction(() => FlagHuntRouteRow(target, map, name, fateId));
 #endif
             else QueueUiAction(() => {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 huntRouteOwner.Act(); // 0.0.128.1: a bill-order row click is an owner action too
 #endif
                 FlagHuntTarget(target, map, name, fateId, following: false);
             });
         }
         if (tip && !skipHovered) Tooltip(HuntPageTooltip(row, routeView, following));
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (routeView && following) {
             if (hit.Menu) ImGui.OpenPopup("##menu");
             if (ImGui.BeginPopup("##menu")) {
@@ -302,7 +302,7 @@ public sealed partial class Plugin {
             if (hit.Clicked && clickable && pageHold.Click("b:" + mark.TargetId, Environment.TickCount64)) {
                 var name = mark.Name;
                 QueueUiAction(() => {
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     huntRouteOwner.Act(); // 0.0.128.1: a sighting row click is an owner action too
 #endif
                     if (ReferenceEquals(point, CurrentHuntTabPoint())) FlagHuntTarget(point!.TargetId, point.MapId, name, 0, following: false);
@@ -321,7 +321,7 @@ public sealed partial class Plugin {
             var row = snapshot.Rows[index];
             ImGui.PushID(index);
             bool watched = false;
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             watched = IsWatchedFate(row.Id, tick);
 #endif
             bool clickable = row.Position is not null;
