@@ -8,7 +8,7 @@ void Check(bool condition, string name) { if (condition) passed++; else failed.A
 string[] names = ["HousingExteriorAppearance", "HousingExteriorPlacedItems", "HousingExteriorStoreroom", "HousingExteriorStoreroom2",
     "HousingInteriorAppearance", "HousingInteriorPlacedItems1", "HousingInteriorStoreroom1", "HousingInteriorStoreroom11",
     "Inventory1", "SaddleBag1", "RetainerPage1", "ArmoryMainHand", "Crystals", "Currency"];
-string[] Reads(HousingWhere where, bool permission) => [.. names.Where(name => HousingStoragePolicy.ReadsContainer(where, permission, name))];
+string[] Reads(HousingWhere where, bool permission, string own = "none") => [.. names.Where(name => HousingStoragePolicy.ReadsContainer(where, permission, own, name))];
 
 // No house: nothing is read, and the read is "not at a house".
 Check(Reads(HousingWhere.None, true).Length == 0 && Reads(HousingWhere.None, false).Length == 0, "no house: no container is read");
@@ -26,6 +26,22 @@ Check(Reads(HousingWhere.Inside, true).Length == 8 && Reads(HousingWhere.Inside,
     "inside: every Housing container and nothing else (no bags, saddlebags, retainers, armoury, crystals, currency)");
 // No permission (someone else's house): nothing is read, inside or out.
 Check(Reads(HousingWhere.Inside, false).Length == 0 && Reads(HousingWhere.Outside, false).Length == 0, "no permission: no container is read");
+// 0.0.129.5 (PP 12-13): the owner check showed no permission in the character's own yard. Outside an own estate the yard is
+// read on ownership; inside, the permission is still needed; someone else's house (own "none") still reads nothing.
+string[] exterior = ["HousingExteriorAppearance", "HousingExteriorPlacedItems", "HousingExteriorStoreroom", "HousingExteriorStoreroom2"];
+foreach (var word in HousingStoragePolicy.OwnWords)
+    Check(Reads(HousingWhere.Outside, false, word).SequenceEqual(exterior), "own yard: outside own " + word + " reads the exterior containers without permission");
+Check(Reads(HousingWhere.Inside, false, "personal").Length == 0, "own yard: inside an own house without permission still reads nothing");
+Check(Reads(HousingWhere.Workshop, false, "fc").Length == 0 && Reads(HousingWhere.None, false, "personal").Length == 0, "own yard: the workshop and nowhere read nothing");
+Check(Reads(HousingWhere.Outside, false, "other").Length == 0 && Reads(HousingWhere.Outside, false, "").Length == 0 && Reads(HousingWhere.Outside, false, "Personal").Length == 0,
+    "own yard: only an exact estate word counts as own");
+Check(Reads(HousingWhere.Inside, true, "personal").Length == 8, "own yard: inside with permission is unchanged");
+
+// 0.0.129.5: a container the client does not hold is listed as absent, never as not loaded or empty.
+var absent = HousingStoragePolicy.Absent("HousingExteriorStoreroom");
+Check(absent is { Absent: true, Loaded: false, Size: 0, Used: 0, Known: 0, Items.Length: 0 }, "absent: no counts or items");
+Check(HousingStoragePolicy.Line(absent) == "Gillions housing storage: HousingExteriorStoreroom absent (the game holds no such container here).", "absent: line");
+Check(!HousingStoragePolicy.Container("HousingExteriorStoreroom", false, 0, [], _ => true).Absent, "absent: a read container is never absent");
 
 // Storeroom not opened: an unloaded container has no counts and is never "empty".
 var unloaded = HousingStoragePolicy.Container("HousingInteriorStoreroom1", false, 175, [(5061u, 1)], _ => true);
@@ -79,6 +95,10 @@ var other = gate.Changed(Inside("bbbbbbbb", a2, b));
 Check(other.House && other.Containers.Length == 2, "gate: another house logs every container again");
 gate.Reset();
 Check(gate.Changed(Inside("bbbbbbbb", a2, b)) is { House: true, Containers.Length: 2 }, "gate: logout forgets everything");
+var absentGate = new HousingLogGate();
+var notLoaded = HousingStoragePolicy.Container("HousingExteriorStoreroom", false, 0, [], _ => true);
+Check(absentGate.Changed(Inside("cccccccc", absent)).Containers.Length == 1 && absentGate.Changed(Inside("cccccccc", absent)).Containers.Length == 0
+    && absentGate.Changed(Inside("cccccccc", notLoaded)).Containers.Length == 1, "gate: absent is logged once, and absent to not loaded is a change");
 var failedRead = HousingRead.Failed(new InvalidOperationException("ward 12 plot 3 secret"));
 Check(failedRead is { Error: "InvalidOperationException", Where: HousingWhere.None, Containers.Length: 0 }, "failed: the type name only, no message");
 Check(HousingStoragePolicy.Line(failedRead) == "Gillions housing storage: read failed (InvalidOperationException); nothing kept.", "failed: line");

@@ -22,7 +22,7 @@ public sealed partial class Plugin {
             RecordDiagnostic(line);
             log.Information("{Line}", line);
             JournalAdd(new JournalEntry(now, null, JournalEvent.HousingContainer) {
-                Route = new JournalHousingContainer(container.Name, container.Loaded, container.Size, container.Used, container.Known, container.Items, read.House),
+                Route = new JournalHousingContainer(container.Name, container.Loaded, container.Size, container.Used, container.Known, container.Items, read.House) { Absent = container.Absent },
             });
         }
     }

@@ -78,7 +78,7 @@ internal static class CollectibleReadinessPackagedTests {
         var unlockCalls = unlockProxy.Calls;
         var withheld = new List<string>();
         var snapshots = (System.Collections.IEnumerable)plugin.GetType("GillionsGameSync.DirectGameSnapshotCollector", true)!
-            .GetMethod("Collect", statics)!.Invoke(null, [null, client, objects, source, unlocks, null, null, new[] { "collectibles" }, null, withheld, Budget()])!;
+            .GetMethod("Collect", statics)!.Invoke(null, [null, client, objects, source, unlocks, null, null, new[] { "collectibles" }, null, withheld, Budget(), null])!; // 0.0.129.5: no stored read times
         Check(!snapshots.Cast<object>().Any(), "actual collector withholds whole resource while logged out/not initialized");
         // With no local player the outer identity guard now withholds every resource
         // before the collectible gate runs; that gate's own logged-out behaviour is

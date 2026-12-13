@@ -18,7 +18,7 @@ namespace GillionsGameSync;
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
 // email, IP or exception message can be written. The frame thread only enqueues.
 
-internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload, Housing, HousingContainer, HousingWindow, InventoryLocations }
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload, Housing, HousingContainer, HousingWindow, InventoryLocations, ItemOrderWhere }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
 // Typed facts: game sheet row ids, gil, quantities and fixed words only. One reference field (Route) holds any of them,
@@ -48,11 +48,22 @@ internal sealed record JournalGcValues(string Addon, int Count, string[] Tokens)
 // fixed words and an 8-hex session token (never a world, ward, plot or room number); one container's counts and a sample
 // of its item ids; a Housing* window set up or closing (its addon name only).
 internal sealed record JournalHousing(string Where, string Own, bool Permission, bool Apartment, bool Room, string? House, int Containers, string? Error) : JournalFact;
-internal sealed record JournalHousingContainer(string Container, bool Loaded, int Size, int Used, int Known, uint[] Items, string? House) : JournalFact;
+internal sealed record JournalHousingContainer(string Container, bool Loaded, int Size, int Used, int Known, uint[] Items, string? House) : JournalFact {
+    // 0.0.129.5: the client holds no such container here (written only when true).
+    internal bool Absent { get; init; }
+}
 internal sealed record JournalHousingWindow(string Addon, string When) : JournalFact;
 // Testing 0.0.129.4 (PP 12-13, saddlebags #1349): one inventory upload Gillions accepted, as the container names it marked
 // read now (observed), carried from an earlier read (carried) and not read (unobserved). Names only, never counts or items.
-internal sealed record JournalInventoryLocations(string[] Observed, string[] Carried, string[] Unobserved) : JournalFact;
+// 0.0.129.5 (PP 12-13, relic tracker #1349): with each carried container's last read time, as the payload sent it.
+internal sealed record JournalInventoryLocations(string[] Observed, string[] Carried, string[] Unobserved) : JournalFact {
+    internal System.Collections.Generic.IReadOnlyList<(string Name, DateTime At)> CarriedAt { get; init; } = [];
+}
+// Testing 0.0.129.5 (Forgejo #1321 item 1): one /gillionssynctest where lookup: the item ids of the name typed (never the
+// name), each section's reason word, and each stack found: section, raw container and slot, and its shown tab, row and
+// column (from 1), or none.
+internal sealed record JournalItemOrderWhere(uint[] ItemIds, (string Section, string Reason)[] Sections,
+    (string Section, string Container, int Slot, int? Tab, int? Row, int? Column)[] Stacks) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
@@ -133,7 +144,13 @@ internal static class Journal {
                 return [.. names];
             }
             var (observed, carried, unobserved) = (Names("observedLocations"), Names("carriedLocations"), Names("unobservedLocations"));
-            return observed is null && carried is null && unobserved is null ? null : new(observed ?? [], carried ?? [], unobserved ?? []);
+            if (observed is null && carried is null && unobserved is null) return null;
+            // 0.0.129.5: carriedObservedAt, an object of container name to a UTC time string; anything else is skipped.
+            var carriedAt = new System.Collections.Generic.List<(string, DateTime)>();
+            if (document.RootElement.TryGetProperty("carriedObservedAt", out var times) && times.ValueKind == JsonValueKind.Object)
+                foreach (var time in times.EnumerateObject())
+                    if (time.Value.ValueKind == JsonValueKind.String && time.Value.TryGetDateTime(out var at)) carriedAt.Add((time.Name, at.ToUniversalTime()));
+            return new(observed ?? [], carried ?? [], unobserved ?? []) { CarriedAt = carriedAt };
         } catch (JsonException) { return null; }
     }
     internal static string? SafeToken(string? token) => token is not null && Regex.IsMatch(token, "^[0-9a-f]{8}$") ? token : null;
@@ -162,7 +179,7 @@ internal static class Journal {
     internal static string EventText(JournalEvent e) => e switch {
         JournalEvent.SyncNow => "syncnow", JournalEvent.CaughtUp => "caughtup", JournalEvent.SelfCheck => "selfcheck",
         JournalEvent.UnderBudget => "underbudget", JournalEvent.HousingContainer => "container", JournalEvent.HousingWindow => "window",
-        JournalEvent.InventoryLocations => "locations",
+        JournalEvent.InventoryLocations => "locations", JournalEvent.ItemOrderWhere => "where",
         _ => e.ToString().ToLowerInvariant(),
     };
 
@@ -301,6 +318,7 @@ internal static class Journal {
             w.WriteString("cont", SafeHousingName(stored.Container));
             if (SafeToken(stored.House) is { } token) w.WriteString("house", token);
             w.WriteBoolean("loaded", stored.Loaded);
+            if (stored.Absent) w.WriteBoolean("absent", true);
             if (stored.Loaded) {
                 // Counts only when the client has the container: an unloaded one is never written as empty.
                 w.WriteNumber("size", Math.Clamp(stored.Size, 0, 9999));
@@ -324,6 +342,36 @@ internal static class Journal {
             Names("seen", locations.Observed);
             Names("carried", locations.Carried);
             Names("unseen", locations.Unobserved);
+            // 0.0.129.5: each carried container's last read time, to the second. Only a safe container name is a key.
+            var carriedAt = locations.CarriedAt.Where(pair => SafeLocationName(pair.Name) == pair.Name).DistinctBy(pair => pair.Name).Take(LocationsMax).ToArray();
+            if (carriedAt.Length > 0) {
+                w.WriteStartObject("carriedAt");
+                foreach (var (name, at) in carriedAt)
+                    w.WriteString(name, at.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture));
+                w.WriteEndObject();
+            }
+        }
+        if (e.Route is JournalItemOrderWhere where) {
+            static string Section(string name) => name is "inventory" or "saddlebag" or "premiumSaddlebag" or "retainer" ? name : "other";
+            w.WriteStartArray("items");
+            foreach (var whereItem in where.ItemIds.Take(4)) w.WriteNumberValue(whereItem);
+            w.WriteEndArray();
+            w.WriteStartObject("grids");
+            foreach (var (section, reason) in where.Sections.DistinctBy(pair => Section(pair.Section)).Take(4))
+                w.WriteString(Section(section), reason is "ok" or "none" or "type" or "count" or "perpage" or "null" or "range" or "duplicate" or "runtime" or "error" ? reason : "other");
+            w.WriteEndObject();
+            w.WriteStartArray("at");
+            foreach (var stack in where.Stacks.Take(8)) {
+                w.WriteStartObject();
+                w.WriteString("sec", Section(stack.Section));
+                w.WriteString("cont", SafeLocationName(stack.Container));
+                w.WriteNumber("slot", Math.Clamp(stack.Slot, 0, 999));
+                if (stack.Tab is { } tab && stack.Row is { } row && stack.Column is { } column) {
+                    w.WriteNumber("tab", Math.Clamp(tab, 0, 99)); w.WriteNumber("row", Math.Clamp(row, 0, 99)); w.WriteNumber("col", Math.Clamp(column, 0, 99));
+                }
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
         }
         if (e.Route is JournalRouteReport report) {
             w.WriteNumber("rev", report.Revision);

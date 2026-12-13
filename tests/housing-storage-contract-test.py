@@ -74,7 +74,7 @@ journal = read('SyncJournal.cs')
 blocks = [journal[m.start():journal.index('\n        }\n', m.start())] for m in re.finditer(r'if \(e\.Route is JournalHousing(Container|Window)? \w+\) \{', journal)]
 assert len(blocks) == 3, 'journal: three housing writers'
 keys = set(k for b in blocks for k in re.findall(r'w\.Write(?:String|Boolean|Number|StartArray)\("(\w+)"', b))
-assert keys == {'where', 'own', 'perm', 'apt', 'room', 'house', 'containers', 'error', 'cont', 'loaded', 'size', 'used', 'known', 'items', 'addon', 'when'}, 'journal: housing keys ' + str(sorted(keys))
+assert keys == {'where', 'own', 'perm', 'apt', 'room', 'house', 'containers', 'error', 'cont', 'loaded', 'absent', 'size', 'used', 'known', 'items', 'addon', 'when'}, 'journal: housing keys ' + str(sorted(keys))
 assert 'w.WriteBoolean("room", true)' in journal and 'SafeToken(house.House)' in journal and 'SafeToken(stored.House)' in journal, 'journal: room is a flag; house only as a safe token'
 assert 'HMACSHA256.HashData(sessionKey' in policy and 'NewSessionKey()' in local and 'sessionKey = HousingStoragePolicy.NewSessionKey()' in local, 'token: keyed by a per-session key'
 assert not re.search(r'File\.|Directory\.|configuration|Save', code(local) + code(policy)), 'token: the session key is never written'

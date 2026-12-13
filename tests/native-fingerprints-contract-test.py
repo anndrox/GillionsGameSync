@@ -30,7 +30,10 @@ for name in listed:
 # are pinned by the packaged native compatibility test instead.
 # HousingStorageLocal.cs (Testing 0.0.129.3, Forgejo #1350) is local only: housing storage diagnostics go to the sync log,
 # never uploaded; it runs only on GC's exact runtimes, and the packaged native compatibility test pins what it reads.
-outside = {'Plugin.cs', 'DirectGameSnapshotCollector.cs', 'BeastmasterLocalView.cs', 'DashboardLocalView.cs', 'DeviceCredential.cs', 'GcMissionsLocal.cs', 'HousingStorageLocal.cs'}
+# ItemOrderLocal.cs (Testing 0.0.129.5, Forgejo #1321) reads the bags' display order; the positions go up through ordinary
+# sync (inventory), which is not fingerprinted, as for DirectGameSnapshotCollector.cs. It runs only on GC's exact runtimes.
+outside = {'Plugin.cs', 'DirectGameSnapshotCollector.cs', 'BeastmasterLocalView.cs', 'DashboardLocalView.cs', 'DeviceCredential.cs', 'GcMissionsLocal.cs', 'HousingStorageLocal.cs',
+           'ItemOrderLocal.cs'}
 for path in sorted(r.glob('*.cs')):
     text = path.read_text(encoding='utf-8')
     if 'FFXIVClientStructs' in text or re.search(r'\bunsafe\b', text):

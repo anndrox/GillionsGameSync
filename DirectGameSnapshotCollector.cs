@@ -60,7 +60,8 @@ public static class DirectGameSnapshotCollector {
     // `withheld`), never sent as an empty or zero result: the Site replaces
     // these resources wholesale, so an empty upload would delete valid data.
     internal static IEnumerable<GameSnapshot> Collect(IDalamudPluginInterface pluginInterface, IClientState clientState, IObjectTable objects, IDataManager dataManager, IUnlockState unlockState, IReadOnlyDictionary<string, long>? retainerGilBalances, RetainerVentureLocalState? retainerVentureState, IEnumerable<string> scopes,
-        IDictionary<string, InventoryContainerObservation>? inventoryContainers, ICollection<string>? withheld, NativeRowBudget budget) {
+        IDictionary<string, InventoryContainerObservation>? inventoryContainers, ICollection<string>? withheld, NativeRowBudget budget,
+        IDictionary<string, DateTime>? inventoryReadTimes = null) {
         var selected = new HashSet<string>(scopes ?? [], StringComparer.Ordinal);
         var identity = new { name = objects.LocalPlayer?.Name.TextValue ?? "", world = objects.LocalPlayer?.HomeWorld.Value.Name.ToString() ?? "" };
         if (identity.name.Length == 0 || identity.world.Length == 0) {
@@ -70,7 +71,8 @@ public static class DirectGameSnapshotCollector {
             yield break;
         }
         if (selected.Contains("inventory")) {
-            var inventory = NativeInventoryCollector.ReadAllContainers(dataManager, inventoryContainers ?? new Dictionary<string, InventoryContainerObservation>(StringComparer.Ordinal), budget);
+            var inventory = NativeInventoryCollector.ReadAllContainers(dataManager, inventoryContainers ?? new Dictionary<string, InventoryContainerObservation>(StringComparer.Ordinal), budget,
+                inventoryReadTimes ?? new Dictionary<string, DateTime>(StringComparer.Ordinal));
             if (inventory is null) withheld?.Add("inventory:" + NativeAvailability.NotLoaded);
             else {
                 var retainerGil = (retainerGilBalances ?? new Dictionary<string, long>()).Where(entry => !string.IsNullOrWhiteSpace(entry.Key) && entry.Value >= 0).Select(entry => new { retainerId = entry.Key, gil = entry.Value }).ToArray();
@@ -78,6 +80,9 @@ public static class DirectGameSnapshotCollector {
                     // Additive, ignored by older Sites: which player containers were
                     // read now, carried from their last loaded read, or never seen.
                     observedLocations = inventory.ObservedLocations, carriedLocations = inventory.CarriedLocations, unobservedLocations = inventory.UnobservedLocations,
+                    // 0.0.129.5 (PP 12-13, relic tracker #1349), additive: when each carried container was last read (UTC), so the
+                    // Site dates carried saddlebags by their real last read, not by this upload. Carried containers only.
+                    carriedObservedAt = inventory.CarriedObservedAt,
                     retainerBagRetainerIds = inventory.RetainerBagRetainerIds,
                     // Additive, ignored by older Sites: the retainer whose selling list was loaded and read in this capture
                     // (empty otherwise), so the Site marks listings "seen now" only after a real re-read, not a cached copy.
@@ -85,6 +90,14 @@ public static class DirectGameSnapshotCollector {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 // Testing only: glamour dresser contents beside the armoire, same carry-forward rule.
                 inventoryPayload = GlamourDresserSnapshotPolicy.With(inventoryPayload, GlamourDresserCollector.Read(dataManager));
+#endif
+#if GILLIONS_TEST_BUILD
+                // Testing 0.0.129.5 (Forgejo #1321 item 1): each stack's display tab and slot, for the bags, the saddlebags read
+                // now and the active retainer's bag; displayGrids for the sections read. Additive; nothing else changes.
+                var orderRetainerId = inventory.RetainerBagRetainerIds.FirstOrDefault();
+                var order = ItemOrderLocal.Read(dataManager, orderRetainerId);
+                ItemOrderLocal.LastRetainerId = orderRetainerId;
+                inventoryPayload = ItemOrderPolicy.With(inventoryPayload, inventory.RowSlots, ItemOrderLocal.Maps(order), orderRetainerId);
 #endif
                 yield return new GameSnapshot("inventory", inventoryPayload);
             }
@@ -600,10 +613,13 @@ internal static class NativeInventoryCollector {
     // Null when the player inventory is not a usable read (see
     // InventoryObservationPolicy). Unopened saddlebags are carried from their
     // last loaded contents for this owned character, never reported as empty.
-    public static unsafe InventoryRead? ReadAllContainers(IDataManager dataManager, IDictionary<string, InventoryContainerObservation> carried, NativeRowBudget budget) {
+    public static unsafe InventoryRead? ReadAllContainers(IDataManager dataManager, IDictionary<string, InventoryContainerObservation> carried, NativeRowBudget budget,
+        IDictionary<string, DateTime> readTimes) {
         var manager = InventoryManager.Instance();
         if (manager == null) return null;
         var reads = new List<ContainerRead>(PlayerContainers.Length);
+        // Testing 0.0.129.5 (#1321): the raw slot of each row read now, by the row object (two equal stacks are two rows).
+        var rowSlots = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
         foreach (var containerType in PlayerContainers) {
             var container = manager->GetInventoryContainer(containerType);
             var location = containerType.ToString();
@@ -614,13 +630,19 @@ internal static class NativeInventoryCollector {
                 var item = container->Items[index];
                 if (item.ItemId == 0 || item.Quantity <= 0 || item.IsSymbolic) return (false, null!);
                 var highQuality = (item.Flags & InventoryItem.ItemFlags.HighQuality) != 0;
-                return (true, new(item.ItemId, highQuality ? 0 : item.Quantity, highQuality ? item.Quantity : 0,
-                    containerType == InventoryType.EquippedItems ? item.Quantity : 0, location, InventoryObservationPolicy.NativeSource));
+                var row = new InventoryRow(item.ItemId, highQuality ? 0 : item.Quantity, highQuality ? item.Quantity : 0,
+                    containerType == InventoryType.EquippedItems ? item.Quantity : 0, location, InventoryObservationPolicy.NativeSource);
+                rowSlots[row] = index;
+                return (true, row);
             });
             reads.Add(new(location, true, rows));
         }
-        var assembled = InventoryObservationPolicy.Assemble(reads, carried, DateTime.UtcNow);
+        var now = DateTime.UtcNow;
+        var assembled = InventoryObservationPolicy.Assemble(reads, carried, now);
         if (assembled is null) return null;
+        // 0.0.129.5: the saddlebags read now get a read time; carried ones send their last read time.
+        CarriedReadTimePolicy.Record(reads, carried, readTimes, now);
+        var carriedAt = CarriedReadTimePolicy.CarriedAt(assembled.CarriedLocations, carried, readTimes, now);
         var retainerBags = ReadLoadedRetainerBags(manager);
         var armoire = ArmoireCollector.Read(dataManager);
         CaptureLoadedRetainerListings(out var readRetainerIds);
@@ -629,8 +651,10 @@ internal static class NativeInventoryCollector {
             var cached = RetainerListingCache.Values.ToArray();
             retainerListings = new RetainerListingRead(cached.SelectMany((entry) => entry.Items).ToArray(), cached.Length > 0, cached.SelectMany((entry) => entry.RetainerIds).Distinct(StringComparer.Ordinal).ToArray());
         }
-        return new InventoryRead(assembled.Items, retainerListings.Items, retainerListings.Observed, retainerListings.RetainerIds, retainerBags.Items, retainerBags.Observed, armoire.Items, armoire.Observed,
+        var inventoryRead = new InventoryRead(assembled.Items, retainerListings.Items, retainerListings.Observed, retainerListings.RetainerIds, retainerBags.Items, retainerBags.Observed, armoire.Items, armoire.Observed,
             assembled.ObservedLocations, assembled.CarriedLocations, assembled.UnobservedLocations, retainerBags.RetainerIds, readRetainerIds);
+        return inventoryRead with { CarriedObservedAt = carriedAt,
+            RowSlots = [.. assembled.Items.Select(row => rowSlots.TryGetValue(row, out var slot) ? (int?)slot : null)] };
     }
 
     // Null when the equipped container is not loaded.
@@ -774,7 +798,12 @@ internal static class NativeInventoryCollector {
 }
 
 internal sealed record InventoryRead(InventoryRow[] Items, object[] RetainerListings, bool RetainerListingsObserved, string[] RetainerListingRetainerIds, object[] RetainerBags, bool RetainerBagsObserved, object[] ArmoireItems, bool ArmoireObserved,
-    string[] ObservedLocations, string[] CarriedLocations, string[] UnobservedLocations, string[] RetainerBagRetainerIds, string[] RetainerListingsReadRetainerIds);
+    string[] ObservedLocations, string[] CarriedLocations, string[] UnobservedLocations, string[] RetainerBagRetainerIds, string[] RetainerListingsReadRetainerIds) {
+    // 0.0.129.5: each carried container's last read time (UTC); see CarriedReadTimePolicy.
+    public IReadOnlyDictionary<string, DateTime> CarriedObservedAt { get; init; } = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+    // 0.0.129.5 (#1321): the raw slot of each of Items by index, null where unknown (carried rows). Testing uses it.
+    public IReadOnlyList<int?> RowSlots { get; init; } = [];
+}
 internal sealed record RetainerBagRead(object[] Items, bool Observed, string[] RetainerIds);
 internal sealed record RetainerContext(string RetainerId, string RetainerName);
 internal sealed record RetainerBalanceRead(string RetainerId, string RetainerName, string Town, long Gil);

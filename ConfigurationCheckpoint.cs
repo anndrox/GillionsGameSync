@@ -40,6 +40,7 @@ public sealed partial class OwnedCharacterState {
         copy.RetainerGilBalances = new(RetainerGilBalances, StringComparer.Ordinal);
         copy.RetainerGilBaselinesNeedingRefresh = new(RetainerGilBaselinesNeedingRefresh, StringComparer.Ordinal);
         copy.InventoryContainers = new(InventoryContainers ?? new(), StringComparer.Ordinal);
+        copy.InventoryContainerReadTimes = new(InventoryContainerReadTimes ?? new(), StringComparer.Ordinal);
         copy.PendingGilLedgerEvents = PendingGilLedgerEvents.ToList();
         copy.PendingRetainerGilReceipts = PendingRetainerGilReceipts.ToList();
         copy.PendingRetainerGilDeposits = PendingRetainerGilDeposits.ToList();

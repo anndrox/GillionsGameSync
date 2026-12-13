@@ -81,6 +81,11 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HousingStorageTest
 if ($LASTEXITCODE -ne 0) { throw 'Housing storage fixtures failed.' }
 python (Join-Path $root 'tests/housing-storage-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Housing storage source boundaries failed.' }
+# Testing 0.0.129.5 (Forgejo #1321 item 1): item order (display tab and slot): the policy fixtures and the source boundaries.
+dotnet run --project (Join-Path $root 'tests/GillionsGameSync.ItemOrderTests/GillionsGameSync.ItemOrderTests.csproj') -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Item order fixtures failed.' }
+python (Join-Path $root 'tests/item-order-contract-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Item order source boundaries failed.' }
 # Hunt routing phase 2: local only, flags behind the Hunt maps permission, the Site's poll off while In game is on.
 python (Join-Path $root 'tests/hunt-route-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }
