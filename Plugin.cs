@@ -64,6 +64,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
     private readonly BeastmasterLocalView beastmasterLocal;
     private readonly DashboardLocalView dashboardLocal;
+    // Testing 0.0.129.3 (Forgejo #1350): housing storage diagnostics, read-only and local only.
+    private readonly HousingStorageLocal housingStorageLocal;
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     // Testing 0.0.128.0 (PP 12-09): today's GC supply and provisioning missions, local only until the Site registers gc_missions.
@@ -373,6 +375,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         configuration.DashboardFacts ??= new();
         dashboardLocal = new DashboardLocalView(pluginInterface, commands, framework, clientState, dataManager,
             gameGui, marketConditions, addonLifecycle, configuration.DashboardFacts, () => { RequestConfigurationSave(); FlushConfigurationSave(); });
+        housingStorageLocal = new HousingStorageLocal(framework, clientState, dataManager, addonLifecycle, ReportHousing, ReportHousingWindow);
 #endif
         travelLocal = new TravelContextLocalView(pluginInterface,clientState,objects,travelPlayerState,dataManager,gameGui,marketConditions);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -3250,6 +3253,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         beastmasterLocal.Dispose();
         dashboardLocal.Dispose();
+        housingStorageLocal.Dispose();
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         desynthesisSource.Dispose();

@@ -249,6 +249,18 @@ await Case("T18 no secrets in the journal or the export", async () => {
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcValues) {
                 Route = new JournalGcValues("Bearer", 2, [.. Enumerable.Range(0, 500).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))]),
             });
+            // Testing 0.0.129.3 (Forgejo #1350): housing storage diagnostics: fixed words, counts, item row ids and an 8-hex token only.
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Housing) { Route = new JournalHousing("inside", "fc", true, false, true, "0a1b2c3d", 15, null) });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Housing) {
+                Route = new JournalHousing("Mist ward 12 plot 3", "player@example.com", false, true, false, "Bearer zz9xy8wv7", 500, "Bearer zz9xy8wv7") });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingContainer) {
+                Route = new JournalHousingContainer("HousingInteriorStoreroom1", true, 175, 12, 11, [5061, 5062, 5063, 5064, 5065, 5066], "0a1b2c3d") });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingContainer) {
+                Route = new JournalHousingContainer("HousingInteriorStoreroom2", false, 175, 12, 11, [5061], "0a1b2c3d") });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingContainer) {
+                Route = new JournalHousingContainer("Housing ward 12", true, 99999, -1, 3, [], "ward-12") });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingWindow) { Route = new JournalHousingWindow("HousingGoods", "setup") });
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingWindow) { Route = new JournalHousingWindow("player@example.com", "Bearer zz9xy8wv7") });
             zipPath = journal.Export(dir, new JournalHeader("1.0.31.20", "Stable", DateTime.UtcNow, "player@example.com", "Bearer zz9xy8wv7"));
         }
         using var zip = ZipFile.OpenRead(zipPath);
@@ -285,6 +297,19 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(!text.Contains("\"src\":\"popup\",\"jobs\":[]") && text.Split("\"src\"").Length == 5, "GC missions: only the popup reads name a source");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"GrandCompanySupplyList\",\"when\":\"setup\"}"), "GC addon line missing");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcaddon\",\"addon\":\"other\",\"when\":\"other\"}"), "GC addon free text must become fixed words");
+        // Testing 0.0.129.3 (Forgejo #1350): housing storage lines.
+        Check(text.Contains("\"c\":\"housing\",\"e\":\"housing\",\"where\":\"inside\",\"own\":\"fc\",\"perm\":true,\"room\":true,\"house\":\"0a1b2c3d\",\"containers\":15}"), "housing line missing");
+        Check(text.Contains("\"c\":\"housing\",\"e\":\"housing\",\"where\":\"none\",\"own\":\"none\",\"perm\":false,\"apt\":true,\"containers\":99}"),
+            "housing free text must become fixed words; a bad token and error dropped; containers clamped");
+        Check(text.Contains("\"c\":\"housing\",\"e\":\"container\",\"cont\":\"HousingInteriorStoreroom1\",\"house\":\"0a1b2c3d\",\"loaded\":true,\"size\":175,\"used\":12,\"known\":11,\"items\":[5061,5062,5063,5064,5065]}"),
+            "housing container line missing (5 sample items)");
+        Check(text.Contains("\"c\":\"housing\",\"e\":\"container\",\"cont\":\"HousingInteriorStoreroom2\",\"house\":\"0a1b2c3d\",\"loaded\":false}"),
+            "housing container not loaded: no counts, never empty");
+        Check(text.Contains("\"c\":\"housing\",\"e\":\"container\",\"cont\":\"other\",\"loaded\":true,\"size\":9999,\"used\":0,\"known\":3,\"items\":[]}"),
+            "housing container: a bad name becomes other, a bad token is dropped, counts clamped");
+        Check(text.Contains("\"c\":\"housing\",\"e\":\"window\",\"addon\":\"HousingGoods\",\"when\":\"setup\"}")
+            && text.Contains("\"c\":\"housing\",\"e\":\"window\",\"addon\":\"other\",\"when\":\"other\"}"), "housing window lines (free text becomes fixed words)");
+        Check(!Regex.IsMatch(text, "ward|plot|Mist|\"world\"|\"room\":[^t]", RegexOptions.IgnoreCase), "housing: no ward, plot, district, world or room number");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"ContentsInfoDetail\",\"n\":300,\"v\":[3,-1,\"i5061\",\"s12\",\"t11\",\"x\",\"x\",\"x\",\"x\",\"x\",\"w3\",\"c7\",\"x\"]}"),
             "GC values line missing (numbers as numbers, fixed tokens, anything else x)");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcvalues\",\"addon\":\"other\",\"n\":2,\"v\":[" + string.Join(",", Enumerable.Range(0, 400)) + "]}"),

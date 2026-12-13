@@ -28,7 +28,9 @@ for name in listed:
 # GcMissionsLocal.cs (Testing 0.0.128.0) reads the GC missions; from 0.0.129.0 they go up through ordinary sync
 # (gc_missions), which is not fingerprinted, as for DirectGameSnapshotCollector.cs. Its exact-runtime gate and layout
 # are pinned by the packaged native compatibility test instead.
-outside = {'Plugin.cs', 'DirectGameSnapshotCollector.cs', 'BeastmasterLocalView.cs', 'DashboardLocalView.cs', 'DeviceCredential.cs', 'GcMissionsLocal.cs'}
+# HousingStorageLocal.cs (Testing 0.0.129.3, Forgejo #1350) is local only: housing storage diagnostics go to the sync log,
+# never uploaded; it runs only on GC's exact runtimes, and the packaged native compatibility test pins what it reads.
+outside = {'Plugin.cs', 'DirectGameSnapshotCollector.cs', 'BeastmasterLocalView.cs', 'DashboardLocalView.cs', 'DeviceCredential.cs', 'GcMissionsLocal.cs', 'HousingStorageLocal.cs'}
 for path in sorted(r.glob('*.cs')):
     text = path.read_text(encoding='utf-8')
     if 'FFXIVClientStructs' in text or re.search(r'\bunsafe\b', text):

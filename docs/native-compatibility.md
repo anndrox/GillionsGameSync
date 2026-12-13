@@ -103,6 +103,14 @@ what it reads: `AgentGrandCompanySupply.SupplyProvisioningData` at 0x60, 8 suppl
 at 0x580 of 0xA8 bytes each, `ItemId` at 0x0 and `NumRequested` at 0x1A. Nothing from it is uploaded until the Site
 registers `gc_missions`; physical check pending.
 
+Testing 0.0.129.3 (Forgejo #1350, owner 12-12 "Test build first") adds read-only housing storage diagnostics, local only.
+Like GC missions it is not a family: `HousingStorageCompatibility` (HousingStorageLocal.cs) is GC's gate (the two December
+tuples; `HousingManager` is in the same ClientStructs assembly). The packaged test pins what it reads: `HousingManager`
+(0xE8; the territory pointers at 0x0-0x18; `GetCurrentHousingTerritoryType`, `GetCurrentHouseId`, `HasHousePermissions`,
+static `GetOwnedHouseId(EstateType, int)`), `HouseId` (8 bytes, `Id` at 0x0), the housing territory and estate kinds, the
+`Housing*` container kinds (25000-27200) and `InventoryContainer` (`Items` 0x8, `Size` 0x14, `IsLoaded` 0x18). Nothing is
+uploaded, no address field is read, and the fingerprint sets are unchanged; physical check pending.
+
 CI pins this archive, and rechecks the recorded values against the 15.0.4.1
 release archive as well, since November stays listed. Physical acceptance for
 2026.11.25 is pending; use the [Testing 0.0.118 checklist](releases/testing-0.0.118.md).

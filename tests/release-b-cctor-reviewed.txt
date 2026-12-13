@@ -55,6 +55,9 @@ GillionsGameSync.GlamourDresserRead	static fields: GlamourDresserRead
 GillionsGameSync.GlamourDresserSnapshotPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.Histogram	release B: bucket edges from Stopwatch.Frequency (no service, no game memory)
 GillionsGameSync.Histogram+<>c	release B: lambda singleton
+GillionsGameSync.HousingRead	static fields: HousingRead (Testing 0.0.129.3: the not-at-a-house value, fixed words and an empty array; no service or game read)
+GillionsGameSync.HousingStorageLocal	static fields: TimeSpan (Testing 0.0.129.3: the read interval; no service or game read)
+GillionsGameSync.HousingStoragePolicy	static fields: String[] (Testing 0.0.129.3: the own-estate words; no service or game read)
 GillionsGameSync.HuntBillItemCoverage	static fields: TimeSpan,UInt32[],JsonSerializerOptions,Int32,String
 GillionsGameSync.HuntBillItemCoverage+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntBillItemSync+<>c	static fields: <>c,Func`2
