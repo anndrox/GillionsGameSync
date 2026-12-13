@@ -4,7 +4,7 @@ $project = Get-Content -LiteralPath (Join-Path $root 'GillionsGameSync.csproj') 
 $plugin = Get-Content -LiteralPath (Join-Path $root 'Plugin.cs') -Raw
 $policy = Get-Content -LiteralPath (Join-Path $root 'RetainerClientPolicy.cs') -Raw
 
-if ($project -notmatch '<Version>1\.0\.31\.22</Version>') {
+if ($project -notmatch '<Version>1\.0\.31\.23</Version>') {
     throw 'The Stable project version is not 1.0.31.23.'
 }
 if ($project -notmatch '<PathMap>\$\(MSBuildProjectDirectory\)=/_/GillionsGameSync</PathMap>') {
