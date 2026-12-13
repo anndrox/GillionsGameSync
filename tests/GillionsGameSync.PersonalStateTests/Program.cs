@@ -140,7 +140,7 @@ foreach (var bad in new[] {
     (index: (byte)0, flags: 1, loaded: true, item: 0u, present: true)
 }) Check(!HuntObservationAdmission.CanUseBillCache(bad.index, bad.flags, bad.loaded, bad.item, bad.present), "Unavailable/foreign/absent bill admitted.");
 bool NativeAdmits(NativeFamily family, string game, string sdk) => NativeCompatibility.Supports(family, game, sdk);
-foreach (var build in new[] { NativeCompatibility.September, NativeCompatibility.November, NativeCompatibility.NovemberDalamudUpdate, NativeCompatibility.December })
+foreach (var build in new[] { NativeCompatibility.September, NativeCompatibility.November, NativeCompatibility.NovemberDalamudUpdate, NativeCompatibility.December, NativeCompatibility.DecemberDalamudUpdate })
     Check(NativeAdmits(NativeFamily.Hunt, build.GameBuild, build.ClientStructsVersion), "Qualified Hunt build rejected: " + build.GameBuild);
 // The October runtimes are retired for every family.
 foreach (var family in new[] { NativeFamily.Hunt, NativeFamily.Fate, NativeFamily.Submarine, NativeFamily.Travel, NativeFamily.Appearance })
@@ -148,7 +148,17 @@ foreach (var family in new[] { NativeFamily.Hunt, NativeFamily.Fate, NativeFamil
         Check(!NativeAdmits(family, build.GameBuild, build.ClientStructsVersion), "Retired October build admitted for " + family + ": " + build.GameBuild);
 foreach (var family in new[] { NativeFamily.Submarine, NativeFamily.Travel })
     Check(NativeAdmits(family, "2026.09.15.0000.0000", "7.56.2.9136") && NativeAdmits(family, "2026.11.03.0000.0000", "7.57.0.9480")
-        && NativeAdmits(family, "2026.11.25.0000.0000", "7.58.1.9524"), "Qualified private build rejected.");
+        && NativeAdmits(family, "2026.11.25.0000.0000", "7.58.1.9524") && NativeAdmits(family, "2026.11.25.0000.0000", "7.58.1.9564"), "Qualified private build rejected.");
+// Dalamud 15.0.4.3 (2026-12-12) qualifies exactly the December families, and each December Dalamud only with its own
+// ClientStructs.
+foreach (var family in Enum.GetValues<NativeFamily>()) {
+    Check(NativeCompatibility.SupportsExact(family, NativeCompatibility.DecemberDalamudUpdate) == NativeCompatibility.SupportsExact(family, NativeCompatibility.December),
+        "Dalamud 15.0.4.3 qualification differs from December for " + family);
+    Check(!NativeCompatibility.SupportsExact(family, NativeCompatibility.DecemberDalamudUpdate with {
+        ClientStructsVersion = "7.58.1.9524", ClientStructsRevision = "7a01d7b1af981801f11367ee0c7e939bb9d9dc1a" }), "Mixed December runtime admitted for " + family);
+    Check(!NativeCompatibility.SupportsExact(family, NativeCompatibility.December with {
+        ClientStructsVersion = "7.58.1.9564", ClientStructsRevision = "8de5337fa4288a68ff049247619d52a4c92fbaaa" }), "Mixed December runtime admitted for " + family);
+}
 Check(NativeAdmits(NativeFamily.Dashboard, "2026.09.15.0000.0000", "7.56.2.9136"), "Known Dashboard pair disabled.");
 Check(!NativeAdmits(NativeFamily.Dashboard, "2026.10.06.0000.0000", "7.57.0.9378") && !NativeAdmits(NativeFamily.Dashboard, "2026.10.16.0000.0000", "7.57.0.9414"),
     "Unqualified Dashboard readers followed other families.");
