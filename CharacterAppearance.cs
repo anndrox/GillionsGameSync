@@ -27,7 +27,8 @@ internal sealed class AppearanceSlot {
 internal sealed class AppearanceSnapshot {
     public int SchemaVersion => 1;
     public string CollectorVersion { get; init; } = "";
-    public string CollectorProduct => "GillionsGameSyncTest";
+    // 0.0.129.4: the compiled product (Stable 1.0.31.23 sent the Testing name from both builds).
+    public string CollectorProduct => NativeProduct.Name;
     public string GameVersion { get; init; } = "";
     public string ClientStructsVersion { get; init; } = "";
     public string ObservedAtUtc { get; init; } = "";

@@ -75,6 +75,12 @@ if ($LASTEXITCODE -ne 0) { throw 'GC missions fixtures failed.' }
 # Testing 0.0.129.0: the gc_missions upload wiring (Testing-only scope, on change, no retry of a shape refusal).
 python (Join-Path $root 'tests/gc-missions-upload-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'GC missions upload wiring failed.' }
+# Testing 0.0.129.3 (Forgejo #1350): housing storage diagnostics: the policy fixtures and the source boundaries
+# (Testing only, local only, read-only, no address, no colours).
+dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HousingStorageTests/GillionsGameSync.HousingStorageTests.csproj') -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Housing storage fixtures failed.' }
+python (Join-Path $root 'tests/housing-storage-contract-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Housing storage source boundaries failed.' }
 # Hunt routing phase 2: local only, flags behind the Hunt maps permission, the Site's poll off while In game is on.
 python (Join-Path $root 'tests/hunt-route-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }

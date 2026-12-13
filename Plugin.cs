@@ -64,6 +64,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
     private readonly BeastmasterLocalView beastmasterLocal;
     private readonly DashboardLocalView dashboardLocal;
+    // Testing 0.0.129.3 (Forgejo #1350): housing storage diagnostics, read-only and local only.
+    private readonly HousingStorageLocal housingStorageLocal;
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
     // Testing 0.0.128.0 (PP 12-09): today's GC supply and provisioning missions, local only until the Site registers gc_missions.
@@ -373,6 +375,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         configuration.DashboardFacts ??= new();
         dashboardLocal = new DashboardLocalView(pluginInterface, commands, framework, clientState, dataManager,
             gameGui, marketConditions, addonLifecycle, configuration.DashboardFacts, () => { RequestConfigurationSave(); FlushConfigurationSave(); });
+        housingStorageLocal = new HousingStorageLocal(framework, clientState, dataManager, addonLifecycle, ReportHousing, ReportHousingWindow);
 #endif
         travelLocal = new TravelContextLocalView(pluginInterface,clientState,objects,travelPlayerState,dataManager,gameGui,marketConditions);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -580,10 +583,11 @@ public sealed partial class Plugin : IDalamudPlugin {
                 retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0; lastPresenceSuccessUtc = DateTime.UtcNow;
                 presenceBackoff.Clear(); siteClock.Observe(DateTime.UtcNow, response.Headers.Date);
                 SyncSucceeded(SyncCategory.Presence);
-                ReportSelfCheck(true, null, (int)Stopwatch.GetElapsedTime(permissionRequestStarted).TotalMilliseconds);
                 ObserveSyncStatusContract(responseJson);
                 ClearConnectionFailure(presence: true);
                 var permissionsAccepted = ApplyPermissions(responseJson, permit, response, Stopwatch.GetElapsedTime(permissionRequestStarted));
+                // 0.0.129.4 (owner Stable check 12-13): after this presence's permissions, so "private: Hunts/Submarines" shows them.
+                ReportSelfCheck(true, null, (int)Stopwatch.GetElapsedTime(permissionRequestStarted).TotalMilliseconds);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 marketAcceptedGeneration = NativeProduct.TransportOrigin(permit.Origin) && MarketContributor.Compatible(responseJson) ? permit.Session!.Generation : "";
                 personalAccepted.Clear();
@@ -1957,6 +1961,11 @@ public sealed partial class Plugin : IDalamudPlugin {
                     // 0.0.129.1 (PP 12-12): an accepted gc_missions send, with its counts.
                     if (snapshot.ResourceType == GcMissionsPolicy.Resource) JournalGcUpload(snapshot.PayloadUtf8, null, null);
 #endif
+#if GILLIONS_TEST_BUILD
+                    // 0.0.129.4 (PP 12-13, saddlebags #1349): an accepted inventory send, as its location names only.
+                    if (snapshot.ResourceType == "inventory" && Journal.InventoryLocations(snapshot.PayloadUtf8) is { } locations)
+                        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Inventory, JournalEvent.InventoryLocations) { Route = locations });
+#endif
                     if (captured.RecordDiagnostics) RecordDiagnostic($"Uploaded {snapshot.ResourceType}: HTTP {(int)response.StatusCode}; {snapshot.PayloadUtf8.Length:N0} bytes.");
                 });
                 submitted++;
@@ -3250,6 +3259,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         beastmasterLocal.Dispose();
         dashboardLocal.Dispose();
+        housingStorageLocal.Dispose();
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         desynthesisSource.Dispose();

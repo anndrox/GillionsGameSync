@@ -18,7 +18,7 @@ namespace GillionsGameSync;
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
 // email, IP or exception message can be written. The frame thread only enqueues.
 
-internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload }
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload, Housing, HousingContainer, HousingWindow, InventoryLocations }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
 // Typed facts: game sheet row ids, gil, quantities and fixed words only. One reference field (Route) holds any of them,
@@ -44,6 +44,15 @@ internal sealed record JournalGcAddon(string Addon, string When) : JournalFact;
 // the rows sent per section and how many of them were turned in.
 internal sealed record JournalGcUpload(bool Accepted, int Supply, int Provisioning, int TurnedIn) : JournalFact;
 internal sealed record JournalGcValues(string Addon, int Count, string[] Tokens) : JournalFact;
+// Testing 0.0.129.3 (Forgejo #1350, owner 12-12 "Test build first"): housing storage diagnostics, local only. The house as
+// fixed words and an 8-hex session token (never a world, ward, plot or room number); one container's counts and a sample
+// of its item ids; a Housing* window set up or closing (its addon name only).
+internal sealed record JournalHousing(string Where, string Own, bool Permission, bool Apartment, bool Room, string? House, int Containers, string? Error) : JournalFact;
+internal sealed record JournalHousingContainer(string Container, bool Loaded, int Size, int Used, int Known, uint[] Items, string? House) : JournalFact;
+internal sealed record JournalHousingWindow(string Addon, string When) : JournalFact;
+// Testing 0.0.129.4 (PP 12-13, saddlebags #1349): one inventory upload Gillions accepted, as the container names it marked
+// read now (observed), carried from an earlier read (carried) and not read (unobserved). Names only, never counts or items.
+internal sealed record JournalInventoryLocations(string[] Observed, string[] Carried, string[] Unobserved) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
@@ -104,6 +113,30 @@ internal static class Journal {
     private static readonly Regex FixedToken = new("^[iscwt][0-9]{1,10}$", RegexOptions.CultureInvariant);
     private const int GcValuesMax = 400; // 0.0.128.2: the popup holds 313 values
     internal static string SafeAddon(string? name) => name is not null && AddonPattern.IsMatch(name) ? name : "other";
+    // 0.0.129.3: a Housing* inventory container or addon name (letters and digits after the prefix); anything else is "other".
+    private static readonly Regex HousingNamePattern = new("^Housing[A-Za-z0-9]{1,40}$", RegexOptions.CultureInvariant);
+    internal static string SafeHousingName(string? name) => name is not null && HousingNamePattern.IsMatch(name) ? name : "other";
+    // 0.0.129.4: an inventory container name (a game InventoryType name: letters and digits); anything else is "other".
+    private static readonly Regex LocationNamePattern = new("^[A-Z][A-Za-z0-9]{1,40}$", RegexOptions.CultureInvariant);
+    internal const int LocationsMax = 64;
+    internal static string SafeLocationName(string? name) => name is not null && LocationNamePattern.IsMatch(name) ? name : "other";
+    // The three location lists of an inventory payload (top-level observedLocations, carriedLocations, unobservedLocations);
+    // null when the payload is not JSON or has none of them. Only string entries are kept.
+    internal static JournalInventoryLocations? InventoryLocations(byte[] payload) {
+        try {
+            using var document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 64 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            string[]? Names(string key) {
+                if (!document.RootElement.TryGetProperty(key, out var list) || list.ValueKind != JsonValueKind.Array) return null;
+                var names = new System.Collections.Generic.List<string>();
+                foreach (var value in list.EnumerateArray()) if (value.ValueKind == JsonValueKind.String) names.Add(value.GetString()!);
+                return [.. names];
+            }
+            var (observed, carried, unobserved) = (Names("observedLocations"), Names("carriedLocations"), Names("unobservedLocations"));
+            return observed is null && carried is null && unobserved is null ? null : new(observed ?? [], carried ?? [], unobserved ?? []);
+        } catch (JsonException) { return null; }
+    }
+    internal static string? SafeToken(string? token) => token is not null && Regex.IsMatch(token, "^[0-9a-f]{8}$") ? token : null;
     // Release B: a .NET exception type name only (never a message), and a component name from the registry only.
     private static readonly Regex ErrorTypePattern = new("^[A-Z][A-Za-z0-9]{0,54}Exception$", RegexOptions.CultureInvariant);
     internal const string TotalFeature = "all features";
@@ -128,7 +161,9 @@ internal static class Journal {
 
     internal static string EventText(JournalEvent e) => e switch {
         JournalEvent.SyncNow => "syncnow", JournalEvent.CaughtUp => "caughtup", JournalEvent.SelfCheck => "selfcheck",
-        JournalEvent.UnderBudget => "underbudget", _ => e.ToString().ToLowerInvariant(),
+        JournalEvent.UnderBudget => "underbudget", JournalEvent.HousingContainer => "container", JournalEvent.HousingWindow => "window",
+        JournalEvent.InventoryLocations => "locations",
+        _ => e.ToString().ToLowerInvariant(),
     };
 
     internal static string ReasonText(JournalReason r) => r switch {
@@ -150,7 +185,8 @@ internal static class Journal {
         w.WriteString("t", e.At.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
         w.WriteString("c", e.Category is { } c ? CategoryText(c) : e.Event is JournalEvent.Lost or JournalEvent.Back ? "contact"
             : e.Event is JournalEvent.Paused or JournalEvent.Slow or JournalEvent.UnderBudget ? "feature"
-            : e.Event is JournalEvent.Fare or JournalEvent.Target ? "route" : e.Event is JournalEvent.GcMissions or JournalEvent.GcAddon or JournalEvent.GcValues or JournalEvent.GcUpload ? "gc" : "sync");
+            : e.Event is JournalEvent.Fare or JournalEvent.Target ? "route" : e.Event is JournalEvent.GcMissions or JournalEvent.GcAddon or JournalEvent.GcValues or JournalEvent.GcUpload ? "gc"
+            : e.Event is JournalEvent.Housing or JournalEvent.HousingContainer or JournalEvent.HousingWindow ? "housing" : "sync");
         w.WriteString("e", EventText(e.Event));
         if (SafeId(e.Id) is { } id) w.WriteString("id", id);
         if (e.Queue is { } q) w.WriteNumber("q", q);
@@ -250,6 +286,44 @@ internal static class Journal {
                 else w.WriteStringValue(FixedToken.IsMatch(token) ? token : "x");
             }
             w.WriteEndArray();
+        }
+        if (e.Route is JournalHousing house) {
+            w.WriteString("where", house.Where is "outside" or "inside" or "workshop" ? house.Where : "none");
+            w.WriteString("own", house.Own is "chamber" or "apartment" or "personal" or "fc" or "shared" ? house.Own : "none");
+            w.WriteBoolean("perm", house.Permission);
+            if (house.Apartment) w.WriteBoolean("apt", true);
+            if (house.Room) w.WriteBoolean("room", true);
+            if (SafeToken(house.House) is { } token) w.WriteString("house", token);
+            w.WriteNumber("containers", Math.Clamp(house.Containers, 0, 99));
+            if (SafeErrorType(house.Error) is { } houseError) w.WriteString("error", houseError);
+        }
+        if (e.Route is JournalHousingContainer stored) {
+            w.WriteString("cont", SafeHousingName(stored.Container));
+            if (SafeToken(stored.House) is { } token) w.WriteString("house", token);
+            w.WriteBoolean("loaded", stored.Loaded);
+            if (stored.Loaded) {
+                // Counts only when the client has the container: an unloaded one is never written as empty.
+                w.WriteNumber("size", Math.Clamp(stored.Size, 0, 9999));
+                w.WriteNumber("used", Math.Clamp(stored.Used, 0, 9999));
+                w.WriteNumber("known", Math.Clamp(stored.Known, 0, 9999));
+                w.WriteStartArray("items");
+                foreach (var item in stored.Items.Take(5)) w.WriteNumberValue(item);
+                w.WriteEndArray();
+            }
+        }
+        if (e.Route is JournalHousingWindow window) {
+            w.WriteString("addon", SafeHousingName(window.Addon));
+            w.WriteString("when", window.When is "setup" or "close" ? window.When : "other");
+        }
+        if (e.Route is JournalInventoryLocations locations) {
+            void Names(string key, string[] names) {
+                w.WriteStartArray(key);
+                foreach (var name in names.Take(LocationsMax)) w.WriteStringValue(SafeLocationName(name));
+                w.WriteEndArray();
+            }
+            Names("seen", locations.Observed);
+            Names("carried", locations.Carried);
+            Names("unseen", locations.Unobserved);
         }
         if (e.Route is JournalRouteReport report) {
             w.WriteNumber("rev", report.Revision);

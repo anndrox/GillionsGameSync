@@ -214,6 +214,30 @@ internal static class NativeCompatibilityPackagedTests {
             Offset(A("SupplyProvisioningItem"),"ItemId",0x0);Offset(A("SupplyProvisioningItem"),"NumRequested",0x1a);
             Check(A("SupplyProvisioningItem").StructLayoutAttribute!.Size==0xa8,"SupplyProvisioningItem size");
         }
+        // Testing 0.0.129.3 (Forgejo #1350): the housing storage diagnostics use GC's gate (same two December tuples; HousingManager is in the
+        // same ClientStructs assembly) and read only what is pinned here: HousingManager's territory pointers, HouseId's 8-byte id, the
+        // housing territory and estate kinds, the Housing* container kinds and InventoryContainer's items, size and loaded flag.
+        if (plugin.GetType("GillionsGameSync.HousingStorageCompatibility") is { } housingGate && plugin.GetType("GillionsGameSync.GcMissionsCompatibility") is { } gcGateForHousing)
+            Check((bool)housingGate.GetMethod("SupportsRuntime",flags)!.Invoke(null,[P(runtime!,"GameBuild")])!
+                == (bool)gcGateForHousing.GetMethod("SupportsRuntime",flags)!.Invoke(null,[P(runtime!,"GameBuild")])!,"housing storage gate is GC's gate");
+        if (installed is "7.58.1.9524" or "7.58.1.9564") {
+            var housing=N("HousingManager");Check(housing.StructLayoutAttribute!.Size==0xe8,"HousingManager size");
+            Offset(housing,"CurrentTerritory",0x0);Offset(housing,"OutdoorTerritory",0x8);Offset(housing,"IndoorTerritory",0x10);Offset(housing,"WorkshopTerritory",0x18);
+            foreach(var name in new[]{"GetCurrentHousingTerritoryType","GetCurrentHouseId","HasHousePermissions"})
+                Check(housing.GetMethod(name,BindingFlags.Instance|BindingFlags.Public)!.GetParameters().Length==0,"HousingManager."+name+" takes no arguments");
+            Check(housing.GetMethod("GetOwnedHouseId",BindingFlags.Static|BindingFlags.Public)!.GetParameters().Select(p=>p.ParameterType.Name).SequenceEqual(["EstateType","Int32"]),"HousingManager.GetOwnedHouseId(EstateType, int)");
+            var house=N("HouseId");Check(house.StructLayoutAttribute!.Size==0x8,"HouseId size");Offset(house,"Id",0x0);
+            string Kinds(string type)=>string.Join(",",Enum.GetNames(N(type)).Select(n=>n+"="+Convert.ToInt64(Enum.Parse(N(type),n))));
+            Check(Kinds("HousingTerritoryType")=="None=0,Outdoor=1,Indoor=2,Workshop=3","housing territory kinds");
+            Check(Kinds("EstateType")=="FreeCompanyEstate=0,PersonalChambers=1,PersonalEstate=2,Unknown3=3,SharedEstate=4,ApartmentBuilding=5,ApartmentRoom=6","estate kinds");
+            var inventoryType=N("InventoryType");
+            Check(string.Join(",",Enum.GetNames(inventoryType).Where(n=>n.StartsWith("Housing",StringComparison.Ordinal)).Select(n=>n+"="+Convert.ToInt64(Enum.Parse(inventoryType,n))))
+                =="HousingExteriorAppearanceEdit=2011,HousingInteriorAppearanceEdit=2012,HousingExteriorAppearance=25000,HousingExteriorPlacedItems=25001,HousingInteriorAppearance=25002,"
+                +string.Join(",",Enumerable.Range(1,12).Select(i=>$"HousingInteriorPlacedItems{i}={25002+i}"))+",HousingExteriorPlacedItems2=25200,HousingExteriorStoreroom=27000,"
+                +string.Join(",",Enumerable.Range(1,11).Select(i=>$"HousingInteriorStoreroom{i}={27000+i}"))+",HousingExteriorStoreroom2=27200","Housing container kinds");
+            var container=N("InventoryContainer");Check(container.StructLayoutAttribute!.Size==0x20,"InventoryContainer size");
+            Offset(container,"Items",0x8);Offset(container,"Size",0x14);Offset(container,"IsLoaded",0x18);
+        }
         if (installed is "7.57.0.9480" or "7.58.1.9524" or "7.58.1.9564") {
             Type Ui(string name)=>native.GetType("FFXIVClientStructs.FFXIV."+name,true)!;
             Offset(Ui("Component.GUI.AtkUnitBase"),"Flags198",0x198);
