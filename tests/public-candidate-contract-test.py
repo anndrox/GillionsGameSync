@@ -35,6 +35,9 @@ for p in ['FateTransport.cs','FateDiscovery.cs','PersonalSync.cs','TravelSync.cs
   assert text==previous,p
  assert 'NativeProduct.Name' in text,p
  assert '"GillionsGameSyncTest"' not in text,p
+# 0.0.129.4 (W17): an appearance snapshot names the compiled product; Stable 1.0.31.23 sent the Testing name.
+appearance=(r/'CharacterAppearance.cs').read_text()
+assert 'public string CollectorProduct => NativeProduct.Name;' in appearance and '"GillionsGameSyncTest"' not in appearance
 for p in ['BeastmasterLocalView.cs','DashboardLocalView.cs']:
  assert (r/p).read_text().startswith('#if GILLIONS_TEST_BUILD\n'),p
 for p in ['FateLocalView.cs','TravelContextLocalView.cs','SubmarineLocalView.cs']:

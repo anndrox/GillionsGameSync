@@ -108,6 +108,14 @@ print('Health dot PASS: cached level per frame, tooltip built only on hover, ref
 
 # Release A point 7: one self-check per session, after the first presence (again once contact returns).
 assert 'ReportSelfCheck(true, null, (int)Stopwatch.GetElapsedTime(permissionRequestStarted).TotalMilliseconds);' in presence
+# 0.0.129.4 (owner Stable check 12-13): the self-check after this presence's permissions, so its private Hunts/Submarines are real.
+assert presence.index('var permissionsAccepted = ApplyPermissions(') < presence.index('ReportSelfCheck(true, null,')
+# 0.0.129.4 (saddlebags #1349): an accepted inventory send writes its location names (Testing only, after the receipt).
+accepted = plugin[plugin.index('state.LastPayloadHashes[snapshot.ResourceType] = snapshot.PayloadHash;'):plugin.index('submitted++;')]
+inv = accepted[accepted.index('#if GILLIONS_TEST_BUILD\n                    // 0.0.129.4'):]
+assert inv.index('JournalEvent.InventoryLocations') < inv.index('#endif')
+assert 'snapshot.ResourceType == "inventory" && Journal.InventoryLocations(snapshot.PayloadUtf8)' in inv
+assert 'carriedLocations' in journal and 'w.WriteStringValue(SafeLocationName(name))' in journal and 'names.Take(LocationsMax)' in journal
 assert 'ReportSelfCheck(false, error, null);' in catch
 assert 'loginJournalPending = true; selfCheckState = 0; }' in plugin
 report = body(reliability, 'private void ReportSelfCheck(', END)
