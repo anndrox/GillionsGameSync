@@ -14,6 +14,9 @@ public sealed class ObservationSavePolicy {
     public void RequestDurable() => durable = true;
     public void Refresh() => freshness = true;
     public bool ShouldSave(DateTime now, bool ignoreBackoff = false) => (ignoreBackoff || now >= retryAfter) && (durable || freshness && now >= nextFreshnessSave);
+    // Unload (PP 12-14, #1349): any pending change is saved, a timestamp-only checkpoint too, whatever the freshness
+    // spacing and the failure backoff say; otherwise a saddlebag read in the last five minutes before quitting is lost.
+    public bool ShouldSaveAtUnload() => durable || freshness;
     public void Saved(DateTime now) { durable = false; freshness = false; failures = 0; retryAfter = DateTime.MinValue; nextFreshnessSave = now.Add(FreshnessInterval); }
     // A failed write keeps its pending changes but is not re-serialized every
     // frame. Returns true for the first failure of a run, so it is logged once.

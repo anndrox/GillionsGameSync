@@ -3291,7 +3291,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
         // Unload drains the latest checkpoint before returning. Worker I/O
         // never calls back into the framework.
-        try { FlushConfigurationSave(urgent: true).GetAwaiter().GetResult(); }
+        // PP 12-14 (#1349): a pending timestamp-only checkpoint is saved too; the five-minute freshness spacing does not apply.
+        try { FlushConfigurationSave(force: savePolicy.ShouldSaveAtUnload(), urgent: true).GetAwaiter().GetResult(); }
         catch (Exception) {
             try { FlushConfigurationSave(force: true, urgent: true).GetAwaiter().GetResult(); }
             catch (Exception error) { log.Warning("Gillions settings could not be saved on unload ({Type}).", error.GetType().Name); }

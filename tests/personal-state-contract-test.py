@@ -82,6 +82,10 @@ assert 'PersonalEnabled(prepared.Resource)' in plugin and 'token.ThrowIfCancella
 assert 'var durable = FlushConfigurationSave(force: true);' in plugin
 assert 'await durable.ConfigureAwait(false)' in plugin
 assert '!force && !savePolicy.ShouldSave(now, ignoreBackoff:' in plugin
+# PP 12-14 (#1349): unload saves any pending change, timestamp-only checkpoints included.
+unload = plugin.split('Unload drains the latest checkpoint', 1)[1].split('disposed = true;', 1)[0]
+assert 'FlushConfigurationSave(force: savePolicy.ShouldSaveAtUnload(), urgent: true)' in unload
+assert 'public bool ShouldSaveAtUnload() => durable || freshness;' in (root / "ObservationMaintenance.cs").read_text(encoding="utf-8")
 assert plugin.count('configurationWriter.Enqueue(() => snapshot.Save(pluginInterface))') == 1
 assert plugin.index('var terminal = PersonalSyncPolicy.TerminalStatus') < plugin.index('var receipt = await PersonalSyncPolicy.ReadReceiptAsync')
 assert 'PersonalSyncPolicy.Owner(configuration.ActiveSession.Generation, HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId))' in plugin
