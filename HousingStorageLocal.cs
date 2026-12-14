@@ -107,9 +107,9 @@ internal sealed class HousingStorageLocal : IDisposable {
             var items = data.GetExcelSheet<Item>();
             foreach (var type in Enum.GetValues<InventoryType>().Distinct().Order()) {
                 var name = type.ToString();
-                if (!HousingStoragePolicy.ReadsContainer(where, permission, name)) continue;
+                if (!HousingStoragePolicy.ReadsContainer(where, permission, own, name)) continue;
                 var container = inventory->GetInventoryContainer(type);
-                if (container == null) continue;
+                if (container == null) { containers.Add(HousingStoragePolicy.Absent(name)); continue; }
                 var loaded = container->IsLoaded && container->Items != null && container->Size > 0;
                 var slots = new List<(uint, int)>(loaded ? container->Size : 0);
                 if (loaded) for (var index = 0; index < container->Size; index++) {

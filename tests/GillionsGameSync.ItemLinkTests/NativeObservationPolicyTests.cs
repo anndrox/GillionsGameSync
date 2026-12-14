@@ -46,6 +46,43 @@ internal static class NativeObservationPolicyTests {
         Check(!later.StoreChanged && store["SaddleBag1"].ObservedAtUtc == now, "carrying never refreshes the observation time");
         Check(InventoryObservationPolicy.Assemble(Reads(true, [Row(12345, 7, "SaddleBag1")]), store, now.AddMinutes(9))!.StoreChanged == false, "unchanged loaded contents do not rewrite the store");
 
+        // 0.0.129.5 (relic tracker #1349): a carried bag is dated by its last read, not by its last change of contents.
+        {
+            var bags = new Dictionary<string, InventoryContainerObservation>(StringComparer.Ordinal);
+            var times = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+            DateTime? Sent(DateTime at) {
+                var assembled = InventoryObservationPolicy.Assemble(Reads(false), bags, at)!;
+                var sent = CarriedReadTimePolicy.CarriedAt(assembled.CarriedLocations, bags, times, at);
+                return sent.TryGetValue("SaddleBag1", out var value) ? value : null;
+            }
+            bool Open(DateTime at, InventoryRow[] contents) {
+                var reads = Reads(true, contents);
+                InventoryObservationPolicy.Assemble(reads, bags, at);
+                return CarriedReadTimePolicy.Record(reads, bags, times, at);
+            }
+            Check(Open(now, [Row(12345, 7, "SaddleBag1")]) && times.GetValueOrDefault("SaddleBag1") == now && bags["SaddleBag1"].ObservedAtUtc == now, "first open: read and changed now");
+            Check(Sent(now.AddMinutes(1)) == now, "carried: the first read's time");
+            Check(Open(now.AddMinutes(30), [Row(12345, 7, "SaddleBag1")]) && bags["SaddleBag1"].ObservedAtUtc == now && times.GetValueOrDefault("SaddleBag1") == now.AddMinutes(30),
+                "the same contents read again: only the read time moves");
+            Check(Sent(now.AddMinutes(31)) is { Kind: DateTimeKind.Utc } reread && reread == now.AddMinutes(30), "carried after an unchanged re-read: that read's time (UTC), not the older change");
+            Check(!Open(now.AddMinutes(20), [Row(12345, 7, "SaddleBag1")]) && times.GetValueOrDefault("SaddleBag1") == now.AddMinutes(30), "a clock that moved back never moves the read time back");
+            Check(Open(now.AddMinutes(40), [Row(12345, 8, "SaddleBag1")]) && times.GetValueOrDefault("SaddleBag1") == now.AddMinutes(40) && Sent(now.AddMinutes(41)) == now.AddMinutes(40), "changed contents: read and changed together");
+            var oversizedBag = Enumerable.Range(1, InventoryObservationPolicy.MaximumCarriedItems + 1).Select(i => Row((uint)i, 1, "SaddleBag1")).ToArray();
+            Check(!Open(now.AddMinutes(50), oversizedBag) && times.GetValueOrDefault("SaddleBag1") == now.AddMinutes(40), "an oversized read is not remembered, so it is not a read of the carried contents");
+            var reads = Reads(false);
+            Check(!CarriedReadTimePolicy.Record(reads, bags, times, now.AddMinutes(60)), "an unopened bag is never recorded as read");
+            Check(InventoryObservationPolicy.Assemble(Reads(false), bags, now.AddMinutes(61))!.CarriedLocations.SequenceEqual(["SaddleBag1"])
+                && CarriedReadTimePolicy.CarriedAt(["PremiumSaddleBag1"], bags, times, now).Count == 0, "only a carried location with a stored memory sends a time");
+            Check(CarriedReadTimePolicy.LastRead(now, null, now) == now, "settings from before 0.0.129.5 (no read time) send the contents' time");
+            Check(CarriedReadTimePolicy.LastRead(now, now.AddMinutes(-3), now) == now, "the later of read and change wins");
+            Check(CarriedReadTimePolicy.LastRead(now.AddHours(2), now.AddDays(1), now) is null && CarriedReadTimePolicy.LastRead(default, null, now) is null,
+                "a future or empty time is never sent");
+            Check(CarriedReadTimePolicy.LastRead(DateTime.SpecifyKind(now, DateTimeKind.Unspecified), null, now) is { Kind: DateTimeKind.Utc } unspecified && unspecified == now,
+                "an unspecified-kind setting is read as UTC");
+            var sentJson = JsonSerializer.Serialize(new { carriedObservedAt = CarriedReadTimePolicy.CarriedAt(["SaddleBag1"], bags, times, now.AddHours(1)) });
+            Check(sentJson == "{\"carriedObservedAt\":{\"SaddleBag1\":\"2026-10-21T12:40:00Z\"}}", "wire: a name-to-UTC-time object (" + sentJson + ")");
+        }
+
         // A genuinely emptied saddlebag is an observation and replaces the memory.
         var emptied = InventoryObservationPolicy.Assemble(Reads(true, []), store, now.AddMinutes(10))!;
         Check(emptied.StoreChanged && store["SaddleBag1"].Items.Count == 0 && !emptied.Items.Any(row => row.Location == "SaddleBag1"), "a loaded empty saddlebag is a real empty observation");

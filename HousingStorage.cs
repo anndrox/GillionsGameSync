@@ -17,7 +17,8 @@ internal enum HousingWhere { None, Outside, Inside, Workshop }
 
 // One housing inventory container as read. A container the client hasn't loaded is Loaded=false with no counts: it is
 // never reported as empty. Known is how many used slots hold an Item sheet row; Items is a sample of their item ids.
-internal sealed record HousingContainerRead(string Name, bool Loaded, int Size, int Used, int Known, uint[] Items);
+// Absent (0.0.129.5): the client holds no such container here at all (a null container), which is not "not loaded".
+internal sealed record HousingContainerRead(string Name, bool Loaded, int Size, int Used, int Known, uint[] Items, bool Absent = false);
 
 // One read of the house the character is at. Own is which of the character's own estates this house is (fixed words),
 // or "none" (someone else's, or not known). House is the session token, null when there is no house id.
@@ -40,11 +41,13 @@ internal static class HousingStoragePolicy {
 
     // Which containers a read looks at. Nowhere and the workshop: none (no house storage is in reach; a container left over
     // from an earlier house must not be read as this one). Outside at a plot: the exterior containers. Inside: all of them.
-    // A house the character has no permission on: none (item 3, someone else's furniture is not read).
-    internal static bool ReadsContainer(HousingWhere where, bool permission, string name) =>
-        permission && name.StartsWith(ContainerPrefix, StringComparison.Ordinal) && where switch {
-            HousingWhere.Inside => true,
-            HousingWhere.Outside => name.StartsWith(ExteriorPrefix, StringComparison.Ordinal),
+    // A house the character has no permission on: none (item 3, someone else's furniture is not read), except outside one of
+    // the character's own estates (0.0.129.5, PP 12-13): the owner check showed the client reports no permission in the
+    // character's own yard, so the yard of an own house is read on ownership. Inside still needs the permission.
+    internal static bool ReadsContainer(HousingWhere where, bool permission, string own, string name) =>
+        name.StartsWith(ContainerPrefix, StringComparison.Ordinal) && where switch {
+            HousingWhere.Inside => permission,
+            HousingWhere.Outside => (permission || OwnWords.Contains(own, StringComparer.Ordinal)) && name.StartsWith(ExteriorPrefix, StringComparison.Ordinal),
             _ => false,
         };
 
@@ -70,6 +73,9 @@ internal static class HousingStoragePolicy {
     internal static byte[] NewSessionKey() => RandomNumberGenerator.GetBytes(32);
 
     // One container from its slots (item id and quantity per slot). A used slot has an item id and a positive quantity.
+    // 0.0.129.5: a container the client does not hold (null), listed so the log shows it rather than skipping it.
+    internal static HousingContainerRead Absent(string name) => new(name, false, 0, 0, 0, [], true);
+
     internal static HousingContainerRead Container(string name, bool loaded, int size, IEnumerable<(uint ItemId, int Quantity)> slots, Func<uint, bool> isItem) {
         if (!loaded) return new(name, false, 0, 0, 0, []);
         var used = 0; var known = 0;
@@ -89,7 +95,9 @@ internal static class HousingStoragePolicy {
         : $"Gillions housing storage: {WhereText(read.Where)}, house {read.House ?? "none"}, own {read.Own}, permission {(read.Permission ? "yes" : "no")}"
           + (read.Apartment ? ", apartment" : "") + (read.Room ? ", room" : "") + $", {read.Containers.Length} containers read.";
 
-    internal static string Line(HousingContainerRead container) => container.Loaded
+    internal static string Line(HousingContainerRead container) => container.Absent
+        ? $"Gillions housing storage: {container.Name} absent (the game holds no such container here)."
+        : container.Loaded
         ? $"Gillions housing storage: {container.Name} loaded, {container.Used} of {container.Size} slots used ({container.Known} item rows)."
         : $"Gillions housing storage: {container.Name} not loaded.";
 }
@@ -106,7 +114,7 @@ internal sealed class HousingLogGate {
         if (houseChanged) { house = houseKey; containers.Clear(); }
         var changed = new List<HousingContainerRead>();
         foreach (var container in read.Containers) {
-            var key = $"{container.Loaded}|{container.Size}|{container.Used}|{container.Known}|{string.Join(',', container.Items)}";
+            var key = $"{container.Absent}|{container.Loaded}|{container.Size}|{container.Used}|{container.Known}|{string.Join(',', container.Items)}";
             if (containers.TryGetValue(container.Name, out var last) && last == key) continue;
             containers[container.Name] = key;
             changed.Add(container);

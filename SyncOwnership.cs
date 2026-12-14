@@ -60,6 +60,8 @@ public sealed partial class OwnedCharacterState {
     // Last loaded contents of on-demand containers (saddlebags) for this owned
     // character, carried into inventory uploads while they are not loaded.
     public Dictionary<string, InventoryContainerObservation> InventoryContainers { get; set; } = new(StringComparer.Ordinal);
+    // 0.0.129.5 (relic tracker #1349): when each carried container was last read (UTC); see CarriedReadTimePolicy.
+    public Dictionary<string, DateTime> InventoryContainerReadTimes { get; set; } = new(StringComparer.Ordinal);
 }
 
 public static class SyncOwnershipPolicy {

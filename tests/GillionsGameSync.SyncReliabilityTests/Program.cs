@@ -257,6 +257,9 @@ await Case("T18 no secrets in the journal or the export", async () => {
                 Route = new JournalHousingContainer("HousingInteriorStoreroom1", true, 175, 12, 11, [5061, 5062, 5063, 5064, 5065, 5066], "0a1b2c3d") });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingContainer) {
                 Route = new JournalHousingContainer("HousingInteriorStoreroom2", false, 175, 12, 11, [5061], "0a1b2c3d") });
+            // 0.0.129.5: a container the client does not hold.
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingContainer) {
+                Route = new JournalHousingContainer("HousingExteriorStoreroom", false, 0, 0, 0, [], "0a1b2c3d") { Absent = true } });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingContainer) {
                 Route = new JournalHousingContainer("Housing ward 12", true, 99999, -1, 3, [], "ward-12") });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingWindow) { Route = new JournalHousingWindow("HousingGoods", "setup") });
@@ -267,14 +270,23 @@ await Case("T18 no secrets in the journal or the export", async () => {
                 items = new[] { new { itemId = 5061, quantity = 99, location = "SaddleBag1" } },
                 observedLocations = new[] { "Inventory1", "SaddleBag1", "player@example.com" },
                 carriedLocations = new[] { "PremiumSaddleBag1" },
-                unobservedLocations = new object[] { "SaddleBag2", 7, "Bearer zz9xy8wv7" } }));
+                unobservedLocations = new object[] { "SaddleBag2", 7, "Bearer zz9xy8wv7" },
+                // 0.0.129.5: carried read times; a non-time, a number and an unsafe name never reach the log.
+                carriedObservedAt = new Dictionary<string, object> { ["PremiumSaddleBag1"] = new DateTime(2026, 12, 13, 18, 10, 30, 123, DateTimeKind.Utc),
+                    ["SaddleBag2"] = "yesterday", ["SaddleBag1"] = 7, ["player@example.com"] = new DateTime(2026, 12, 13, 1, 2, 3, DateTimeKind.Utc) } }));
             Check(Journal.InventoryLocations(inventoryPayload) is { } read && read.Observed.Length == 3 && read.Carried.Length == 1 && read.Unobserved.Length == 2,
                 "inventory locations read from the payload (string entries only)");
+            Check(Journal.InventoryLocations(inventoryPayload) is { CarriedAt: [("PremiumSaddleBag1", var premiumAt), ("player@example.com", _)] }
+                && premiumAt == new DateTime(2026, 12, 13, 18, 10, 30, 123, DateTimeKind.Utc), "carried read times read from the payload (time strings only)");
             Check(Journal.InventoryLocations(Encoding.UTF8.GetBytes("{\"items\":[]}")) is null && Journal.InventoryLocations(Encoding.UTF8.GetBytes("not json")) is null
                 && Journal.InventoryLocations(Encoding.UTF8.GetBytes("[1]")) is null, "no location lists or not JSON: no line");
             journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Inventory, JournalEvent.InventoryLocations) { Route = Journal.InventoryLocations(inventoryPayload) });
             journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Inventory, JournalEvent.InventoryLocations) {
                 Route = new JournalInventoryLocations([.. Enumerable.Range(0, 80).Select(i => "Inventory" + i)], [], []) });
+            // Testing 0.0.129.5 (#1321): a where lookup: ids, section words and numbers; free text becomes fixed words.
+            journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Inventory, JournalEvent.ItemOrderWhere) {
+                Route = new JournalItemOrderWhere([5333], [("inventory", "ok"), ("saddlebag", "count"), ("player@example.com", "Bearer zz9xy8wv7")],
+                    [("inventory", "Inventory2", 12, 2, 3, 4), ("retainer", "player@example.com", 3, null, null, null)]) });
             zipPath = journal.Export(dir, new JournalHeader("1.0.31.20", "Stable", DateTime.UtcNow, "player@example.com", "Bearer zz9xy8wv7"));
         }
         using var zip = ZipFile.OpenRead(zipPath);
@@ -317,6 +329,8 @@ await Case("T18 no secrets in the journal or the export", async () => {
             "housing free text must become fixed words; a bad token and error dropped; containers clamped");
         Check(text.Contains("\"c\":\"housing\",\"e\":\"container\",\"cont\":\"HousingInteriorStoreroom1\",\"house\":\"0a1b2c3d\",\"loaded\":true,\"size\":175,\"used\":12,\"known\":11,\"items\":[5061,5062,5063,5064,5065]}"),
             "housing container line missing (5 sample items)");
+        Check(text.Contains("\"c\":\"housing\",\"e\":\"container\",\"cont\":\"HousingExteriorStoreroom\",\"house\":\"0a1b2c3d\",\"loaded\":false,\"absent\":true}"),
+            "housing: an absent container is written as absent, with no counts");
         Check(text.Contains("\"c\":\"housing\",\"e\":\"container\",\"cont\":\"HousingInteriorStoreroom2\",\"house\":\"0a1b2c3d\",\"loaded\":false}"),
             "housing container not loaded: no counts, never empty");
         Check(text.Contains("\"c\":\"housing\",\"e\":\"container\",\"cont\":\"other\",\"loaded\":true,\"size\":9999,\"used\":0,\"known\":3,\"items\":[]}"),
@@ -324,7 +338,10 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(text.Contains("\"c\":\"housing\",\"e\":\"window\",\"addon\":\"HousingGoods\",\"when\":\"setup\"}")
             && text.Contains("\"c\":\"housing\",\"e\":\"window\",\"addon\":\"other\",\"when\":\"other\"}"), "housing window lines (free text becomes fixed words)");
         Check(!Regex.IsMatch(text, "ward|plot|Mist|\"world\"|\"room\":[^t]", RegexOptions.IgnoreCase), "housing: no ward, plot, district, world or room number");
-        Check(text.Contains("\"c\":\"inventory\",\"e\":\"locations\",\"seen\":[\"Inventory1\",\"SaddleBag1\",\"other\"],\"carried\":[\"PremiumSaddleBag1\"],\"unseen\":[\"SaddleBag2\",\"other\"]}"),
+        Check(text.Contains("\"c\":\"inventory\",\"e\":\"where\",\"items\":[5333],\"grids\":{\"inventory\":\"ok\",\"saddlebag\":\"count\",\"other\":\"other\"},"
+            + "\"at\":[{\"sec\":\"inventory\",\"cont\":\"Inventory2\",\"slot\":12,\"tab\":2,\"row\":3,\"col\":4},{\"sec\":\"retainer\",\"cont\":\"other\",\"slot\":3}]}"),
+            "item order where line (ids and numbers; free text becomes other)");
+        Check(text.Contains("\"c\":\"inventory\",\"e\":\"locations\",\"seen\":[\"Inventory1\",\"SaddleBag1\",\"other\"],\"carried\":[\"PremiumSaddleBag1\"],\"unseen\":[\"SaddleBag2\",\"other\"],\"carriedAt\":{\"PremiumSaddleBag1\":\"2026-12-13T18:10:30Z\"}}"),
             "inventory locations line missing (names only; free text becomes other)");
         Check(text.Contains("\"c\":\"inventory\",\"e\":\"locations\",\"seen\":[" + string.Join(",", Enumerable.Range(0, 64).Select(i => "\"Inventory" + i + "\"")) + "],\"carried\":[],\"unseen\":[]}"),
             "inventory locations: at most 64 names a list");

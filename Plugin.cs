@@ -376,6 +376,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         dashboardLocal = new DashboardLocalView(pluginInterface, commands, framework, clientState, dataManager,
             gameGui, marketConditions, addonLifecycle, configuration.DashboardFacts, () => { RequestConfigurationSave(); FlushConfigurationSave(); });
         housingStorageLocal = new HousingStorageLocal(framework, clientState, dataManager, addonLifecycle, ReportHousing, ReportHousingWindow);
+        WatchSaddlebagOpen(addonLifecycle);
 #endif
         travelLocal = new TravelContextLocalView(pluginInterface,clientState,objects,travelPlayerState,dataManager,gameGui,marketConditions);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -420,6 +421,10 @@ public sealed partial class Plugin : IDalamudPlugin {
             publicUi.ShowPairing();
         }
         else if (arguments.Trim().Equals("sync", StringComparison.OrdinalIgnoreCase)) _ = SyncAsync();
+#if GILLIONS_TEST_BUILD
+        // Testing 0.0.129.5 (Forgejo #1321 item 2, the owner check): where the game shows each stack of an item.
+        else if (arguments.TrimStart().StartsWith("where ", StringComparison.OrdinalIgnoreCase)) ItemOrderWhere(arguments.TrimStart()[6..].Trim());
+#endif
         else publicUi.ShowMain();
         settingsVisible = publicUi.Visible;
     }
@@ -2094,16 +2099,25 @@ public sealed partial class Plugin : IDalamudPlugin {
     private GameSnapshot[] CollectScopes(OwnedCharacterState state, string[] scopes, bool background, List<string> withheld, NativeRowBudget budget) {
         state.InventoryContainers ??= new(StringComparer.Ordinal);
         var stamp = CarriedStamp(state.InventoryContainers);
+        state.InventoryContainerReadTimes ??= new(StringComparer.Ordinal);
+        var readStamp = ReadTimeStamp(state.InventoryContainerReadTimes);
         var withheldBefore = withheld.Count;
         var snapshots = DirectGameSnapshotCollector.Collect(pluginInterface, clientState, objects, dataManager, unlockState,
-            state.RetainerGilBalances, state.RetainerState, scopes, state.InventoryContainers, withheld, budget).ToArray();
+            state.RetainerGilBalances, state.RetainerState, scopes, state.InventoryContainers, withheld, budget, state.InventoryContainerReadTimes).ToArray();
         if (CarriedStamp(state.InventoryContainers) != stamp) RequestConfigurationSave();
+        // 0.0.129.5: only a saddlebag's read time moved: a timestamp-only checkpoint (at most one per FreshnessInterval).
+        else if (ReadTimeStamp(state.InventoryContainerReadTimes) != readStamp) savePolicy.Refresh();
         if (!background && withheld.Count == withheldBefore && scopes.Contains("shared_fates", StringComparer.Ordinal)) RecordDiagnostic(SharedFateCollector.LastAttemptDiagnostic);
         return snapshots;
     }
     private static int CarriedStamp(Dictionary<string, InventoryContainerObservation> store) {
         var stamp = new HashCode();
         foreach (var pair in store.OrderBy(entry => entry.Key, StringComparer.Ordinal)) { stamp.Add(pair.Key); stamp.Add(pair.Value?.ObservedAtUtc); }
+        return stamp.ToHashCode();
+    }
+    private static int ReadTimeStamp(Dictionary<string, DateTime> readTimes) {
+        var stamp = new HashCode();
+        foreach (var pair in readTimes.OrderBy(entry => entry.Key, StringComparer.Ordinal)) { stamp.Add(pair.Key); stamp.Add(pair.Value); }
         return stamp.ToHashCode();
     }
     // Framework thread only. A presence response that names sync_status_v1 lets this session send the section report.
@@ -3259,6 +3273,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         beastmasterLocal.Dispose();
         dashboardLocal.Dispose();
+        UnwatchSaddlebagOpen();
         housingStorageLocal.Dispose();
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD

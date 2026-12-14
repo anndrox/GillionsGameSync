@@ -85,7 +85,10 @@ GillionsGameSync.InventoryObservationPolicy	static fields: String[],String,Int32
 GillionsGameSync.InventoryObservationPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.InventoryUploadSchedule	static fields: TimeSpan
 GillionsGameSync.ItemLinkRequestProcessor	static fields: TimeSpan,Int32
+GillionsGameSync.ItemOrderLocal+<>c	static fields: <>c,Func`2 (0.0.129.5 lambda cache; reads nothing)
+GillionsGameSync.ItemOrderPolicy	static fields: ItemOrderSection,ItemOrderSection[],String[] (0.0.129.5 fixed bag layouts and words)
 GillionsGameSync.Journal	static fields: Regex
+GillionsGameSync.Journal+<>c	static fields: <>c,Func`2 (0.0.129.5 lambda cache; reads nothing)
 GillionsGameSync.JournalHeader	static fields: Regex
 GillionsGameSync.MapFlagPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.MarketContributionSource+<>c	static fields: <>c,Func`1,Func`2

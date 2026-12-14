@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Testing 0.0.129.5 (Forgejo #1321 item 1): the item order policy (display map, fail-closed checks, payload fields); no game or Dalamud types. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NuGetAudit>false</NuGetAudit>
+    <DefineConstants>$(DefineConstants);GILLIONS_ITEMORDER_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../ItemOrder.cs" Link="ItemOrder.cs" />
+    <Compile Include="../../NativeObservationPolicy.cs" Link="NativeObservationPolicy.cs" />
+  </ItemGroup>
+</Project>
