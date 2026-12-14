@@ -1148,6 +1148,21 @@ Case("A2 the owner's cases: Gelato and Syricta flag an area anchor, the Site's p
         "a leg flags the same area anchor");
 });
 
+Case("A5 the owner's case of 12-14: Naked Yumemi in The Ruby Sea flags the area nearest the player, the Site's point off the map", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    var yumemi = file.Targets[419];
+    var areas = HuntSpawnArea.Areas(yumemi.Points).Select(a => (a.Anchor.X, a.Anchor.Y, a.Count)).ToArray();
+    Check(yumemi.MapId == 371 && areas.SequenceEqual([(24.6, 26.3, 3), (21.0, 25.8, 2), (14.8, 13.8, 2)]), "three areas: south 3 points, south-west 2, north 2");
+    Check(HuntSpawnArea.Choose(yumemi.Points, null) == new RoutePoint(24.6, 26.3), "off the map: the Site's point, the one My Hunts showed (X 24.6 Y 26.3)");
+    // The owner's screenshot: at X 24.3 Y 11.4, near Rasen Kaikyo. The 0.0.129.5 build flagged the nearest raw point (15.3, 14.9).
+    Check(HuntSpawnArea.Choose(yumemi.Points, new(24.3, 11.4)) == new RoutePoint(14.8, 13.8), "from Rasen Kaikyo: the north area's anchor");
+    Check(HuntSpawnArea.Choose(yumemi.Points, new(21, 24)) == new RoutePoint(21, 25.8) && HuntSpawnArea.Choose(yumemi.Points, new(25, 30)) == new RoutePoint(24.6, 26.3),
+        "from the south: the nearer southern area");
+    var leg = new RouteLeg(new RouteStop("k", 419, "Naked Yumemi", "z", 613, 371, yumemi.Points, false), 0, null, RouteFare.Unknown, null, 0);
+    Check(leg.FlagPoint(371, new(24.3, 11.4)) == new RoutePoint(14.8, 13.8) && leg.FlagPoint(0, new(24.3, 11.4)) == new RoutePoint(24.6, 26.3),
+        "a leg flags the nearest area on its map, the Site's point from another map");
+});
+
 Case("A3 spawn areas: link 1.5, medoid anchor, Site order; invalid points dropped", () => {
     Check(HuntSpawnArea.Choose([], null) is null && HuntSpawnArea.Choose([new(double.NaN, 3)], null) is null, "no valid point: no area");
     var areas = HuntSpawnArea.Areas([new(10, 10), new(11.5, 10), new(13, 10), new(30, 30), new(30, 31), new(10, 10)]);
