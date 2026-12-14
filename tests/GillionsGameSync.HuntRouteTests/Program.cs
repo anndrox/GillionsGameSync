@@ -80,7 +80,7 @@ Case("S2 a malformed spawn file is refused whole", () => {
         """{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4,1]]},"fates":{}}""",
         """{"schemaVersion":1,"targets":{"1":[0,[13.5,25.4]]},"fates":{}}""",
         """{"schemaVersion":1,"targets":{"1":[53,[0.5,25.4]]},"fates":{}}""",
-        """{"schemaVersion":1,"targets":{"1":[53,[13.5,43]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,44.2]]},"fates":{}}""", // #1382: past 1 + 41 x 100 / 95, the widest map
         """{"schemaVersion":1,"targets":{"01":[53,[13.5,25.4]]},"fates":{}}""",
         """{"schemaVersion":1,"targets":{"0":[53,[13.5,25.4]]},"fates":{}}""",
         """{"schemaVersion":1,"targets":{"1":[53,[13.5,"25.4"]]},"fates":{}}""",
@@ -88,6 +88,9 @@ Case("S2 a malformed spawn file is refused whole", () => {
         """{"schemaVersion":1,"targets":{},"fates":{}}""",
     ];
     foreach (var text in bad) Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes(text)) is null, "accepted: " + text);
+    // #1382: a Heavensward (scale 95) map runs to 44.2, so 44.1 is a real coordinate and the file keeps it.
+    Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion":1,"targets":{"1":[211,[13.5,44.1]]},"fates":{}}""")) is not null,
+        "a scale-95 coordinate past 42 refused");
     Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4]]},"fates":{"5":[20,14.4,6.8]}}""")) is not null, "minimal file");
 });
 
@@ -286,15 +289,17 @@ Case("P8 a zero budget still returns a full route", () => {
     Check(plan.Legs.Length == 20 && !plan.Exact, "greedy fallback, not exact");
 });
 
-Case("P9 targets with no spawn points route by zone and flag the entry aetheryte; others flag the nearest point", () => {
+Case("P9 targets with no spawn points route by zone and flag the entry aetheryte; others flag a spawn area (#1382)", () => {
     var plan = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("none", 12), Stop("pts", 12, (30, 30), (12, 12), (20, 20))]));
     var none = plan.Legs.Single(leg => leg.Stop.Key == "none");
     var pts = plan.Legs.Single(leg => leg.Stop.Key == "pts");
     Check(plan.Legs[0].Stop.Key == "none" && none.FlagPoint(0, null) == new RoutePoint(10, 10), "no points: entry aetheryte");
-    Check(pts.FlagPoint(112, new(29, 29)) == new RoutePoint(30, 30), "on the map: nearest the player");
-    Check(pts.FlagPoint(999, new(29, 29)) == new RoutePoint(20, 20), "elsewhere: the middle of the points (no entry on this leg)");
-    var first = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("pts", 12, (30, 30), (12, 12), (20, 20))])).Legs[0];
-    Check(first.Entry?.Id == 3 && first.FlagPoint(999, new(29, 29)) == new RoutePoint(12, 12), "elsewhere: nearest the entry aetheryte");
+    Check(pts.FlagPoint(112, new(29, 29)) == new RoutePoint(30, 30), "on the map: the area nearest the player");
+    Check(pts.FlagPoint(999, new(29, 29)) == new RoutePoint(12, 12), "elsewhere: the Site's first area (three one-point areas: lowest X)");
+    // #1382: off the map the entry aetheryte no longer picks the point; the area with the most points does, as on the Site.
+    var first = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("pts", 12, (30, 30), (12, 12), (29, 29.5), (29.5, 30.5), (13, 12))])).Legs[0];
+    Check(first.Entry?.Id == 3 && first.FlagPoint(999, new(11, 11)) == new RoutePoint(29.5, 30.5), "elsewhere: the area with the most points, not the one nearest the entry");
+    Check(first.FlagPoint(112, new(11, 11)) == new RoutePoint(12, 12), "on the map: the area whose anchor is nearest the player");
     // Reviewer C1: "Here" and later legs in a zone have no Entry; a pointless stop still flags the zone's aetheryte.
     var here = HuntRoutePlanner.Plan(Input(new(12, 112, new(30, 30)), [Stop("none", 12)])).Legs[0];
     Check(here.Fare == RouteFare.Here && here.Entry is null && here.FlagPoint(112, new(30, 30)) == new RoutePoint(10, 10), "Here: the zone's aetheryte");
@@ -1100,13 +1105,69 @@ Case("B1 a bill target's own points: its FATE area on the bill's map, else its s
     Check(HuntBillSpawn.Points(null, 1, 53, 0).Points.Length == 0, "no spawn file: none");
 });
 
-Case("B2 which spawn point: nearest the player on that map, else the middle (Medoid); a FATE target its area", () => {
+Case("B2 which spawn point: the area nearest the player on that map, else the Site's first area (#1382); a FATE target its area", () => {
     Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, new(29, 29)) == new RoutePoint(30, 30), "nearest the player");
     Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, new(11, 9)) == new RoutePoint(10, 10), "nearest the player, other end");
-    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 54, new(29, 29)) == new RoutePoint(20, 20), "on another map: the middle");
-    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, null) == new RoutePoint(20, 20), "no position: the middle");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 54, new(29, 29)) == new RoutePoint(10, 10), "on another map: the Site's first area (one-point areas: lowest X)");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, null) == new RoutePoint(10, 10), "no position: the Site's first area");
     Check(HuntBillSpawn.Point(billSpawns, 1, 53, 7, 53, new(29, 29)) == new RoutePoint(12, 12), "the FATE area");
     Check(HuntBillSpawn.Point(billSpawns, 3, 53, 0, 53, new(29, 29)) is null, "no points: no flag (the row draws none)");
+});
+
+// ---- #1382 (owner 12-14, PP ruling 12-14): the game's flag and the website's point come from the Site's one rule.
+var areaVectors = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "tests", "GillionsGameSync.HuntRouteTests", "hunt-area-vectors-v1.json"))).RootElement;
+
+Case("A1 every target in the shipped file: the plugin's spawn areas equal the Site's own code's (hunt-area-vectors-v1.json)", () => {
+    var source = areaVectors.GetProperty("source");
+    Check(source.GetProperty("spawnFileSha256").GetString() == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(spawnBytes)).ToLowerInvariant(),
+        "the vectors were made from another spawn file: run scripts/make-hunt-area-vectors.mjs again");
+    Check(source.GetProperty("model").GetString() == "hunt-primary-radius-v2", "another Site area model");
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    int areas = 0;
+    foreach (var (id, target) in file.Targets) {
+        var expected = areaVectors.GetProperty("targets").GetProperty(id.ToString(System.Globalization.CultureInfo.InvariantCulture)).EnumerateArray()
+            .Select(a => (a[0].GetDouble(), a[1].GetDouble(), a[2].GetInt32())).ToArray();
+        var actual = HuntSpawnArea.Areas(target.Points).Select(a => (a.Anchor.X, a.Anchor.Y, a.Count)).ToArray();
+        Check(actual.SequenceEqual(expected), $"target {id}: {string.Join(" ", actual)} vs the Site's {string.Join(" ", expected)}");
+        areas += actual.Length;
+    }
+    Check(file.Targets.Count == 722 && areaVectors.GetProperty("targets").EnumerateObject().Count() == 722 && areas == 2921, $"722 targets, {areas} areas");
+});
+
+Case("A2 the owner's cases: Gelato and Syricta flag an area anchor, the Site's point off the map", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    var gelato = file.Targets[283];
+    Check(gelato.MapId == 211 && HuntSpawnArea.Choose(gelato.Points, null) == new RoutePoint(18.2, 9.1), "Gelato off the map: the Site's Twinpools point");
+    // Arriving at Falcon's Nest (31.9, 36.54): the nearest anchor, never the lone raw point (11.4, 19.2) the 0.0.129.5 build flagged.
+    Check(HuntSpawnArea.Choose(gelato.Points, new(31.9, 36.54)) == new RoutePoint(11.2, 17.2), "Gelato from Falcon's Nest: the west area's anchor");
+    Check(HuntSpawnArea.Choose(gelato.Points, new(19, 9)) == new RoutePoint(18.2, 9.1), "Gelato in the north: the Twinpools area");
+    var syricta = file.Targets[368];
+    Check(syricta.MapId == 212 && HuntSpawnArea.Choose(syricta.Points, null) == new RoutePoint(19.2, 12.1), "Syricta off the map: the Site's point");
+    var leg = new RouteLeg(new RouteStop("k", 368, "Syricta", "z", 398, 212, syricta.Points, false), 0, null, RouteFare.Unknown, null, 0);
+    Check(leg.FlagPoint(212, new(19.5, 12)) == new RoutePoint(19.2, 12.1) && leg.FlagPoint(0, new(19.5, 12)) == new RoutePoint(19.2, 12.1),
+        "a leg flags the same area anchor");
+});
+
+Case("A3 spawn areas: link 1.5, medoid anchor, Site order; invalid points dropped", () => {
+    Check(HuntSpawnArea.Choose([], null) is null && HuntSpawnArea.Choose([new(double.NaN, 3)], null) is null, "no valid point: no area");
+    var areas = HuntSpawnArea.Areas([new(10, 10), new(11.5, 10), new(13, 10), new(30, 30), new(30, 31), new(10, 10)]);
+    Check(areas.Length == 2 && areas[0] == new HuntSpawnArea.Area(new(11.5, 10), 3, 1.5) && areas[1].Count == 2 && areas[1].Anchor == new RoutePoint(30, 30),
+        "a chain at exactly 1.5 is one area, its anchor the middle point; a duplicate counts once; most points first");
+    Check(HuntSpawnArea.Areas([new(10, 10), new(11.51, 10)]).Length == 2, "past 1.5: two areas");
+    var tie = HuntSpawnArea.Areas([new(20, 20), new(21, 20), new(5, 5), new(5, 5.2)]);
+    Check(tie[0].Anchor == new RoutePoint(5, 5) && tie[1].Anchor == new RoutePoint(20, 20), "equal counts: the more compact area, then the lower X");
+    Check(HuntSpawnArea.Choose([new(20, 20), new(5, 5)], new(12.5, 12.5)) == new RoutePoint(5, 5), "equal distance: the Site's order wins");
+});
+
+Case("A4 a map coordinate's range follows its map's SizeFactor (1 to 1 + 41 x 100 / SizeFactor)", () => {
+    Check(HuntSpawnFile.MaximumCoordinate(100) == 42 && Math.Abs(HuntSpawnFile.MaximumCoordinate(95) - 44.157894736842) < 1e-9
+        && Math.Abs(HuntSpawnFile.MaximumCoordinate(200) - 21.5) < 1e-12, "maxima 42, 44.2, 21.5");
+    Check(HuntSpawnFile.MapCoordinate(new(44.1, 1), 95) && !HuntSpawnFile.MapCoordinate(new(44.1, 1), 100), "44.1: a scale-95 map only");
+    Check(HuntSpawnFile.MapCoordinate(new(42, 42), 100) && !HuntSpawnFile.MapCoordinate(new(42.01, 2), 100) && !HuntSpawnFile.MapCoordinate(new(2, 21.6), 200),
+        "42 at scale 100; 21.5 at scale 200");
+    Check(!HuntSpawnFile.MapCoordinate(new(0.99, 2), 100) && !HuntSpawnFile.MapCoordinate(new(2, 2), 0) && !HuntSpawnFile.MapCoordinate(new(double.NaN, 2), 100),
+        "below 1, no SizeFactor, not a number");
+    Check(HuntSpawnFile.MapCoordinate(new(44.1, 3)) && !HuntSpawnFile.MapCoordinate(new(44.2, 3)), "with no map: the widest game map (scale 95)");
 });
 
 Case("B3 every target and hunt FATE in the shipped file: the bill point is the point \"Flag next\" picks with no entry aetheryte", () => {

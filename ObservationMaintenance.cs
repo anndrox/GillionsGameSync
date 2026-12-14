@@ -22,9 +22,10 @@ public sealed class ObservationSavePolicy {
 
 // Inventory changes arrive in bursts while gathering or crafting. Upload at
 // most once per window, and never later than one window after the first unsent
-// change, so the website stays within about ten seconds of the game.
+// change, so the website stays within about three seconds of the game
+// (#1360, PP 12-13: 10 s became 3 s; the 1.5 s settle stays).
 public sealed class InventoryUploadSchedule {
-    public static readonly TimeSpan Window = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan Window = TimeSpan.FromSeconds(3);
     private DateTime lastDispatch = DateTime.MinValue, pendingSince = DateTime.MaxValue;
     public DateTime Due { get; private set; } = DateTime.MaxValue;
     public void Changed(DateTime now, TimeSpan settle) {

@@ -235,7 +235,7 @@ public sealed partial class Plugin {
     };
 
     // Framework thread, every frame while routing is on. Leaving the target's zone after reaching it releases it.
-    // A flag is placed once when the target changes and once more on arrival on its map (at the spawn point nearest you).
+    // A flag is placed once when the target changes and once more on arrival on its map (at the spawn area nearest you).
     private void FollowHuntRoute() {
         if (HuntRouteBetweenAreas || !clientState.IsLoggedIn) return;
         // 0.0.127: the click's latch follows the followed target first. A pin the plan has not reached yet waits for it:
@@ -260,7 +260,10 @@ public sealed partial class Plugin {
         var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, huntRouteAnnounce, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);
         if (flag == HuntFollowFlag.None) return;
         if (FlagHuntRouteLeg(current) == HuntFlagResult.Placed)
-            chatGui.Print(flag == HuntFollowFlag.Arrival ? $"{current.Stop.Name}: nearest spawn point marked on your map." : $"Next Hunt target {current.Stop.Name} marked on your map.", "Gillions");
+            chatGui.Print(flag == HuntFollowFlag.Arrival ? $"{current.Stop.Name}: spawn area marked on your map." : $"Next Hunt target {current.Stop.Name} marked on your map.", "Gillions");
+        // #1382: on arrival the area nearest you may differ from the one reported before; an unchanged point is not re-sent
+        // (the report's signature holds the point).
+        if (flag == HuntFollowFlag.Arrival) QueueHuntRouteReport(HuntRouteReason.Zone);
     }
 
     // 0.0.127 (design v9.1 section 2): a row click while Gillions follows, on the Hunts page or the overlay. Framework
@@ -483,7 +486,7 @@ public sealed partial class Plugin {
         if (capture.Position is { } position && maps.GetRowOrDefault(capture.Map) is { SizeFactor: > 0 } here
             && here.TerritoryType.RowId == capture.Territory) {
             var mapped = MapUtil.WorldToMap(new Vector2(position.X, position.Z), here);
-            if (HuntSpawnFile.MapCoordinate(new(mapped.X, mapped.Y))) start = new(mapped.X, mapped.Y);
+            if (HuntSpawnFile.MapCoordinate(new(mapped.X, mapped.Y), here.SizeFactor)) start = new(mapped.X, mapped.Y);
         }
         return new(new(capture.Territory, capture.Map, start), [.. stops], geography.Aetherytes, geography.Fares,
             capture.FreeAetheryte, capture.Favoured.ToHashSet(), capture.Quotes, regionNames);
@@ -540,19 +543,27 @@ public sealed partial class Plugin {
         _ => "Teleport, no price estimate for this zone.",
     };
 
-    // Framework thread. The leg's own point: the spawn point nearest you on its map, else nearest its entry aetheryte, else the
-    // middle; a target with no points gets the zone's aetheryte. Null when there is none (noPoint is then the line to print).
+    // Framework thread. The leg's own point (RouteLeg.FlagPoint): the spawn area nearest you on its map, else the area with the
+    // most points (#1382); a target with no points gets the zone's aetheryte. Checked against the map's own coordinate range. Null when there is none (noPoint is then the line to print).
     private MapLinkPayload? HuntRouteLegLink(RouteLeg leg, out string noPoint) {
         noPoint = $"{leg.Stop.Name}: no known spawn point or aetheryte in {leg.Stop.Zone}. Search the zone.";
         var map = dataManager.GetExcelSheet<Map>().GetRowOrDefault(leg.Stop.MapId);
         if (!clientState.IsLoggedIn || map is not { SizeFactor: > 0 } || map.Value.TerritoryType.RowId != leg.Stop.TerritoryId) return null;
+        if (HuntRouteLegPoint(leg) is not { } point || !HuntSpawnFile.MapCoordinate(point, map.Value.SizeFactor)) return null;
+        return new MapLinkPayload(leg.Stop.TerritoryId, leg.Stop.MapId, (float)point.X, (float)point.Y);
+    }
+
+    // Framework thread. The point the game flags for a leg (RouteLeg.FlagPoint with the player's map position when on the
+    // leg's map). #1382: the route report sends this same point, so the website shows the area the game flags.
+    private RoutePoint? HuntRouteLegPoint(RouteLeg leg) {
         RoutePoint? player = null;
-        if (clientState.MapId == leg.Stop.MapId && objects.LocalPlayer?.Position is { } position && float.IsFinite(position.X) && float.IsFinite(position.Z)) {
-            var mapped = MapUtil.WorldToMap(new Vector2(position.X, position.Z), map.Value);
+        if (clientState.IsLoggedIn && clientState.MapId == leg.Stop.MapId
+            && dataManager.GetExcelSheet<Map>().GetRowOrDefault(leg.Stop.MapId) is { SizeFactor: > 0 } map
+            && objects.LocalPlayer?.Position is { } position && float.IsFinite(position.X) && float.IsFinite(position.Z)) {
+            var mapped = MapUtil.WorldToMap(new Vector2(position.X, position.Z), map);
             player = new(mapped.X, mapped.Y);
         }
-        if (leg.FlagPoint(clientState.MapId, player) is not { } point || !HuntSpawnFile.MapCoordinate(point)) return null;
-        return new MapLinkPayload(leg.Stop.TerritoryId, leg.Stop.MapId, (float)point.X, (float)point.Y);
+        return leg.FlagPoint(clientState.MapId, player);
     }
 
     // 0.0.127.1: the shipped spawn file, once the route geography is built (the Hunts page or overlay asks for it).
@@ -571,7 +582,8 @@ public sealed partial class Plugin {
             var mapped = MapUtil.WorldToMap(new Vector2(position.X, position.Z), map.Value);
             player = new(mapped.X, mapped.Y);
         }
-        if (HuntBillSpawn.Point(HuntSpawns, targetId, mapId, fateId, clientState.MapId, player) is not { } point) return null;
+        if (HuntBillSpawn.Point(HuntSpawns, targetId, mapId, fateId, clientState.MapId, player) is not { } point
+            || !HuntSpawnFile.MapCoordinate(point, map.Value.SizeFactor)) return null;
         return new MapLinkPayload(map.Value.TerritoryType.RowId, mapId, (float)point.X, (float)point.Y);
     }
 

@@ -1,7 +1,8 @@
 using GillionsGameSync;
 
 // Synthetic event timing: inventory bursts while gathering are coalesced to at
-// most one upload per 10 s, and no change waits longer than 10 s to upload.
+// most one upload per 3 s, and no change waits longer than 3 s to upload
+// (#1360, PP 12-13: the window was 10 s; the 1.5 s settle stays).
 internal static class InventoryUploadScheduleTests {
     internal static void Run() {
         var checks = 0;
@@ -9,6 +10,7 @@ internal static class InventoryUploadScheduleTests {
         var settle = TimeSpan.FromMilliseconds(1500);
         var t0 = new DateTime(2026, 10, 24, 12, 0, 0, DateTimeKind.Utc);
 
+        Check(InventoryUploadSchedule.Window == TimeSpan.FromSeconds(3), "#1360: the window is 3 s");
         var single = new InventoryUploadSchedule();
         Check(!single.TryDispatch(t0), "nothing pending uploads nothing");
         single.Changed(t0, settle);
@@ -27,11 +29,11 @@ internal static class InventoryUploadScheduleTests {
                 firstUnsent = DateTime.MaxValue;
             }
         }
-        Check(uploads.Zip(uploads.Skip(1)).All(pair => pair.Second - pair.First >= InventoryUploadSchedule.Window), "at most one upload per 10 s window");
+        Check(uploads.Zip(uploads.Skip(1)).All(pair => pair.Second - pair.First >= InventoryUploadSchedule.Window), "at most one upload per 3 s window");
         Check(worstDelay <= InventoryUploadSchedule.Window + TimeSpan.FromMilliseconds(100), "no change waits longer than the window (" + worstDelay + ")");
-        Check(uploads.Count is >= 6 and <= 8 && uploads[^1] >= t0.AddSeconds(60), "31 changes in 60 s become about 7 uploads, the last one covering the final change (" + uploads.Count + ")");
+        Check(uploads.Count is >= 15 and <= 17 && uploads[^1] >= t0.AddSeconds(60), "31 changes in 60 s become about 16 uploads, the last one covering the final change (" + uploads.Count + ")");
 
-        // A fast burst (every 500 ms) never settles, so only the 10 s cap uploads it.
+        // A fast burst (every 500 ms) never settles, so only the 3 s cap uploads it.
         var fast = new InventoryUploadSchedule(); var fastUploads = new List<DateTime>();
         var fastFirstUnsent = DateTime.MaxValue; var fastWorst = TimeSpan.Zero;
         for (var ms = 0; ms <= 40000; ms += 100) {
@@ -44,10 +46,10 @@ internal static class InventoryUploadScheduleTests {
             }
         }
         var fastTrace = string.Join(",", fastUploads.Select(u => (u - t0).TotalSeconds));
-        Check(fastUploads[0] == t0.AddSeconds(10), "a change that never settles still uploads at the 10 s cap (" + fastTrace + ")");
+        Check(fastUploads[0] == t0.AddSeconds(3), "a change that never settles still uploads at the 3 s cap (" + fastTrace + ")");
         Check(fastWorst == InventoryUploadSchedule.Window && fastUploads.Zip(fastUploads.Skip(1)).All(pair => pair.Second - pair.First >= InventoryUploadSchedule.Window),
-            "the cap counts from the first unsent change; uploads stay at least 10 s apart (" + fastTrace + ")");
-        Check(fastUploads.Count == 3 && fastUploads[^1] <= t0.AddSeconds(40), "61 changes in 30 s become 3 uploads, the last covering the final change (" + fastTrace + ")");
+            "the cap counts from the first unsent change; uploads stay at least 3 s apart (" + fastTrace + ")");
+        Check(fastUploads.Count == 9 && fastUploads[^1] <= t0.AddSeconds(33), "61 changes in 30 s become 9 uploads, the last covering the final change (" + fastTrace + ")");
 
         // A retainer-listing change (250 ms settle) after an inventory change does not wait the longer settle.
         var listing = new InventoryUploadSchedule();
@@ -76,6 +78,6 @@ internal static class InventoryUploadScheduleTests {
         Check(quiet.Due == t0.AddSeconds(30) + settle, "a change long after the last upload uploads after the normal settle");
         quiet.Reset();
         Check(quiet.Due == DateTime.MaxValue && !quiet.TryDispatch(t0.AddMinutes(5)), "a session reset drops pending uploads");
-        Console.WriteLine($"Inventory upload coalescing (10 s window, 10 s worst delay) PASS: {checks}");
+        Console.WriteLine($"Inventory upload coalescing (3 s window, 3 s worst delay) PASS: {checks}");
     }
 }

@@ -80,7 +80,7 @@ public sealed partial class Plugin {
         var first = plan.Legs.FirstOrDefault();
         long revision = HuntRouteReport.NextRevision(huntRouteRevision, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         var body = HuntRouteReport.Build(revision, reason, HuntRouteGameVersion(), plan,
-            first is not null && huntRouteFollower.Pinned == first.Stop.Key, huntRouteFollower.Skipped, first?.FlagPoint(0, null));
+            first is not null && huntRouteFollower.Pinned == first.Stop.Key, huntRouteFollower.Skipped, first is null ? null : HuntRouteLegPoint(first));
         if (body is null) {
             if (reason == HuntRouteReason.Contact) huntRouteHandBack.NoPlan();
             if (!huntRouteReportShapeLogged) {
