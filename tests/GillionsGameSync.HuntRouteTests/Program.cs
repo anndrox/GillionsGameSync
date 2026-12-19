@@ -675,6 +675,11 @@ Case("T6 a kill 45 s into a drop: the game still flags its route on the last dec
     var legacy = Authority(null, 0);
     Check(legacy.AutomaticHuntRouteFlags(true, true, kill) && !legacy.AutomaticHuntRouteFlags(false, true, kill)
         && !legacy.AutomaticHuntRouteFlags(true, false, kill), "legacy: the old setting decides; held only while the hand-back flags");
+    // 0.0.129.6 (PP 12-19, W8): an unclicked live sighting reads Allows("automaticHuntMaps") (PluginHuntAwareness.HuntSightingAllowed).
+    Check(!off.Allows("automaticHuntMaps", true, 1), "explicit OFF: clicks arrive (above) but no unclicked sighting");
+    Check(renewed.Allows("automaticHuntMaps", false, kill + 4) && !renewed.Allows("automaticHuntMaps", false, kill + 3 + 30_000)
+        && !on.Allows("automaticHuntMaps", false, drop), "explicit ON: allowed while the lease is fresh; lapsed or ended by an answer: none (fail closed)");
+    Check(legacy.Allows("automaticHuntMaps", true, 1) && !legacy.Allows("automaticHuntMaps", false, 1), "legacy: the setting decides");
     // 0.0.125 (PP ruling 2) and 0.0.126 (lost kills, Reviewer B1): the Hunt journal's queued line. Plugin.HuntJournalEnabled:
     // AllowsHeld("personalHunts", held: true) && (LocalRetentionEnabled || Explicit("personalHunts") || HoldAdmitted), where
     // HoldAdmitted is retention off with HeldCustody("personalHunts") set (HuntBills.cs). Held while the decision is valid,
@@ -1449,6 +1454,13 @@ Case("W7 a Site choice after the first presence counts as the site's hunts page;
     Check(!HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: true, allowed: false), "a sighting keeps its own rules");
     Check(HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: false, allowed: false), "an unasked website flag in town: dropped");
     Check(!HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: false, allowed: true), "in its zone or with a page open: shown");
+});
+
+Case("W8 a live sighting the member did not click shows only with automatic Hunt maps on (PP 12-19); a clicked one always", () => {
+    Check(HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: true, automaticAllowed: false), "an unclicked sighting with automatic off: dropped");
+    Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: true, automaticAllowed: true), "an unclicked sighting with automatic on: shown");
+    Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: true, sighting: true, automaticAllowed: false), "a clicked sighting with automatic off: shown");
+    Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: false, automaticAllowed: false), "not a sighting: the website flag rules decide");
 });
 
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");

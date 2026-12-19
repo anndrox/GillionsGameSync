@@ -1282,7 +1282,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     // 0.0.127 (design v9.1 section 2): the first plan flag for a stop the player just clicked shows no second
                     // map. 0.0.127.1 (owner 12-08; PP rulings 12-08, superseding the 0.0.123 Site agreement on next-target
                     // flags): while the game follows its route, no website flag is shown (a plan flag, or the Site's own
-                    // picker); the game flags its route itself. Awareness above still ran, and a live sighting is still shown,
+                    // picker); the game flags its route itself. Awareness above still ran, and a live sighting is still shown (0.0.129.6: if clicked, or with automatic Hunt maps on),
                     // and so is a flag the Site marks "source":"click". Its point is kept for the Hunts page, and the command
                     // counts as shown, so it is not retried.
                     bool clickTaken = HuntRouteClickTakes(r);
@@ -1292,6 +1292,14 @@ public sealed partial class Plugin : IDalamudPlugin {
                     // with a hunts page open (HuntFlagGate), like the game's own.
                     bool unasked = !clickTaken && !whileFollowing
                         && HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(r.ExplicitClick, sighting: exact is not null, HuntWebsiteFlagAllowed(r.MapId));
+                    // 0.0.129.6 (PP 12-19): a sighting the member did not click needs the automatic Hunt maps permission.
+                    if (exact is not null && !HuntSightingAllowed(r)) {
+                        RememberHuntTabMap(r, exact, commandClock);
+                        timing.MapFinished();
+                        RecordDiagnostic($"Hunt map: command {r.RequestId[..8]} not shown; a sighting not clicked on the website, and automatic Hunt maps are off (target ID {r.TargetId}).");
+                        log.Information("{Line}", $"Gillions Hunt map: sighting not shown, not clicked and automatic Hunt maps off (target ID {r.TargetId}).");
+                        return true;
+                    }
                     if (exact is null && (clickTaken || whileFollowing || unasked)) {
                         RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);
                         timing.MapFinished();

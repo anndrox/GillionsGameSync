@@ -1,5 +1,7 @@
 """0.0.129.6 (owner 12-16, Forgejo #1274 "Cheapest from here"): HuntRouteTests H14 and H15 must catch a follower that
 keeps a target dearer to reach than the fresh plan's first, and each condition of HuntRouteFollower.CheaperFromHere.
+PP 12-19: W8 must catch each condition of HuntRouteOwnFlags.DropsUnaskedSighting (an unclicked live sighting needs the
+automatic Hunt maps permission; a clicked one always shows).
 
 Copies HuntRouteTests, the sources it links and the data it reads to a temp folder, runs a CONTROL first (H14 and H15
 must pass; the only other failure allowed is the known P2 timing flake), then applies one mutation at a time, builds
@@ -17,6 +19,7 @@ root = Path(__file__).resolve().parents[1]
 project = 'GillionsGameSync.HuntRouteTests'
 H14 = 'H14 cheapest from here'
 H15 = 'H15 cheapest from here on the fixture'
+W8 = 'W8 a live sighting the member did not click'
 # A known base failure, also on 8e7e8b2: a planner time budget on a loaded runner. Nothing else may fail in CONTROL.
 TOLERATED = ('P2 (0.0.128.3) regions no longer go in blocks',)
 mutations = [
@@ -42,6 +45,18 @@ mutations = [
     ('an unknown kept fare is never beaten', 'HuntRoute.cs',
      '(held.Gil is not { } heldGil || gil < heldGil)', '(held.Gil is { } heldGil && gil < heldGil)',
      H14, 'a known fare beats an unknown one'),
+    ('an unclicked sighting shown with automatic off (fail open)', 'HuntRouteClick.cs',
+     'sighting && !explicitClick && !automaticAllowed;', 'false;',
+     W8, 'an unclicked sighting with automatic off: dropped'),
+    ('the click is ignored', 'HuntRouteClick.cs',
+     'sighting && !explicitClick && !automaticAllowed;', 'sighting && !automaticAllowed;',
+     W8, 'a clicked sighting with automatic off: shown'),
+    ('the permission is ignored', 'HuntRouteClick.cs',
+     'sighting && !explicitClick && !automaticAllowed;', 'sighting && !explicitClick;',
+     W8, 'an unclicked sighting with automatic on: shown'),
+    ('any unclicked flag is treated as a sighting', 'HuntRouteClick.cs',
+     'sighting && !explicitClick && !automaticAllowed;', '!explicitClick && !automaticAllowed;',
+     W8, 'not a sighting: the website flag rules decide'),
 ]
 
 
@@ -78,8 +93,8 @@ with tempfile.TemporaryDirectory(prefix='gillions-cheapest-first-mutation-') as 
     shutil.copy2(root / 'GillionsGameSync.csproj', base / 'GillionsGameSync.csproj')  # FindRoot's marker; not built
     fails, passes = run(tests)
     unexpected = [line for line in fails if not line.startswith(TOLERATED)]
-    if unexpected or not any(p.startswith(H14) for p in passes) or not any(p.startswith(H15) for p in passes):
-        raise SystemExit(f'CONTROL failed: {unexpected or "H14 or H15 did not pass"}; fix the suite before mutating.')
+    if unexpected or not all(any(p.startswith(case) for p in passes) for case in (H14, H15, W8)):
+        raise SystemExit(f'CONTROL failed: {unexpected or "H14, H15 or W8 did not pass"}; fix the suite before mutating.')
     print(f'CONTROL passed ({len(passes)} cases; tolerated: {[line[:40] for line in fails]}).')
     caught = 0
     for label, name, before, after, case, message in mutations:
@@ -98,4 +113,4 @@ with tempfile.TemporaryDirectory(prefix='gillions-cheapest-first-mutation-') as 
         print(f'Mutation caught: {label} -> {hit[0][:60]}...: {message}')
     if caught != len(mutations):
         raise SystemExit(f'{caught} of {len(mutations)} caught.')
-    print(f'Hunt cheapest-first mutation check PASS: {caught} of {len(mutations)} caught on the named check.')
+    print(f'Hunt cheapest-first and sighting mutation check PASS: {caught} of {len(mutations)} caught on the named check.')

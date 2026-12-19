@@ -120,6 +120,10 @@ public sealed partial class Plugin {
         return action;
     }
 
+    // 0.0.129.6 (PP 12-19): both sighting paths (the command, and a B rank seen later) ask this before flagging.
+    private bool HuntSightingAllowed(HuntMapRequest command) => !HuntRouteOwnFlags.DropsUnaskedSighting(command.ExplicitClick, sighting: true,
+        permissionAuthority.Allows("automaticHuntMaps", configuration.AutomaticallyShowHuntMap, Environment.TickCount64));
+
     private bool OpenExactHuntFlag(HuntMapRequest command, MapLinkPayload link) {
         var opened = huntMapGui.OpenMapWithMapLink(link);
         if (opened) chatGui.Print($"{HuntMonsterName.Display(command.TargetName)}: sighting marked on your map.", "Gillions");
@@ -237,7 +241,7 @@ public sealed partial class Plugin {
                 if (mark.Availability == HuntAvailability.Up) currentBRankSeenAt = BRankSightingTime(mark.Link, now);
                 if (mark.Link is not null && huntAwarenessClock is { } clock)
                     RememberHuntTabMap(command, mark.Link, clock);
-                if (!exactHuntFlag && !huntMapPollInFlight && mark.Link is not null) {
+                if (!exactHuntFlag && !huntMapPollInFlight && mark.Link is not null && HuntSightingAllowed(command)) {
                     exactHuntFlag = true;
                     OpenExactHuntFlag(command, mark.Link);
                 }
