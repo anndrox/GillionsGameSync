@@ -108,6 +108,24 @@ internal static class HuntRouteOwnFlags {
 //    the site's hunts page). Kept from 12-09: load and login place nothing, even standing on the target's map.
 // Otherwise the player's map is left alone: picking up bills, load, login and a new plan place nothing. Clicks flag
 // anywhere. Local only: zone and Game Sync parts never need the Site.
+// 0.0.129.6 (PP 12-19, option A): the last website flag dropped because it was not clicked and HuntFlagGate did not allow
+// it (for example the next target after an automatic defer). It is flagged once, as soon as the gate allows its map (a
+// zone change into it, or a hunts page opening), if it is still current. A newer command replaces it; a click, logout or
+// reset clears it. T is the plugin's command with its response clock; the plugin checks it is still current.
+internal sealed class HuntHeldWebsiteFlag<T> where T : class {
+    private T? held;
+    private uint mapId;
+    internal bool Holding => held is not null;
+    internal void Hold(T command, uint map) { held = command; mapId = map; }
+    internal void Clear() { held = null; mapId = 0; }
+    // The held command when `allowed` says its map may be flagged now, and it is then forgotten: at most one flag.
+    internal T? Release(System.Func<uint, bool> allowed) {
+        if (held is not { } command || !allowed(mapId)) return null;
+        Clear();
+        return command;
+    }
+}
+
 internal sealed class HuntFlagGate {
     private uint seenMap;
     private bool siteSeen;

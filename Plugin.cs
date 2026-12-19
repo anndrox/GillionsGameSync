@@ -1163,12 +1163,33 @@ public sealed partial class Plugin : IDalamudPlugin {
         ForgetAwareHunt();
 #endif
         huntTabMap = null;
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        huntHeldWebsiteFlag.Clear();
+#endif
         huntMapNegotiation.Reset();
 #if !GILLIONS_TEST_BUILD && !GILLIONS_PUBLIC_BUILD
         huntMapProcessor = new();
 #endif
         huntMapStatus = "No active Hunt map request; local observations preserved.";
     }
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+    // 0.0.129.6 (PP 12-19, option A): a held website flag is shown once its map is allowed, if it is still current, the
+    // Hunt map lane may present, and the game does not follow its own route (then no website flag is shown, as on arrival).
+    private void TickHuntHeldWebsiteFlag() {
+        if (huntHeldWebsiteFlag.Release(HuntWebsiteFlagAllowed) is not { } held) return;
+        var r = held.Request;
+        if (!HuntReceivingEnabled || !clientState.IsLoggedIn || HuntRouteBetweenAreas || !HuntMapPolicy.Valid(r, held.Clock.UtcNow)
+            || HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current)) {
+            RecordDiagnostic($"Hunt map: held command {r.RequestId[..8]} dropped; no longer current or not presentable (target ID {r.TargetId}).");
+            return;
+        }
+        var link = new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY);
+        bool opened = huntMapGui.OpenMapWithMapLink(link);
+        if (opened) { RememberHuntTabMap(r, link, held.Clock); chatGui.Print(r.Guidance, "Gillions"); }
+        RecordDiagnostic($"Hunt map: held command {r.RequestId[..8]} shown now its zone or a hunts page allows it; presentation={(opened ? "shown" : "unavailable")} (target ID {r.TargetId}).");
+        log.Information("{Line}", $"Gillions Hunt map: held website flag {(opened ? "shown" : "unavailable")} (target ID {r.TargetId}).");
+    }
+#endif
     private void CancelHuntMapPoll() {
         huntMapCancellation.Cancel(); huntMapCancellation.Dispose(); huntMapCancellation = new();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -1276,6 +1297,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     // picker); the game flags its route itself. Awareness above still ran, and a live sighting is still shown (0.0.129.6: if clicked, or with automatic Hunt maps on),
                     // and so is a flag the Site marks "source":"click". Its point is kept for the Hunts page, and the command
                     // counts as shown, so it is not retried.
+                    huntHeldWebsiteFlag.Clear(); // a newer command replaces a held one (PP 12-19, option A)
                     bool clickTaken = HuntRouteClickTakes(r);
                     bool whileFollowing = HuntRouteOwnFlags.DropsWebsiteFlag(
                         HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false);
@@ -1293,6 +1315,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     }
                     if (exact is null && (clickTaken || whileFollowing || unasked)) {
                         RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);
+                        if (unasked) huntHeldWebsiteFlag.Hold(new(r, commandClock), r.MapId); // flagged once its zone or a page allows it
                         timing.MapFinished();
                         RecordDiagnostic(clickTaken
                             ? $"Hunt map: command {r.RequestId[..8]} not shown; the player's click already flagged target ID {r.TargetId}."
