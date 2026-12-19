@@ -2,9 +2,10 @@
 
 Usage: python -I -X utf8 scripts/make-hunt-spawn-points.py <personal-community-reference-v1.json> <output>
 
-Hunt routing phase 1 (12-06). The input must be the Site file at release 492702fe
-(apps/shared/src/data/personal-community-reference-v1.json). Its sha256 is checked
-first. The output keeps only what the plugin cannot read from game files: each
+Hunt routing phase 1 (12-06). The input must be the Site file at the pinned commit (SITE_COMMIT below;
+apps/shared/src/data/personal-community-reference-v1.json). Its sha256 is checked first. 0.0.129.6 (#1382, PP 12-19):
+the pin moves from release 492702fe to Site fe9ea3cd2, whose file has the map-centre strays removed by the Site itself,
+on X and Y about each map's own centre (183 at x 21.5, as below, and 13 at x 22.6 on The Dravanian Forelands, map 212). The output keeps only what the plugin cannot read from game files: each
 MobHuntTarget's map and spawn points, and each hunt FATE's area point. Names,
 coverage notes and every other key are dropped. The output is deterministic:
 ids in ascending order, points in the Site's order, numbers as the Site wrote them.
@@ -14,15 +15,16 @@ and the website drop the same points. Teamcraft records whose position is unknow
 with x exactly 21.5 is left out when its target has other points on the same map with x != 21.5 and none of them lies
 within 3.0 map units (the arrival flag picks the nearest point, so one stray drew the flag across the map). Kept:
 targets whose only points are at x 21.5, and the B-rank tables the Site marks as a published discrete set (Yumcax 680).
-On the pinned input this leaves out 183 points from 108 targets, the Site's list exactly. Every point left out is printed.
+On the 492702fe input this left out 183 points from 108 targets, the Site's list exactly; on fe9ea3cd2 it leaves out
+none (the Site's file no longer has them) and stays as a guard. Every point left out is printed.
 """
 import hashlib
 import json
 import math
 import sys
 
-INPUT_SHA256 = "bc0c1d0172cbb20cbec7040f2da1d54f5e7595aedabe3019ba1b83a9dfa04c3c"
-SITE_COMMIT = "492702fe226c8811d72b725a3ef58cfb53dd6182"
+INPUT_SHA256 = "a57ed9bf0e9596c3bb5477fc9da5327357f518e346c456f3bd951c45543665a8"
+SITE_COMMIT = "fe9ea3cd23b6c3d703a06f4bae5d5bb6fec8f5a0"
 SITE_PATH = "apps/shared/src/data/personal-community-reference-v1.json"
 
 
