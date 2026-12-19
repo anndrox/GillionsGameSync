@@ -10,6 +10,7 @@ namespace GillionsGameSync;
 public sealed partial class Plugin {
     private readonly HuntSplitUpload huntSplitUpload = new();
     private readonly ResourceRetry huntSplitRetry = new();
+    private readonly HuntClockNotice huntClock = new();
     private bool huntSplitInFlight;
     private long huntPermissionEpoch;
 
@@ -32,6 +33,28 @@ public sealed partial class Plugin {
         huntPermissionEpoch++;
         huntSplitUpload.Clear();
         huntSplitRetry.Clear();
+        huntClock.Clear();
+    }
+
+    // 0.0.129.6 (owner 12-16): the Hunt clock notice for the Hunts page, Status and the health dot, or null.
+    private (string Short, string Full)? HuntClockText() => huntClock.Showing && siteClock.AheadSeconds is { } ahead
+        ? HuntClockNotice.Text(ahead, huntClock.Stalled(Environment.TickCount64), huntClock.LastSentUtc?.ToLocalTime()) : null;
+
+    // Once a second, from TickReliability: journal the notice starting, uploads held 15 s, and the notice ending.
+    private void TickHuntClock(DateTime now, long clock) {
+        var shown = huntClock.ShownMilliseconds(clock);
+        var ahead = siteClock.AheadSeconds;
+        switch (huntClock.Update(ahead, HuntSplitEnabled, clock)) {
+            case HuntClockChange.Started:
+                JournalAdd(new JournalEntry(now, SyncCategory.Hunt, JournalEvent.ClockWait) { Wait = ahead });
+                break;
+            case HuntClockChange.Stalled:
+                JournalAdd(new JournalEntry(now, SyncCategory.Hunt, JournalEvent.ClockHeld) { Wait = ahead });
+                break;
+            case HuntClockChange.Ended:
+                JournalAdd(new JournalEntry(now, SyncCategory.Hunt, JournalEvent.ClockOk) { Milliseconds = (int)Math.Min(shown, int.MaxValue) });
+                break;
+        }
     }
 
     private void TickHuntSplit(DateTime now) {
@@ -45,7 +68,7 @@ public sealed partial class Plugin {
         var sample = huntLocal.CurrentCoverage(key, now);
         if (sample is null || sample.ObservedAtUtc < floor) return;
         // P6 clock skew: hold dispatch until Site's clock has passed the sample.
-        if (siteClock.Hold(sample.ObservedAtUtc, now) > TimeSpan.Zero) return;
+        if (siteClock.Hold(sample.ObservedAtUtc, now) > TimeSpan.Zero) { huntClock.Held(clock); return; }
         if (!personalPacer.CanSend(clock, hunt: true)) return;
         var preparation = huntSplitUpload.Prepare(revision, sample, now, clock, () => huntLocal.PrivateBills(key, floor));
         if (preparation is null) return;
@@ -87,6 +110,7 @@ public sealed partial class Plugin {
                 if (!HuntBillItemCoverage.UploadFresh(preparation.Key.ObservedAtUtc, DateTime.UtcNow))
                     throw new SyncNotStartedException("Hunt observation is too close to expiry.");
                 dispatched = Environment.TickCount64;
+                huntClock.Sent(DateTime.UtcNow);
                 HuntSent(uploadId, preparation.Body);
                 pending = personalHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
             });

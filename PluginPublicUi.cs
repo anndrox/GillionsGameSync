@@ -516,6 +516,10 @@ public sealed partial class Plugin {
                     _ when full.StartsWith("Recording resumed after an offline-storage gap",StringComparison.Ordinal) => new("Recording resumed after an offline-storage gap.",full,1,null,null,null),
                     _ => new(full,full,1,null,null,null),
                 });
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        // 0.0.129.6 (owner 12-16): Hunt uploads waiting for the PC clock.
+        if(HuntClockText() is { } clock) list.Add(new(clock.Short,clock.Full,1,null,null,null));
+#endif
         return list;
     }
 
