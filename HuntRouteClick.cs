@@ -78,9 +78,15 @@ internal static class HuntRouteOwnFlags {
 
     // 0.0.129.6 (owner 12-16, PP ruling 12-19): a website flag the member did not click ("source":"click") is an automatic
     // flag: shown only when HuntFlagGate allows one (`allowed`: the target's zone, or a hunts page open). A live sighting
-    // keeps its own rules (awareness).
+    // keeps its own rules (DropsUnaskedSighting).
     internal static bool DropsUnaskedWebsiteFlag(bool explicitClick, bool sighting, bool allowed) =>
         !explicitClick && !sighting && !allowed;
+
+    // 0.0.129.6 (PP 12-19): a live sighting the member did not click is an automatic flag too: shown only while the automatic
+    // Hunt maps permission (automaticHuntMaps, the Hunt awareness opt-in) allows one. Fail closed. A clicked sighting
+    // ("source":"click") is shown; manual clicks still arrive with automatic OFF (PermissionAuthority.HuntReceiving).
+    internal static bool DropsUnaskedSighting(bool explicitClick, bool sighting, bool automaticAllowed) =>
+        sighting && !explicitClick && !automaticAllowed;
 
     // "Following" for the drop above (Reviewer 1 F2; PP ruling 12-08): only while the game itself flags, that is automatic
     // flags are allowed (HuntRouteAutoFlags) and there is a pinned or current stop. Otherwise website flags show as before.

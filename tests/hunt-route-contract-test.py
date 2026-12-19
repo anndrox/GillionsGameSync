@@ -303,6 +303,16 @@ def check(files):
     need('&& HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(r.ExplicitClick, sighting: exact is not null, HuntWebsiteFlagAllowed(r.MapId));' in plugin
          and 'if (exact is null && (clickTaken || whileFollowing || unasked)) {' in plugin
          and '!explicitClick && !sighting && !allowed;' in latch, 'a website flag the member did not click passes the same gate')
+    # 0.0.129.6 (PP 12-19): a sighting the member did not click needs the automatic Hunt maps permission, on both paths.
+    aware = files['PluginHuntAwareness.cs']
+    need('private bool HuntSightingAllowed(HuntMapRequest command) => !HuntRouteOwnFlags.DropsUnaskedSighting(command.ExplicitClick, sighting: true,\n'
+         '        permissionAuthority.Allows("automaticHuntMaps", configuration.AutomaticallyShowHuntMap, Environment.TickCount64));' in aware
+         and 'sighting && !explicitClick && !automaticAllowed;' in latch, 'an unclicked sighting needs automaticHuntMaps (fail closed)')
+    need('if (!exactHuntFlag && !huntMapPollInFlight && mark.Link is not null && HuntSightingAllowed(command)) {' in aware
+         and aware.count('OpenExactHuntFlag(') == 2, 'a B rank seen later is gated too')
+    sight = plugin.find('if (exact is not null && !HuntSightingAllowed(r)) {')
+    need(0 <= plugin.find('var exact = BeginAwareHunt(r, commandClock);') < sight < plugin.find('var opened = exact is not null ? OpenExactHuntFlag(r, exact) :')
+         and plugin.count('OpenExactHuntFlag(') == 1, 'the command path drops an unclicked sighting before it opens')
     need(0 <= plugin.find('if (!huntRouteHandBack.Accept(r.PlanRevision)) {') < plugin.find('HuntRouteOwnFlags.DropsWebsiteFlag(')
          < plugin.find('return opened;'), 'a website flag is dropped after the C2 check')
     # A live sighting the website holds for the followed target is the better point for the game's one flag.
@@ -404,7 +414,8 @@ def check(files):
 names = ['HuntRoute.cs', 'PluginHuntRoute.cs', 'PluginHuntRouteReport.cs', 'Plugin.cs', 'PluginPublicUi.cs', 'GillionsGameSync.csproj',
          'SyncJournal.cs', 'PermissionAuthority.cs', 'PluginSyncReliability.cs',
          'HuntBills.cs', 'HuntBillLocalView.cs', 'PluginPermissions.cs', 'tests/GillionsGameSync.HuntRecoveryTests/Harness.cs',
-         'PluginHuntsPage.cs', 'HuntRouteClick.cs', 'HuntListHeadings.cs', 'PluginHuntsTab.cs', 'HuntFlagChoice.cs', 'HuntMapRequests.cs']
+         'PluginHuntsPage.cs', 'HuntRouteClick.cs', 'HuntListHeadings.cs', 'PluginHuntsTab.cs', 'HuntFlagChoice.cs', 'HuntMapRequests.cs',
+         'PluginHuntAwareness.cs']
 files = {name: read(name) for name in names}
 failed = check(files)
 assert not failed, failed
@@ -566,6 +577,11 @@ mutants = {
     'overlay never builds the spawn data (0.0.127.1)': ('PluginHuntRoute.cs', 'if (!local && !tabOpen && huntProgress.Display.Rows.Length == 0\n', 'if (!local && !tabOpen\n'),
     'a live tooltip on a dead flag (0.0.127.1)': ('PluginHuntsPage.cs', '        var hit = HuntRow(row.Clickable);\n',
                                                   '        var hit = HuntRow(row.Clickable);\n        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) Tooltip("Flag on map");\n'),
+    'unclicked sighting shown (command path)': ('Plugin.cs', 'if (exact is not null && !HuntSightingAllowed(r)) {', 'if (false) {'),
+    'unclicked sighting shown (B rank seen later)': ('PluginHuntAwareness.cs', 'mark.Link is not null && HuntSightingAllowed(command)) {', 'mark.Link is not null) {'),
+    'sighting on HuntReceiving (manual receiver)': ('PluginHuntAwareness.cs', 'permissionAuthority.Allows("automaticHuntMaps", configuration.AutomaticallyShowHuntMap, Environment.TickCount64)',
+                                                    'permissionAuthority.HuntReceiving(configuration.AutomaticallyShowHuntMap, Environment.TickCount64)'),
+    'sighting gate fails open': ('HuntRouteClick.cs', 'sighting && !explicitClick && !automaticAllowed;', 'false;'),
 }
 for label, (name, old, new) in mutants.items():
     assert files[name].count(old) == 1, label
