@@ -48,10 +48,10 @@ var spawnPath = Path.Combine(root, "data", "hunt-spawn-points-v1.json");
 var spawnBytes = File.ReadAllBytes(spawnPath);
 Case("S1 data/hunt-spawn-points-v1.json is the generated file (one line, no CR) and parses", () => {
     Check(!spawnBytes.Contains((byte)13) && !spawnBytes.Contains((byte)10), "the spawn file must be one line with no line ending");
-    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "6db083f6fcf6bd804032e4e8e4c38bb52b19645a32c2190db62a10be2399dc0d", "spawn file sha256");
+    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "4b389e3458423ca759aaef70f8039614d5bd92ff0adef13d6334ef83adce3a9a", "spawn file sha256 (Site fe9ea3cd2, #1382)");
     var file = HuntSpawnFile.Parse(spawnBytes);
     Check(file is not null, "parse");
-    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17585 && file.Fates.Count == 96, "counts");
+    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17572 && file.Fates.Count == 96, "counts (17585 less the 13 #1382 strays)");
     Check(file.Targets[1].MapId == 53 && file.Targets[1].Points[0] == new RoutePoint(13.5, 25.4), "target 1");
     Check(file.Fates[366] == new HuntSpawnFate(20, new RoutePoint(14.41, 6.84)), "FATE 366");
     foreach (var gap in new uint[] { 25, 31, 32, 34, 42, 63, 83, 807, 810 }) Check(!file.Targets.ContainsKey(gap), "known gap " + gap);
@@ -61,6 +61,8 @@ Case("S1 data/hunt-spawn-points-v1.json is the generated file (one line, no CR) 
 // target's other points drew the arrival flag across the map (Fly Agaric 742 at 21.5,18.3; Turali Morbol 723 at 21.5,23.7).
 // The Site's rule (source commit 7a84ffb9), so plugin and website drop the same 183 points: x exactly 21.5 with no other
 // x != 21.5 point of the target within 3.0. Kept: targets with only x 21.5 points (124, 236) and Yumcax's published table (680).
+// 0.0.129.6 (#1382): since Site fe9ea3cd2 the Site's file itself has none of them (the maker's rule leaves out 0), so the
+// 183 are counted against the 492702fe source.
 Case("S3 no spawn point is a stray map-centre record (the Site's rule): x 21.5 and more than 3.0 from every other point of its target", () => {
     var file = HuntSpawnFile.Parse(spawnBytes)!;
     static double Distance(RoutePoint a, RoutePoint b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
@@ -71,6 +73,18 @@ Case("S3 no spawn point is a stray map-centre record (the Site's rule): x 21.5 a
     Check(file.Targets[124].Points.Length > 0 && file.Targets[236].Points.Length > 0, "a target with only x 21.5 points lost them (the Site keeps them)");
     Check(file.Targets[680].Points.Contains(new RoutePoint(21.5, 5.7)), "Yumcax's published table lost its 21.5 point");
     Check(file.Targets.Values.Sum(t => t.Points.Count(p => p.X == 21.5)) == 285 - 183, "x 21.5 points kept: 285 in the source, 183 left out");
+});
+
+// 0.0.129.6 (#1382, PP 12-19): Site fe9ea3cd2's filter uses each map's own centre, so on The Dravanian Forelands (map 212,
+// a Heavensward map whose centre is x 22.6) 13 stray records at x 22.6 leave 10 targets, Syricta's (22.6, 22.4) among them.
+Case("S4 the 13 x 22.6 strays on The Dravanian Forelands are gone (#1382, Site fe9ea3cd2); real x 22.6 points stay", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    (uint Target, double X, double Y)[] strays = [(292, 22.6, 21.6), (293, 22.6, 21.6), (294, 22.6, 21.7), (298, 22.6, 20.9), (298, 22.6, 21),
+        (299, 22.6, 20.8), (299, 22.6, 21.1), (302, 22.6, 21.6), (304, 22.6, 26.2), (304, 22.6, 28.4), (306, 22.6, 22.4), (307, 22.6, 22.4), (368, 22.6, 22.4)];
+    foreach (var (target, x, y) in strays)
+        Check(file.Targets[target].MapId == 212 && !file.Targets[target].Points.Contains(new RoutePoint(x, y)), $"target {target} kept its stray ({x}, {y})");
+    Check(!file.Targets[368].Points.Contains(new RoutePoint(22.6, 22.4)) && file.Targets[368].Points.Length == 15, "Syricta: the stray (22.6, 22.4) gone, 15 points left");
+    Check(file.Targets.Values.Where(t => t.MapId == 212).Sum(t => t.Points.Count(p => p.X == 22.6)) == 3, "x 22.6 points near their target's others stay (3 on map 212)");
 });
 
 Case("S2 a malformed spawn file is refused whole", () => {
@@ -1196,7 +1210,7 @@ Case("A1 every target in the shipped file: the plugin's spawn areas equal the Si
         Check(actual.SequenceEqual(expected), $"target {id}: {string.Join(" ", actual)} vs the Site's {string.Join(" ", expected)}");
         areas += actual.Length;
     }
-    Check(file.Targets.Count == 722 && areaVectors.GetProperty("targets").EnumerateObject().Count() == 722 && areas == 2921, $"722 targets, {areas} areas");
+    Check(file.Targets.Count == 722 && areaVectors.GetProperty("targets").EnumerateObject().Count() == 722 && areas == 2910, $"722 targets, {areas} areas");
 });
 
 Case("A2 the owner's cases: Gelato and Syricta flag an area anchor, the Site's point off the map", () => {

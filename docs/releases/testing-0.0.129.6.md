@@ -13,6 +13,7 @@ Hunt bills reach the website again on a PC whose clock runs a few seconds fast, 
   - On the target's map, the flag goes to the anchor of the area nearest you. From another map, it goes to the anchor the website shows.
   - The route report sends the website the point that was flagged, so My Hunts can show the same spot.
   - The spawn list now uses the map's own coordinate range (up to about 44 on Heavensward maps), instead of 1-42 everywhere.
+  - 13 stray spawn records at the centre of The Dravanian Forelands map (X 22.6) are gone, as on the website, so Syricta and 9 other targets there no longer show a map-centre placeholder as a spawn point. The spawn list is the website's file at commit fe9ea3cd2.
 - **Hunt flags are placed only where they help (owner 12-16).** Game Sync now places a Hunt flag by itself only when you are on the target's map, or when a Hunts page is open: the Game Sync Hunts page, the Hunt overlay you opened, or Hunts on the website. Before, it could flag a target in another zone while you were busy elsewhere.
   - Loading Game Sync or logging in places no flag. Arriving in the target's zone does, once.
   - Clicking a target flags it anywhere, as before.
