@@ -118,6 +118,13 @@ internal static class AuditRegressionTests {
             if (save.ShouldSave(instant)) { freshnessSaves++; save.Saved(instant); }
         }
         Check(ObservationSavePolicy.FreshnessInterval >= TimeSpan.FromMinutes(5), "Freshness-only checkpoints stay rare.");
+        // PP 12-14 (#1349): at unload a pending timestamp-only checkpoint is saved even inside the freshness interval.
+        var unload = new ObservationSavePolicy(); unload.RequestDurable(); unload.Saved(Now);
+        Check(!unload.ShouldSaveAtUnload(), "Unload has nothing to save when no change is pending.");
+        unload.Refresh();
+        Check(!unload.ShouldSave(Now.AddSeconds(1)) && unload.ShouldSaveAtUnload(), "Unload saves a timestamp-only checkpoint the freshness interval still holds back.");
+        unload.Saved(Now.AddSeconds(1)); unload.RequestDurable(); unload.Failed(Now.AddSeconds(1));
+        Check(!unload.ShouldSave(Now.AddSeconds(2)) && unload.ShouldSaveAtUnload(), "Unload saves a durable change the failure backoff holds back.");
         Check(freshnessSaves == 2 && state.RosterObservation.LastObservedAtUtc == Now.AddSeconds(window), "Freshness persists at most once per freshness interval while in-memory observation stays current.");
         save.RequestDurable(); save.RequestDurable();
         Check(save.ShouldSave(Now.AddSeconds(window)), "Durable changes do not wait for the freshness deadline.");

@@ -1172,12 +1172,33 @@ public sealed partial class Plugin : IDalamudPlugin {
         ForgetAwareHunt();
 #endif
         huntTabMap = null;
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        huntHeldWebsiteFlag.Clear();
+#endif
         huntMapNegotiation.Reset();
 #if !GILLIONS_TEST_BUILD && !GILLIONS_PUBLIC_BUILD
         huntMapProcessor = new();
 #endif
         huntMapStatus = "No active Hunt map request; local observations preserved.";
     }
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+    // 0.0.129.6 (PP 12-19, option A): a held website flag is shown once its map is allowed, if it is still current, the
+    // Hunt map lane may present, and the game does not follow its own route (then no website flag is shown, as on arrival).
+    private void TickHuntHeldWebsiteFlag() {
+        if (huntHeldWebsiteFlag.Release(HuntWebsiteFlagAllowed) is not { } held) return;
+        var r = held.Request;
+        if (!HuntReceivingEnabled || !clientState.IsLoggedIn || HuntRouteBetweenAreas || !HuntMapPolicy.Valid(r, held.Clock.UtcNow)
+            || HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current)) {
+            RecordDiagnostic($"Hunt map: held command {r.RequestId[..8]} dropped; no longer current or not presentable (target ID {r.TargetId}).");
+            return;
+        }
+        var link = new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY);
+        bool opened = huntMapGui.OpenMapWithMapLink(link);
+        if (opened) { RememberHuntTabMap(r, link, held.Clock); chatGui.Print(r.Guidance, "Gillions"); }
+        RecordDiagnostic($"Hunt map: held command {r.RequestId[..8]} shown now its zone or a hunts page allows it; presentation={(opened ? "shown" : "unavailable")} (target ID {r.TargetId}).");
+        log.Information("{Line}", $"Gillions Hunt map: held website flag {(opened ? "shown" : "unavailable")} (target ID {r.TargetId}).");
+    }
+#endif
     private void CancelHuntMapPoll() {
         huntMapCancellation.Cancel(); huntMapCancellation.Dispose(); huntMapCancellation = new();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -1282,18 +1303,37 @@ public sealed partial class Plugin : IDalamudPlugin {
                     // 0.0.127 (design v9.1 section 2): the first plan flag for a stop the player just clicked shows no second
                     // map. 0.0.127.1 (owner 12-08; PP rulings 12-08, superseding the 0.0.123 Site agreement on next-target
                     // flags): while the game follows its route, no website flag is shown (a plan flag, or the Site's own
-                    // picker); the game flags its route itself. Awareness above still ran, and a live sighting is still shown,
+                    // picker); the game flags its route itself. Awareness above still ran, and a live sighting is still shown (0.0.129.6: if clicked, or with automatic Hunt maps on),
                     // and so is a flag the Site marks "source":"click". Its point is kept for the Hunts page, and the command
                     // counts as shown, so it is not retried.
+                    huntHeldWebsiteFlag.Clear(); // a newer command replaces a held one (PP 12-19, option A)
                     bool clickTaken = HuntRouteClickTakes(r);
-                    if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsiteFlag(
-                        HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false))) {
+                    bool whileFollowing = HuntRouteOwnFlags.DropsWebsiteFlag(
+                        HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false);
+                    // 0.0.129.6 (owner 12-16, PP 12-19): a flag the member did not click is shown only in the target's zone or
+                    // with a hunts page open (HuntFlagGate), like the game's own.
+                    bool unasked = !clickTaken && !whileFollowing
+                        && HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(r.ExplicitClick, sighting: exact is not null, HuntWebsiteFlagAllowed(r.MapId));
+                    // 0.0.129.6 (PP 12-19): a sighting the member did not click needs the automatic Hunt maps permission.
+                    if (exact is not null && !HuntSightingAllowed(r)) {
+                        RememberHuntTabMap(r, exact, commandClock);
+                        timing.MapFinished();
+                        RecordDiagnostic($"Hunt map: command {r.RequestId[..8]} not shown; a sighting not clicked on the website, and automatic Hunt maps are off (target ID {r.TargetId}).");
+                        log.Information("{Line}", $"Gillions Hunt map: sighting not shown, not clicked and automatic Hunt maps off (target ID {r.TargetId}).");
+                        return true;
+                    }
+                    if (exact is null && (clickTaken || whileFollowing || unasked)) {
                         RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);
+                        if (unasked) huntHeldWebsiteFlag.Hold(new(r, commandClock), r.MapId); // flagged once its zone or a page allows it
                         timing.MapFinished();
                         RecordDiagnostic(clickTaken
                             ? $"Hunt map: command {r.RequestId[..8]} not shown; the player's click already flagged target ID {r.TargetId}."
+                            : unasked
+                            ? $"Hunt map: command {r.RequestId[..8]} not shown; not clicked on the website, and the player is neither in its zone nor on a hunts page (target ID {r.TargetId})."
                             : $"Hunt map: command {r.RequestId[..8]} not shown; website flag ignored while following (target ID {r.TargetId}). The game flags its own route; stop following or Skip to see a website pick.");
-                        if (!clickTaken) log.Information("{Line}", $"Gillions Hunt map: website flag ignored while following (target ID {r.TargetId}).");
+                        if (!clickTaken) log.Information("{Line}", unasked
+                            ? $"Gillions Hunt map: website flag not shown, not clicked and outside its zone with no hunts page open (target ID {r.TargetId})."
+                            : $"Gillions Hunt map: website flag ignored while following (target ID {r.TargetId}).");
                         return true;
                     }
                     var opened = exact is not null ? OpenExactHuntFlag(r, exact) :
@@ -3291,7 +3331,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
         // Unload drains the latest checkpoint before returning. Worker I/O
         // never calls back into the framework.
-        try { FlushConfigurationSave(urgent: true).GetAwaiter().GetResult(); }
+        // PP 12-14 (#1349): a pending timestamp-only checkpoint is saved too; the five-minute freshness spacing does not apply.
+        try { FlushConfigurationSave(force: savePolicy.ShouldSaveAtUnload(), urgent: true).GetAwaiter().GetResult(); }
         catch (Exception) {
             try { FlushConfigurationSave(force: true, urgent: true).GetAwaiter().GetResult(); }
             catch (Exception error) { log.Warning("Gillions settings could not be saved on unload ({Type}).", error.GetType().Name); }

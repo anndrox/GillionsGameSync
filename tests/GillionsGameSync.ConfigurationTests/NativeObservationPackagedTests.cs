@@ -7,8 +7,8 @@ using Newtonsoft.Json;
 
 // Actual packaged configuration type and the real Dalamud serializer; no game.
 internal static class NativeObservationPackagedTests {
-    // The per-character saddlebag store survives Save/load, and configurations
-    // written before it existed load with an empty store, not a failure.
+    // The per-character saddlebag store and its read times survive Save/load, and configurations
+    // written before they existed load empty, not a failure.
     internal static void Run(Assembly plugin, object configurations, MethodInfo load, IDalamudPluginInterface savedViaPlugin, string product) {
         var checks = 0;
         void Check(bool value, string why) { checks++; if (!value) throw new Exception("Native observation packaged: " + why); }
@@ -20,6 +20,8 @@ internal static class NativeObservationPackagedTests {
         var legacyOwned = ((IDictionary)configurationType.GetProperty("OwnedCharacters")!.GetValue(legacy)!)["g:1"]!;
         var legacyStore = (IDictionary?)ownedType.GetProperty("InventoryContainers")!.GetValue(legacyOwned);
         Check(legacyStore is not null && legacyStore.Count == 0, "older configuration loads with an empty saddlebag store");
+        var legacyTimes = (IDictionary?)ownedType.GetProperty("InventoryContainerReadTimes")!.GetValue(legacyOwned);
+        Check(legacyTimes is not null && legacyTimes.Count == 0, "older configuration loads with no saddlebag read times");
 
         var configuration = Activator.CreateInstance(configurationType)!;
         var owned = Activator.CreateInstance(ownedType)!;
@@ -41,6 +43,26 @@ internal static class NativeObservationPackagedTests {
         Check((DateTime)observationType.GetProperty("ObservedAtUtc")!.GetValue(restartedObservation)! == observedAt
             && (uint)itemType.GetProperty("ItemId")!.GetValue(restartedItem)! == 12345u && (int)itemType.GetProperty("Quantity")!.GetValue(restartedItem)! == 7
             && (int)itemType.GetProperty("HqQuantity")!.GetValue(restartedItem)! == 1, "actual serializer preserves remembered saddlebag contents across restart");
+
+        // PP 12-14 (#1349): a saddlebag's read time goes through the plugin's own save path (a Checkpoint copy, then the
+        // real Dalamud serializer) and a restart. After it, the carried bag is dated by that read, not by its older contents.
+        var readAt = observedAt.AddMinutes(30);
+        var readTimes = (IDictionary)ownedType.GetProperty("InventoryContainerReadTimes")!.GetValue(owned)!;
+        readTimes["SaddleBag1"] = readAt;
+        var checkpoint = configurationType.GetMethod("Checkpoint", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(configuration, null)!;
+        readTimes["SaddleBag1"] = readAt.AddMinutes(1);
+        configurationType.GetMethod("Save")!.Invoke(checkpoint, [savedViaPlugin]);
+        var reloaded = load.Invoke(configurations, [product])!;
+        var reloadedOwned = ((IDictionary)configurationType.GetProperty("OwnedCharacters")!.GetValue(reloaded)!)["g:1"]!;
+        var reloadedStore = ownedType.GetProperty("InventoryContainers")!.GetValue(reloadedOwned)!;
+        var reloadedTimes = ownedType.GetProperty("InventoryContainerReadTimes")!.GetValue(reloadedOwned)!;
+        Check(((IDictionary)reloadedTimes)["SaddleBag1"] is DateTime savedRead
+            && (savedRead.Kind == DateTimeKind.Local ? savedRead.ToUniversalTime() : savedRead) == readAt,
+            "the read time in the saved checkpoint survives a restart (and a later in-memory change is not in that checkpoint)");
+        var carriedAt = plugin.GetType("GillionsGameSync.CarriedReadTimePolicy", true)!.GetMethod("CarriedAt", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var sent = (IDictionary)carriedAt.Invoke(null, [new[] { "SaddleBag1" }, reloadedStore, reloadedTimes, readAt.AddHours(20)])!;
+        Check(sent.Count == 1 && sent["SaddleBag1"] is DateTime sentAt && sentAt.Kind == DateTimeKind.Utc && sentAt == readAt,
+            "after a restart an unopened (carried) saddlebag sends carriedAt = its last saved read, not its older contents time");
         Console.WriteLine($"Actual saddlebag store Save/load/legacy PASS: {checks}; {product}; synthetic, no native collection.");
     }
 

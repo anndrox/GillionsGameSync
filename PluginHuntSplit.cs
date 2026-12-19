@@ -10,6 +10,7 @@ namespace GillionsGameSync;
 public sealed partial class Plugin {
     private readonly HuntSplitUpload huntSplitUpload = new();
     private readonly ResourceRetry huntSplitRetry = new();
+    private readonly HuntClockNotice huntClock = new();
     private bool huntSplitInFlight;
     private long huntPermissionEpoch;
 
@@ -32,23 +33,54 @@ public sealed partial class Plugin {
         huntPermissionEpoch++;
         huntSplitUpload.Clear();
         huntSplitRetry.Clear();
+        huntClock.Clear();
     }
 
+    // 0.0.129.6 (owner 12-16): the Hunt clock notice for the Hunts page, Status and the health dot, or null.
+    private (string Short, string Full)? HuntClockText() => huntClock.Showing && siteClock.AheadSeconds is { } ahead
+        ? HuntClockNotice.Text(ahead, huntClock.Stalled(Environment.TickCount64), huntClock.LastSentUtc?.ToLocalTime(), HuntClockRefused) : null;
+    // R1 F1(a): past the 5 s clamp Site refuses every Hunt upload until the clock is corrected.
+    private bool HuntClockRefused => siteClock.TooFarAheadSeconds is not null;
+
+    // Once a second, from TickReliability: journal the notice starting, uploads held 15 s, and the notice ending.
+    private void TickHuntClock(DateTime now, long clock) {
+        var shown = huntClock.ShownMilliseconds(clock);
+        var ahead = siteClock.AheadSeconds;
+        switch (huntClock.Update(ahead, HuntSplitEnabled, clock, HuntClockRefused)) {
+            case HuntClockChange.Started:
+                JournalAdd(new JournalEntry(now, SyncCategory.Hunt, JournalEvent.ClockWait) { Wait = ahead });
+                break;
+            case HuntClockChange.Stalled:
+                JournalAdd(new JournalEntry(now, SyncCategory.Hunt, JournalEvent.ClockHeld) { Wait = ahead });
+                break;
+            case HuntClockChange.Ended:
+                JournalAdd(new JournalEntry(now, SyncCategory.Hunt, JournalEvent.ClockOk) { Milliseconds = (int)Math.Min(shown, int.MaxValue) });
+                break;
+        }
+    }
+
+    // R1 F1(b): only a clock hold keeps the notice's 15 s count going; every other return releases it.
     private void TickHuntSplit(DateTime now) {
+        if (!TickHuntSplitHeld(now)) huntClock.Released();
+    }
+
+    // True only when the prepared sample waits for the clock.
+    private bool TickHuntSplitHeld(DateTime now) {
         // Release B: a Hunt lane paused by repeated "this build can't" refusals sends nothing more this session.
-        if (!HuntSplitEnabled || huntSplitInFlight || !ContactReady(SyncCategory.Hunt) || PrivateLanePaused("hunt_bills")) return;
+        if (!HuntSplitEnabled || huntSplitInFlight || !ContactReady(SyncCategory.Hunt) || PrivateLanePaused("hunt_bills")) return false;
         var revision = HuntRevision;
         var clock = Environment.TickCount64;
-        if (!huntSplitUpload.Due(revision, clock) || !huntSplitRetry.Ready(clock, revision)) return;
+        if (!huntSplitUpload.Due(revision, clock) || !huntSplitRetry.Ready(clock, revision)) return false;
         var key = ActiveHuntKey();
         var floor = HuntFloor();
         var sample = huntLocal.CurrentCoverage(key, now);
-        if (sample is null || sample.ObservedAtUtc < floor) return;
-        // P6 clock skew: hold dispatch until Site's clock has passed the sample.
-        if (siteClock.Hold(sample.ObservedAtUtc, now) > TimeSpan.Zero) return;
-        if (!personalPacer.CanSend(clock, hunt: true)) return;
-        var preparation = huntSplitUpload.Prepare(revision, sample, now, clock, () => huntLocal.PrivateBills(key, floor));
-        if (preparation is null) return;
+        if (sample is null || sample.ObservedAtUtc < floor) return false;
+        // P6 clock skew: dispatch waits until Site's clock has passed the PREPARED sample (HuntSplitUpload.PrepareHeld).
+        var preparation = huntSplitUpload.PrepareHeld(revision, sample, now, clock, () => huntLocal.PrivateBills(key, floor),
+            observed => siteClock.Hold(observed, now), out var held);
+        if (held) { huntClock.Held(clock); return true; }
+        if (preparation is null) return false;
+        if (!personalPacer.CanSend(clock, hunt: true)) return false;
         NoteSkippedHuntBills(key, floor);
         personalPacer.Record(clock);
         var permit = CapturePermit(SyncRequestMode.Personal);
@@ -60,6 +92,7 @@ public sealed partial class Plugin {
         var durable = preparation.IncludesBills ? FlushConfigurationSave(force: true) : Task.CompletedTask;
         huntSplitInFlight = true;
         _ = Task.Run(() => SendHuntSplitAsync(permit, preparation, key, token, durable));
+        return false;
     }
 
     private bool HuntSplitCurrent(HuntSplitPreparation preparation, string key, DateTime now) =>
@@ -87,6 +120,7 @@ public sealed partial class Plugin {
                 if (!HuntBillItemCoverage.UploadFresh(preparation.Key.ObservedAtUtc, DateTime.UtcNow))
                     throw new SyncNotStartedException("Hunt observation is too close to expiry.");
                 dispatched = Environment.TickCount64;
+                huntClock.Sent(DateTime.UtcNow);
                 HuntSent(uploadId, preparation.Body);
                 pending = personalHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
             });

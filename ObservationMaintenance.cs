@@ -14,6 +14,9 @@ public sealed class ObservationSavePolicy {
     public void RequestDurable() => durable = true;
     public void Refresh() => freshness = true;
     public bool ShouldSave(DateTime now, bool ignoreBackoff = false) => (ignoreBackoff || now >= retryAfter) && (durable || freshness && now >= nextFreshnessSave);
+    // Unload (PP 12-14, #1349): any pending change is saved, a timestamp-only checkpoint too, whatever the freshness
+    // spacing and the failure backoff say; otherwise a saddlebag read in the last five minutes before quitting is lost.
+    public bool ShouldSaveAtUnload() => durable || freshness;
     public void Saved(DateTime now) { durable = false; freshness = false; failures = 0; retryAfter = DateTime.MinValue; nextFreshnessSave = now.Add(FreshnessInterval); }
     // A failed write keeps its pending changes but is not re-serialized every
     // frame. Returns true for the first failure of a run, so it is logged once.
@@ -22,9 +25,10 @@ public sealed class ObservationSavePolicy {
 
 // Inventory changes arrive in bursts while gathering or crafting. Upload at
 // most once per window, and never later than one window after the first unsent
-// change, so the website stays within about ten seconds of the game.
+// change, so the website stays within about three seconds of the game
+// (#1360, PP 12-13: 10 s became 3 s; the 1.5 s settle stays).
 public sealed class InventoryUploadSchedule {
-    public static readonly TimeSpan Window = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan Window = TimeSpan.FromSeconds(3);
     private DateTime lastDispatch = DateTime.MinValue, pendingSince = DateTime.MaxValue;
     public DateTime Due { get; private set; } = DateTime.MaxValue;
     public void Changed(DateTime now, TimeSpan settle) {

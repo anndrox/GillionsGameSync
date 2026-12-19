@@ -425,6 +425,7 @@ if (args.Length == 2 && args[0] == "--fixture") {
 }
 PersonalSyncTests.Run(Check);
 HuntBillItemCoverageTests.Run(Check);
+HuntClockHoldTests.Run(Check);
 var split = new HuntSplitUpload();
 var rev = new HuntUploadRevision(1, 1, 1);
 var history = new[] { Bill(), Bill(1) };

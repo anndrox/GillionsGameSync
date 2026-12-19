@@ -18,7 +18,9 @@ namespace GillionsGameSync;
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
 // email, IP or exception message can be written. The frame thread only enqueues.
 
-internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload, Housing, HousingContainer, HousingWindow, InventoryLocations, ItemOrderWhere }
+internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload, Housing, HousingContainer, HousingWindow, InventoryLocations, ItemOrderWhere,
+    // 0.0.129.6: Hunt uploads wait for the PC clock ("wait" = seconds ahead), are held 15 s or more, then no longer wait ("ms").
+    ClockWait, ClockHeld, ClockOk }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
 // Typed facts: game sheet row ids, gil, quantities and fixed words only. One reference field (Route) holds any of them,

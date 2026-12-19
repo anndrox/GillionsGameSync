@@ -90,7 +90,7 @@ Assert-Contains $permissionsSource "if (!plugin.TravelEnabled) plugin.ClearTrave
 Assert-Contains $pluginSource "|| PrivateLanePaused(resource)) continue;" "A refused private lane must stay paused in the dispatch loop."
 Assert-Contains $pluginSource 'if (!PrivateLanePaused("hunt_bills")) TickHuntCoverage(now, prompt);' "A refused Hunt lane must not send coverage."
 $huntSplitSource = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginHuntSplit.cs") -Raw
-Assert-Contains $huntSplitSource '|| PrivateLanePaused("hunt_bills")) return;' "A refused Hunt lane must not send Testing hunt splits."
+Assert-Contains $huntSplitSource '|| PrivateLanePaused("hunt_bills")) return false;' "A refused Hunt lane must not send Testing hunt splits."
 Assert-Contains $pluginSource '!Isolation.IsPaused("private uploads"))' "Sync now must not resume paused private uploads."
 
 # Counting lives in Run, never in Report (permission keys and upload names also reach Report).

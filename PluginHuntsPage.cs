@@ -32,6 +32,18 @@ public sealed partial class Plugin {
         var fates = fateLocal.Hunts;
         long tick = Environment.TickCount64;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        // 0.0.129.6 (owner 12-16): Hunt uploads waiting for the PC clock, first and full strength.
+        if (HuntClockText() is { } clockNotice) {
+            ImGui.PushStyleColor(ImGuiCol.Text, UiAmber);
+            ImGui.PushTextWrapPos(0);
+            ImGui.TextUnformatted(clockNotice.Short);
+            ImGui.PopTextWrapPos();
+            ImGui.PopStyleColor();
+            if (ImGui.IsItemHovered()) Tooltip(clockNotice.Full);
+            if (DimLink("PC clock help", external: true)) Dalamud.Utility.Util.OpenLink(HuntClockNotice.HelpUrl); // Site's public page (PP 12-19)
+        }
+#endif
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (HuntRouteNotice() is { } notice) {
             ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(UiAmber.X, UiAmber.Y, UiAmber.Z, .8f));
             Label(notice.Short);
@@ -235,7 +247,7 @@ public sealed partial class Plugin {
 #endif
             else QueueUiAction(() => {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-                huntRouteOwner.Act(); // 0.0.128.1: a bill-order row click is an owner action too
+                NoteHuntClick(); // a bill-order row click
 #endif
                 FlagHuntTarget(target, map, name, fateId, following: false);
             });
@@ -303,7 +315,7 @@ public sealed partial class Plugin {
                 var name = mark.Name;
                 QueueUiAction(() => {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-                    huntRouteOwner.Act(); // 0.0.128.1: a sighting row click is an owner action too
+                    NoteHuntClick(); // a sighting row click
 #endif
                     if (ReferenceEquals(point, CurrentHuntTabPoint())) FlagHuntTarget(point!.TargetId, point.MapId, name, 0, following: false);
                 });

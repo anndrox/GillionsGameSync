@@ -516,6 +516,10 @@ public sealed partial class Plugin {
                     _ when full.StartsWith("Recording resumed after an offline-storage gap",StringComparison.Ordinal) => new("Recording resumed after an offline-storage gap.",full,1,null,null,null),
                     _ => new(full,full,1,null,null,null),
                 });
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        // 0.0.129.6 (owner 12-16): Hunt uploads waiting for the PC clock.
+        if(HuntClockText() is { } clock) list.Add(new(clock.Short,clock.Full,1,null,null,null));
+#endif
         return list;
     }
 
@@ -635,10 +639,20 @@ public sealed partial class Plugin {
     private void DrawSettingsPage() {
         SettingsGroup("Hunt overlay");
         bool show=configuration.ShowHuntProgress, locked=configuration.LockHuntProgressPosition;
-        if(ImGui.Checkbox("Show Hunt overlay",ref show)) QueueUiAction(()=> { configuration.ShowHuntProgress=show; RequestConfigurationSave(); });
+        if(ImGui.Checkbox("Show Hunt overlay",ref show)) QueueUiAction(()=> {
+            configuration.ShowHuntProgress=show; RequestConfigurationSave();
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+            NoteHuntOverlayChoice(show); // 0.0.129.6: an overlay the player turned on counts as a hunts page
+#endif
+        });
         if(show) {
             ImGui.SameLine();
-            if(ImGui.SmallButton("Show overlay now")) QueueUiAction(()=>huntProgress.Open());
+            if(ImGui.SmallButton("Show overlay now")) QueueUiAction(()=> {
+                huntProgress.Open();
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+                NoteHuntOverlayChoice(true);
+#endif
+            });
             if(ImGui.IsItemHovered()) Tooltip("Show the Hunt overlay again after closing it.");
         }
         SettingsHelp("Closing it hides it until you change zone.");
@@ -900,6 +914,9 @@ public sealed partial class Plugin {
         float s=UiScale;
         long now=Environment.TickCount64;
         var display=huntProgress.Display;
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        huntOverlayDrawnUntil=now+1000; // 0.0.129.6: drawn = visible (HuntsPageOpen)
+#endif
         bool pointer=ImGui.IsWindowHovered(ImGuiHoveredFlags.RootAndChildWindows|ImGuiHoveredFlags.AllowWhenBlockedByPopup) || overlayMenuOpen;
         var rows=overlayHold.Rows(display.Rows,display.Area,pointer,now);
         overlayMenuOpen=false;

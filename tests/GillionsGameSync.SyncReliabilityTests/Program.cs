@@ -777,6 +777,143 @@ await Case("O6 client clock 2 s ahead: held samples never reach Gillions from it
     await Task.CompletedTask;
 });
 
+// 0.0.129.6 (owner 12-16, cause confirmed): a PC 3.58 s fast held every Hunt sample, silently. The notice says so.
+static ClockSkew SkewAt(double ahead, int seed) {
+    var random = new Random(seed);
+    var skew = new ClockSkew();
+    var server = new DateTime(2026, 12, 16, 10, 0, 0, DateTimeKind.Utc);
+    for (var i = 0; i < 8; i++) {
+        server = server.AddSeconds(15 + random.NextDouble());
+        var date = new DateTimeOffset(server.Ticks - server.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+        skew.Observe(server.AddSeconds(ahead + random.NextDouble() * 0.08), date);
+    }
+    return skew;
+}
+// The 0.0.129.5 lane: a new sample every 3 s, the hold checked on the newest (TickHuntSplit). Ticks of 100 ms for
+// `minutes`; returns how many ticks found the newest sample ready, and drives the notice as the plugin does.
+static (int Ready, List<(long At, HuntClockChange Change)> Changes) NewestSampleLane(ClockSkew skew, HuntClockNotice notice, double minutes, bool enabled = true) {
+    var start = new DateTime(2026, 12, 16, 10, 42, 12, DateTimeKind.Utc);
+    var changes = new List<(long, HuntClockChange)>();
+    int ready = 0;
+    for (long ms = 0; ms <= (long)(minutes * 60_000); ms += 100) {
+        var now = start.AddMilliseconds(ms);
+        var newest = start.AddMilliseconds(ms - ms % 3000);
+        if (enabled) {
+            if (skew.Hold(newest, now) > TimeSpan.Zero) notice.Held(ms);
+            else { ready++; notice.Sent(now); }
+        }
+        if (ms % 1000 == 0 && notice.Update(skew.AheadSeconds, enabled, ms) is var change && change != HuntClockChange.None) changes.Add((ms, change));
+    }
+    return (ready, changes);
+}
+
+await Case("HC1 0.0.129.6: the owner's 12-16 PC, 3.58 s fast with 3 s reads, is held and the notice says so", async () => {
+    var skew = SkewAt(3.58, 11);
+    Check(skew.AheadSeconds is >= 3.5 and < 4.6, $"ahead {skew.AheadSeconds}");
+    var notice = new HuntClockNotice();
+    var (ready, changes) = NewestSampleLane(skew, notice, 10);
+    Check(ready == 0, $"0.0.129.5 lane sent {ready} times in 10 minutes; the owner's PC sent none");
+    Check(changes.Count == 2 && changes[0] == (0, HuntClockChange.Started), "starts at once (3.6 s is 2 s or more): " + string.Join(",", changes));
+    Check(changes[1].Change == HuntClockChange.Stalled && changes[1].At == HuntClockNotice.HeldMilliseconds, "held after 15 s: " + string.Join(",", changes));
+    Check(notice.Showing && notice.Stalled(600_000), "still showing and held after 10 minutes");
+    var text = HuntClockNotice.Text(skew.AheadSeconds!.Value, true, null);
+    Check(Regex.IsMatch(text.Short, @"^PC clock 3\.[5-9] s fast: Hunt uploads held$"), "short: " + text.Short);
+    Check(text.Full.Contains("ahead of Gillions, so Hunt uploads are held. Correct the Windows clock: " + HuntClockNotice.FixText)
+        && text.Full.EndsWith("you don't need to take bills again."), "full: " + text.Full);
+    await Task.CompletedTask;
+});
+
+await Case("HC2 0.0.129.6: notice thresholds — 2 s ahead shows, under it stays quiet unless uploads are held 15 s", async () => {
+    foreach (var (ahead, show) in new[] { (0.0, false), (0.5, false), (1.5, false), (2.2, true), (4.5, true) }) {
+        var notice = new HuntClockNotice();
+        var skew = SkewAt(ahead, 3);
+        // A lane that sends at its first chance: whatever the offset, the notice only follows the clock here.
+        for (long ms = 0; ms <= 60_000; ms += 1000) { notice.Sent(DateTime.UtcNow); notice.Update(skew.AheadSeconds, true, ms); }
+        Check(notice.Showing == show, $"ahead {ahead}: showing {notice.Showing}, measured {skew.AheadSeconds:F2}");
+    }
+    // Measured under 2 s but held 15 s anyway (any other cause of a clock hold): shown and held.
+    var held = new HuntClockNotice();
+    var changes = new List<HuntClockChange>();
+    for (long ms = 0; ms <= 20_000; ms += 1000) { held.Held(ms); if (held.Update(1.2, true, ms) is var c && c != HuntClockChange.None) changes.Add(c); }
+    Check(changes.SequenceEqual([HuntClockChange.Stalled]) && held.Showing, "held 15 s at 1.2 s: " + string.Join(",", changes));
+    Check(HuntClockNotice.Text(1.2, true, new DateTime(2026, 12, 16, 3, 5, 0)).Full.Contains("Hunt uploads are held, none sent since 03:05."), "last sent named");
+    var delayed = HuntClockNotice.Text(2.2, false, null);
+    Check(delayed.Short == "PC clock 2.2 s fast: Hunt uploads delayed", "delayed short: " + delayed.Short);
+    Check(delayed.Full == "Your PC clock is about 2.2 s ahead of Gillions, so Hunt uploads wait a few seconds before sending."
+        + " Correct the Windows clock to remove the delay. Settings > Time & language > Date & time: turn on Set time automatically,"
+        + " then press Sync now. If it is still fast, see the Gillions help page: gillions.app/help/pc-clock", "delayed full: " + delayed.Full);
+    // Hunts off: nothing shows, and an old hold doesn't count once they're back on.
+    var off = new HuntClockNotice();
+    off.Held(0);
+    Check(off.Update(3.6, false, 20_000) == HuntClockChange.None && !off.Showing, "Hunts off: nothing");
+    Check(off.Update(1.0, true, 21_000) == HuntClockChange.None && !off.Showing, "Hunts back on: the old hold was dropped");
+    await Task.CompletedTask;
+});
+
+await Case("HC3 0.0.129.6: correcting the clock ends the notice with one journal line; the journal names each step", async () => {
+    var notice = new HuntClockNotice();
+    var log = new List<JournalEntry>();
+    var at = new DateTime(2026, 12, 16, 13, 54, 57, DateTimeKind.Utc);
+    void Tick(double ahead, long ms, bool held) {
+        if (held) notice.Held(ms); else notice.Sent(at.AddMilliseconds(ms));
+        var shown = notice.ShownMilliseconds(ms);
+        switch (notice.Update(ahead, true, ms)) {
+            case HuntClockChange.Started: log.Add(new(at.AddMilliseconds(ms), SyncCategory.Hunt, JournalEvent.ClockWait) { Wait = ahead }); break;
+            case HuntClockChange.Stalled: log.Add(new(at.AddMilliseconds(ms), SyncCategory.Hunt, JournalEvent.ClockHeld) { Wait = ahead }); break;
+            case HuntClockChange.Ended: log.Add(new(at.AddMilliseconds(ms), SyncCategory.Hunt, JournalEvent.ClockOk) { Milliseconds = (int)shown }); break;
+        }
+    }
+    for (long ms = 0; ms < 240_000; ms += 1000) Tick(3.584, ms, held: true);
+    for (long ms = 240_000; ms < 300_000; ms += 1000) Tick(0.005, ms, held: false);
+    Check(!notice.Showing && log.Count == 3, $"{log.Count} journal lines");
+    var lines = log.Select(e => {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer)) Journal.Write(writer, e);
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }).ToArray();
+    Check(lines[0].Contains("\"c\":\"hunt\"") && lines[0].Contains("\"e\":\"clockwait\"") && lines[0].Contains("\"wait\":3.6"), lines[0]);
+    Check(lines[1].Contains("\"e\":\"clockheld\"") && lines[1].Contains("\"t\":\"2026-12-16T13:55:12.000Z\""), lines[1]);
+    Check(lines[2].Contains("\"e\":\"clockok\"") && lines[2].Contains("\"ms\":240000"), lines[2]);
+    await Task.CompletedTask;
+});
+
+await Case("HC4 R1 F1(a): 6 s fast, past the 5 s clamp, uploads still leave and Site refuses each one: the notice says held and refused at once", async () => {
+    var skew = SkewAt(6, 5);
+    Check(skew.TooFarAheadSeconds == 6, $"the setup: past the clamp ({skew.TooFarAheadSeconds})");
+    var notice = new HuntClockNotice();
+    var changes = new List<(long, HuntClockChange)>();
+    var start = new DateTime(2026, 12, 19, 1, 0, 0, DateTimeKind.Utc);
+    // The 0.0.129.6 lane at 6 s: held 5.25 s, then sent (and refused by Site), every 15 s or so.
+    for (long ms = 0; ms <= 120_000; ms += 1000) {
+        if (ms % 15_000 < 6_000) notice.Held(ms); else notice.Sent(start.AddMilliseconds(ms));
+        if (notice.Update(skew.AheadSeconds, true, ms, skew.TooFarAheadSeconds is not null) is var change && change != HuntClockChange.None) changes.Add((ms, change));
+    }
+    Check(changes.SequenceEqual([(0L, HuntClockChange.Stalled)]), "held at once, journaled once: " + string.Join(",", changes));
+    var text = HuntClockNotice.Text(skew.AheadSeconds!.Value, notice.Stalled(120_000), start, refused: true);
+    Check(text.Short == "PC clock " + HuntClockNotice.Seconds(skew.AheadSeconds!.Value) + " s fast: Hunt uploads held", "short: " + text.Short);
+    Check(text.Full.Contains("more than Game Sync can wait for, so Gillions refuses Hunt uploads until the clock is corrected. Correct the Windows clock: "
+        + HuntClockNotice.FixText) && text.Full.EndsWith("you don't need to take bills again."), "full: " + text.Full);
+    Check(!text.Full.Contains("remove the delay"), "never the delayed wording past the clamp");
+    Check(HuntClockNotice.FixText.EndsWith("see the Gillions help page: gillions.app/help/pc-clock") && HuntClockNotice.HelpUrl == "https://gillions.app/help/pc-clock",
+        "the help page is named (Site, PP 12-19)");
+    await Task.CompletedTask;
+});
+
+await Case("HC5 R1 F1(b): a PC 0.5 s fast, a short clock hold, then 20 s of lost contact: no notice (that wait is not clock time)", async () => {
+    var notice = new HuntClockNotice();
+    var changes = new List<HuntClockChange>();
+    for (long ms = 0; ms <= 60_000; ms += 100) {
+        if (ms < 1_000) notice.Held(ms);           // the prepared sample waits 0.75 s for the clock
+        else notice.Released();                    // TickHuntSplit returns: contact lost, no sample, the pacer: not the clock
+        if (ms % 1000 == 0 && notice.Update(0.5, true, ms) is var c && c != HuntClockChange.None) changes.Add(c);
+    }
+    Check(changes.Count == 0 && !notice.Showing, "no notice: " + string.Join(",", changes));
+    // A real stall still counts: held through 15 s is held, whatever came before.
+    for (long ms = 60_000; ms <= 80_000; ms += 100) { notice.Held(ms); if (ms % 1000 == 0) notice.Update(0.5, true, ms); }
+    Check(notice.Showing && notice.Stalled(80_000), "a 15 s clock hold still shows held");
+    await Task.CompletedTask;
+});
+
 await Case("T24 0.0.121 item 2: a refusal's Site text is logged only in the safe shape, once per minute per line", async () => {
     static async Task<GillionsHttpException> Read(int status, string body, string type) {
         using var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, type) };

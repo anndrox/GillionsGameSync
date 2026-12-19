@@ -48,10 +48,10 @@ var spawnPath = Path.Combine(root, "data", "hunt-spawn-points-v1.json");
 var spawnBytes = File.ReadAllBytes(spawnPath);
 Case("S1 data/hunt-spawn-points-v1.json is the generated file (one line, no CR) and parses", () => {
     Check(!spawnBytes.Contains((byte)13) && !spawnBytes.Contains((byte)10), "the spawn file must be one line with no line ending");
-    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "6db083f6fcf6bd804032e4e8e4c38bb52b19645a32c2190db62a10be2399dc0d", "spawn file sha256");
+    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "4b389e3458423ca759aaef70f8039614d5bd92ff0adef13d6334ef83adce3a9a", "spawn file sha256 (Site fe9ea3cd2, #1382)");
     var file = HuntSpawnFile.Parse(spawnBytes);
     Check(file is not null, "parse");
-    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17585 && file.Fates.Count == 96, "counts");
+    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17572 && file.Fates.Count == 96, "counts (17585 less the 13 #1382 strays)");
     Check(file.Targets[1].MapId == 53 && file.Targets[1].Points[0] == new RoutePoint(13.5, 25.4), "target 1");
     Check(file.Fates[366] == new HuntSpawnFate(20, new RoutePoint(14.41, 6.84)), "FATE 366");
     foreach (var gap in new uint[] { 25, 31, 32, 34, 42, 63, 83, 807, 810 }) Check(!file.Targets.ContainsKey(gap), "known gap " + gap);
@@ -61,6 +61,8 @@ Case("S1 data/hunt-spawn-points-v1.json is the generated file (one line, no CR) 
 // target's other points drew the arrival flag across the map (Fly Agaric 742 at 21.5,18.3; Turali Morbol 723 at 21.5,23.7).
 // The Site's rule (source commit 7a84ffb9), so plugin and website drop the same 183 points: x exactly 21.5 with no other
 // x != 21.5 point of the target within 3.0. Kept: targets with only x 21.5 points (124, 236) and Yumcax's published table (680).
+// 0.0.129.6 (#1382): since Site fe9ea3cd2 the Site's file itself has none of them (the maker's rule leaves out 0), so the
+// 183 are counted against the 492702fe source.
 Case("S3 no spawn point is a stray map-centre record (the Site's rule): x 21.5 and more than 3.0 from every other point of its target", () => {
     var file = HuntSpawnFile.Parse(spawnBytes)!;
     static double Distance(RoutePoint a, RoutePoint b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
@@ -73,6 +75,18 @@ Case("S3 no spawn point is a stray map-centre record (the Site's rule): x 21.5 a
     Check(file.Targets.Values.Sum(t => t.Points.Count(p => p.X == 21.5)) == 285 - 183, "x 21.5 points kept: 285 in the source, 183 left out");
 });
 
+// 0.0.129.6 (#1382, PP 12-19): Site fe9ea3cd2's filter uses each map's own centre, so on The Dravanian Forelands (map 212,
+// a Heavensward map whose centre is x 22.6) 13 stray records at x 22.6 leave 10 targets, Syricta's (22.6, 22.4) among them.
+Case("S4 the 13 x 22.6 strays on The Dravanian Forelands are gone (#1382, Site fe9ea3cd2); real x 22.6 points stay", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    (uint Target, double X, double Y)[] strays = [(292, 22.6, 21.6), (293, 22.6, 21.6), (294, 22.6, 21.7), (298, 22.6, 20.9), (298, 22.6, 21),
+        (299, 22.6, 20.8), (299, 22.6, 21.1), (302, 22.6, 21.6), (304, 22.6, 26.2), (304, 22.6, 28.4), (306, 22.6, 22.4), (307, 22.6, 22.4), (368, 22.6, 22.4)];
+    foreach (var (target, x, y) in strays)
+        Check(file.Targets[target].MapId == 212 && !file.Targets[target].Points.Contains(new RoutePoint(x, y)), $"target {target} kept its stray ({x}, {y})");
+    Check(!file.Targets[368].Points.Contains(new RoutePoint(22.6, 22.4)) && file.Targets[368].Points.Length == 15, "Syricta: the stray (22.6, 22.4) gone, 15 points left");
+    Check(file.Targets.Values.Where(t => t.MapId == 212).Sum(t => t.Points.Count(p => p.X == 22.6)) == 3, "x 22.6 points near their target's others stay (3 on map 212)");
+});
+
 Case("S2 a malformed spawn file is refused whole", () => {
     string[] bad = [
         "", "{}", "[]", """{"schemaVersion":2,"targets":{"1":[53,[13.5,25.4]]},"fates":{}}""",
@@ -80,7 +94,7 @@ Case("S2 a malformed spawn file is refused whole", () => {
         """{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4,1]]},"fates":{}}""",
         """{"schemaVersion":1,"targets":{"1":[0,[13.5,25.4]]},"fates":{}}""",
         """{"schemaVersion":1,"targets":{"1":[53,[0.5,25.4]]},"fates":{}}""",
-        """{"schemaVersion":1,"targets":{"1":[53,[13.5,43]]},"fates":{}}""",
+        """{"schemaVersion":1,"targets":{"1":[53,[13.5,44.2]]},"fates":{}}""", // #1382: past 1 + 41 x 100 / 95, the widest map
         """{"schemaVersion":1,"targets":{"01":[53,[13.5,25.4]]},"fates":{}}""",
         """{"schemaVersion":1,"targets":{"0":[53,[13.5,25.4]]},"fates":{}}""",
         """{"schemaVersion":1,"targets":{"1":[53,[13.5,"25.4"]]},"fates":{}}""",
@@ -88,6 +102,9 @@ Case("S2 a malformed spawn file is refused whole", () => {
         """{"schemaVersion":1,"targets":{},"fates":{}}""",
     ];
     foreach (var text in bad) Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes(text)) is null, "accepted: " + text);
+    // #1382: a Heavensward (scale 95) map runs to 44.2, so 44.1 is a real coordinate and the file keeps it.
+    Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion":1,"targets":{"1":[211,[13.5,44.1]]},"fates":{}}""")) is not null,
+        "a scale-95 coordinate past 42 refused");
     Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4]]},"fates":{"5":[20,14.4,6.8]}}""")) is not null, "minimal file");
 });
 
@@ -286,15 +303,17 @@ Case("P8 a zero budget still returns a full route", () => {
     Check(plan.Legs.Length == 20 && !plan.Exact, "greedy fallback, not exact");
 });
 
-Case("P9 targets with no spawn points route by zone and flag the entry aetheryte; others flag the nearest point", () => {
+Case("P9 targets with no spawn points route by zone and flag the entry aetheryte; others flag a spawn area (#1382)", () => {
     var plan = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("none", 12), Stop("pts", 12, (30, 30), (12, 12), (20, 20))]));
     var none = plan.Legs.Single(leg => leg.Stop.Key == "none");
     var pts = plan.Legs.Single(leg => leg.Stop.Key == "pts");
     Check(plan.Legs[0].Stop.Key == "none" && none.FlagPoint(0, null) == new RoutePoint(10, 10), "no points: entry aetheryte");
-    Check(pts.FlagPoint(112, new(29, 29)) == new RoutePoint(30, 30), "on the map: nearest the player");
-    Check(pts.FlagPoint(999, new(29, 29)) == new RoutePoint(20, 20), "elsewhere: the middle of the points (no entry on this leg)");
-    var first = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("pts", 12, (30, 30), (12, 12), (20, 20))])).Legs[0];
-    Check(first.Entry?.Id == 3 && first.FlagPoint(999, new(29, 29)) == new RoutePoint(12, 12), "elsewhere: nearest the entry aetheryte");
+    Check(pts.FlagPoint(112, new(29, 29)) == new RoutePoint(30, 30), "on the map: the area nearest the player");
+    Check(pts.FlagPoint(999, new(29, 29)) == new RoutePoint(12, 12), "elsewhere: the Site's first area (three one-point areas: lowest X)");
+    // #1382: off the map the entry aetheryte no longer picks the point; the area with the most points does, as on the Site.
+    var first = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("pts", 12, (30, 30), (12, 12), (29, 29.5), (29.5, 30.5), (13, 12))])).Legs[0];
+    Check(first.Entry?.Id == 3 && first.FlagPoint(999, new(11, 11)) == new RoutePoint(29.5, 30.5), "elsewhere: the area with the most points, not the one nearest the entry");
+    Check(first.FlagPoint(112, new(11, 11)) == new RoutePoint(12, 12), "on the map: the area whose anchor is nearest the player");
     // Reviewer C1: "Here" and later legs in a zone have no Entry; a pointless stop still flags the zone's aetheryte.
     var here = HuntRoutePlanner.Plan(Input(new(12, 112, new(30, 30)), [Stop("none", 12)])).Legs[0];
     Check(here.Fare == RouteFare.Here && here.Entry is null && here.FlagPoint(112, new(30, 30)) == new RoutePoint(10, 10), "Here: the zone's aetheryte");
@@ -670,6 +689,11 @@ Case("T6 a kill 45 s into a drop: the game still flags its route on the last dec
     var legacy = Authority(null, 0);
     Check(legacy.AutomaticHuntRouteFlags(true, true, kill) && !legacy.AutomaticHuntRouteFlags(false, true, kill)
         && !legacy.AutomaticHuntRouteFlags(true, false, kill), "legacy: the old setting decides; held only while the hand-back flags");
+    // 0.0.129.6 (PP 12-19, W8): an unclicked live sighting reads Allows("automaticHuntMaps") (PluginHuntAwareness.HuntSightingAllowed).
+    Check(!off.Allows("automaticHuntMaps", true, 1), "explicit OFF: clicks arrive (above) but no unclicked sighting");
+    Check(renewed.Allows("automaticHuntMaps", false, kill + 4) && !renewed.Allows("automaticHuntMaps", false, kill + 3 + 30_000)
+        && !on.Allows("automaticHuntMaps", false, drop), "explicit ON: allowed while the lease is fresh; lapsed or ended by an answer: none (fail closed)");
+    Check(legacy.Allows("automaticHuntMaps", true, 1) && !legacy.Allows("automaticHuntMaps", false, 1), "legacy: the setting decides");
     // 0.0.125 (PP ruling 2) and 0.0.126 (lost kills, Reviewer B1): the Hunt journal's queued line. Plugin.HuntJournalEnabled:
     // AllowsHeld("personalHunts", held: true) && (LocalRetentionEnabled || Explicit("personalHunts") || HoldAdmitted), where
     // HoldAdmitted is retention off with HeldCustody("personalHunts") set (HuntBills.cs). Held while the decision is valid,
@@ -883,6 +907,66 @@ Case("H13 the follower's shown plan: no targets on your map, a kept or pinned ta
     Check(plan.Gil == head.Gil + after.Gil && Math.Abs(plan.Score - (head.Score + after.Score)) < 1e-6,
         $"the trip as travelled: gil {plan.Gil} = {head.Gil} + {after.Gil}, score {plan.Score:F1} = {head.Score + after.Score:F1}");
     Check(plan.Gil != plan.Legs.Sum(leg => leg.Gil ?? 0), "not the rows' fares from here");
+});
+
+HuntRoutePlan Priced(string key, uint territory, RouteFare fare, int? gil, double score) =>
+    new([new(Stop(key, territory, (12, 12)), 0, null, fare, gil, 0)], [new("Region A", 0, 1)], [], gil ?? 0, 0, 0, true, score);
+
+Case("H14 cheapest from here (owner 12-16, #1274): a kept target dearer to reach than the fresh first is replaced; the owner's 1,300 vs 199", () => {
+    // The owner's numbers on a long route: 1,100 gil is under 20% of the trip, so the whole-route rule alone kept the 1,300.
+    var dear = Priced("k", 20, RouteFare.Estimate, 1300, 9000);
+    var cheap = Priced("f", 21, RouteFare.Estimate, 199, 8000);
+    Check(!HuntRouteFollower.ClearlyBetter(cheap, dear), "the setup: the whole-route rule keeps the 1,300 target");
+    Check(HuntRouteFollower.CheaperFromHere(cheap, dear), "199 from here is cheaper than 1,300");
+    var follower = new HuntRouteFollower();
+    follower.Choose(dear, null, RouteChange.None, out _);
+    var plan = follower.Choose(cheap, dear, RouteChange.Zone, out var change);
+    Check(follower.Current == "f" && change == RouteChange.Zone && plan.Legs[0].Gil == 199, "the 199 target goes first: " + change);
+    plan = follower.Choose(cheap, cheap, RouteChange.Quote, out change);
+    Check(follower.Current == "f" && change == RouteChange.None, "and stays: no flap");
+    // Not replaced: equal fares, a dearer fresh first, the kept target's own zone (Here), the same zone, or an unknown fresh fare.
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Estimate, 1300, 1), dear), "an equal fare keeps the target");
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Estimate, 1301, 1), dear), "a dearer fresh first keeps it");
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Here, 0, 1), Priced("k", 20, RouteFare.Here, 0, 9000)), "in the target's zone it is kept");
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 20, RouteFare.Here, 0, 1), dear), "the same zone: the whole-route rule decides");
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Unknown, null, 1), dear), "an unknown fresh fare keeps it");
+    Check(HuntRouteFollower.CheaperFromHere(cheap, Priced("k", 20, RouteFare.Unknown, null, 9000)), "a known fare beats an unknown one");
+    Check(HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Here, 0, 8800), dear), "a target on the player's map beats a teleport");
+    // A pin always wins, even when dearer.
+    var pinned = new HuntRouteFollower();
+    pinned.Choose(dear, null, RouteChange.None, out _);
+    pinned.Pin("k");
+    pinned.Choose(cheap, dear, RouteChange.Zone, out change);
+    Check(pinned.Current == "k" && change == RouteChange.None, "a pinned 1,300 target stays first");
+});
+
+Case("H15 cheapest from here on the fixture: a target kept from its own zone is replaced after teleporting elsewhere; a pin is not", () => {
+    // Every fixture target. The player follows the target dearest to reach from Ul'dah while standing on its map, then is in
+    // Ul'dah (130, map 73) without having killed it. 0.0.129.5 kept it first; the cheapest from Ul'dah goes first now.
+    var keys = scenarioRoot.GetProperty("targets").EnumerateObject().Select(p => p.Name).ToArray();
+    var uldah = Scenario(130, 73, (11.0, 11.0), keys);
+    var fresh = HuntRoutePlanner.Plan(uldah, TimeSpan.FromSeconds(1));
+    var dearest = fresh.Legs.Where(leg => leg.Fare == RouteFare.Estimate).MaxBy(leg => leg.Gil)!;
+    var stop = dearest.Stop;
+    var there = Scenario(stop.TerritoryId, stop.MapId, stop.Points.Length > 0 ? (HuntRoutePlanner.Medoid(stop.Points).X, HuntRoutePlanner.Medoid(stop.Points).Y) : (11.0, 11.0), keys);
+    var keptFollower = new HuntRouteFollower();
+    Follow(keptFollower, there, RouteChange.None, out _);
+    Check(keptFollower.Current == stop.Key && keptFollower.Pinned is null, "the setup: following " + stop.Name + " from its own map, not pinned");
+    var follower = new HuntRouteFollower();
+    follower.Pin(stop.Key);
+    Follow(follower, there, RouteChange.Pin, out _);
+    var kept = HuntRoutePlanner.PlanFrom(uldah, stop.Key, TimeSpan.FromSeconds(1))!;
+    Console.WriteLine($"  H15 kept {stop.Name} {kept.Legs[0].Gil} gil (score {kept.Score:F0}); fresh {fresh.Legs[0].Stop.Name} {fresh.Legs[0].Gil} gil (score {fresh.Score:F0})");
+    Check(fresh.Legs[0].Gil < kept.Legs[0].Gil, "the setup: the fresh first is cheaper from Ul'dah");
+    Check(!HuntRouteFollower.ClearlyBetter(fresh, kept), "the setup: the whole-route rule alone keeps the dear target (0.0.129.5)");
+    var plan = keptFollower.Choose(fresh, kept, RouteChange.Zone, out var change);
+    Check(keptFollower.Current == fresh.Legs[0].Stop.Key && change == RouteChange.Zone, $"from Ul'dah the cheapest goes first: {Route(plan)}");
+    plan = Follow(keptFollower, uldah, RouteChange.Quote, out change);
+    Check(change == RouteChange.None && plan.Legs[0].Stop.Key == fresh.Legs[0].Stop.Key, "re-planned, it is kept");
+    // The same trip pinned keeps the dear target first.
+    Check(follower.Pinned == stop.Key, "the setup: pinned");
+    plan = Follow(follower, uldah, RouteChange.Zone, out change);
+    Check(plan.Legs[0].Stop.Key == stop.Key, "a pinned dear target stays first: " + change);
 });
 
 Case("P12 a Hunt row click, by (TargetId, MapId): a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3; 0.0.127)", () => {
@@ -1100,13 +1184,84 @@ Case("B1 a bill target's own points: its FATE area on the bill's map, else its s
     Check(HuntBillSpawn.Points(null, 1, 53, 0).Points.Length == 0, "no spawn file: none");
 });
 
-Case("B2 which spawn point: nearest the player on that map, else the middle (Medoid); a FATE target its area", () => {
+Case("B2 which spawn point: the area nearest the player on that map, else the Site's first area (#1382); a FATE target its area", () => {
     Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, new(29, 29)) == new RoutePoint(30, 30), "nearest the player");
     Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, new(11, 9)) == new RoutePoint(10, 10), "nearest the player, other end");
-    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 54, new(29, 29)) == new RoutePoint(20, 20), "on another map: the middle");
-    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, null) == new RoutePoint(20, 20), "no position: the middle");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 54, new(29, 29)) == new RoutePoint(10, 10), "on another map: the Site's first area (one-point areas: lowest X)");
+    Check(HuntBillSpawn.Point(billSpawns, 1, 53, 0, 53, null) == new RoutePoint(10, 10), "no position: the Site's first area");
     Check(HuntBillSpawn.Point(billSpawns, 1, 53, 7, 53, new(29, 29)) == new RoutePoint(12, 12), "the FATE area");
     Check(HuntBillSpawn.Point(billSpawns, 3, 53, 0, 53, new(29, 29)) is null, "no points: no flag (the row draws none)");
+});
+
+// ---- #1382 (owner 12-14, PP ruling 12-14): the game's flag and the website's point come from the Site's one rule.
+var areaVectors = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "tests", "GillionsGameSync.HuntRouteTests", "hunt-area-vectors-v1.json"))).RootElement;
+
+Case("A1 every target in the shipped file: the plugin's spawn areas equal the Site's own code's (hunt-area-vectors-v1.json)", () => {
+    var source = areaVectors.GetProperty("source");
+    Check(source.GetProperty("spawnFileSha256").GetString() == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(spawnBytes)).ToLowerInvariant(),
+        "the vectors were made from another spawn file: run scripts/make-hunt-area-vectors.mjs again");
+    Check(source.GetProperty("model").GetString() == "hunt-primary-radius-v2", "another Site area model");
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    int areas = 0;
+    foreach (var (id, target) in file.Targets) {
+        var expected = areaVectors.GetProperty("targets").GetProperty(id.ToString(System.Globalization.CultureInfo.InvariantCulture)).EnumerateArray()
+            .Select(a => (a[0].GetDouble(), a[1].GetDouble(), a[2].GetInt32())).ToArray();
+        var actual = HuntSpawnArea.Areas(target.Points).Select(a => (a.Anchor.X, a.Anchor.Y, a.Count)).ToArray();
+        Check(actual.SequenceEqual(expected), $"target {id}: {string.Join(" ", actual)} vs the Site's {string.Join(" ", expected)}");
+        areas += actual.Length;
+    }
+    Check(file.Targets.Count == 722 && areaVectors.GetProperty("targets").EnumerateObject().Count() == 722 && areas == 2910, $"722 targets, {areas} areas");
+});
+
+Case("A2 the owner's cases: Gelato and Syricta flag an area anchor, the Site's point off the map", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    var gelato = file.Targets[283];
+    Check(gelato.MapId == 211 && HuntSpawnArea.Choose(gelato.Points, null) == new RoutePoint(18.2, 9.1), "Gelato off the map: the Site's Twinpools point");
+    // Arriving at Falcon's Nest (31.9, 36.54): the nearest anchor, never the lone raw point (11.4, 19.2) the 0.0.129.5 build flagged.
+    Check(HuntSpawnArea.Choose(gelato.Points, new(31.9, 36.54)) == new RoutePoint(11.2, 17.2), "Gelato from Falcon's Nest: the west area's anchor");
+    Check(HuntSpawnArea.Choose(gelato.Points, new(19, 9)) == new RoutePoint(18.2, 9.1), "Gelato in the north: the Twinpools area");
+    var syricta = file.Targets[368];
+    Check(syricta.MapId == 212 && HuntSpawnArea.Choose(syricta.Points, null) == new RoutePoint(19.2, 12.1), "Syricta off the map: the Site's point");
+    var leg = new RouteLeg(new RouteStop("k", 368, "Syricta", "z", 398, 212, syricta.Points, false), 0, null, RouteFare.Unknown, null, 0);
+    Check(leg.FlagPoint(212, new(19.5, 12)) == new RoutePoint(19.2, 12.1) && leg.FlagPoint(0, new(19.5, 12)) == new RoutePoint(19.2, 12.1),
+        "a leg flags the same area anchor");
+});
+
+Case("A5 the owner's case of 12-14: Naked Yumemi in The Ruby Sea flags the area nearest the player, the Site's point off the map", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    var yumemi = file.Targets[419];
+    var areas = HuntSpawnArea.Areas(yumemi.Points).Select(a => (a.Anchor.X, a.Anchor.Y, a.Count)).ToArray();
+    Check(yumemi.MapId == 371 && areas.SequenceEqual([(24.6, 26.3, 3), (21.0, 25.8, 2), (14.8, 13.8, 2)]), "three areas: south 3 points, south-west 2, north 2");
+    Check(HuntSpawnArea.Choose(yumemi.Points, null) == new RoutePoint(24.6, 26.3), "off the map: the Site's point, the one My Hunts showed (X 24.6 Y 26.3)");
+    // The owner's screenshot: at X 24.3 Y 11.4, near Rasen Kaikyo. The 0.0.129.5 build flagged the nearest raw point (15.3, 14.9).
+    Check(HuntSpawnArea.Choose(yumemi.Points, new(24.3, 11.4)) == new RoutePoint(14.8, 13.8), "from Rasen Kaikyo: the north area's anchor");
+    Check(HuntSpawnArea.Choose(yumemi.Points, new(21, 24)) == new RoutePoint(21, 25.8) && HuntSpawnArea.Choose(yumemi.Points, new(25, 30)) == new RoutePoint(24.6, 26.3),
+        "from the south: the nearer southern area");
+    var leg = new RouteLeg(new RouteStop("k", 419, "Naked Yumemi", "z", 613, 371, yumemi.Points, false), 0, null, RouteFare.Unknown, null, 0);
+    Check(leg.FlagPoint(371, new(24.3, 11.4)) == new RoutePoint(14.8, 13.8) && leg.FlagPoint(0, new(24.3, 11.4)) == new RoutePoint(24.6, 26.3),
+        "a leg flags the nearest area on its map, the Site's point from another map");
+});
+
+Case("A3 spawn areas: link 1.5, medoid anchor, Site order; invalid points dropped", () => {
+    Check(HuntSpawnArea.Choose([], null) is null && HuntSpawnArea.Choose([new(double.NaN, 3)], null) is null, "no valid point: no area");
+    var areas = HuntSpawnArea.Areas([new(10, 10), new(11.5, 10), new(13, 10), new(30, 30), new(30, 31), new(10, 10)]);
+    Check(areas.Length == 2 && areas[0] == new HuntSpawnArea.Area(new(11.5, 10), 3, 1.5) && areas[1].Count == 2 && areas[1].Anchor == new RoutePoint(30, 30),
+        "a chain at exactly 1.5 is one area, its anchor the middle point; a duplicate counts once; most points first");
+    Check(HuntSpawnArea.Areas([new(10, 10), new(11.51, 10)]).Length == 2, "past 1.5: two areas");
+    var tie = HuntSpawnArea.Areas([new(20, 20), new(21, 20), new(5, 5), new(5, 5.2)]);
+    Check(tie[0].Anchor == new RoutePoint(5, 5) && tie[1].Anchor == new RoutePoint(20, 20), "equal counts: the more compact area, then the lower X");
+    Check(HuntSpawnArea.Choose([new(20, 20), new(5, 5)], new(12.5, 12.5)) == new RoutePoint(5, 5), "equal distance: the Site's order wins");
+});
+
+Case("A4 a map coordinate's range follows its map's SizeFactor (1 to 1 + 41 x 100 / SizeFactor)", () => {
+    Check(HuntSpawnFile.MaximumCoordinate(100) == 42 && Math.Abs(HuntSpawnFile.MaximumCoordinate(95) - 44.157894736842) < 1e-9
+        && Math.Abs(HuntSpawnFile.MaximumCoordinate(200) - 21.5) < 1e-12, "maxima 42, 44.2, 21.5");
+    Check(HuntSpawnFile.MapCoordinate(new(44.1, 1), 95) && !HuntSpawnFile.MapCoordinate(new(44.1, 1), 100), "44.1: a scale-95 map only");
+    Check(HuntSpawnFile.MapCoordinate(new(42, 42), 100) && !HuntSpawnFile.MapCoordinate(new(42.01, 2), 100) && !HuntSpawnFile.MapCoordinate(new(2, 21.6), 200),
+        "42 at scale 100; 21.5 at scale 200");
+    Check(!HuntSpawnFile.MapCoordinate(new(0.99, 2), 100) && !HuntSpawnFile.MapCoordinate(new(2, 2), 0) && !HuntSpawnFile.MapCoordinate(new(double.NaN, 2), 100),
+        "below 1, no SizeFactor, not a number");
+    Check(HuntSpawnFile.MapCoordinate(new(44.1, 3)) && !HuntSpawnFile.MapCoordinate(new(44.2, 3)), "with no map: the widest game map (scale 95)");
 });
 
 Case("B3 every target and hunt FATE in the shipped file: the bill point is the point \"Flag next\" picks with no entry aetheryte", () => {
@@ -1234,62 +1389,112 @@ Case("W3 only one flag, the game's: no website flag is shown while the game foll
         "held whenever contact is lost or the hand-back flags");
 });
 
-// ---- 0.0.128.1 (owner 12-09: "When loading the plugin, it automatically showed my next hunt location without me being on the
-// hunt page."; PP ruling 12-09): the follower's own flag needs the owner. A kill advance, any Hunts row click, Mark only,
-// Skip or Restore, or a Site pin/skip/defer after the first presence, is an owner action. Before the first one after load or
-// login nothing is flagged; after it, Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared never do.
+// ---- 0.0.129.6 (owner 12-16: "The hunt marker map feature should only work when in the area of the mob or on the hunts page.";
+// PP ruling 12-19, replacing the 0.0.128.1 owner latch; kept from 12-09: load and login place nothing). An automatic flag needs
+// the target's zone (after a zone change, a page opening, a click or a Site choice since load or login) or a hunts page open.
+// The gate and the follower are local: nothing here needs the Site (site unreachable behaves the same).
 
-Case("W4 no flag on load or login: every change before the first owner action is recorded silently", () => {
-    var owner = new HuntRouteOwnerLatch();
-    foreach (var change in new[] { RouteChange.Start, RouteChange.Zone, RouteChange.Bill, RouteChange.Quote, RouteChange.Cleared,
-        RouteChange.Pin, RouteChange.Skip, RouteChange.Defer })
-        Check(!owner.TargetChanged(change), $"before any owner action: {change} is silent");
-    Check(!owner.Acted, "none of those is an owner action");
-    // The owner's report: a route kept from an earlier session; the plugin loads, the first plan follows its next target.
+Case("W4 load and login place nothing, even standing on the target's map; then a page, a click or the next zone change in", () => {
+    var gate = new HuntFlagGate();
     string? flagged = null, arrival = null;
-    bool announce = owner.TargetChanged(RouteChange.Zone);
-    Check(HuntRouteOwnFlags.Next("6:2:3:660", false, announce, ref flagged, ref arrival) == HuntFollowFlag.None && flagged == "6:2:3:660",
-        "the first plan after load: the key is recorded, no map");
-    Check(HuntRouteOwnFlags.Next("6:2:3:660", true, announce, ref flagged, ref arrival) == HuntFollowFlag.None,
-        "nor an arrival flag for a target recorded silently");
-    flagged = arrival = null;
-    Check(HuntRouteOwnFlags.Next("6:2:3:660", true, false, ref flagged, ref arrival) == HuntFollowFlag.None && arrival == "6:2:3:660",
-        "already on its map at load: no arrival flag either");
+    gate.Map(53); // the plugin loads (or the player logs in) on the target's map
+    for (var frame = 0; frame < 3; frame++) gate.Map(53);
+    Check(gate.Quiet && HuntRouteOwnFlags.Next("6:2:3:660", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.None,
+        "already on its map at load: no flag");
+    Check(flagged is null && arrival is null, "nothing recorded, so it waits");
+    Check(HuntRouteOwnFlags.Next("7:1:0:500", false, gate.Allows(false, false), ref flagged, ref arrival) == HuntFollowFlag.None,
+        "a target elsewhere at load: no flag");
+    // A Hunts page opening: the waiting target is flagged (arrival, it is on this map), once.
+    Check(gate.Allows(true, true) && HuntRouteOwnFlags.Next("6:2:3:660", true, gate.Allows(true, true), ref flagged, ref arrival) == HuntFollowFlag.Arrival,
+        "the Hunts page opens: flagged");
+    gate.Act(); // TickHuntRoute: a page drawn counts as acting
+    Check(HuntRouteOwnFlags.Next("6:2:3:660", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.None, "and only once");
+    // Login again: quiet again; the next zone change into the target's map flags it.
+    gate.Reset(); flagged = arrival = null;
+    gate.Map(130);
+    Check(HuntRouteOwnFlags.Next("6:2:3:660", false, gate.Allows(false, false), ref flagged, ref arrival) == HuntFollowFlag.None, "login in town: nothing");
+    gate.Map(0); gate.Map(53); // between areas, then the target's map
+    Check(!gate.Quiet && HuntRouteOwnFlags.Next("6:2:3:660", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival,
+        "the zone change into the target's map flags it");
+    // A click also ends the quiet start (it flags its own target itself, FlagClickedTarget).
+    var clicked = new HuntFlagGate();
+    clicked.Map(53);
+    clicked.Act();
+    Check(clicked.Allows(true, false), "after a click, the target's zone flags");
 });
 
-Case("W5 the Site's saved preferences arriving at load are not an owner action; a later Site change is", () => {
-    var owner = new HuntRouteOwnerLatch();
-    owner.Site(RouteChange.Pin); // the first presence after load applies the saved /hunts pin
-    Check(!owner.Acted && !owner.TargetChanged(RouteChange.Pin), "the saved pin at load: silent");
-    owner.Site(RouteChange.Skip);
-    Check(owner.Acted && owner.TargetChanged(RouteChange.Skip), "a /hunts skip after that: an owner action, flagged");
-    var quiet = new HuntRouteOwnerLatch();
-    quiet.Site(RouteChange.None); // the first presence: nothing to apply
-    quiet.Site(RouteChange.Pin);
-    Check(quiet.Acted, "a /hunts pin after an empty first presence is an owner action");
-});
-
-Case("W6 after an owner action: Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared do not", () => {
-    var owner = new HuntRouteOwnerLatch();
-    owner.Act(); // any Hunts row click, Mark only, Skip or Restore
-    foreach (var change in new[] { RouteChange.Pin, RouteChange.Skip, RouteChange.Defer, RouteChange.Finished, RouteChange.Zone })
-        Check(owner.TargetChanged(change), $"after an owner action: {change} flags");
-    foreach (var change in new[] { RouteChange.Start, RouteChange.Bill, RouteChange.Quote, RouteChange.Cleared, RouteChange.None })
-        Check(!owner.TargetChanged(change), $"after an owner action: {change} stays silent");
+Case("W5 bills picked up in town: no flag without a page; with the Hunts tab or the overlay open, one", () => {
+    var gate = new HuntFlagGate();
+    gate.Map(130); gate.Map(131); // moved about since login: not quiet
     string? flagged = null, arrival = null;
-    Check(HuntRouteOwnFlags.Next("a", false, owner.TargetChanged(RouteChange.Zone), ref flagged, ref arrival) == HuntFollowFlag.NewTarget
-        && HuntRouteOwnFlags.Next("a", true, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "actively hunting: the zone's target and its arrival flag");
+    // A bill picked up: a new plan, its target on another map.
+    Check(HuntRouteOwnFlags.Next("1:68:0:100", false, gate.Allows(false, false), ref flagged, ref arrival) == HuntFollowFlag.None
+        && flagged is null, "no page open: no flag, and the target waits");
+    Check(HuntRouteOwnFlags.Next("1:68:0:100", false, gate.Allows(false, true), ref flagged, ref arrival) == HuntFollowFlag.NewTarget,
+        "the Hunts page (or the player-opened overlay) opens: the waiting target is flagged");
+    Check(HuntRouteOwnFlags.Next("1:68:0:100", false, gate.Allows(false, true), ref flagged, ref arrival) == HuntFollowFlag.None, "once");
+    // The same pickup with the tab already open: flagged at once.
+    string? f2 = null, a2 = null;
+    Check(HuntRouteOwnFlags.Next("2:85:0:59", false, gate.Allows(false, true), ref f2, ref a2) == HuntFollowFlag.NewTarget, "tab open: one flag");
+    // Then the player travels there: the arrival flag at the nearest spawn area, once.
+    gate.Map(17);
+    Check(HuntRouteOwnFlags.Next("2:85:0:59", true, gate.Allows(true, false), ref f2, ref a2) == HuntFollowFlag.Arrival, "entering its zone: arrival");
+    Check(HuntRouteOwnFlags.Next("2:85:0:59", true, gate.Allows(true, false), ref f2, ref a2) == HuntFollowFlag.None, "arrival once");
 });
 
-Case("W7 a kill advance is an owner action by itself; logout, login or another character starts again", () => {
-    var owner = new HuntRouteOwnerLatch();
-    Check(owner.TargetChanged(RouteChange.Finished) && owner.Acted, "a kill advance flags and counts as acting");
-    Check(owner.TargetChanged(RouteChange.Zone), "so the next zone's target flags too");
-    owner.Site(RouteChange.None);
-    owner.Reset(); // ResetHuntRouteFollower: logout, login or another character
-    Check(!owner.Acted && !owner.TargetChanged(RouteChange.Zone), "after a reset: silent again");
-    owner.Site(RouteChange.Pin);
-    Check(!owner.Acted, "and the Site's saved preferences are the first presence again");
+Case("W6 after a kill: the next target in this zone is flagged; one in another zone waits for arrival or a page", () => {
+    var gate = new HuntFlagGate();
+    gate.Map(130); gate.Map(53);
+    string? flagged = null, arrival = null;
+    Check(HuntRouteOwnFlags.Next("a", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival, "hunting in the zone");
+    Check(HuntRouteOwnFlags.Next("b", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival,
+        "the kill moves on to a target on the same map: flagged");
+    Check(HuntRouteOwnFlags.Next("c", false, gate.Allows(false, false), ref flagged, ref arrival) == HuntFollowFlag.None && flagged == "b",
+        "the next one is in another zone and no page is open: it waits");
+    gate.Map(54);
+    Check(HuntRouteOwnFlags.Next("c", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival, "flagged on arrival");
+});
+
+Case("W7 a Site choice after the first presence counts as the site's hunts page; website flags not clicked pass the same gate", () => {
+    var gate = new HuntFlagGate();
+    gate.Map(130);
+    Check(!gate.Site(RouteChange.Pin) && gate.Quiet, "the saved /hunts state at load: not an action");
+    Check(gate.Site(RouteChange.Skip) && !gate.Quiet, "a /hunts skip after that: the member acting on the site's page");
+    Check(!gate.Site(RouteChange.None), "a presence with nothing new: nothing");
+    gate.Reset();
+    Check(gate.Quiet && !gate.Site(RouteChange.Pin), "after logout or login the first presence is the saved state again");
+    // Website hunt_map flags: a click ("source":"click") and a live sighting pass; anything else only where the gate allows.
+    Check(!HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: true, sighting: false, allowed: false), "a site click shows anywhere");
+    Check(!HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: true, allowed: false), "a sighting keeps its own rules");
+    Check(HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: false, allowed: false), "an unasked website flag in town: dropped");
+    Check(!HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: false, allowed: true), "in its zone or with a page open: shown");
+});
+
+Case("W8 a live sighting the member did not click shows only with automatic Hunt maps on (PP 12-19); a clicked one always", () => {
+    Check(HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: true, automaticAllowed: false), "an unclicked sighting with automatic off: dropped");
+    Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: true, automaticAllowed: true), "an unclicked sighting with automatic on: shown");
+    Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: true, sighting: true, automaticAllowed: false), "a clicked sighting with automatic off: shown");
+    Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: false, automaticAllowed: false), "not a sighting: the website flag rules decide");
+});
+
+Case("W9 a website flag dropped in town is held and flagged once its zone or a hunts page allows it; a newer one replaces it (PP 12-19, option A)", () => {
+    var held = new HuntHeldWebsiteFlag<string>();
+    var gate = new HuntFlagGate();
+    gate.Map(10); gate.Act();                          // in town (map 10), after acting: the next target is on map 20
+    bool Allowed(uint map, uint player, bool page) => gate.Allows(player == map, page);
+    held.Hold("next", 20);
+    Check(held.Release(map => Allowed(map, 10, false)) is null && held.Holding, "in town, no page: still held");
+    gate.Map(20);                                      // the zone change into its map
+    Check(held.Release(map => Allowed(map, 20, false)) == "next", "on arrival: flagged");
+    Check(held.Release(_ => true) is null && !held.Holding, "once only");
+    held.Hold("next", 20);
+    Check(held.Release(map => Allowed(map, 10, true)) == "next", "a hunts page open: flagged from anywhere");
+    held.Hold("old", 20);
+    held.Hold("newer", 30);
+    Check(held.Release(map => map == 30) == "newer", "a newer command replaces the held one");
+    held.Hold("next", 20);
+    held.Clear();
+    Check(held.Release(_ => true) is null, "a click, logout or reset clears it");
 });
 
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
