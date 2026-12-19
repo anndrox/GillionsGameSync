@@ -36,6 +36,12 @@ mutations = [
      '&& after <= TimeSpan.FromSeconds(ShortServerWaitLimitSeconds);',
      '&& after < TimeSpan.Zero;',
      ['T23', 'O8b']),
+    ('R1 F1(a): past the clamp the notice is not held (says delayed while Site refuses)', 'SyncReliability.cs',
+     'bool stalled = Stalled(clock) || refused;', 'bool stalled = Stalled(clock);',
+     ['HC4']),
+    ('R1 F1(b): a non-clock wait counts toward held', 'SyncReliability.cs',
+     'internal void Released() => heldSince = null;', 'internal void Released() { }',
+     ['HC5']),
 ]
 
 def run(folder):

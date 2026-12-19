@@ -31,9 +31,29 @@ print('T13 PASS: Hunt uploads use their own lane, 12 s deadline and resend-safe 
 
 # 0.0.129.6 (owner 12-16; PP 12-19): the Hunt lane holds the PREPARED sample for the PC clock, through PrepareHeld, and
 # says so (HuntClockNotice). The 0.0.129.5 order (the hold on the newest read, before Prepare) must not come back.
-split_tick = body(split, 'private void TickHuntSplit(', '\n    }\n')
+split_tick = body(split, 'private bool TickHuntSplitHeld(', '\n    }\n')
 assert 'observed => siteClock.Hold(observed, now), out var held);' in split_tick, 'TickHuntSplit holds through PrepareHeld'
-assert 'if (held) { huntClock.Held(clock); return; }' in split_tick, 'a held upload drives the clock notice'
+assert 'if (held) { huntClock.Held(clock); return true; }' in split_tick, 'a held upload drives the clock notice'
+
+
+def f1_wiring(split):
+    """R1 F1: only a clock hold keeps the 15 s count; past the clamp the notice is held (refused)."""
+    tick = body(split, 'private bool TickHuntSplitHeld(', '\n    }\n')
+    return ('    private void TickHuntSplit(DateTime now) {\n        if (!TickHuntSplitHeld(now)) huntClock.Released();\n    }' in split
+            and tick.count('return true;') == 1 and 'return;' not in tick
+            and 'huntClock.Update(ahead, HuntSplitEnabled, clock, HuntClockRefused)' in split
+            and 'private bool HuntClockRefused => siteClock.TooFarAheadSeconds is not null;' in split
+            and 'huntClock.LastSentUtc?.ToLocalTime(), HuntClockRefused) : null;' in split)
+
+
+assert f1_wiring(split), 'R1 F1 wiring'
+for label, before, after in [
+        ('the count is never released', 'if (!TickHuntSplitHeld(now)) huntClock.Released();', 'TickHuntSplitHeld(now);'),
+        ('a non-clock return counts as held', 'if (preparation is null) return false;', 'if (preparation is null) return true;'),
+        ('past the clamp not passed to the notice', 'huntClock.Update(ahead, HuntSplitEnabled, clock, HuntClockRefused)', 'huntClock.Update(ahead, HuntSplitEnabled, clock)'),
+        ('past the clamp not in the text', 'huntClock.LastSentUtc?.ToLocalTime(), HuntClockRefused) : null;', 'huntClock.LastSentUtc?.ToLocalTime()) : null;')]:
+    assert split.count(before) == 1, label
+    assert not f1_wiring(split.replace(before, after)), 'R1 F1 wiring mutant survived: ' + label
 assert 'siteClock.Hold(sample' not in split and 'huntSplitUpload.Prepare(' not in split_tick, 'no hold on the newest read'
 assert split_tick.index('PrepareHeld(') < split_tick.index('personalPacer.CanSend('), 'the pacer counts only a released upload'
 assert 'huntClock.Sent(DateTime.UtcNow);' in split and 'huntClock.Clear();' in split

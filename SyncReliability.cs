@@ -214,16 +214,20 @@ internal sealed class HuntClockNotice {
     internal void Held(long clock) => heldSince ??= clock;
     // A Hunt upload left: it no longer waits for the clock.
     internal void Sent(DateTime nowUtc) { heldSince = null; LastSentUtc = nowUtc; }
+    // R1 F1(b): the lane returned for any reason but the clock (the hold released its preparation, a pacer wait, contact
+    // lost, no sample): that time is not clock time, so the 15 s count starts again at the next clock hold.
+    internal void Released() => heldSince = null;
     internal bool Stalled(long clock) => heldSince is { } since && clock - since >= HeldMilliseconds;
     internal bool Showing => shownSince is not null;
     internal long ShownMilliseconds(long clock) => shownSince is { } since ? clock - since : 0;
 
-    // Once a second. `ahead` is ClockSkew.AheadSeconds; `enabled` is the Hunt lane. Started: the notice shows (the PC is
-    // 2 s or more ahead); Stalled: uploads have waited 15 s or more (once per episode, also when it starts that way);
-    // Ended: the notice goes. The caller reads ShownMilliseconds before Update for Ended.
-    internal HuntClockChange Update(double? ahead, bool enabled, long clock) {
+    // Once a second. `ahead` is ClockSkew.AheadSeconds; `enabled` is the Hunt lane; `refused` is ClockSkew.TooFarAheadSeconds
+    // set (R1 F1(a): past the 5 s clamp uploads still leave, and Site refuses each one). Started: the notice shows (the PC is
+    // 2 s or more ahead); Stalled: uploads have waited 15 s or more, or are refused (once per episode, also when it starts
+    // that way); Ended: the notice goes. The caller reads ShownMilliseconds before Update for Ended.
+    internal HuntClockChange Update(double? ahead, bool enabled, long clock, bool refused = false) {
         if (!enabled) heldSince = null;
-        bool stalled = Stalled(clock);
+        bool stalled = Stalled(clock) || refused;
         bool show = enabled && (ahead >= NoticeAheadSeconds || stalled);
         if (!show) {
             if (!Showing) return HuntClockChange.None;
@@ -240,14 +244,21 @@ internal sealed class HuntClockNotice {
 
     internal static string Seconds(double ahead) => Math.Max(0, ahead).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
 
-    // PP 12-19 wording. Delayed: 2 s or more ahead, uploads still going. Held: none sent for 15 s or more.
+    // PP 12-19 wording. Delayed: 2 s or more ahead, uploads still going. Held: none sent for 15 s or more, or (R1 F1(a))
+    // refused past the 5 s clamp. The help page (Site, public) has the w32tm steps.
+    internal const string HelpUrl = "https://gillions.app/help/pc-clock";
     internal const string FixText = "Settings > Time & language > Date & time: turn on Set time automatically, then press Sync now."
-        + " If it is still fast, see the Gillions help page.";
+        + " If it is still fast, see the Gillions help page: gillions.app/help/pc-clock";
 
     // Short line for the Hunts page and Status; Full for their tooltips and the health dot. `lastSent` is local time,
     // null when no Hunt upload left this session.
-    internal static (string Short, string Full) Text(double ahead, bool stalled, DateTime? lastSent) {
+    internal static (string Short, string Full) Text(double ahead, bool stalled, DateTime? lastSent, bool refused = false) {
         var seconds = Seconds(ahead);
+        if (refused)
+            return ($"PC clock {seconds} s fast: Hunt uploads held",
+                $"Your PC clock is about {seconds} s ahead of Gillions, more than Game Sync can wait for, so Gillions refuses Hunt"
+                + $" uploads until the clock is corrected. Correct the Windows clock: {FixText} Your Hunt bills then upload by"
+                + " themselves; you don't need to take bills again.");
         if (!stalled)
             return ($"PC clock {seconds} s fast: Hunt uploads delayed",
                 $"Your PC clock is about {seconds} s ahead of Gillions, so Hunt uploads wait a few seconds before sending."

@@ -40,6 +40,7 @@ public sealed partial class Plugin {
             ImGui.PopTextWrapPos();
             ImGui.PopStyleColor();
             if (ImGui.IsItemHovered()) Tooltip(clockNotice.Full);
+            if (DimLink("PC clock help", external: true)) Dalamud.Utility.Util.OpenLink(HuntClockNotice.HelpUrl); // Site's public page (PP 12-19)
         }
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD

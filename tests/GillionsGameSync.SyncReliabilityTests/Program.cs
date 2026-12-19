@@ -841,7 +841,7 @@ await Case("HC2 0.0.129.6: notice thresholds — 2 s ahead shows, under it stays
     Check(delayed.Short == "PC clock 2.2 s fast: Hunt uploads delayed", "delayed short: " + delayed.Short);
     Check(delayed.Full == "Your PC clock is about 2.2 s ahead of Gillions, so Hunt uploads wait a few seconds before sending."
         + " Correct the Windows clock to remove the delay. Settings > Time & language > Date & time: turn on Set time automatically,"
-        + " then press Sync now. If it is still fast, see the Gillions help page.", "delayed full: " + delayed.Full);
+        + " then press Sync now. If it is still fast, see the Gillions help page: gillions.app/help/pc-clock", "delayed full: " + delayed.Full);
     // Hunts off: nothing shows, and an old hold doesn't count once they're back on.
     var off = new HuntClockNotice();
     off.Held(0);
@@ -874,6 +874,43 @@ await Case("HC3 0.0.129.6: correcting the clock ends the notice with one journal
     Check(lines[0].Contains("\"c\":\"hunt\"") && lines[0].Contains("\"e\":\"clockwait\"") && lines[0].Contains("\"wait\":3.6"), lines[0]);
     Check(lines[1].Contains("\"e\":\"clockheld\"") && lines[1].Contains("\"t\":\"2026-12-16T13:55:12.000Z\""), lines[1]);
     Check(lines[2].Contains("\"e\":\"clockok\"") && lines[2].Contains("\"ms\":240000"), lines[2]);
+    await Task.CompletedTask;
+});
+
+await Case("HC4 R1 F1(a): 6 s fast, past the 5 s clamp, uploads still leave and Site refuses each one: the notice says held and refused at once", async () => {
+    var skew = SkewAt(6, 5);
+    Check(skew.TooFarAheadSeconds == 6, $"the setup: past the clamp ({skew.TooFarAheadSeconds})");
+    var notice = new HuntClockNotice();
+    var changes = new List<(long, HuntClockChange)>();
+    var start = new DateTime(2026, 12, 19, 1, 0, 0, DateTimeKind.Utc);
+    // The 0.0.129.6 lane at 6 s: held 5.25 s, then sent (and refused by Site), every 15 s or so.
+    for (long ms = 0; ms <= 120_000; ms += 1000) {
+        if (ms % 15_000 < 6_000) notice.Held(ms); else notice.Sent(start.AddMilliseconds(ms));
+        if (notice.Update(skew.AheadSeconds, true, ms, skew.TooFarAheadSeconds is not null) is var change && change != HuntClockChange.None) changes.Add((ms, change));
+    }
+    Check(changes.SequenceEqual([(0L, HuntClockChange.Stalled)]), "held at once, journaled once: " + string.Join(",", changes));
+    var text = HuntClockNotice.Text(skew.AheadSeconds!.Value, notice.Stalled(120_000), start, refused: true);
+    Check(text.Short == "PC clock " + HuntClockNotice.Seconds(skew.AheadSeconds!.Value) + " s fast: Hunt uploads held", "short: " + text.Short);
+    Check(text.Full.Contains("more than Game Sync can wait for, so Gillions refuses Hunt uploads until the clock is corrected. Correct the Windows clock: "
+        + HuntClockNotice.FixText) && text.Full.EndsWith("you don't need to take bills again."), "full: " + text.Full);
+    Check(!text.Full.Contains("remove the delay"), "never the delayed wording past the clamp");
+    Check(HuntClockNotice.FixText.EndsWith("see the Gillions help page: gillions.app/help/pc-clock") && HuntClockNotice.HelpUrl == "https://gillions.app/help/pc-clock",
+        "the help page is named (Site, PP 12-19)");
+    await Task.CompletedTask;
+});
+
+await Case("HC5 R1 F1(b): a PC 0.5 s fast, a short clock hold, then 20 s of lost contact: no notice (that wait is not clock time)", async () => {
+    var notice = new HuntClockNotice();
+    var changes = new List<HuntClockChange>();
+    for (long ms = 0; ms <= 60_000; ms += 100) {
+        if (ms < 1_000) notice.Held(ms);           // the prepared sample waits 0.75 s for the clock
+        else notice.Released();                    // TickHuntSplit returns: contact lost, no sample, the pacer: not the clock
+        if (ms % 1000 == 0 && notice.Update(0.5, true, ms) is var c && c != HuntClockChange.None) changes.Add(c);
+    }
+    Check(changes.Count == 0 && !notice.Showing, "no notice: " + string.Join(",", changes));
+    // A real stall still counts: held through 15 s is held, whatever came before.
+    for (long ms = 60_000; ms <= 80_000; ms += 100) { notice.Held(ms); if (ms % 1000 == 0) notice.Update(0.5, true, ms); }
+    Check(notice.Showing && notice.Stalled(80_000), "a 15 s clock hold still shows held");
     await Task.CompletedTask;
 });
 
