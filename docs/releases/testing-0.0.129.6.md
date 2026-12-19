@@ -20,6 +20,7 @@ Hunt bills reach the website again on a PC whose clock runs a few seconds fast, 
 - **The cheapest target from where you are goes first (owner 12-16, Forgejo #1274).** Game Sync kept following a target it had chosen earlier unless the whole route got at least 20% cheaper. On a long route, a 1,300 gil teleport could stay first above a 199 gil one. Now, while you are not in the followed target's zone, a target that is cheaper to reach from where you are takes its place.
   - In the target's zone, and for another target in the same zone, nothing changes.
   - A target you pinned always stays first.
+  - Each time, Game Sync picks the cheapest teleport from where you are. Over a whole trip, that is not always the lowest total: now and then another order would cost a little less in all.
 - **Inventory syncs come sooner (Forgejo #1360).** The spacing between inventory syncs is now 3 seconds, down from 10, so a Crafting List shows bag changes sooner. The 1.5-second wait after a change stays.
 - **Saddlebag read times survive closing the game (Forgejo #1349).** A change to a saddlebag's read time alone was saved at most every five minutes, so a read just before you quit could be lost. Now everything waiting to be saved is written when Game Sync closes.
 - Nothing else changes from 0.0.129.5.
