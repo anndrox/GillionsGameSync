@@ -1,9 +1,13 @@
 # Gillions Game Sync 0.0.129.6 (Testing)
 
-The Hunts flag now matches the website's spawn point, inventory syncs come sooner, and saddlebag read times survive closing the game. Built on 0.0.129.5. These are fixes and improvements; there is no new feature.
+Hunt bills reach the website again on a PC whose clock runs a few seconds fast, and Game Sync says when the clock delays them. The Hunts flag now matches the website's spawn point, inventory syncs come sooner, and saddlebag read times survive closing the game. Built on 0.0.129.5. These are fixes and improvements; there is no new feature.
 
 ## What's changed
 
+- **Hunt uploads no longer stop when the PC clock is fast (owner report 12-16).** Game Sync waits until the website's clock has passed each Hunt reading, so the website never sees one from its future. Before, it waited on the newest reading, and a new one replaced it every 3 seconds. On a PC about 2.5 seconds or more fast, the wait never ended, and Hunt bills stopped reaching the website with no message. This is also in Stable.
+  - Game Sync now holds the reading it prepared and sends it once the wait is over: a few seconds late, never stale, never twice. The wait itself is unchanged.
+  - When the PC clock is 2 seconds or more fast, the Hunts page, Status and the status dot say so: "Hunt uploads delayed", or "Hunt uploads held" when none has gone for 15 seconds. The tooltip says how to correct the Windows clock. Bills already held upload by themselves; you don't need to take bills again.
+  - The sync log records when uploads start and stop waiting for the clock.
 - **The Hunts flag and the website pick the same spawn point (Forgejo #1382).** Before, the in-game flag went to the single recorded spawn point nearest you, while the website showed the area with the most recorded points. So the two often disagreed. The owner saw this on Gelato, Syricta and Naked Yumemi.
   - Spawn points within 1.5 of each other now form one area, and each area's centre point is its anchor. This is the website's own rule, checked against the website's code for every hunt target.
   - On the target's map, the flag goes to the anchor of the area nearest you. From another map, it goes to the anchor the website shows.
@@ -21,4 +25,4 @@ The Hunts flag now matches the website's spawn point, inventory syncs come soone
 
 ## Rollback
 
-Rolling the Testing feed back to 0.0.129.5 restores the nearest-point flag, the 10-second inventory spacing and the five-minute rule for read times. Saved settings are read by both versions unchanged.
+Rolling the Testing feed back to 0.0.129.5 brings back the clock stall above (Hunt uploads stop with no message on a PC about 2.5 seconds or more fast), the nearest-point flag, the 10-second inventory spacing and the five-minute rule for read times. Saved settings are read by both versions unchanged.
