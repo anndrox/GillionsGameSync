@@ -1286,14 +1286,23 @@ public sealed partial class Plugin : IDalamudPlugin {
                     // and so is a flag the Site marks "source":"click". Its point is kept for the Hunts page, and the command
                     // counts as shown, so it is not retried.
                     bool clickTaken = HuntRouteClickTakes(r);
-                    if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsiteFlag(
-                        HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false))) {
+                    bool whileFollowing = HuntRouteOwnFlags.DropsWebsiteFlag(
+                        HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false);
+                    // 0.0.129.6 (owner 12-16, PP 12-19): a flag the member did not click is shown only in the target's zone or
+                    // with a hunts page open (HuntFlagGate), like the game's own.
+                    bool unasked = !clickTaken && !whileFollowing
+                        && HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(r.ExplicitClick, sighting: exact is not null, HuntWebsiteFlagAllowed(r.MapId));
+                    if (exact is null && (clickTaken || whileFollowing || unasked)) {
                         RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);
                         timing.MapFinished();
                         RecordDiagnostic(clickTaken
                             ? $"Hunt map: command {r.RequestId[..8]} not shown; the player's click already flagged target ID {r.TargetId}."
+                            : unasked
+                            ? $"Hunt map: command {r.RequestId[..8]} not shown; not clicked on the website, and the player is neither in its zone nor on a hunts page (target ID {r.TargetId})."
                             : $"Hunt map: command {r.RequestId[..8]} not shown; website flag ignored while following (target ID {r.TargetId}). The game flags its own route; stop following or Skip to see a website pick.");
-                        if (!clickTaken) log.Information("{Line}", $"Gillions Hunt map: website flag ignored while following (target ID {r.TargetId}).");
+                        if (!clickTaken) log.Information("{Line}", unasked
+                            ? $"Gillions Hunt map: website flag not shown, not clicked and outside its zone with no hunts page open (target ID {r.TargetId})."
+                            : $"Gillions Hunt map: website flag ignored while following (target ID {r.TargetId}).");
                         return true;
                     }
                     var opened = exact is not null ? OpenExactHuntFlag(r, exact) :

@@ -246,7 +246,7 @@ public sealed partial class Plugin {
 #endif
             else QueueUiAction(() => {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-                huntRouteOwner.Act(); // 0.0.128.1: a bill-order row click is an owner action too
+                huntFlagGate.Act(); // a bill-order row click
 #endif
                 FlagHuntTarget(target, map, name, fateId, following: false);
             });
@@ -314,7 +314,7 @@ public sealed partial class Plugin {
                 var name = mark.Name;
                 QueueUiAction(() => {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-                    huntRouteOwner.Act(); // 0.0.128.1: a sighting row click is an owner action too
+                    huntFlagGate.Act(); // a sighting row click
 #endif
                     if (ReferenceEquals(point, CurrentHuntTabPoint())) FlagHuntTarget(point!.TargetId, point.MapId, name, 0, following: false);
                 });

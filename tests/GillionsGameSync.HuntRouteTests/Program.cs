@@ -1310,62 +1310,85 @@ Case("W3 only one flag, the game's: no website flag is shown while the game foll
         "held whenever contact is lost or the hand-back flags");
 });
 
-// ---- 0.0.128.1 (owner 12-09: "When loading the plugin, it automatically showed my next hunt location without me being on the
-// hunt page."; PP ruling 12-09): the follower's own flag needs the owner. A kill advance, any Hunts row click, Mark only,
-// Skip or Restore, or a Site pin/skip/defer after the first presence, is an owner action. Before the first one after load or
-// login nothing is flagged; after it, Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared never do.
+// ---- 0.0.129.6 (owner 12-16: "The hunt marker map feature should only work when in the area of the mob or on the hunts page.";
+// PP ruling 12-19, replacing the 0.0.128.1 owner latch; kept from 12-09: load and login place nothing). An automatic flag needs
+// the target's zone (after a zone change, a page opening, a click or a Site choice since load or login) or a hunts page open.
+// The gate and the follower are local: nothing here needs the Site (site unreachable behaves the same).
 
-Case("W4 no flag on load or login: every change before the first owner action is recorded silently", () => {
-    var owner = new HuntRouteOwnerLatch();
-    foreach (var change in new[] { RouteChange.Start, RouteChange.Zone, RouteChange.Bill, RouteChange.Quote, RouteChange.Cleared,
-        RouteChange.Pin, RouteChange.Skip, RouteChange.Defer })
-        Check(!owner.TargetChanged(change), $"before any owner action: {change} is silent");
-    Check(!owner.Acted, "none of those is an owner action");
-    // The owner's report: a route kept from an earlier session; the plugin loads, the first plan follows its next target.
+Case("W4 load and login place nothing, even standing on the target's map; then a page, a click or the next zone change in", () => {
+    var gate = new HuntFlagGate();
     string? flagged = null, arrival = null;
-    bool announce = owner.TargetChanged(RouteChange.Zone);
-    Check(HuntRouteOwnFlags.Next("6:2:3:660", false, announce, ref flagged, ref arrival) == HuntFollowFlag.None && flagged == "6:2:3:660",
-        "the first plan after load: the key is recorded, no map");
-    Check(HuntRouteOwnFlags.Next("6:2:3:660", true, announce, ref flagged, ref arrival) == HuntFollowFlag.None,
-        "nor an arrival flag for a target recorded silently");
-    flagged = arrival = null;
-    Check(HuntRouteOwnFlags.Next("6:2:3:660", true, false, ref flagged, ref arrival) == HuntFollowFlag.None && arrival == "6:2:3:660",
-        "already on its map at load: no arrival flag either");
+    gate.Map(53); // the plugin loads (or the player logs in) on the target's map
+    for (var frame = 0; frame < 3; frame++) gate.Map(53);
+    Check(gate.Quiet && HuntRouteOwnFlags.Next("6:2:3:660", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.None,
+        "already on its map at load: no flag");
+    Check(flagged is null && arrival is null, "nothing recorded, so it waits");
+    Check(HuntRouteOwnFlags.Next("7:1:0:500", false, gate.Allows(false, false), ref flagged, ref arrival) == HuntFollowFlag.None,
+        "a target elsewhere at load: no flag");
+    // A Hunts page opening: the waiting target is flagged (arrival, it is on this map), once.
+    Check(gate.Allows(true, true) && HuntRouteOwnFlags.Next("6:2:3:660", true, gate.Allows(true, true), ref flagged, ref arrival) == HuntFollowFlag.Arrival,
+        "the Hunts page opens: flagged");
+    gate.Act(); // TickHuntRoute: a page drawn counts as acting
+    Check(HuntRouteOwnFlags.Next("6:2:3:660", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.None, "and only once");
+    // Login again: quiet again; the next zone change into the target's map flags it.
+    gate.Reset(); flagged = arrival = null;
+    gate.Map(130);
+    Check(HuntRouteOwnFlags.Next("6:2:3:660", false, gate.Allows(false, false), ref flagged, ref arrival) == HuntFollowFlag.None, "login in town: nothing");
+    gate.Map(0); gate.Map(53); // between areas, then the target's map
+    Check(!gate.Quiet && HuntRouteOwnFlags.Next("6:2:3:660", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival,
+        "the zone change into the target's map flags it");
+    // A click also ends the quiet start (it flags its own target itself, FlagClickedTarget).
+    var clicked = new HuntFlagGate();
+    clicked.Map(53);
+    clicked.Act();
+    Check(clicked.Allows(true, false), "after a click, the target's zone flags");
 });
 
-Case("W5 the Site's saved preferences arriving at load are not an owner action; a later Site change is", () => {
-    var owner = new HuntRouteOwnerLatch();
-    owner.Site(RouteChange.Pin); // the first presence after load applies the saved /hunts pin
-    Check(!owner.Acted && !owner.TargetChanged(RouteChange.Pin), "the saved pin at load: silent");
-    owner.Site(RouteChange.Skip);
-    Check(owner.Acted && owner.TargetChanged(RouteChange.Skip), "a /hunts skip after that: an owner action, flagged");
-    var quiet = new HuntRouteOwnerLatch();
-    quiet.Site(RouteChange.None); // the first presence: nothing to apply
-    quiet.Site(RouteChange.Pin);
-    Check(quiet.Acted, "a /hunts pin after an empty first presence is an owner action");
-});
-
-Case("W6 after an owner action: Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared do not", () => {
-    var owner = new HuntRouteOwnerLatch();
-    owner.Act(); // any Hunts row click, Mark only, Skip or Restore
-    foreach (var change in new[] { RouteChange.Pin, RouteChange.Skip, RouteChange.Defer, RouteChange.Finished, RouteChange.Zone })
-        Check(owner.TargetChanged(change), $"after an owner action: {change} flags");
-    foreach (var change in new[] { RouteChange.Start, RouteChange.Bill, RouteChange.Quote, RouteChange.Cleared, RouteChange.None })
-        Check(!owner.TargetChanged(change), $"after an owner action: {change} stays silent");
+Case("W5 bills picked up in town: no flag without a page; with the Hunts tab or the overlay open, one", () => {
+    var gate = new HuntFlagGate();
+    gate.Map(130); gate.Map(131); // moved about since login: not quiet
     string? flagged = null, arrival = null;
-    Check(HuntRouteOwnFlags.Next("a", false, owner.TargetChanged(RouteChange.Zone), ref flagged, ref arrival) == HuntFollowFlag.NewTarget
-        && HuntRouteOwnFlags.Next("a", true, true, ref flagged, ref arrival) == HuntFollowFlag.Arrival, "actively hunting: the zone's target and its arrival flag");
+    // A bill picked up: a new plan, its target on another map.
+    Check(HuntRouteOwnFlags.Next("1:68:0:100", false, gate.Allows(false, false), ref flagged, ref arrival) == HuntFollowFlag.None
+        && flagged is null, "no page open: no flag, and the target waits");
+    Check(HuntRouteOwnFlags.Next("1:68:0:100", false, gate.Allows(false, true), ref flagged, ref arrival) == HuntFollowFlag.NewTarget,
+        "the Hunts page (or the player-opened overlay) opens: the waiting target is flagged");
+    Check(HuntRouteOwnFlags.Next("1:68:0:100", false, gate.Allows(false, true), ref flagged, ref arrival) == HuntFollowFlag.None, "once");
+    // The same pickup with the tab already open: flagged at once.
+    string? f2 = null, a2 = null;
+    Check(HuntRouteOwnFlags.Next("2:85:0:59", false, gate.Allows(false, true), ref f2, ref a2) == HuntFollowFlag.NewTarget, "tab open: one flag");
+    // Then the player travels there: the arrival flag at the nearest spawn area, once.
+    gate.Map(17);
+    Check(HuntRouteOwnFlags.Next("2:85:0:59", true, gate.Allows(true, false), ref f2, ref a2) == HuntFollowFlag.Arrival, "entering its zone: arrival");
+    Check(HuntRouteOwnFlags.Next("2:85:0:59", true, gate.Allows(true, false), ref f2, ref a2) == HuntFollowFlag.None, "arrival once");
 });
 
-Case("W7 a kill advance is an owner action by itself; logout, login or another character starts again", () => {
-    var owner = new HuntRouteOwnerLatch();
-    Check(owner.TargetChanged(RouteChange.Finished) && owner.Acted, "a kill advance flags and counts as acting");
-    Check(owner.TargetChanged(RouteChange.Zone), "so the next zone's target flags too");
-    owner.Site(RouteChange.None);
-    owner.Reset(); // ResetHuntRouteFollower: logout, login or another character
-    Check(!owner.Acted && !owner.TargetChanged(RouteChange.Zone), "after a reset: silent again");
-    owner.Site(RouteChange.Pin);
-    Check(!owner.Acted, "and the Site's saved preferences are the first presence again");
+Case("W6 after a kill: the next target in this zone is flagged; one in another zone waits for arrival or a page", () => {
+    var gate = new HuntFlagGate();
+    gate.Map(130); gate.Map(53);
+    string? flagged = null, arrival = null;
+    Check(HuntRouteOwnFlags.Next("a", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival, "hunting in the zone");
+    Check(HuntRouteOwnFlags.Next("b", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival,
+        "the kill moves on to a target on the same map: flagged");
+    Check(HuntRouteOwnFlags.Next("c", false, gate.Allows(false, false), ref flagged, ref arrival) == HuntFollowFlag.None && flagged == "b",
+        "the next one is in another zone and no page is open: it waits");
+    gate.Map(54);
+    Check(HuntRouteOwnFlags.Next("c", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival, "flagged on arrival");
+});
+
+Case("W7 a Site choice after the first presence counts as the site's hunts page; website flags not clicked pass the same gate", () => {
+    var gate = new HuntFlagGate();
+    gate.Map(130);
+    Check(!gate.Site(RouteChange.Pin) && gate.Quiet, "the saved /hunts state at load: not an action");
+    Check(gate.Site(RouteChange.Skip) && !gate.Quiet, "a /hunts skip after that: the member acting on the site's page");
+    Check(!gate.Site(RouteChange.None), "a presence with nothing new: nothing");
+    gate.Reset();
+    Check(gate.Quiet && !gate.Site(RouteChange.Pin), "after logout or login the first presence is the saved state again");
+    // Website hunt_map flags: a click ("source":"click") and a live sighting pass; anything else only where the gate allows.
+    Check(!HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: true, sighting: false, allowed: false), "a site click shows anywhere");
+    Check(!HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: true, allowed: false), "a sighting keeps its own rules");
+    Check(HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: false, allowed: false), "an unasked website flag in town: dropped");
+    Check(!HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: false, allowed: true), "in its zone or with a page open: shown");
 });
 
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");

@@ -229,13 +229,16 @@ def check(files):
     # sighting is still shown, and so is a flag the Site marks "source":"click". Awareness still runs and the command's point
     # is kept for the Hunts page; the command counts as shown, so it is not retried. One log line says so.
     presenter = between(plugin, 'var exact = BeginAwareHunt(r, commandClock);', 'var opened = exact is not null')
-    head = ('if (exact is null && (clickTaken || HuntRouteOwnFlags.DropsWebsiteFlag(\n'
-            '                        HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false))) {')
+    head = 'if (exact is null && (clickTaken || whileFollowing || unasked)) {'
+    need('bool whileFollowing = HuntRouteOwnFlags.DropsWebsiteFlag(\n'
+         '                        HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false);' in presenter
+         and 0 <= presenter.find('bool whileFollowing') < presenter.find('bool unasked') < presenter.find(head), 'following and unasked decided before the drop')
     taken = between(presenter, head, '\n                    }\n') if head in presenter else ''
     need('bool clickTaken = HuntRouteClickTakes(r);' in presenter and 0 <= presenter.find('bool clickTaken') < presenter.find(head), 'the click latch is still taken first')
     need('RememberHuntTabMap(r, new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);' in taken
          and 'return true;' in taken and 'OpenMapWithMapLink' not in taken and 'Guidance' not in taken, 'a dropped website flag or the clicked stop shows no second map')
-    need('if (!clickTaken) log.Information("{Line}", $"Gillions Hunt map: website flag ignored while following (target ID {r.TargetId}).");' in taken,
+    need('if (!clickTaken) log.Information("{Line}", unasked' in taken
+         and ': $"Gillions Hunt map: website flag ignored while following (target ID {r.TargetId}).");' in taken,
          'one log line when a website flag is ignored while following')
     need('internal static bool DropsWebsiteFlag(bool following, bool explicitClick, bool sighting) =>\n        following && !explicitClick && !sighting;' in latch,
          'every website flag while the game follows, never a sighting or a marked click')
@@ -255,33 +258,51 @@ def check(files):
     need(follow.count('FlagHuntRouteLeg(') == 1 and 0 <= gated < follow.find('FlagHuntRouteLeg('), 'the automatic flag is behind the gate')
     # 0.0.127.1 (owner 12-08; PP ruling 12-08): the game flags a new target and the arrival itself, in contact or not, with
     # the Site's switch on or off, and never waits for a website flag (supersedes the 0.0.123 Site agreement and Reviewer D3).
-    need('var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, huntRouteAnnounce, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);' in follow
+    need('var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, allowed, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);' in follow
          and not any(word in '\n'.join(line.split('//')[0] for line in follow.split('\n'))
                      for word in ('LocalFlags', 'contact', 'huntRouteSiteWebsite', 'Sharing', 'HandBack', 'Website')),
          'the follower flags from local state only')
-    own = between(latch, 'internal static HuntFollowFlag Next(string current, bool arrived, bool announce, ref string? flaggedKey, ref string? arrivalKey) {', '\n    }\n')
-    need('if (!arrived) return HuntFollowFlag.NewTarget;' in own and 'if (!arrived || arrivalKey == current) return HuntFollowFlag.None;' in own,
-         'once per target, once on arrival')
-    # 0.0.128.1 (owner 12-09: a Hunt flag appeared on plugin load; PP ruling 12-09): the follower's own flag needs an owner
-    # action since load or login. A target recorded silently gets no arrival flag either.
-    need(0 <= own.find('if (!announce) { arrivalKey = current; return HuntFollowFlag.None; }') < own.find('if (!arrived) return HuntFollowFlag.NewTarget;'),
-         'a target recorded silently: no map now, no arrival flag later')
-    apply = between(glue, 'private void ApplyHuntRoute(HuntRouteResult result, RouteChange trigger, bool local) {', '\n    }\n')
-    need(0 <= apply.find('if (change == RouteChange.None) return;') < apply.find('huntRouteAnnounce = huntRouteOwner.TargetChanged(change);'),
-         'each new target takes its flag decision from the change that made it')
-    presence = between(glue, 'private void ApplyHuntRoutePresence(string json) {', '\n    }\n')
-    need(0 <= presence.find('huntRouteOwner.Site(change);') < presence.find('if (change == RouteChange.None) return;'),
-         'every presence with preferences reaches the latch, so the first one (the saved state) is not an action')
+    own = between(latch, 'internal static HuntFollowFlag Next(string current, bool onMap, bool allowed, ref string? flaggedKey, ref string? arrivalKey) {', '\n    }\n')
+    need(0 <= own.find('if (!allowed) return HuntFollowFlag.None;') < own.find('if (onMap) {')
+         and 'if (arrivalKey == current) return HuntFollowFlag.None;' in own and 'if (flaggedKey == current) return HuntFollowFlag.None;' in own,
+         'once per target off its map, once on it, and nothing while the gate says no (keys kept, so it waits)')
+    # 0.0.129.6 (owner 12-16: "should only work when in the area of the mob or on the hunts page"; PP ruling 12-19, replacing
+    # the 0.0.128.1 owner latch): an automatic flag needs the target's zone (after something happened since load or login) or
+    # a hunts page open. Load and login place nothing, even standing on the target's map.
+    gate_class = between(latch, 'internal sealed class HuntFlagGate {', '\n}\n')
+    need('internal bool Allows(bool onMap, bool pageOpen) => pageOpen || (onMap && !Quiet);' in gate_class
+         and 'internal bool Quiet { get; private set; } = true;' in gate_class
+         and 'if (seenMap != 0 && map != seenMap) Quiet = false;' in gate_class
+         and 'bool acted = siteSeen && change != RouteChange.None;' in gate_class
+         and 'internal void Reset() { seenMap = 0; siteSeen = false; Quiet = true; }' in gate_class, 'the zone-or-page gate')
+    need('HuntRouteOwnerLatch' not in latch + glue + page and 'huntRouteOwner' not in glue + page and 'huntRouteAnnounce' not in glue,
+         'the 0.0.128.1 latch is gone')
+    need('bool allowed = huntFlagGate.Allows(arrived, HuntsPageOpen || huntRouteSiteChosen == current.Stop.Key);' in follow,
+         'the follower asks the gate, with the Hunts page, the player-opened overlay or a Site choice as the page')
+    tick = between(glue, 'private void TickHuntRoute(DateTime now) {', '\n    }\n')
+    need(tick.find('huntFlagGate.Map(HuntRouteBetweenAreas || !clientState.IsLoggedIn ? 0 : clientState.MapId);') == tick.find('huntFlagGate.')
+         and 'if (HuntsPageOpen) huntFlagGate.Act();' in tick, 'every tick sees the zone and a page opening, routing on or off')
+    need('return tick < Volatile.Read(ref huntTabRequestedUntil) || (huntOverlayPlayerOpened && tick < huntOverlayDrawnUntil)\n'
+         '                || HuntFocusActive(DateTime.UtcNow);' in glue,
+         'the Hunts page, the overlay only once the player opened it, or the site\'s /hunts page (its focus lease)')
+    ui = files['PluginPublicUi.cs']
+    need(ui.count('NoteHuntOverlayChoice(') == 2 and 'huntOverlayDrawnUntil=now+1000;' in ui, 'the player opening the overlay is noted; drawing it is seen')
     reset = between(glue, 'private void ResetHuntRouteFollower() {', '\n    }\n')
-    need('huntRouteOwner.Reset();' in reset and 'huntRouteAnnounce = false;' in reset, 'logout, login or another character starts again')
-    need(glue.count('huntRouteOwner.Act();') == 5 and all(
-        'huntRouteOwner.Act();' in between(glue, f'private void {name}(', '\n    }\n')
+    need('huntFlagGate.Reset();' in reset and 'huntOverlayPlayerOpened = false;' in reset and 'huntRouteSiteChosen = null;' in reset,
+         'logout, login or another character starts quiet again')
+    presence = between(glue, 'private void ApplyHuntRoutePresence(string json) {', '\n    }\n')
+    need(0 <= presence.find('if (huntFlagGate.Site(change)) huntRouteSiteChoice = true;') < presence.find('if (change == RouteChange.None) return;'),
+         'every presence with preferences reaches the gate, so the first one (the saved state) is not an action')
+    need(glue.count('huntFlagGate.Act();') == 6 and all(
+        'huntFlagGate.Act();' in between(glue, f'private void {name}(', '\n    }\n')
         for name in ('ClickHuntTarget', 'SkipHuntTarget', 'MarkHuntTarget', 'FlagHuntRouteRow', 'RestoreSkippedHuntRoute')),
-         'owner actions: a row click, Skip, Mark only, a route-order flag and Restore')
-    need(page.count('huntRouteOwner.Act();') == 2
-         and 'huntRouteOwner.Act(); // 0.0.128.1: a bill-order row click is an owner action too\n#endif\n                FlagHuntTarget(target, map, name, fateId, following: false);' in page
-         and 'huntRouteOwner.Act(); // 0.0.128.1: a sighting row click is an owner action too' in page,
-         'every Hunts page row click is an owner action: the bill-order row and the sighting row too (Reviewer 1 nit 2)')
+         'acting: a row click, Skip, Mark only, a route-order flag and Restore (and a page opening)')
+    need(page.count('huntFlagGate.Act();') == 2
+         and 'huntFlagGate.Act(); // a bill-order row click\n#endif\n                FlagHuntTarget(target, map, name, fateId, following: false);' in page
+         and 'huntFlagGate.Act(); // a sighting row click' in page, 'every Hunts page row click counts')
+    need('&& HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(r.ExplicitClick, sighting: exact is not null, HuntWebsiteFlagAllowed(r.MapId));' in plugin
+         and 'if (exact is null && (clickTaken || whileFollowing || unasked)) {' in plugin
+         and '!explicitClick && !sighting && !allowed;' in latch, 'a website flag the member did not click passes the same gate')
     need(0 <= plugin.find('if (!huntRouteHandBack.Accept(r.PlanRevision)) {') < plugin.find('HuntRouteOwnFlags.DropsWebsiteFlag(')
          < plugin.find('return opened;'), 'a website flag is dropped after the C2 check')
     # A live sighting the website holds for the followed target is the better point for the game's one flag.
@@ -472,7 +493,7 @@ mutants = {
     'Site switch ignored': ('PluginHuntRoute.cs', 'private bool HuntRouteReporting => HuntRouteActive && !huntRouteSiteWebsite;', 'private bool HuntRouteReporting => HuntRouteActive;'),
     'lease only while lost (0.0.124)': ('PluginHuntRoute.cs', 'HuntRouteOwnFlags.HeldConsent(contact.Lost, huntRouteHandBack.LocalFlags), Environment.TickCount64);', 'false, Environment.TickCount64);'),
     'explicit OFF flags (0.0.124)': ('PluginHuntRoute.cs', 'permissionAuthority.AutomaticHuntRouteFlags(configuration.AutomaticallyShowHuntMap,\n', 'permissionAuthority.HuntReceiving(configuration.AutomaticallyShowHuntMap,\n'),
-    'website repeats the click (0.0.127)': ('Plugin.cs', 'if (exact is null && (clickTaken || HuntRouteOwnFlags', 'if (false && (clickTaken || HuntRouteOwnFlags'),
+    'website repeats the click (0.0.127)': ('Plugin.cs', 'if (exact is null && (clickTaken || whileFollowing', 'if (false && (clickTaken || whileFollowing'),
     'click hides a sighting (0.0.127)': ('Plugin.cs', 'if (exact is null && (clickTaken ||', 'if ((clickTaken ||'),
     'switch stops following (0.0.127.1)': ('PluginHuntRoute.cs', 'private bool HuntRouteActive => !huntRouteBroken', 'private bool HuntRouteActive => !huntRouteSiteWebsite && !huntRouteBroken'),
     'report while switched (0.0.127.1)': ('PluginHuntRouteReport.cs', 'if (!HuntRouteReporting || !huntRoutePlanned) {', 'if (!HuntRouteActive || !huntRoutePlanned) {'),
@@ -486,8 +507,20 @@ mutants = {
                                                                     '        if (flag == HuntFollowFlag.None || flag == HuntFollowFlag.NewTarget && !huntRouteHandBack.LocalFlags) return;\n'),
     'arrival waits for the website (D3, superseded)': ('PluginHuntRoute.cs', '        if (flag == HuntFollowFlag.None) return;\n',
                                                        '        if (flag == HuntFollowFlag.None || !contact.Lost && huntRouteHandBack.AwaitingAck) return;\n'),
-    'no new-target flag (0.0.127.1)': ('HuntRouteClick.cs', '            if (!arrived) return HuntFollowFlag.NewTarget;\n', '            if (!arrived) return HuntFollowFlag.None;\n'),
-    'arrival flag repeats (0.0.127.1)': ('HuntRouteClick.cs', 'if (!arrived || arrivalKey == current) return HuntFollowFlag.None;', 'if (!arrived) return HuntFollowFlag.None;'),
+    'no new-target flag (0.0.127.1)': ('HuntRouteClick.cs', '        if (flaggedKey == current) return HuntFollowFlag.None;\n', '        return HuntFollowFlag.None;\n'),
+    'arrival flag repeats (0.0.127.1)': ('HuntRouteClick.cs', '            if (arrivalKey == current) return HuntFollowFlag.None;\n', ''),
+    'the gate ignored (0.0.129.6)': ('HuntRouteClick.cs', '        if (!allowed) return HuntFollowFlag.None;\n', ''),
+    'a flag on load in its zone (0.0.129.6)': ('HuntRouteClick.cs', 'pageOpen || (onMap && !Quiet);', 'pageOpen || onMap;'),
+    'a flag anywhere (0.0.129.6)': ('HuntRouteClick.cs', 'pageOpen || (onMap && !Quiet);', 'true;'),
+    'a zone change not seen (0.0.129.6)': ('HuntRouteClick.cs', 'if (seenMap != 0 && map != seenMap) Quiet = false;', 'if (seenMap != 0 && map != seenMap) { }'),
+    'the saved Site state counts as acting (0.0.129.6)': ('HuntRouteClick.cs', 'bool acted = siteSeen && change != RouteChange.None;', 'bool acted = change != RouteChange.None;'),
+    'login keeps the gate open (0.0.129.6)': ('HuntRouteClick.cs', 'siteSeen = false; Quiet = true; }', 'siteSeen = false; }'),
+    'the overlay counts by itself (0.0.129.6)': ('PluginHuntRoute.cs', '(huntOverlayPlayerOpened && tick < huntOverlayDrawnUntil)', 'tick < huntOverlayDrawnUntil'),
+    'the site page ignored (0.0.129.6)': ('PluginHuntRoute.cs', '\n                || HuntFocusActive(DateTime.UtcNow);', ';'),
+    'the page is not a page (0.0.129.6)': ('PluginHuntRoute.cs', 'bool allowed = huntFlagGate.Allows(arrived, HuntsPageOpen || huntRouteSiteChosen == current.Stop.Key);', 'bool allowed = huntFlagGate.Allows(arrived, huntRouteSiteChosen == current.Stop.Key);'),
+    'an unasked website flag shown (0.0.129.6)': ('HuntRouteClick.cs', '!explicitClick && !sighting && !allowed;', 'false;'),
+    'a website click gated (0.0.129.6)': ('HuntRouteClick.cs', '!explicitClick && !sighting && !allowed;', '!sighting && !allowed;'),
+    'unasked website flags not checked (0.0.129.6)': ('Plugin.cs', 'if (exact is null && (clickTaken || whileFollowing || unasked)) {', 'if (exact is null && (clickTaken || whileFollowing)) {'),
     'website flag shown while following (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'false;'),
     'a sighting dropped (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'following && !explicitClick;'),
     'marked clicks dropped (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'following && !sighting;'),
@@ -499,7 +532,7 @@ mutants = {
     'following ignores a pin (F2)': ('HuntRouteClick.cs', 'autoFlags && (pinned ?? current) is not null;', 'autoFlags && current is not null;'),
     'any source is a click (0.0.127.1)': ('HuntMapRequests.cs', 'explicitClick = source.GetString() == "click";', 'explicitClick = true;'),
     'unknown source accepted (0.0.127.1)': ('HuntMapRequests.cs', 'source.GetString() is not ("click" or "automatic")', 'source.GetString() is null'),
-    'no log line (0.0.127.1)': ('Plugin.cs', 'if (!clickTaken) log.Information("{Line}", $"Gillions Hunt map: website flag ignored', 'if (false) log.Information("{Line}", $"Gillions Hunt map: website flag ignored'),
+    'no log line (0.0.127.1)': ('Plugin.cs', 'if (!clickTaken) log.Information("{Line}", unasked', 'if (false) log.Information("{Line}", unasked'),
     'sighting ignored by the follower (0.0.127.1)': ('PluginHuntRoute.cs', '(sighting ?? HuntRouteLegLink(leg, out noPoint))', '(HuntRouteLegLink(leg, out noPoint))'),
     'gold only with sharing (0.0.127.1)': ('PluginHuntRoute.cs', 'private bool HuntRouteGold => HuntRouteActive;', 'private bool HuntRouteGold => HuntRouteActive && HuntRouteSharing != false;'),
     'arrival wait kept (0.0.127.1)': ('PluginHuntRoute.cs', '    private bool huntRouteBroken;\n', '    private bool huntRouteBroken;\n    private long huntRouteFlaggedTick;\n'),

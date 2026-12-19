@@ -52,21 +52,20 @@ internal sealed class HuntRouteClickLatch {
 internal enum HuntFollowFlag : byte { None, NewTarget, Arrival }
 
 internal static class HuntRouteOwnFlags {
-    // The follower's own flag for the followed target: once when it becomes the target (at once at the nearest spawn point
-    // when already on its map), then once on arrival. flaggedKey and arrivalKey are the follower's memory of what it did.
-    // 0.0.128.1: announce is HuntRouteOwnerLatch.TargetChanged for the change that made it the target. When false the
-    // target is recorded silently: no map now and no arrival flag later.
-    internal static HuntFollowFlag Next(string current, bool arrived, bool announce, ref string? flaggedKey, ref string? arrivalKey) {
-        if (flaggedKey != current) {
-            flaggedKey = current;
-            if (!announce) { arrivalKey = current; return HuntFollowFlag.None; }
-            if (!arrived) return HuntFollowFlag.NewTarget;
-            arrivalKey = current;
+    // The follower's own flag for the followed target: at most once off its map (NewTarget) and once on its map (Arrival,
+    // at the spawn area nearest you). 0.0.129.6: only when HuntFlagGate allows it; a target chosen while it doesn't waits,
+    // and is flagged when it does (a page opens, or a zone change into its map). flaggedKey and arrivalKey are the
+    // follower's memory of what it did; a click sets them too (FlagClickedTarget), so the follower never repeats it.
+    internal static HuntFollowFlag Next(string current, bool onMap, bool allowed, ref string? flaggedKey, ref string? arrivalKey) {
+        if (!allowed) return HuntFollowFlag.None;
+        if (onMap) {
+            if (arrivalKey == current) return HuntFollowFlag.None;
+            arrivalKey = flaggedKey = current;
             return HuntFollowFlag.Arrival;
         }
-        if (!arrived || arrivalKey == current) return HuntFollowFlag.None;
-        arrivalKey = current;
-        return HuntFollowFlag.Arrival;
+        if (flaggedKey == current) return HuntFollowFlag.None;
+        flaggedKey = current;
+        return HuntFollowFlag.NewTarget;
     }
 
     // While the game follows its route, a website hunt_map is not shown, so there is only ever one flag, the game's
@@ -76,6 +75,12 @@ internal static class HuntRouteOwnFlags {
     // while following. Everything while the game does not follow is as before.
     internal static bool DropsWebsiteFlag(bool following, bool explicitClick, bool sighting) =>
         following && !explicitClick && !sighting;
+
+    // 0.0.129.6 (owner 12-16, PP ruling 12-19): a website flag the member did not click ("source":"click") is an automatic
+    // flag: shown only when HuntFlagGate allows one (`allowed`: the target's zone, or a hunts page open). A live sighting
+    // keeps its own rules (awareness).
+    internal static bool DropsUnaskedWebsiteFlag(bool explicitClick, bool sighting, bool allowed) =>
+        !explicitClick && !sighting && !allowed;
 
     // "Following" for the drop above (Reviewer 1 F2; PP ruling 12-08): only while the game itself flags, that is automatic
     // flags are allowed (HuntRouteAutoFlags) and there is a pinned or current stop. Otherwise website flags show as before.
@@ -87,30 +92,45 @@ internal static class HuntRouteOwnFlags {
     internal static bool HeldConsent(bool contactLost, bool handBackLocal) => contactLost || handBackLocal;
 }
 
-// 0.0.128.1 (owner 12-09: "When loading the plugin, it automatically showed my next hunt location without me being on the
-// hunt page."; PP ruling 12-09): the follower's own flag needs the owner. Owner actions: any Hunts page or overlay row click,
-// Skip, Mark only or Restore in game (Act), a kill advance (Finished), and a Site pin, skip or defer after the first presence since
-// load or login (the first one only brings back the saved state). Until the first owner action every new target is
-// recorded silently. After it, Pin, Skip, Defer, Finished and Zone flag; Start, Bill, Quote and Cleared never do.
-internal sealed class HuntRouteOwnerLatch {
+// 0.0.129.6 (owner 12-16: "The hunt marker map feature should only work when in the area of the mob or on the hunts page.";
+// PP ruling 12-19, replacing the 0.0.128.1 owner latch). An automatic Hunt flag (the follower's own, or a website flag the
+// member did not click) needs one of:
+//  - a hunts page open: the Game Sync Hunts page, or the Hunt overlay the player turned on this session, drawn in the last
+//    second (later also the Site's hunts page, by a presence field);
+//  - the player on the target's map, once something happened since load or login: a zone change, a hunts page opening, a
+//    click or Skip/Mark only/Restore in game, or a Site pin, skip or defer after the first presence (the member acting on
+//    the site's hunts page). Kept from 12-09: load and login place nothing, even standing on the target's map.
+// Otherwise the player's map is left alone: picking up bills, load, login and a new plan place nothing. Clicks flag
+// anywhere. Local only: zone and Game Sync parts never need the Site.
+internal sealed class HuntFlagGate {
+    private uint seenMap;
     private bool siteSeen;
-    internal bool Acted { get; private set; }
+    // True from load or login until the first zone change, page opening, click or Site choice.
+    internal bool Quiet { get; private set; } = true;
 
-    internal void Act() => Acted = true;
+    // Every frame with the player's map (0 while between areas or logged out): a change after the first map seen is a
+    // zone change.
+    internal void Map(uint map) {
+        if (map == 0) return;
+        if (seenMap != 0 && map != seenMap) Quiet = false;
+        seenMap = map;
+    }
 
-    // Every presence that carried preferences, with what applying them changed (None when nothing).
-    internal void Site(RouteChange change) {
-        if (siteSeen && change != RouteChange.None) Acted = true;
+    // A hunts page drawn (opened), a click, Skip, Mark only or Restore.
+    internal void Act() => Quiet = false;
+
+    // Every presence that carried preferences, with what applying them changed. The first one after load or login only
+    // brings back the saved /hunts state; a later change is the member acting on the site's hunts page. Returns true then.
+    internal bool Site(RouteChange change) {
+        bool acted = siteSeen && change != RouteChange.None;
         siteSeen = true;
+        if (acted) Quiet = false;
+        return acted;
     }
 
-    // The change that made a new target current: whether the follower may flag it.
-    internal bool TargetChanged(RouteChange change) {
-        if (change == RouteChange.Finished) Acted = true;
-        return Acted && change is RouteChange.Pin or RouteChange.Skip or RouteChange.Defer or RouteChange.Finished or RouteChange.Zone;
-    }
+    internal bool Allows(bool onMap, bool pageOpen) => pageOpen || (onMap && !Quiet);
 
-    // Logout, login or another character (ResetHuntRouteFollower), and plugin load (a new latch).
-    internal void Reset() => Acted = siteSeen = false;
+    // Load, login, logout or another character (ResetHuntRouteFollower), and plugin load (a new gate).
+    internal void Reset() { seenMap = 0; siteSeen = false; Quiet = true; }
 }
 #endif
