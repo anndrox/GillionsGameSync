@@ -1463,6 +1463,26 @@ Case("W8 a live sighting the member did not click shows only with automatic Hunt
     Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: false, automaticAllowed: false), "not a sighting: the website flag rules decide");
 });
 
+Case("W9 a website flag dropped in town is held and flagged once its zone or a hunts page allows it; a newer one replaces it (PP 12-19, option A)", () => {
+    var held = new HuntHeldWebsiteFlag<string>();
+    var gate = new HuntFlagGate();
+    gate.Map(10); gate.Act();                          // in town (map 10), after acting: the next target is on map 20
+    bool Allowed(uint map, uint player, bool page) => gate.Allows(player == map, page);
+    held.Hold("next", 20);
+    Check(held.Release(map => Allowed(map, 10, false)) is null && held.Holding, "in town, no page: still held");
+    gate.Map(20);                                      // the zone change into its map
+    Check(held.Release(map => Allowed(map, 20, false)) == "next", "on arrival: flagged");
+    Check(held.Release(_ => true) is null && !held.Holding, "once only");
+    held.Hold("next", 20);
+    Check(held.Release(map => Allowed(map, 10, true)) == "next", "a hunts page open: flagged from anywhere");
+    held.Hold("old", 20);
+    held.Hold("newer", 30);
+    Check(held.Release(map => map == 30) == "newer", "a newer command replaces the held one");
+    held.Hold("next", 20);
+    held.Clear();
+    Check(held.Release(_ => true) is null, "a click, logout or reset clears it");
+});
+
 Console.WriteLine($"hunt route tests: {passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 

@@ -17,6 +17,7 @@ Hunt bills reach the website again on a PC whose clock runs a few seconds fast, 
   - Loading Game Sync or logging in places no flag. Arriving in the target's zone does, once.
   - Clicking a target flags it anywhere, as before.
   - Flags the website asks for without a click follow the same rule.
+  - When a target is skipped automatically, the next one is flagged once you're in its zone or open a Hunts page, if it is still current.
   - A live sighting you didn't click on the website is flagged only when automatic Hunt maps are on. A sighting you clicked is always flagged.
 - **The cheapest target from where you are goes first (owner 12-16, Forgejo #1274).** Game Sync kept following a target it had chosen earlier unless the whole route got at least 20% cheaper. On a long route, a 1,300 gil teleport could stay first above a 199 gil one. Now, while you are not in the followed target's zone, a target that is cheaper to reach from where you are takes its place.
   - In the target's zone, and for another target in the same zone, nothing changes.

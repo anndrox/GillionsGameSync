@@ -75,6 +75,12 @@ public sealed partial class Plugin {
 
     // 0.0.129.6: a website hunt_map the member did not click is shown only where the follower's own flag would be.
     private bool HuntWebsiteFlagAllowed(uint mapId) => huntFlagGate.Allows(clientState.MapId == mapId, HuntsPageOpen);
+    private sealed record HeldWebsiteFlag(HuntMapRequest Request, WebsiteResponseClock Clock);
+    private readonly HuntHeldWebsiteFlag<HeldWebsiteFlag> huntHeldWebsiteFlag = new();
+
+    // A Hunts click flags what the player chose: it clears a held website flag, and counts as acting (HuntFlagGate).
+    private void NoteHuntClick() { huntFlagGate.Act(); huntHeldWebsiteFlag.Clear(); }
+
     private RouteChange huntRoutePendingTrigger;
     // 0.0.127 (design v9.1 sections 2 and 7): what a row click leaves for the follower (HuntRouteClick.cs).
     private readonly HuntRouteClickLatch huntRouteClick = new();
@@ -110,6 +116,7 @@ public sealed partial class Plugin {
         long tick = Environment.TickCount64;
         huntFlagGate.Map(HuntRouteBetweenAreas || !clientState.IsLoggedIn ? 0 : clientState.MapId); // a zone change
         if (HuntsPageOpen) huntFlagGate.Act(); // a hunts page opened
+        TickHuntHeldWebsiteFlag();
         bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);
         bool local = HuntRouteActive;
         if (!local) huntRouteClick.Reset(); // leaving the routing flow
@@ -318,7 +325,7 @@ public sealed partial class Plugin {
     // Framework thread (QueueUiAction): a Hunts page or overlay row, checked again here, when the click runs. While Gillions
     // follows: its route leg, else (a skipped target) a pin the next plan flags, else flag only. Otherwise flag only.
     private void ClickHuntTarget(uint targetId, uint mapId, string name, uint fateId) {
-        huntFlagGate.Act(); // 0.0.129.6: a Hunts click
+        NoteHuntClick(); // 0.0.129.6: a Hunts click
         if (!HuntRouteActive) { FlagHuntTarget(targetId, mapId, name, fateId, following: false); return; }
         var fares = huntRouteGeography is { IsCompletedSuccessfully: true } geography ? geography.Result.Fares : null;
         var (leg, pin) = HuntProgressChoice.Choose(huntRoutePlan, huntRouteSkipped, fares, targetId, mapId);
@@ -385,7 +392,7 @@ public sealed partial class Plugin {
 
     // Route order while Gillions does not follow: flag only, from the "does not follow" sources, then the leg's own point.
     private void FlagHuntRouteRow(uint targetId, uint mapId, string name, uint fateId) {
-        huntFlagGate.Act();
+        NoteHuntClick();
         if (HuntRouteLegFor(targetId, mapId) is not { } leg) { FlagHuntTarget(targetId, mapId, name, fateId, following: false); return; }
         var link = HuntRouteLegLink(leg, out var noPoint);
         FlagHuntTarget(targetId, mapId, name, fateId, following: false, link, noPoint);
@@ -410,6 +417,7 @@ public sealed partial class Plugin {
         huntRouteClick.Reset();
         huntRouteFlaggedKey = huntRouteArrivalKey = null;
         huntFlagGate.Reset(); // 0.0.129.6: logout, login or another character: nothing is flagged by itself until something happens
+        huntHeldWebsiteFlag.Clear();
         huntRouteSiteChoice = false;
         huntRouteSiteChosen = null;
         huntOverlayPlayerOpened = false;

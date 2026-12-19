@@ -293,13 +293,30 @@ def check(files):
     presence = between(glue, 'private void ApplyHuntRoutePresence(string json) {', '\n    }\n')
     need(0 <= presence.find('if (huntFlagGate.Site(change)) huntRouteSiteChoice = true;') < presence.find('if (change == RouteChange.None) return;'),
          'every presence with preferences reaches the gate, so the first one (the saved state) is not an action')
-    need(glue.count('huntFlagGate.Act();') == 6 and all(
+    # 0.0.129.6 (PP 12-19, option A): a click acts and clears a held website flag (NoteHuntClick); Skip, Mark and Restore act.
+    need('private void NoteHuntClick() { huntFlagGate.Act(); huntHeldWebsiteFlag.Clear(); }' in glue
+         and glue.count('huntFlagGate.Act();') == 5 and glue.count('NoteHuntClick();') == 2 and all(
         'huntFlagGate.Act();' in between(glue, f'private void {name}(', '\n    }\n')
-        for name in ('ClickHuntTarget', 'SkipHuntTarget', 'MarkHuntTarget', 'FlagHuntRouteRow', 'RestoreSkippedHuntRoute')),
+        for name in ('SkipHuntTarget', 'MarkHuntTarget', 'RestoreSkippedHuntRoute')) and all(
+        'NoteHuntClick();' in between(glue, f'private void {name}(', '\n    }\n') for name in ('ClickHuntTarget', 'FlagHuntRouteRow')),
          'acting: a row click, Skip, Mark only, a route-order flag and Restore (and a page opening)')
-    need(page.count('huntFlagGate.Act();') == 2
-         and 'huntFlagGate.Act(); // a bill-order row click\n#endif\n                FlagHuntTarget(target, map, name, fateId, following: false);' in page
-         and 'huntFlagGate.Act(); // a sighting row click' in page, 'every Hunts page row click counts')
+    need(page.count('NoteHuntClick();') == 2 and 'huntFlagGate.Act();' not in page
+         and 'NoteHuntClick(); // a bill-order row click\n#endif\n                FlagHuntTarget(target, map, name, fateId, following: false);' in page
+         and 'NoteHuntClick(); // a sighting row click' in page, 'every Hunts page row click counts')
+    # Option A: the last unasked website flag is held, flagged once when the gate allows its map, if still current.
+    held = between(plugin, 'private void TickHuntHeldWebsiteFlag() {', '\n    }\n')
+    need('if (huntHeldWebsiteFlag.Release(HuntWebsiteFlagAllowed) is not { } held) return;' in held
+         and '!HuntMapPolicy.Valid(r, held.Clock.UtcNow)' in held and '!HuntReceivingEnabled' in held
+         and 'HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current)' in held
+         and held.count('OpenMapWithMapLink(') == 1, 'a held flag: once, allowed, current, presentable, not while following')
+    tick = between(glue, 'private void TickHuntRoute(DateTime now) {', '\n    }\n')
+    need(0 <= tick.find('if (HuntsPageOpen) huntFlagGate.Act();') < tick.find('TickHuntHeldWebsiteFlag();') < tick.find('if (huntRouteGeography is null)'),
+         'the held flag is checked every tick, after the gate sees the zone and the page')
+    need('if (unasked) huntHeldWebsiteFlag.Hold(new(r, commandClock), r.MapId);' in plugin
+         and 0 <= plugin.find('var exact = BeginAwareHunt(r, commandClock);') < plugin.find('huntHeldWebsiteFlag.Clear(); // a newer command replaces a held one')
+         < plugin.find('bool clickTaken = HuntRouteClickTakes(r);'), 'an unasked drop is held; any newer command replaces it')
+    need('huntHeldWebsiteFlag.Clear();' in reset and 'huntHeldWebsiteFlag.Clear();' in between(plugin, 'private void ClearHuntMapRequests() {', '\n    }\n'),
+         'logout, reset and the Hunt map lane stopping clear a held flag')
     need('&& HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(r.ExplicitClick, sighting: exact is not null, HuntWebsiteFlagAllowed(r.MapId));' in plugin
          and 'if (exact is null && (clickTaken || whileFollowing || unasked)) {' in plugin
          and '!explicitClick && !sighting && !allowed;' in latch, 'a website flag the member did not click passes the same gate')
@@ -537,7 +554,8 @@ mutants = {
     'marked clicks dropped (0.0.127.1)': ('HuntRouteClick.cs', 'following && !explicitClick && !sighting;', 'following && !sighting;'),
     'website flags dropped only offline (0.0.127.1)': ('Plugin.cs', 'huntRouteFollower.Current), r.ExplicitClick', 'huntRouteFollower.Current) && contact.Lost, r.ExplicitClick'),
     'marker ignored (0.0.127.1)': ('Plugin.cs', 'huntRouteFollower.Current), r.ExplicitClick', 'huntRouteFollower.Current), false'),
-    'following is the whole session again (F2)': ('Plugin.cs', 'HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current)', 'HuntRouteActive'),
+    'following is the whole session again (F2)': ('Plugin.cs', 'HuntRouteOwnFlags.DropsWebsiteFlag(\n                        HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current)',
+                                                   'HuntRouteOwnFlags.DropsWebsiteFlag(\n                        HuntRouteActive'),
     'following ignores the auto-flag gate (F2)': ('HuntRouteClick.cs', 'autoFlags && (pinned ?? current) is not null;', '(pinned ?? current) is not null;'),
     'following ignores the stop (F2)': ('HuntRouteClick.cs', 'autoFlags && (pinned ?? current) is not null;', 'autoFlags;'),
     'following ignores a pin (F2)': ('HuntRouteClick.cs', 'autoFlags && (pinned ?? current) is not null;', 'autoFlags && current is not null;'),
@@ -582,6 +600,15 @@ mutants = {
     'sighting on HuntReceiving (manual receiver)': ('PluginHuntAwareness.cs', 'permissionAuthority.Allows("automaticHuntMaps", configuration.AutomaticallyShowHuntMap, Environment.TickCount64)',
                                                     'permissionAuthority.HuntReceiving(configuration.AutomaticallyShowHuntMap, Environment.TickCount64)'),
     'sighting gate fails open': ('HuntRouteClick.cs', 'sighting && !explicitClick && !automaticAllowed;', 'false;'),
+    'held flag never released': ('PluginHuntRoute.cs', '        TickHuntHeldWebsiteFlag();\n', ''),
+    'held flag shown when expired': ('Plugin.cs', ' || !HuntMapPolicy.Valid(r, held.Clock.UtcNow)', ''),
+    'held flag shown while following': ('Plugin.cs', '\n            || HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current)) {', ') {'),
+    'held flag released anywhere': ('Plugin.cs', 'huntHeldWebsiteFlag.Release(HuntWebsiteFlagAllowed)', 'huntHeldWebsiteFlag.Release(_ => true)'),
+    'unasked drop not held': ('Plugin.cs', '                        if (unasked) huntHeldWebsiteFlag.Hold(new(r, commandClock), r.MapId);', '                        if (false) huntHeldWebsiteFlag.Hold(new(r, commandClock), r.MapId);'),
+    'newer command keeps the held one': ('Plugin.cs', '                    huntHeldWebsiteFlag.Clear(); // a newer command replaces a held one', '                    // a newer command replaces a held one'),
+    'click keeps the held flag': ('PluginHuntRoute.cs', 'private void NoteHuntClick() { huntFlagGate.Act(); huntHeldWebsiteFlag.Clear(); }', 'private void NoteHuntClick() { huntFlagGate.Act(); }'),
+    'logout keeps the held flag': ('PluginHuntRoute.cs', 'nothing is flagged by itself until something happens\n        huntHeldWebsiteFlag.Clear();\n', 'nothing is flagged by itself until something happens\n'),
+    'lane stop keeps the held flag': ('Plugin.cs', '        huntTabMap = null;\n#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        huntHeldWebsiteFlag.Clear();\n#endif\n', '        huntTabMap = null;\n'),
 }
 for label, (name, old, new) in mutants.items():
     assert files[name].count(old) == 1, label
