@@ -890,6 +890,66 @@ Case("H13 the follower's shown plan: no targets on your map, a kept or pinned ta
     Check(plan.Gil != plan.Legs.Sum(leg => leg.Gil ?? 0), "not the rows' fares from here");
 });
 
+HuntRoutePlan Priced(string key, uint territory, RouteFare fare, int? gil, double score) =>
+    new([new(Stop(key, territory, (12, 12)), 0, null, fare, gil, 0)], [new("Region A", 0, 1)], [], gil ?? 0, 0, 0, true, score);
+
+Case("H14 cheapest from here (owner 12-16, #1274): a kept target dearer to reach than the fresh first is replaced; the owner's 1,300 vs 199", () => {
+    // The owner's numbers on a long route: 1,100 gil is under 20% of the trip, so the whole-route rule alone kept the 1,300.
+    var dear = Priced("k", 20, RouteFare.Estimate, 1300, 9000);
+    var cheap = Priced("f", 21, RouteFare.Estimate, 199, 8000);
+    Check(!HuntRouteFollower.ClearlyBetter(cheap, dear), "the setup: the whole-route rule keeps the 1,300 target");
+    Check(HuntRouteFollower.CheaperFromHere(cheap, dear), "199 from here is cheaper than 1,300");
+    var follower = new HuntRouteFollower();
+    follower.Choose(dear, null, RouteChange.None, out _);
+    var plan = follower.Choose(cheap, dear, RouteChange.Zone, out var change);
+    Check(follower.Current == "f" && change == RouteChange.Zone && plan.Legs[0].Gil == 199, "the 199 target goes first: " + change);
+    plan = follower.Choose(cheap, cheap, RouteChange.Quote, out change);
+    Check(follower.Current == "f" && change == RouteChange.None, "and stays: no flap");
+    // Not replaced: equal fares, a dearer fresh first, the kept target's own zone (Here), the same zone, or an unknown fresh fare.
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Estimate, 1300, 1), dear), "an equal fare keeps the target");
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Estimate, 1301, 1), dear), "a dearer fresh first keeps it");
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Here, 0, 1), Priced("k", 20, RouteFare.Here, 0, 9000)), "in the target's zone it is kept");
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 20, RouteFare.Here, 0, 1), dear), "the same zone: the whole-route rule decides");
+    Check(!HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Unknown, null, 1), dear), "an unknown fresh fare keeps it");
+    Check(HuntRouteFollower.CheaperFromHere(cheap, Priced("k", 20, RouteFare.Unknown, null, 9000)), "a known fare beats an unknown one");
+    Check(HuntRouteFollower.CheaperFromHere(Priced("f", 21, RouteFare.Here, 0, 8800), dear), "a target on the player's map beats a teleport");
+    // A pin always wins, even when dearer.
+    var pinned = new HuntRouteFollower();
+    pinned.Choose(dear, null, RouteChange.None, out _);
+    pinned.Pin("k");
+    pinned.Choose(cheap, dear, RouteChange.Zone, out change);
+    Check(pinned.Current == "k" && change == RouteChange.None, "a pinned 1,300 target stays first");
+});
+
+Case("H15 cheapest from here on the fixture: a target kept from its own zone is replaced after teleporting elsewhere; a pin is not", () => {
+    // Every fixture target. The player follows the target dearest to reach from Ul'dah while standing on its map, then is in
+    // Ul'dah (130, map 73) without having killed it. 0.0.129.5 kept it first; the cheapest from Ul'dah goes first now.
+    var keys = scenarioRoot.GetProperty("targets").EnumerateObject().Select(p => p.Name).ToArray();
+    var uldah = Scenario(130, 73, (11.0, 11.0), keys);
+    var fresh = HuntRoutePlanner.Plan(uldah, TimeSpan.FromSeconds(1));
+    var dearest = fresh.Legs.Where(leg => leg.Fare == RouteFare.Estimate).MaxBy(leg => leg.Gil)!;
+    var stop = dearest.Stop;
+    var there = Scenario(stop.TerritoryId, stop.MapId, stop.Points.Length > 0 ? (HuntRoutePlanner.Medoid(stop.Points).X, HuntRoutePlanner.Medoid(stop.Points).Y) : (11.0, 11.0), keys);
+    var keptFollower = new HuntRouteFollower();
+    Follow(keptFollower, there, RouteChange.None, out _);
+    Check(keptFollower.Current == stop.Key && keptFollower.Pinned is null, "the setup: following " + stop.Name + " from its own map, not pinned");
+    var follower = new HuntRouteFollower();
+    follower.Pin(stop.Key);
+    Follow(follower, there, RouteChange.Pin, out _);
+    var kept = HuntRoutePlanner.PlanFrom(uldah, stop.Key, TimeSpan.FromSeconds(1))!;
+    Console.WriteLine($"  H15 kept {stop.Name} {kept.Legs[0].Gil} gil (score {kept.Score:F0}); fresh {fresh.Legs[0].Stop.Name} {fresh.Legs[0].Gil} gil (score {fresh.Score:F0})");
+    Check(fresh.Legs[0].Gil < kept.Legs[0].Gil, "the setup: the fresh first is cheaper from Ul'dah");
+    Check(!HuntRouteFollower.ClearlyBetter(fresh, kept), "the setup: the whole-route rule alone keeps the dear target (0.0.129.5)");
+    var plan = keptFollower.Choose(fresh, kept, RouteChange.Zone, out var change);
+    Check(keptFollower.Current == fresh.Legs[0].Stop.Key && change == RouteChange.Zone, $"from Ul'dah the cheapest goes first: {Route(plan)}");
+    plan = Follow(keptFollower, uldah, RouteChange.Quote, out change);
+    Check(change == RouteChange.None && plan.Legs[0].Stop.Key == fresh.Legs[0].Stop.Key, "re-planned, it is kept");
+    // The same trip pinned keeps the dear target first.
+    Check(follower.Pinned == stop.Key, "the setup: pinned");
+    plan = Follow(follower, uldah, RouteChange.Zone, out change);
+    Check(plan.Legs[0].Stop.Key == stop.Key, "a pinned dear target stays first: " + change);
+});
+
 Case("P12 a Hunt row click, by (TargetId, MapId): a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3; 0.0.127)", () => {
     var places = new Dictionary<uint, TelepoPlace> { [1] = new(100, 100, 0, 0), [2] = new(200, 100, 0, 0) };
     var world = new TeleportFares(places, new Dictionary<int, TelepoRelayLeg[]>());

@@ -533,7 +533,8 @@ internal static class HuntProgressChoice {
 
 // Phase 2 (design section 3, "Hysteresis"): which target the game follows. The current target is kept until it is
 // finished, the player leaves its zone after reaching it, the player pins or skips, or a fresh plan is clearly better:
-// at least 20% and at least 300 gil-equivalents cheaper than keeping it. A pinned target always wins.
+// at least 20% and at least 300 gil-equivalents cheaper than keeping it, or (0.0.129.6) its first teleport from here is
+// cheaper while the player is not in the target's zone. A pinned target always wins.
 // Framework thread only. Pure: the plugin feeds it plans and the player's map.
 internal sealed class HuntRouteFollower {
     internal const double MinimumGainShare = 0.2, MinimumGain = 300;
@@ -547,6 +548,17 @@ internal sealed class HuntRouteFollower {
 
     internal static bool ClearlyBetter(HuntRoutePlan fresh, HuntRoutePlan kept) =>
         fresh.Score <= kept.Score * (1 - MinimumGainShare) && kept.Score - fresh.Score >= MinimumGain;
+
+    // 0.0.129.6 (owner 12-16, Forgejo #1274 "Cheapest from here": a 1,300 gil target was first above a 199 gil one). The
+    // whole-route rule above kept a target whose teleport from here is dearer than the fresh plan's first, because on a long
+    // route 1,100 gil is under 20%. While the player is not in the kept target's zone, a fresh first target with a cheaper
+    // known fare from here replaces it. Fares change only on a zone change, so this does not flap; in the target's zone
+    // (fare Here, 0 gil, which nothing beats) and for another target in the same zone the whole-route rule still decides.
+    // An unknown kept fare is beaten by any known one. A pin is never replaced (Choose).
+    internal static bool CheaperFromHere(HuntRoutePlan fresh, HuntRoutePlan kept) =>
+        fresh.Legs.FirstOrDefault() is { Gil: { } gil } first && kept.Legs.FirstOrDefault() is { } held
+        && first.Stop.TerritoryId != held.Stop.TerritoryId
+        && (held.Gil is not { } heldGil || gil < heldGil);
 
     internal void Pin(string key) {
         Pinned = key;
@@ -642,7 +654,7 @@ internal sealed class HuntRouteFollower {
         var before = Current;
         string? keptKey = kept?.Legs.FirstOrDefault()?.Stop.Key;
         if (Pinned is not null && keptKey != Pinned) Pinned = null; // the pin is finished or gone
-        var chosen = kept is not null && (Pinned is not null || !ClearlyBetter(fresh, kept)) ? kept : fresh;
+        var chosen = kept is not null && (Pinned is not null || !(ClearlyBetter(fresh, kept) || CheaperFromHere(fresh, kept))) ? kept : fresh;
         Current = chosen.Legs.FirstOrDefault()?.Stop.Key;
         if (Current == before) { change = RouteChange.None; return chosen; }
         arrived = false;

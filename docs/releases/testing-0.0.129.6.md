@@ -1,6 +1,6 @@
 # Gillions Game Sync 0.0.129.6 (Testing)
 
-Hunt bills reach the website again on a PC whose clock runs a few seconds fast, and Game Sync says when the clock delays them. The Hunts flag now matches the website's spawn point and is placed only in the target's zone or with a Hunts page open, inventory syncs come sooner, and saddlebag read times survive closing the game. Built on 0.0.129.5. These are fixes and improvements; there is no new feature.
+Hunt bills reach the website again on a PC whose clock runs a few seconds fast, and Game Sync says when the clock delays them. The Hunts flag now matches the website's spawn point and is placed only in the target's zone or with a Hunts page open, the cheapest target from where you are goes first, inventory syncs come sooner, and saddlebag read times survive closing the game. Built on 0.0.129.5. These are fixes and improvements; there is no new feature.
 
 ## What's changed
 
@@ -17,6 +17,9 @@ Hunt bills reach the website again on a PC whose clock runs a few seconds fast, 
   - Loading Game Sync or logging in places no flag. Arriving in the target's zone does, once.
   - Clicking a target flags it anywhere, as before.
   - Flags the website asks for without a click follow the same rule.
+- **The cheapest target from where you are goes first (owner 12-16, Forgejo #1274).** Game Sync kept following a target it had chosen earlier unless the whole route got at least 20% cheaper. On a long route, a 1,300 gil teleport could stay first above a 199 gil one. Now, while you are not in the followed target's zone, a target that is cheaper to reach from where you are takes its place.
+  - In the target's zone, and for another target in the same zone, nothing changes.
+  - A target you pinned always stays first.
 - **Inventory syncs come sooner (Forgejo #1360).** The spacing between inventory syncs is now 3 seconds, down from 10, so a Crafting List shows bag changes sooner. The 1.5-second wait after a change stays.
 - **Saddlebag read times survive closing the game (Forgejo #1349).** A change to a saddlebag's read time alone was saved at most every five minutes, so a read just before you quit could be lost. Now everything waiting to be saved is written when Game Sync closes.
 - Nothing else changes from 0.0.129.5.
@@ -29,4 +32,4 @@ Hunt bills reach the website again on a PC whose clock runs a few seconds fast, 
 
 ## Rollback
 
-Rolling the Testing feed back to 0.0.129.5 brings back the clock stall above (Hunt uploads stop with no message on a PC about 2.5 seconds or more fast), the nearest-point flag, automatic Hunt flags while you are in another zone, the 10-second inventory spacing and the five-minute rule for read times. Saved settings are read by both versions unchanged.
+Rolling the Testing feed back to 0.0.129.5 brings back the clock stall above (Hunt uploads stop with no message on a PC about 2.5 seconds or more fast), the nearest-point flag, automatic Hunt flags while you are in another zone, a dearer followed target kept above a cheaper one, the 10-second inventory spacing and the five-minute rule for read times. Saved settings are read by both versions unchanged.
