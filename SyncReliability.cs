@@ -240,17 +240,22 @@ internal sealed class HuntClockNotice {
 
     internal static string Seconds(double ahead) => Math.Max(0, ahead).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
 
-    // The fix the notice gives (PP to confirm the wording).
-    internal const string FixText = "Correct the Windows clock: Settings > Time & language > Date & time > Sync now.";
+    // PP 12-19 wording. Delayed: 2 s or more ahead, uploads still going. Held: none sent for 15 s or more.
+    internal const string FixText = "Settings > Time & language > Date & time: turn on Set time automatically, then press Sync now."
+        + " If it is still fast, see the Gillions help page.";
 
     // Short line for the Hunts page and Status; Full for their tooltips and the health dot. `lastSent` is local time,
     // null when no Hunt upload left this session.
     internal static (string Short, string Full) Text(double ahead, bool stalled, DateTime? lastSent) {
         var seconds = Seconds(ahead);
-        var state = !stalled ? "each Hunt upload waits for it"
-            : "Hunt uploads are held" + (lastSent is { } at ? ", none sent since " + at.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : "");
-        return ($"PC clock {seconds} s fast: Hunt uploads {(stalled ? "held" : "wait")}. Sync the Windows clock.",
-            $"Your PC clock is about {seconds} s ahead of Gillions, so {state}. {FixText} Your Hunt bills then upload by themselves; you don't need to take them again.");
+        if (!stalled)
+            return ($"PC clock {seconds} s fast: Hunt uploads delayed",
+                $"Your PC clock is about {seconds} s ahead of Gillions, so Hunt uploads wait a few seconds before sending."
+                + $" Correct the Windows clock to remove the delay. {FixText}");
+        var since = lastSent is { } at ? ", none sent since " + at.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : "";
+        return ($"PC clock {seconds} s fast: Hunt uploads held",
+            $"Your PC clock is about {seconds} s ahead of Gillions, so Hunt uploads are held{since}. Correct the Windows clock:"
+            + $" {FixText} Your Hunt bills then upload by themselves; you don't need to take bills again.");
     }
 }
 

@@ -817,9 +817,9 @@ await Case("HC1 0.0.129.6: the owner's 12-16 PC, 3.58 s fast with 3 s reads, is 
     Check(changes[1].Change == HuntClockChange.Stalled && changes[1].At == HuntClockNotice.HeldMilliseconds, "held after 15 s: " + string.Join(",", changes));
     Check(notice.Showing && notice.Stalled(600_000), "still showing and held after 10 minutes");
     var text = HuntClockNotice.Text(skew.AheadSeconds!.Value, true, null);
-    Check(Regex.IsMatch(text.Short, @"^PC clock 3\.[5-9] s fast: Hunt uploads held\. Sync the Windows clock\.$"), "short: " + text.Short);
-    Check(text.Full.Contains("ahead of Gillions, so Hunt uploads are held.") && text.Full.Contains(HuntClockNotice.FixText)
-        && text.Full.EndsWith("you don't need to take them again."), "full: " + text.Full);
+    Check(Regex.IsMatch(text.Short, @"^PC clock 3\.[5-9] s fast: Hunt uploads held$"), "short: " + text.Short);
+    Check(text.Full.Contains("ahead of Gillions, so Hunt uploads are held. Correct the Windows clock: " + HuntClockNotice.FixText)
+        && text.Full.EndsWith("you don't need to take bills again."), "full: " + text.Full);
     await Task.CompletedTask;
 });
 
@@ -837,7 +837,11 @@ await Case("HC2 0.0.129.6: notice thresholds — 2 s ahead shows, under it stays
     for (long ms = 0; ms <= 20_000; ms += 1000) { held.Held(ms); if (held.Update(1.2, true, ms) is var c && c != HuntClockChange.None) changes.Add(c); }
     Check(changes.SequenceEqual([HuntClockChange.Stalled]) && held.Showing, "held 15 s at 1.2 s: " + string.Join(",", changes));
     Check(HuntClockNotice.Text(1.2, true, new DateTime(2026, 12, 16, 3, 5, 0)).Full.Contains("Hunt uploads are held, none sent since 03:05."), "last sent named");
-    Check(HuntClockNotice.Text(2.2, false, null).Short == "PC clock 2.2 s fast: Hunt uploads wait. Sync the Windows clock.", "wait wording");
+    var delayed = HuntClockNotice.Text(2.2, false, null);
+    Check(delayed.Short == "PC clock 2.2 s fast: Hunt uploads delayed", "delayed short: " + delayed.Short);
+    Check(delayed.Full == "Your PC clock is about 2.2 s ahead of Gillions, so Hunt uploads wait a few seconds before sending."
+        + " Correct the Windows clock to remove the delay. Settings > Time & language > Date & time: turn on Set time automatically,"
+        + " then press Sync now. If it is still fast, see the Gillions help page.", "delayed full: " + delayed.Full);
     // Hunts off: nothing shows, and an old hold doesn't count once they're back on.
     var off = new HuntClockNotice();
     off.Held(0);

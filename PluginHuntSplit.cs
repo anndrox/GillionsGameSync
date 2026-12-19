@@ -67,11 +67,12 @@ public sealed partial class Plugin {
         var floor = HuntFloor();
         var sample = huntLocal.CurrentCoverage(key, now);
         if (sample is null || sample.ObservedAtUtc < floor) return;
-        // P6 clock skew: hold dispatch until Site's clock has passed the sample.
-        if (siteClock.Hold(sample.ObservedAtUtc, now) > TimeSpan.Zero) { huntClock.Held(clock); return; }
-        if (!personalPacer.CanSend(clock, hunt: true)) return;
-        var preparation = huntSplitUpload.Prepare(revision, sample, now, clock, () => huntLocal.PrivateBills(key, floor));
+        // P6 clock skew: dispatch waits until Site's clock has passed the PREPARED sample (HuntSplitUpload.PrepareHeld).
+        var preparation = huntSplitUpload.PrepareHeld(revision, sample, now, clock, () => huntLocal.PrivateBills(key, floor),
+            observed => siteClock.Hold(observed, now), out var held);
+        if (held) { huntClock.Held(clock); return; }
         if (preparation is null) return;
+        if (!personalPacer.CanSend(clock, hunt: true)) return;
         NoteSkippedHuntBills(key, floor);
         personalPacer.Record(clock);
         var permit = CapturePermit(SyncRequestMode.Personal);
