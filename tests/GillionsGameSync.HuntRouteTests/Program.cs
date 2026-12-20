@@ -1167,6 +1167,42 @@ Case("A2 the owner's cases: Gelato and Syricta flag an area anchor, the Site's p
         "a leg flags the same area anchor");
 });
 
+Case("A5 the owner's case of 12-14: Naked Yumemi in The Ruby Sea flags the area nearest the player, the Site's point off the map", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    var yumemi = file.Targets[419];
+    var areas = HuntSpawnArea.Areas(yumemi.Points).Select(a => (a.Anchor.X, a.Anchor.Y, a.Count)).ToArray();
+    Check(yumemi.MapId == 371 && areas.SequenceEqual([(24.6, 26.3, 3), (21.0, 25.8, 2), (14.8, 13.8, 2)]), "three areas: south 3 points, south-west 2, north 2");
+    Check(HuntSpawnArea.Choose(yumemi.Points, null) == new RoutePoint(24.6, 26.3), "off the map: the Site's point, the one My Hunts showed (X 24.6 Y 26.3)");
+    // The owner's screenshot: at X 24.3 Y 11.4, near Rasen Kaikyo. The 0.0.129.5 build flagged the nearest raw point (15.3, 14.9).
+    Check(HuntSpawnArea.Choose(yumemi.Points, new(24.3, 11.4)) == new RoutePoint(14.8, 13.8), "from Rasen Kaikyo: the north area's anchor");
+    Check(HuntSpawnArea.Choose(yumemi.Points, new(21, 24)) == new RoutePoint(21, 25.8) && HuntSpawnArea.Choose(yumemi.Points, new(25, 30)) == new RoutePoint(24.6, 26.3),
+        "from the south: the nearer southern area");
+    var leg = new RouteLeg(new RouteStop("k", 419, "Naked Yumemi", "z", 613, 371, yumemi.Points, false), 0, null, RouteFare.Unknown, null, 0);
+    Check(leg.FlagPoint(371, new(24.3, 11.4)) == new RoutePoint(14.8, 13.8) && leg.FlagPoint(0, new(24.3, 11.4)) == new RoutePoint(24.6, 26.3),
+        "a leg flags the nearest area on its map, the Site's point from another map");
+});
+
+// The owner's case of 12-20 (0.0.129.5): in Avalonia Fallen at about X 21.7 Y 22.3, Bandersnatch (294) flagged, then the route
+// moved on to Loaghtan (299); the flag stayed beside the player. 0.0.129.5 flagged the nearest raw point, an x 22.6 stray, for
+// either target, and a move on a re-plan (Bill, Quote) never re-flagged (the 0.0.128.1 owner latch).
+Case("A6 the owner's case of 12-20: Loaghtan from Avalonia Fallen flags (24.9, 30.3); a re-plan move on the same map re-flags", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    RoutePoint player = new(21.7, 22.3);
+    foreach (uint target in new uint[] { 294, 299 })
+        Check(file.Targets[target].MapId == 212 && file.Targets[target].Points.All(p => p.X != 22.6), $"target {target}: no x 22.6 point");
+    Check(HuntSpawnArea.Choose(file.Targets[299].Points, player) == new RoutePoint(24.9, 30.3), "Loaghtan: the area nearest the player");
+    Check(HuntSpawnArea.Choose(file.Targets[294].Points, player) == new RoutePoint(28.3, 16.1), "Bandersnatch: the area nearest the player");
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("bandersnatch", 5000), null, RouteChange.None, out _);
+    follower.Choose(Scored("loaghtan", 100), Scored("bandersnatch", 5000), RouteChange.Bill, out var change);
+    Check(follower.Current == "loaghtan" && change == RouteChange.Bill, "a re-plan moves on while Bandersnatch is open: " + change);
+    var gate = new HuntFlagGate();
+    gate.Map(211); gate.Map(212);
+    string? flagged = "bandersnatch", arrival = "bandersnatch";
+    Check(HuntRouteOwnFlags.Next("loaghtan", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival && arrival == "loaghtan",
+        "Loaghtan is flagged on its map, whatever moved the route");
+});
+
 Case("A3 spawn areas: link 1.5, medoid anchor, Site order; invalid points dropped", () => {
     Check(HuntSpawnArea.Choose([], null) is null && HuntSpawnArea.Choose([new(double.NaN, 3)], null) is null, "no valid point: no area");
     var areas = HuntSpawnArea.Areas([new(10, 10), new(11.5, 10), new(13, 10), new(30, 30), new(30, 31), new(10, 10)]);
