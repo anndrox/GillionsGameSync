@@ -1242,6 +1242,27 @@ Case("A5 the owner's case of 12-14: Naked Yumemi in The Ruby Sea flags the area 
         "a leg flags the nearest area on its map, the Site's point from another map");
 });
 
+// The owner's case of 12-20 (0.0.129.5): in Avalonia Fallen at about X 21.7 Y 22.3, Bandersnatch (294) flagged, then the route
+// moved on to Loaghtan (299); the flag stayed beside the player. 0.0.129.5 flagged the nearest raw point, an x 22.6 stray, for
+// either target, and a move on a re-plan (Bill, Quote) never re-flagged (the 0.0.128.1 owner latch).
+Case("A6 the owner's case of 12-20: Loaghtan from Avalonia Fallen flags (24.9, 30.3); a re-plan move on the same map re-flags", () => {
+    var file = HuntSpawnFile.Parse(spawnBytes)!;
+    RoutePoint player = new(21.7, 22.3);
+    foreach (uint target in new uint[] { 294, 299 })
+        Check(file.Targets[target].MapId == 212 && file.Targets[target].Points.All(p => p.X != 22.6), $"target {target}: no x 22.6 point");
+    Check(HuntSpawnArea.Choose(file.Targets[299].Points, player) == new RoutePoint(24.9, 30.3), "Loaghtan: the area nearest the player");
+    Check(HuntSpawnArea.Choose(file.Targets[294].Points, player) == new RoutePoint(28.3, 16.1), "Bandersnatch: the area nearest the player");
+    var follower = new HuntRouteFollower();
+    follower.Choose(Scored("bandersnatch", 5000), null, RouteChange.None, out _);
+    follower.Choose(Scored("loaghtan", 100), Scored("bandersnatch", 5000), RouteChange.Bill, out var change);
+    Check(follower.Current == "loaghtan" && change == RouteChange.Bill, "a re-plan moves on while Bandersnatch is open: " + change);
+    var gate = new HuntFlagGate();
+    gate.Map(211); gate.Map(212);
+    string? flagged = "bandersnatch", arrival = "bandersnatch";
+    Check(HuntRouteOwnFlags.Next("loaghtan", true, gate.Allows(true, false), ref flagged, ref arrival) == HuntFollowFlag.Arrival && arrival == "loaghtan",
+        "Loaghtan is flagged on its map, whatever moved the route");
+});
+
 Case("A3 spawn areas: link 1.5, medoid anchor, Site order; invalid points dropped", () => {
     Check(HuntSpawnArea.Choose([], null) is null && HuntSpawnArea.Choose([new(double.NaN, 3)], null) is null, "no valid point: no area");
     var areas = HuntSpawnArea.Areas([new(10, 10), new(11.5, 10), new(13, 10), new(30, 30), new(30, 31), new(10, 10)]);
