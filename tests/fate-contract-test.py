@@ -39,7 +39,9 @@ assert 'measuring=true' not in native.split('internal FateLocalView',1)[1].split
 assert 'fateLocal.Tick(now)' in plugin and 'fateLocal.Dispose()' in plugin and 'plugin.fateLocal.ClearAuthorization()' in plugin
 config = plugin.split('public sealed partial class PluginConfiguration',1)[1]
 assert not re.search(r'public .*Fate(Observation|Prepared|Admission)',config)
-assert set(re.findall(r'public bool (\w*Fate\w*)',config)) == {'TrackedFateAlerts', 'TrackedFateAlertSound'}
+# #1479 (owner 12-21): SkipHuntFateTargets is a Hunt route preference (it leaves FATE-linked bill targets out of the
+# route); it reads no FATE and sends nothing. Any other FATE-named setting still fails here.
+assert set(re.findall(r'public bool (\w*Fate\w*)',config)) == {'TrackedFateAlerts', 'TrackedFateAlertSound', 'SkipHuntFateTargets'}
 assert not re.search(r'SendAsync|new HttpClient',native)
 assert not re.search(r'new FateAdmission|FateTransportPolicy.Request',native)
 sender = (root / 'FateSenderState.cs').read_text(encoding='utf-8')

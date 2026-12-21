@@ -667,6 +667,8 @@ public sealed partial class Plugin {
             RequestConfigurationSave();
         });
         SettingsHelp("Leaves out hunt targets that only appear in a FATE.");
+#endif
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         SettingsGroup("Map");
         var mapFlags = configuration.EnableMapFlagRequests;
         if (ImGui.Checkbox(MapFlagPolicy.Label, ref mapFlags))
