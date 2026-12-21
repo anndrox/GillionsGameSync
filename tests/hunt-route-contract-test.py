@@ -353,7 +353,20 @@ def check(files):
     need('#if' not in choice and 'using ' not in choice, 'HuntFlagChoice is pure and in both builds')
     need('var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, row.FateId);' in glue,
          'a route stop and a bill row flag the same points')
-    need('return HuntSpawnFile.MapCoordinate(point) ? point : null;' in route, 'a bill spawn point is a map coordinate')
+    need('return point is { } chosen && HuntSpawnFile.MapCoordinate(chosen) ? chosen : null;' in route, 'a bill spawn point is a map coordinate')
+    # #1382 (owner 12-14, PP 12-14): one point for the game's flag and the website: a Site spawn area's anchor, nearest the
+    # player on the map, else the Site's first area; the route report sends the point the game flags; each map's own range.
+    need('return HuntSpawnArea.Choose(Stop.Points, playerMap == Stop.MapId ? player : null);' in route
+         and 'var point = HuntSpawnArea.Choose(points, playerMap == mapId ? player : null);' in route
+         and 'MinBy(point => point.To(from))' not in route, 'a leg and a bill row flag a spawn area anchor, never the nearest raw point')
+    need('first is null ? null : HuntRouteLegPoint(first)' in report and 'FlagPoint(0, null)' not in report,
+         'the route report sends the point the game flags')
+    need('return leg.FlagPoint(clientState.MapId, player);' in glue and glue.count('HuntSpawnFile.MapCoordinate(point, map.Value.SizeFactor)') == 2
+         and 'HuntSpawnFile.MapCoordinate(new(mapped.X, mapped.Y), here.SizeFactor)' in glue, 'flags and the start are checked against their own map\'s range')
+    need('if (flag == HuntFollowFlag.Arrival) QueueHuntRouteReport(HuntRouteReason.Zone);' in glue, 'an arrival re-reports the area flagged')
+    need('}: spawn area marked on your map."' in glue and 'nearest spawn point marked' not in glue, 'the arrival chat line names a spawn area')
+    need('internal static double MaximumCoordinate(ushort sizeFactor) => 1 + 4100.0 / sizeFactor;' in route
+         and 'internal const ushort WidestSizeFactor = 95;' in route, 'the coordinate range follows SizeFactor')
     need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n                    // 0.0.127.1: else its own spawn point (FlagHuntTarget\'s last source); a row with no point draws no flag.\n'
          '                    clickable = clickable || HuntBillSpawnKnown(row.TargetId, row.MapId, row.FateId);\n#endif' in page,
          'a bill row with a spawn point draws its flag (both builds)')
@@ -502,7 +515,19 @@ mutants = {
                                               '        if (spawn) return HuntFlagSource.Spawn;\n        if (following && website && websiteExact) return HuntFlagSource.Website;\n'),
     'route stops from their own points (0.0.127.1)': ('PluginHuntRoute.cs', 'var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, row.FateId);',
                                                       'var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, 0);'),
-    'off-map spawn point (0.0.127.1)': ('HuntRoute.cs', 'return HuntSpawnFile.MapCoordinate(point) ? point : null;', 'return point;'),
+    'off-map spawn point (0.0.127.1)': ('HuntRoute.cs', 'return point is { } chosen && HuntSpawnFile.MapCoordinate(chosen) ? chosen : null;', 'return point;'),
+    'nearest raw point again (#1382)': ('HuntRoute.cs', 'return HuntSpawnArea.Choose(Stop.Points, playerMap == Stop.MapId ? player : null);',
+                                        'return Stop.Points.MinBy(point => point.To(player ?? Entry?.Position ?? default));'),
+    'bill row nearest raw point (#1382)': ('HuntRoute.cs', 'var point = HuntSpawnArea.Choose(points, playerMap == mapId ? player : null);',
+                                           'var point = playerMap == mapId && player is { } from ? points.MinBy(point => point.To(from)) : HuntRoutePlanner.Medoid(points);'),
+    'report sends the off-map pick (#1382)': ('PluginHuntRouteReport.cs', 'first is null ? null : HuntRouteLegPoint(first)', 'first?.FlagPoint(0, null)'),
+    'flag checked against 42 (#1382)': ('PluginHuntRoute.cs', 'if (HuntRouteLegPoint(leg) is not { } point || !HuntSpawnFile.MapCoordinate(point, map.Value.SizeFactor)) return null;',
+                                        'if (HuntRouteLegPoint(leg) is not { } point || !HuntSpawnFile.MapCoordinate(point)) return null;'),
+    'start checked against 42 (#1382)': ('PluginHuntRoute.cs', 'HuntSpawnFile.MapCoordinate(new(mapped.X, mapped.Y), here.SizeFactor)', 'HuntSpawnFile.MapCoordinate(new(mapped.X, mapped.Y))'),
+    'no re-report on arrival (#1382)': ('PluginHuntRoute.cs', '        if (flag == HuntFollowFlag.Arrival) QueueHuntRouteReport(HuntRouteReason.Zone);\n', ''),
+    'old arrival chat line (#1382)': ('PluginHuntRoute.cs', '}: spawn area marked on your map."', '}: nearest spawn point marked on your map."'),
+    'range fixed at 42 (#1382)': ('HuntRoute.cs', 'internal static double MaximumCoordinate(ushort sizeFactor) => 1 + 4100.0 / sizeFactor;',
+                                  'internal static double MaximumCoordinate(ushort sizeFactor) => 42;'),
     'bill row keeps a dead flag (0.0.127.1)': ('PluginHuntsPage.cs', '                    clickable = clickable || HuntBillSpawnKnown(row.TargetId, row.MapId, row.FateId);\n', ''),
     'overlay row keeps no flag (0.0.127.1)': ('PluginPublicUi.cs', '                else if(HuntBillSpawnKnown(row.TargetId,row.MapId,row.FateId)) action=OverlayAction.Flag;\n', ''),
     'overlay never builds the spawn data (0.0.127.1)': ('PluginHuntRoute.cs', 'if (!local && !tabOpen && huntProgress.Display.Rows.Length == 0\n', 'if (!local && !tabOpen\n'),

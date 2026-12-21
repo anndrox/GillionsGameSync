@@ -33,8 +33,19 @@ internal sealed class HuntSpawnFile {
         Fates = fates;
     }
 
-    internal static bool MapCoordinate(RoutePoint point) =>
-        double.IsFinite(point.X) && double.IsFinite(point.Y) && point.X is >= 1 and <= 42 && point.Y is >= 1 and <= 42;
+    // 0.0.129.6 (#1382, PP 12-14): a map coordinate runs from 1 to 1 + 41 x 100 / SizeFactor of its map: 42 at scale 100,
+    // 44.2 at scale 95 (Heavensward). Where the map is known the check uses its own SizeFactor; the file and the planner,
+    // which hold no SizeFactor, use the widest game map (scale 95), and the flag is checked again against its own map.
+    internal const ushort WidestSizeFactor = 95;
+    internal static double MaximumCoordinate(ushort sizeFactor) => 1 + 4100.0 / sizeFactor;
+
+    internal static bool MapCoordinate(RoutePoint point) => MapCoordinate(point, WidestSizeFactor);
+
+    internal static bool MapCoordinate(RoutePoint point, ushort sizeFactor) {
+        if (sizeFactor == 0) return false;
+        double maximum = MaximumCoordinate(sizeFactor);
+        return double.IsFinite(point.X) && double.IsFinite(point.Y) && point.X >= 1 && point.X <= maximum && point.Y >= 1 && point.Y <= maximum;
+    }
 
     // Strict: any shape error refuses the whole file, and the planner then routes by zone only.
     internal static HuntSpawnFile? Parse(ReadOnlyMemory<byte> bytes) {
@@ -127,14 +138,13 @@ internal sealed record HuntRouteInput(RouteStart Start, RouteStop[] Stops, IRead
 // Fallback: the zone's best entry aetheryte, on every leg in the zone (also "Here" and later legs, whose Entry is null).
 internal sealed record RouteLeg(RouteStop Stop, int Group, RouteAetheryte? Entry, RouteFare Fare, int? Gil, double Seconds,
     RouteAetheryte? Fallback = null) {
-    // Where "Flag next" puts the flag: the spawn point nearest the player when on that map, else nearest the
-    // entry aetheryte, else the middle of the points. A target with no known points gets the zone's aetheryte,
-    // or no flag when the zone has none.
+    // Where "Flag next" puts the flag. 0.0.129.6 (#1382, PP 12-14): the anchor of a spawn area (HuntSpawnArea, the Site's
+    // own rule), never a single raw point: on the target's map the area whose anchor is nearest the player, elsewhere the
+    // area the Site picks (most points). A target with no known points gets the zone's aetheryte, or no flag when the
+    // zone has none.
     internal RoutePoint? FlagPoint(uint playerMap, RoutePoint? player) {
-        var near = playerMap == Stop.MapId && player is not null ? player : Entry?.Position;
         if (Stop.Points.Length == 0) return (Entry ?? Fallback)?.Position;
-        if (near is not { } from) return HuntRoutePlanner.Medoid(Stop.Points);
-        return Stop.Points.MinBy(point => point.To(from));
+        return HuntSpawnArea.Choose(Stop.Points, playerMap == Stop.MapId ? player : null);
     }
 }
 // 0.0.127.1 (owner 12-08: a bill row's flag must put a flag on the map): a bill target's own spawn points with no route leg
@@ -152,8 +162,55 @@ internal static class HuntBillSpawn {
     internal static RoutePoint? Point(HuntSpawnFile? spawns, uint targetId, uint mapId, uint fateId, uint playerMap, RoutePoint? player) {
         var points = Points(spawns, targetId, mapId, fateId).Points;
         if (points.Length == 0) return null;
-        var point = playerMap == mapId && player is { } from ? points.MinBy(point => point.To(from)) : HuntRoutePlanner.Medoid(points);
-        return HuntSpawnFile.MapCoordinate(point) ? point : null;
+        var point = HuntSpawnArea.Choose(points, playerMap == mapId ? player : null);
+        return point is { } chosen && HuntSpawnFile.MapCoordinate(chosen) ? chosen : null;
+    }
+}
+
+// 0.0.129.6 (#1382, PP 12-14): the Site's spawn areas (apps/web/src/hunt-area-model.mjs, model hunt-primary-radius-v2,
+// Site bb65444b), so the game's flag and the website's point come from one rule. Points closer than 1.5 map units are
+// linked into areas (connected components). Each area's anchor is its medoid, a real recorded point. Areas are ordered as
+// the Site orders them: most points, then the smallest mean squared distance to the anchor, then the anchor's X, then Y.
+// The flag goes to an area's anchor: the area whose anchor is nearest the player while on the map, else the first area.
+internal static class HuntSpawnArea {
+    internal const double LinkDistance = 1.5;
+
+    internal sealed record Area(RoutePoint Anchor, int Count, double Compactness);
+
+    internal static Area[] Areas(RoutePoint[] points) {
+        // The Site's valid filter (0-100, finite), exact duplicates dropped, sorted by X then Y.
+        var sorted = points.Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y) && p.X is >= 0 and <= 100 && p.Y is >= 0 and <= 100)
+            .Distinct().OrderBy(p => p.X).ThenBy(p => p.Y).ToList();
+        var remaining = new List<RoutePoint>(sorted);
+        var areas = new List<Area>();
+        while (remaining.Count > 0) {
+            var group = new List<RoutePoint> { remaining[0] };
+            remaining.RemoveAt(0);
+            for (int i = 0; i < group.Count; i++)
+                for (int j = 0; j < remaining.Count; j++)
+                    if (group[i].To(remaining[j]) <= LinkDistance) { group.Add(remaining[j]); remaining.RemoveAt(j); j--; }
+            group = [.. group.OrderBy(p => p.X).ThenBy(p => p.Y)];
+            var anchor = group[0];
+            double best = double.PositiveInfinity;
+            foreach (var point in group) {
+                double total = 0;
+                foreach (var other in group) total += point.To(other);
+                total = Math.Floor(total * 1e9 + 0.5) / 1e9; // JavaScript Math.round, as the Site rounds
+                if (total < best) { best = total; anchor = point; }
+            }
+            var spread = group.Select(p => anchor.To(p)).OrderBy(d => d).ToArray();
+            double squares = 0;
+            foreach (var d in spread) squares += d * d;
+            areas.Add(new(anchor, group.Count, squares / group.Count));
+        }
+        return [.. areas.OrderByDescending(a => a.Count).ThenBy(a => a.Compactness).ThenBy(a => a.Anchor.X).ThenBy(a => a.Anchor.Y)];
+    }
+
+    // Null when no point is valid. A tie in distance keeps the Site's order.
+    internal static RoutePoint? Choose(RoutePoint[] points, RoutePoint? player) {
+        var areas = Areas(points);
+        if (areas.Length == 0) return null;
+        return player is { } from ? areas.MinBy(a => a.Anchor.To(from))!.Anchor : areas[0].Anchor;
     }
 }
 
