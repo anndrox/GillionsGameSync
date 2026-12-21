@@ -969,6 +969,16 @@ Case("H15 cheapest from here on the fixture: a target kept from its own zone is 
     Check(plan.Legs[0].Stop.Key == stop.Key, "a pinned dear target stays first: " + change);
 });
 
+Case("H16 Skip FATE targets (#1479, owner 12-21): off leaves nothing out; on leaves out only FATE-linked targets", () => {
+    (string Key, uint Fate)[] rows = [("a", 0), ("b", 543), ("c", 0), ("d", 238)];
+    var off = HuntFateSkip.Split(rows, row => row.Fate, false);
+    Check(off.Kept.Select(row => row.Key).SequenceEqual(["a", "b", "c", "d"]) && off.LeftOut.Length == 0, "off: nothing left out");
+    var on = HuntFateSkip.Split(rows, row => row.Fate, true);
+    Check(on.Kept.Select(row => row.Key).SequenceEqual(["a", "c"]), "on: each ordinary target is kept, in order");
+    Check(on.LeftOut.Select(row => row.Key).SequenceEqual(["b", "d"]), "on: each FATE-linked target is left out, in order");
+    Check(!HuntFateSkip.LeftOut(true, 0) && HuntFateSkip.LeftOut(true, 1) && !HuntFateSkip.LeftOut(false, 1), "LeftOut needs the setting and a FATE link");
+});
+
 Case("P12 a Hunt row click, by (TargetId, MapId): a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3; 0.0.127)", () => {
     var places = new Dictionary<uint, TelepoPlace> { [1] = new(100, 100, 0, 0), [2] = new(200, 100, 0, 0) };
     var world = new TeleportFares(places, new Dictionary<int, TelepoRelayLeg[]>());

@@ -659,6 +659,14 @@ public sealed partial class Plugin {
         if(ImGui.Checkbox("Lock position",ref locked)) QueueUiAction(()=> { configuration.LockHuntProgressPosition=locked; RequestConfigurationSave(); });
         SettingsHelp("Keeps the overlay in place.");
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        SettingsGroup("Hunt route");
+        var skipFate = configuration.SkipHuntFateTargets;
+        if (ImGui.Checkbox("Skip FATE targets", ref skipFate)) QueueUiAction(() => {
+            configuration.SkipHuntFateTargets = skipFate;
+            huntRoutePendingTrigger = RouteChange.Bill; // #1479: the routable targets changed, as a bill change does
+            RequestConfigurationSave();
+        });
+        SettingsHelp("Leaves out hunt targets that only appear in a FATE.");
         SettingsGroup("Map");
         var mapFlags = configuration.EnableMapFlagRequests;
         if (ImGui.Checkbox(MapFlagPolicy.Label, ref mapFlags))

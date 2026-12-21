@@ -75,6 +75,12 @@ public sealed partial class Plugin {
         var open = known ? bills.Rows.Where(row => !row.Target.Complete).ToArray() : [];
         var done = known ? bills.Rows.Where(row => row.Target.Complete).GroupBy(row => (row.TargetId, row.MapId, row.TargetId == 0 ? row.Target.Key : ""))
             .Select(group => group.First()).Where(row => !open.Any(other => other.TargetId != 0 && other.TargetId == row.TargetId && other.MapId == row.MapId)).ToArray() : [];
+        HuntTabBillRow[] fateLeftOut = [];
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        // #1479: "Skip FATE targets" leaves FATE-linked targets out of both lists and the count; one dim line names them.
+        // After "done", so a target done on one bill and still open (FATE-linked) on another is not listed as done.
+        (open, fateLeftOut) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);
+#endif
         int left = open.GroupBy(row => (row.TargetId, row.MapId, row.TargetId == 0 ? row.Target.Key : "")).Count();
         bool routeView = false, following = false;
         string summary = known ? $"{left} left" : "", tip = "";
@@ -88,7 +94,7 @@ public sealed partial class Plugin {
         }
 #endif
         Section("Targets", summary, tooltip: tip);
-        if (!known || open.Length == 0 && done.Length == 0) { DimLine(NoBillsLine); return; }
+        if (!known || open.Length == 0 && done.Length == 0 && fateLeftOut.Length == 0) { DimLine(NoBillsLine); return; }
 
         var live = new List<HuntPageRow>();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -144,6 +150,10 @@ public sealed partial class Plugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (routeView && plan.Unrouted.Length > 0)
             HuntDimRow("Not routed (zone unknown): " + string.Join(", ", plan.Unrouted.Select(stop => stop.Name)));
+        if (fateLeftOut.Length > 0) {
+            HuntDimRow("Left out, FATE targets: " + string.Join(", ", fateLeftOut.GroupBy(row => (row.TargetId, row.MapId)).Select(group => group.First().Target.Name)));
+            if (ImGui.IsItemHovered()) Tooltip("\"Skip FATE targets\" is on in Settings.");
+        }
         if (following && huntRouteSkipped is { Length: > 0 } skipped) {
             HuntDimRow("Skipped: " + string.Join(", ", skipped.Select(stop => stop.Name)) + " ·");
             ImGui.SameLine();

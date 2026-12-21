@@ -3431,6 +3431,8 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public bool TrackedFateAlertSound { get; set; } = true;
     public int TrackedFateChatTab { get; set; }
     public bool UseSonarChatMessages { get; set; }
+    // #1479 (owner 12-21): leave hunt targets that only appear in a FATE out of the route; off by default.
+    public bool SkipHuntFateTargets { get; set; }
     // 0.0.123 (design v3): no "Route planner" setting. A HuntRouteInGame value saved by 0.0.122 is not read, and the next
     // configuration save drops it, with no message.
 #endif

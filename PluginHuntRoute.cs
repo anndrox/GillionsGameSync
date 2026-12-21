@@ -30,7 +30,8 @@ namespace GillionsGameSync;
 // LUMINA-THREAD-SAFETY-0121). The result is applied on the framework thread, as TickWatchedFates does.
 internal sealed record HuntRouteGeography(TeleportFares Fares, RouteAetheryte[] Aetherytes, HuntSpawnFile? Spawns);
 internal sealed record HuntRouteCapture(HuntTabBillRow[] Rows, uint Territory, uint Map, Vector3? Position, uint FreeAetheryte,
-    uint[] Favoured, Dictionary<(uint From, uint Aetheryte), uint> Quotes, bool Local, string? Follow, string[] Skipped);
+    uint[] Favoured, Dictionary<(uint From, uint Aetheryte), uint> Quotes, bool Local, string? Follow, string[] Skipped,
+    bool SkipFate = false);
 internal sealed record HuntRouteResult(HuntRoutePlan Fresh, HuntRoutePlan? Kept, RouteStop[] Skipped);
 
 public sealed partial class Plugin {
@@ -171,7 +172,7 @@ public sealed partial class Plugin {
             position is { } p && float.IsFinite(p.X) && float.IsFinite(p.Z) ? p : null,
             playerState.FreeAetheryte.RowId, favoured, huntRouteQuotes, local,
             local ? huntRouteFollower.Pinned ?? huntRouteFollower.Current : null,
-            local ? [.. huntRouteFollower.Skipped] : []);
+            local ? [.. huntRouteFollower.Skipped] : [], configuration.SkipHuntFateTargets);
     }
 
     // Open targets only: a kill that does not finish a target does not re-plan (Reviewer N1; design section 3).
@@ -197,7 +198,7 @@ public sealed partial class Plugin {
         new StringBuilder().Append(capture.Local ? 'L' : 'W').Append(capture.Local ? huntRouteFollower.Version : 0).Append('|')
             .Append(capture.Territory).Append('|').Append(capture.Map).Append('|')
             .Append(capture.FreeAetheryte).Append('|').AppendJoin(',', capture.Favoured.Order()).Append('|')
-            .Append(huntRouteQuoteVersion).Append('|').Append(HuntRouteRows(capture)).ToString();
+            .Append(huntRouteQuoteVersion).Append('|').Append(capture.SkipFate ? 'F' : 'f').Append('|').Append(HuntRouteRows(capture)).ToString();
 
     // What made this re-plan: a pin, skip or zone release first, then a zone, bill or price change.
     private RouteChange HuntRouteTrigger(HuntRouteCapture capture) {
@@ -507,7 +508,9 @@ public sealed partial class Plugin {
         var maps = dataManager.GetExcelSheet<Map>();
         var regionNames = new Dictionary<uint, string>();
         var stops = new List<RouteStop>();
-        foreach (var group in capture.Rows.Where(row => !row.Target.Complete).GroupBy(row => (row.TargetId, row.MapId))) {
+        // #1479: with "Skip FATE targets" on, a FATE-linked target is no stop at all, so the plan, its counts and Skip leave it out.
+        var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.FateId, capture.SkipFate).Kept;
+        foreach (var group in routable.GroupBy(row => (row.TargetId, row.MapId))) {
             var row = group.OrderBy(row => row.Target.Key, StringComparer.Ordinal).First();
             uint territory = 0;
             if (row.MapId > 0 && maps.GetRowOrDefault(row.MapId) is { } map) {
