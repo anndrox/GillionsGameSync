@@ -69,6 +69,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Feature isolation mutation check failed.' }
 # Hunt routing: the fare port against the Site, the shipped spawn file, the planner and the follower.
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HuntRouteTests/GillionsGameSync.HuntRouteTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route fixtures failed.' }
+# 0.0.129.6 (owner 12-16, #1274): H14/H15 must catch a follower that keeps a target dearer to reach than the cheapest from here; W8 (PP 12-19) an unclicked sighting shown without automatic Hunt maps.
+python (Join-Path $root 'tests/hunt-cheapest-first-mutation-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Hunt cheapest-first mutation check failed.' }
 # Testing 0.0.128.0: the GC missions capture policy (slots, change rule, the payload agreed with Crafting Lists).
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.GcMissionsTests/GillionsGameSync.GcMissionsTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'GC missions fixtures failed.' }
@@ -94,6 +97,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.PersonalStateTests/GillionsGameSync.PersonalStateTests.csproj') -c Release -- --fixture (Join-Path $root 'artifacts/verification/personal-state/hunt-bills-v1.json')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt/private-state/patch fixtures failed.' }
+# 0.0.129.6: the Hunt clock hold (HuntClockHoldTests) must catch the 0.0.129.5 order, an ignored hold, a stale or a repeated send.
+python (Join-Path $root 'tests/hunt-clock-hold-mutation-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Hunt clock hold mutation check failed.' }
 python (Join-Path $root 'tests/personal-state-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Personal-state source contracts failed.' }
 python (Join-Path $root 'tests/hunt-bill-items-contract-test.py')

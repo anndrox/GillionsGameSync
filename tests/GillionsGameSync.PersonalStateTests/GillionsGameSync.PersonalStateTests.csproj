@@ -24,4 +24,12 @@
   <ItemGroup><Compile Include="../../NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../HuntMonsterName.cs" Link="HuntMonsterName.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../HuntSplitUpload.cs" Link="HuntSplitUpload.cs" /></ItemGroup>
+  <!-- 0.0.129.6: the real ClockSkew for the Hunt clock hold (HuntClockHoldTests) and its dependencies. -->
+  <ItemGroup>
+    <Compile Include="../../SyncReliability.cs" Link="SyncReliability.cs" />
+    <Compile Include="../../SyncJournal.cs" Link="SyncJournal.cs" />
+    <Compile Include="../../SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
+    <Compile Include="../../FeatureIsolation.cs" Link="FeatureIsolation.cs" />
+    <Compile Include="../../HuntSyncOutbox.cs" Link="HuntSyncOutbox.cs" />
+  </ItemGroup>
 </Project>

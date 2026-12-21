@@ -60,6 +60,19 @@ internal sealed class HuntSplitUpload {
         return pending = new(new(revision, sample.ObservedAtUtc), body, history, reconciliation, changedBills.Length > 0);
     }
 
+    // 0.0.129.6 (owner 12-16; PP 12-19): prepare first, then hold the PREPARED sample until `hold` (ClockSkew.Hold) says
+    // Site's clock has passed it. Prepare returns the same preparation while it is current and fresh, so a newer read every
+    // 3 s no longer restarts the wait; one that ages past UploadFresh is dropped and a fresh one prepared, never sent stale.
+    // 0.0.129.5 held the newest read instead and never sent once offset + 0.25 s reached 3 s (the HTTP Date header's whole
+    // seconds round the offset up, so from about 2.5 s ahead; HuntClockHoldTests HH1). The hold rule
+    // (offset + 0.25 s, offset clamped to 5 s) is unchanged. `held` is true when a preparation waits for the clock.
+    internal HuntSplitPreparation? PrepareHeld(HuntUploadRevision revision, HuntBillItemSnapshot sample, DateTime now, long clock,
+        Func<HuntBillObservation[]> readHistory, Func<DateTime, TimeSpan> hold, out bool held) {
+        var preparation = Prepare(revision, sample, now, clock, readHistory);
+        held = preparation is not null && hold(preparation.Key.ObservedAtUtc) > TimeSpan.Zero;
+        return held ? null : preparation;
+    }
+
     private static bool SameBill(HuntBillObservation a, HuntBillObservation b) =>
         a with { ObservationId = b.ObservationId, ObservedAtUtc = b.ObservedAtUtc, Targets = b.Targets } == b
         && a.Targets.SequenceEqual(b.Targets);

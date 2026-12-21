@@ -190,7 +190,84 @@ internal sealed class ClockSkew {
         return ready > nowUtc ? ready - nowUtc : TimeSpan.Zero;
     }
 
+    // 0.0.129.6: how far ahead the PC is, unclamped (the smallest sample), or null before the first sample.
+    internal double? AheadSeconds => count == 0 ? null : samples.Take(count).Min();
+
     internal void Clear() { count = 0; next = 0; }
+}
+
+// 0.0.129.6 (owner 12-16, PP 12-19): Hunt uploads waiting for the PC clock are said, never silent. On 12-16 a PC
+// 3.58 s fast held every Hunt sample and nothing said so for hours. The notice shows while the PC is NoticeAheadSeconds
+// or more ahead of Gillions, or while Hunt uploads have waited for the clock HeldMilliseconds or more. The journal gets
+// one line when it starts, one when uploads have been held 15 s, and one when it ends.
+internal enum HuntClockChange { None, Started, Stalled, Ended }
+
+internal sealed class HuntClockNotice {
+    internal const double NoticeAheadSeconds = 2;
+    internal const long HeldMilliseconds = 15_000;
+    private long? heldSince;
+    private long? shownSince;
+    private bool stallReported;
+    internal DateTime? LastSentUtc { get; private set; }
+
+    // A Hunt upload was due and waits for the clock.
+    internal void Held(long clock) => heldSince ??= clock;
+    // A Hunt upload left: it no longer waits for the clock.
+    internal void Sent(DateTime nowUtc) { heldSince = null; LastSentUtc = nowUtc; }
+    // R1 F1(b): the lane returned for any reason but the clock (the hold released its preparation, a pacer wait, contact
+    // lost, no sample): that time is not clock time, so the 15 s count starts again at the next clock hold.
+    internal void Released() => heldSince = null;
+    internal bool Stalled(long clock) => heldSince is { } since && clock - since >= HeldMilliseconds;
+    internal bool Showing => shownSince is not null;
+    internal long ShownMilliseconds(long clock) => shownSince is { } since ? clock - since : 0;
+
+    // Once a second. `ahead` is ClockSkew.AheadSeconds; `enabled` is the Hunt lane; `refused` is ClockSkew.TooFarAheadSeconds
+    // set (R1 F1(a): past the 5 s clamp uploads still leave, and Site refuses each one). Started: the notice shows (the PC is
+    // 2 s or more ahead); Stalled: uploads have waited 15 s or more, or are refused (once per episode, also when it starts
+    // that way); Ended: the notice goes. The caller reads ShownMilliseconds before Update for Ended.
+    internal HuntClockChange Update(double? ahead, bool enabled, long clock, bool refused = false) {
+        if (!enabled) heldSince = null;
+        bool stalled = Stalled(clock) || refused;
+        bool show = enabled && (ahead >= NoticeAheadSeconds || stalled);
+        if (!show) {
+            if (!Showing) return HuntClockChange.None;
+            shownSince = null; stallReported = false;
+            return HuntClockChange.Ended;
+        }
+        bool started = !Showing;
+        shownSince ??= clock;
+        if (stalled && !stallReported) { stallReported = true; return HuntClockChange.Stalled; }
+        return started ? HuntClockChange.Started : HuntClockChange.None;
+    }
+
+    internal void Clear() { heldSince = null; shownSince = null; stallReported = false; }
+
+    internal static string Seconds(double ahead) => Math.Max(0, ahead).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+
+    // PP 12-19 wording. Delayed: 2 s or more ahead, uploads still going. Held: none sent for 15 s or more, or (R1 F1(a))
+    // refused past the 5 s clamp. The help page (Site, public) has the w32tm steps.
+    internal const string HelpUrl = "https://gillions.app/help/pc-clock";
+    internal const string FixText = "Settings > Time & language > Date & time: turn on Set time automatically, then press Sync now."
+        + " If it is still fast, see the Gillions help page: gillions.app/help/pc-clock";
+
+    // Short line for the Hunts page and Status; Full for their tooltips and the health dot. `lastSent` is local time,
+    // null when no Hunt upload left this session.
+    internal static (string Short, string Full) Text(double ahead, bool stalled, DateTime? lastSent, bool refused = false) {
+        var seconds = Seconds(ahead);
+        if (refused)
+            return ($"PC clock {seconds} s fast: Hunt uploads held",
+                $"Your PC clock is about {seconds} s ahead of Gillions, more than Game Sync can wait for, so Gillions refuses Hunt"
+                + $" uploads until the clock is corrected. Correct the Windows clock: {FixText} Your Hunt bills then upload by"
+                + " themselves; you don't need to take bills again.");
+        if (!stalled)
+            return ($"PC clock {seconds} s fast: Hunt uploads delayed",
+                $"Your PC clock is about {seconds} s ahead of Gillions, so Hunt uploads wait a few seconds before sending."
+                + $" Correct the Windows clock to remove the delay. {FixText}");
+        var since = lastSent is { } at ? ", none sent since " + at.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : "";
+        return ($"PC clock {seconds} s fast: Hunt uploads held",
+            $"Your PC clock is about {seconds} s ahead of Gillions, so Hunt uploads are held{since}. Correct the Windows clock:"
+            + $" {FixText} Your Hunt bills then upload by themselves; you don't need to take bills again.");
+    }
 }
 
 // Oldest pending change per category. After 60 s the main window shows one compact
@@ -329,6 +406,7 @@ internal enum SyncHealthLevel { Green, Amber, Red }
 
 internal sealed class SyncHealth {
     internal const long RedAfterMilliseconds = 120_000;
+    internal const string AllClear = "In contact with Gillions. Nothing is waiting to sync.";
     private readonly SortedDictionary<SyncCategory, string?> refused = [];
 
     // A Site refusal for a category (never "not current", which re-samples).
@@ -371,6 +449,6 @@ internal sealed class SyncHealth {
             lines.Add(BehindTracker.Label(category) + ": paused by Gillions" + (code is null ? "." : " (" + code + ")."));
         foreach (var (label, cause, shown) in paused)
             if (Shown(shown)) lines.Add(label + ": paused for this session (" + cause + ").");
-        return lines.Count == 0 ? "In contact with Gillions. Nothing is waiting to sync." : string.Join('\n', lines);
+        return lines.Count == 0 ? AllClear : string.Join('\n', lines);
     }
 }

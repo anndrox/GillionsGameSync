@@ -156,6 +156,10 @@ public sealed partial class Plugin {
             JournalAdd(new JournalEntry(now, category, JournalEvent.Behind) { Seconds = (int)(ms / 1000) });
         behindLine = behind.Line(clock, NextTry) ?? "";
         healthLevel = (int)health.Level(contact, behind, clock, siteClock.TooFarAheadSeconds);
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        TickHuntClock(now, clock);
+        if (huntClock.Showing && healthLevel < (int)SyncHealthLevel.Amber) healthLevel = (int)SyncHealthLevel.Amber;
+#endif
         if (selfCheckState == 0 && !loginJournalPending && !HasPairedSession) ReportSelfCheck(null, null, null);
         journal?.MaybeFlush(clock);
     }
@@ -371,7 +375,15 @@ public sealed partial class Plugin {
     // Built only while the dot is hovered, at most once a second.
     private string HealthTooltip() {
         var clock = Environment.TickCount64;
-        if (clock - healthTooltipAt >= 1000) { healthTooltip = health.Tooltip(contact, behind, clock, NextTry, siteClock.TooFarAheadSeconds); healthTooltipAt = clock; }
+        if (clock - healthTooltipAt >= 1000) {
+            healthTooltip = health.Tooltip(contact, behind, clock, NextTry, siteClock.TooFarAheadSeconds);
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+            // 0.0.129.6: the Hunt clock notice, unless the 5 s line already names the clock.
+            if (HuntClockText() is { } hunt && siteClock.TooFarAheadSeconds is null)
+                healthTooltip = healthTooltip == SyncHealth.AllClear ? hunt.Full : hunt.Full + "\n" + healthTooltip;
+#endif
+            healthTooltipAt = clock;
+        }
         return healthTooltip;
     }
 
