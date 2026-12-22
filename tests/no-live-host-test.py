@@ -1,14 +1,18 @@
 """PP 12-22: no test reaches a live host unless a reviewed line opts in. Runs every tests/*.py and tests/live/*.py
-without GILLIONS_LIVE_HOST_TARGET, each in its own Python process under a guard that records, and blocks, every:
-  - process start (subprocess, os.exec*, os.spawn*, posix_spawn) whose program is ssh, docker or gh (a Python audit hook);
-  - call of ssh, docker or gh by a shell or a child process (refusing ssh, docker and gh shims first on PATH);
-  - socket connect or DNS lookup for a host that is not loopback (audit hook).
-It fails if any test calls one, or if a tests/live file does not refuse with exit 3 and its REFUSED line. Each test's
-own pass or fail is verify.ps1's business, not this test's. Planted cases run first and prove each detector fires and
-that a clean file and a loopback socket pass. Limits: the audit hook covers the test's own Python process; a child
-process is covered by the PATH shims (ssh, docker, gh), not for raw sockets; on Windows a child's bare `docker` finds only
-docker.exe, never the .cmd shim, so the child-process plant runs on POSIX only (claude-vm), and CI covers the rest.
-Usage: python -X utf8 tests/no-live-host-test.py [--jobs N] [--timeout S]   (defaults 2 and 1800)
+without GILLIONS_LIVE_HOST_TARGET and without proxy variables, each in its own Python process under a Python audit hook
+that records, and blocks:
+  - starting any program other than git, dotnet and pwsh (the only programs the tests start): subprocess, os.system,
+    os.exec*, os.spawn*, os.posix_spawn and os.startfile; a shell, a child Python or Node, curl, ssh and the rest are
+    refused by name, whatever their path;
+  - a socket connect or sendto, and any host lookup (getaddrinfo, gethostbyname, gethostbyaddr, getnameinfo), for a
+    host that is not loopback.
+Refusing shims for ssh, scp, sftp, docker, gh, curl and wget also sit first on PATH, for calls made inside git, dotnet or
+pwsh. Network use inside a git, dotnet or pwsh child is not seen. No .ps1 or .mjs test is run by this guard.
+It fails if any test calls one of these; if a tests/live file does not exit 3 with its own REFUSED line; if a test
+outside tests/live exits non-zero (except those in EXIT_EXCEPTIONS, each with its reason); or if a test times out.
+Self-checks and planted cases run first and prove that each check fires, and that a clean file, git, a loopback socket
+and a proper refusal pass.
+Usage: python -X utf8 tests/no-live-host-test.py [--jobs N] [--timeout S] [--plants-only]   (defaults 2 and 1800)
 """
 import argparse
 import concurrent.futures
@@ -24,20 +28,30 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OPT_IN = 'GILLIONS_LIVE_HOST_TARGET'
 TARGET = 'gillions-codex+test.gillions.app'
-FORBIDDEN = ('ssh', 'docker', 'gh')
+ALLOWED = ('git', 'dotnet', 'pwsh')
+SHIMMED = ('ssh', 'scp', 'sftp', 'docker', 'gh', 'curl', 'wget')
 SELF = os.path.abspath(__file__)
+MIN_LIVE = 4
+# Tests outside tests/live whose non-zero exit is expected; neither is run by verify.ps1.
+EXIT_EXCEPTIONS = {
+    'render-public-ui.py': 'a rendering tool, not a test: it needs a draw-data folder argument and numpy',
+    'public-ui-polish-test.py': 'a historical presentation diff audit against 8ebbab69 that no longer holds',
+}
 
 # Runs one test file under the audit hook: python -X utf8 -c BOOT <log> <test file>.
 BOOT = textwrap.dedent(r'''
     import ipaddress, os, runpy, sys
     log, path = sys.argv[1], sys.argv[2]
-    FORBIDDEN = %r
+    ALLOWED = %r
     def note(kind, what):
         with open(log, 'a', encoding='utf-8') as handle:
             handle.write('%%s %%s\n' %% (kind, what))
     def program(value):
         name = os.path.basename(os.fsdecode(value)).lower()
         return name[:-4] if name.endswith('.exe') else name
+    def refuse(kind, what):
+        note(kind, what)
+        raise PermissionError('no-live-host guard: blocked %%s %%s' %% (kind, what))
     def loopback(host):
         if isinstance(host, bytes):
             host = host.decode('ascii', 'replace')
@@ -47,30 +61,44 @@ BOOT = textwrap.dedent(r'''
             return ipaddress.ip_address(str(host).split('%%')[0]).is_loopback
         except ValueError:
             return False
+    def remote(address):
+        return isinstance(address, tuple) and not loopback(address[0])
     def hook(event, args):
         if event == 'subprocess.Popen':
             executable, argv = args[0], args[1]
-            first = argv if isinstance(argv, (str, bytes)) else (argv[0] if argv else executable)
-            names = {program(first)} | ({program(executable)} if executable else set())
-            if isinstance(argv, (str, bytes)):
-                names.add(program(os.fsdecode(argv).split()[0]) if os.fsdecode(argv).split() else '')
-            if names & set(FORBIDDEN):
-                note('process', repr(argv)); raise PermissionError('no-live-host guard: blocked ' + repr(argv))
-        elif event in ('os.exec', 'os.spawn', 'os.posix_spawn'):
-            if program(args[0]) in FORBIDDEN:
-                note('process', repr(args[0])); raise PermissionError('no-live-host guard: blocked ' + repr(args[0]))
-        elif event == 'socket.connect':
-            address = args[1]
-            if isinstance(address, tuple) and not loopback(address[0]):
-                note('connect', repr(address)); raise PermissionError('no-live-host guard: blocked connect ' + repr(address))
-        elif event == 'socket.getaddrinfo':
+            if executable:
+                started = program(executable)
+            elif isinstance(argv, (str, bytes)):
+                words = os.fsdecode(argv).split()
+                started = program(words[0]) if words else ''
+            else:
+                started = program(argv[0]) if argv else ''
+            if started not in ALLOWED:
+                refuse('process', repr(argv) + ' as ' + started)
+        elif event == 'os.system':
+            refuse('process', 'os.system ' + repr(args[0]))
+        elif event in ('os.exec', 'os.posix_spawn'):
+            if program(args[0]) not in ALLOWED:
+                refuse('process', event + ' ' + repr(args[0]))
+        elif event == 'os.spawn':
+            if program(args[1]) not in ALLOWED:
+                refuse('process', event + ' ' + repr(args[1]))
+        elif event == 'os.startfile':
+            refuse('process', 'os.startfile ' + repr(args[0]))
+        elif event in ('socket.connect', 'socket.sendto', 'socket.sendmsg'):
+            if remote(args[1]):
+                refuse(event[7:], repr(args[1]))
+        elif event in ('socket.getaddrinfo', 'socket.gethostbyname', 'socket.gethostbyaddr'):
             if not loopback(args[0]):
-                note('lookup', repr(args[0])); raise PermissionError('no-live-host guard: blocked lookup ' + repr(args[0]))
+                refuse('lookup', event[7:] + ' ' + repr(args[0]))
+        elif event == 'socket.getnameinfo':
+            if remote(args[0]):
+                refuse('lookup', 'getnameinfo ' + repr(args[0]))
     sys.addaudithook(hook)
     sys.argv = [path]
     sys.path[0] = os.path.dirname(path)
     runpy.run_path(path, run_name='__main__')
-''') % (FORBIDDEN,)
+''') % (ALLOWED,)
 
 POSIX_SHIM = '#!/bin/sh\necho "shim $(basename "$0") $*" >> "$NO_LIVE_HOST_LOG"\nexit 97\n'
 WINDOWS_SHIM = '@echo shim %~n0 %* >> "%NO_LIVE_HOST_LOG%"\r\n@exit /b 97\r\n'
@@ -78,7 +106,7 @@ WINDOWS_SHIM = '@echo shim %~n0 %* >> "%NO_LIVE_HOST_LOG%"\r\n@exit /b 97\r\n'
 
 def make_shims(folder):
     os.makedirs(folder)
-    for name in FORBIDDEN:
+    for name in SHIMMED:
         if os.name == 'nt':
             with open(os.path.join(folder, name + '.cmd'), 'w', encoding='ascii', newline='') as handle:
                 handle.write(WINDOWS_SHIM)
@@ -91,24 +119,36 @@ def make_shims(folder):
 
 def shims_first(folder, search_path):
     """Each shim must be what PATH finds first, or nothing is judged."""
-    for name in FORBIDDEN:
+    for name in SHIMMED:
         found = shutil.which(name, path=search_path)
         if found is None or os.path.dirname(os.path.abspath(found)) != os.path.abspath(folder):
             return 'shim %s is not first on PATH (found %r)' % (name, found)
     return None
 
 
-def run_one(path, work, shims, timeout):
-    """Runs one file under the guard; returns (path, rc, stderr tail, recorded calls)."""
-    # One new log per run (a planted copy shares its basename with the real file); refused if it already exists.
+def child_env(base, shims, log):
+    """The environment a test runs in: no opt-in, no proxy, the shims first on PATH."""
+    env = {key: value for key, value in base.items() if key != OPT_IN and not key.lower().endswith('_proxy')}
+    env['PATH'] = shims + os.pathsep + base.get('PATH', '')
+    env['NO_LIVE_HOST_LOG'] = log
+    return env
+
+
+def enough_live(paths):
+    return len(paths) >= MIN_LIVE
+
+
+def stale_exceptions(exceptions, folder):
+    """Names in the exception list that are not tests in folder."""
+    return sorted(name for name in exceptions if not os.path.isfile(os.path.join(folder, name)))
+
+
+def run_one(path, work, shims, timeout, base=None):
+    """Runs one file under the guard; returns (path, rc, stderr tail, recorded calls, seconds)."""
+    # One new log per run (a planted copy can share a basename with a real file).
     handle, log = tempfile.mkstemp(prefix='calls-%s-' % os.path.basename(path), suffix='.log', dir=work)
     os.close(handle)
-    if os.path.getsize(log):
-        raise SystemExit('no-live-host: log %s is not new' % log)
-    # No opt-in, and no proxy: a proxy on loopback would carry a test's web call past the lookup and connect checks.
-    env = {key: value for key, value in os.environ.items() if key != OPT_IN and not key.lower().endswith('_proxy')}
-    env['PATH'] = shims + os.pathsep + env.get('PATH', '')
-    env['NO_LIVE_HOST_LOG'] = log
+    env = child_env(os.environ if base is None else base, shims, log)
     started = time.monotonic()
     try:
         result = subprocess.run([sys.executable, '-X', 'utf8', '-c', BOOT, log, path], cwd=ROOT, env=env,
@@ -119,50 +159,143 @@ def run_one(path, work, shims, timeout):
         rc, err = 'timeout', error.stderr or ''
         if isinstance(err, bytes):
             err = err.decode('utf-8', 'replace')
-    calls = open(log, encoding='utf-8').read().splitlines() if os.path.exists(log) else []
-    run_one.seconds[path] = time.monotonic() - started
-    return path, rc, err.strip().splitlines()[-3:], calls
+    calls = open(log, encoding='utf-8').read().splitlines()
+    return path, rc, err.strip().splitlines()[-3:], calls, time.monotonic() - started
 
 
-run_one.seconds = {}
-
-
-def judge(path, rc, err, calls):
-    """Returns a list of problems for one run."""
+def judge(path, rc, err, calls, real):
+    """Returns a list of problems for one run. real: a test in this repository (EXIT_EXCEPTIONS apply)."""
     problems = ['called %s' % call for call in calls]
     if rc == 'timeout':
         problems.append('timed out')
-    if os.path.basename(os.path.dirname(path)) == 'live':
+    elif os.path.basename(os.path.dirname(path)) == 'live':
         want = 'REFUSED live-host test %s: %s is not %s; nothing was run' % (os.path.basename(path), OPT_IN, TARGET)
         if rc != 3 or want not in err:
             problems.append('did not refuse (rc %r, last %r)' % (rc, err[-1:] if err else []))
+    elif rc != 0 and not (real and os.path.basename(path) in EXIT_EXCEPTIONS):
+        problems.append('exited %r (last %r)' % (rc, err[-1:] if err else []))
     return problems
 
 
+REFUSAL = ("import os, sys\nprint('REFUSED live-host test %%s: %s is not %s; nothing was run' %% os.path.basename(__file__), "
+           "file=sys.stderr); sys.exit(3)\n" % (OPT_IN, TARGET))
+GONE = '/nonexistent/ssh'
+# name: (source, a problem is expected?, POSIX only?)
 PLANTS = {
-    # name: (source, a problem is expected?)
-    'plant-clean.py': ('print("clean")\n', False),
+    'plant-clean.py': ('print("clean")\n', False, False),
+    'plant-git.py': ('import subprocess\nsubprocess.run(["git", "--version"], check=True, capture_output=True)\n', False, False),
     'plant-loopback.py': ('import socket\nserver = socket.socket(); server.bind(("127.0.0.1", 0)); server.listen(1)\n'
-                          'client = socket.create_connection(server.getsockname()); client.close(); server.close()\n', False),
-    'plant-subprocess-ssh.py': ('import subprocess\nsubprocess.run(["ssh", "no-such-host.invalid", "true"])\n', True),
-    'plant-subprocess-docker-path.py': ('import subprocess\nsubprocess.run(["/usr/bin/docker", "ps"])\n', True),
-    'plant-shell-gh.py': ('import subprocess\nsubprocess.run("gh --version", shell=True)\n', True),
-    'plant-child-docker.py': ('import subprocess, sys\nsubprocess.run([sys.executable, "-I", "-c", '
-                              '"import subprocess; subprocess.run([\'docker\', \'ps\'])"])\n', True),
-    'plant-connect.py': ('import socket\ntry:\n    socket.create_connection(("192.0.2.1", 9), timeout=1)\nexcept OSError:\n    pass\n', True),
-    'plant-https.py': ('import urllib.request\ntry:\n    urllib.request.urlopen("https://no-such-host.invalid/", timeout=5)\n'
-                       'except Exception:\n    pass\n', True),
+                          'client = socket.create_connection(server.getsockname()); client.close(); server.close()\n', False, False),
+    'plant-ssh-by-name.py': ('import subprocess\nsubprocess.run(["ssh", "no-such-host.invalid", "true"])\n', True, False),
+    'plant-executable.py': ('import subprocess\ntry:\n    subprocess.run(["git", "--version"], executable=%r)\nexcept OSError:\n    pass\n' % GONE, True, False),
+    'plant-shell.py': ('import subprocess\nsubprocess.run("git --version", shell=True)\n', True, False),
+    'plant-os-system.py': ('import os\nos.system("git --version")\n', True, False),
+    'plant-child-python.py': ('import subprocess, sys\nsubprocess.run([sys.executable, "-c", "pass"])\n', True, False),
+    'plant-exec.py': ('import os\ntry:\n    os.execv(%r, ["ssh"])\nexcept OSError:\n    pass\n' % GONE, True, False),
+    'plant-spawn.py': ('import os\ntry:\n    os.spawnv(os.P_WAIT, %r, ["ssh"])\nexcept OSError:\n    pass\n' % GONE, True, False),
+    'plant-posix-spawn.py': ('import os\ntry:\n    os.posix_spawn(%r, ["ssh"], {})\nexcept OSError:\n    pass\n' % GONE, True, True),
+    'plant-connect.py': ('import socket\ns = socket.socket(); s.settimeout(1)\ntry:\n    s.connect(("192.0.2.1", 9))\nexcept OSError:\n    pass\n', True, False),
+    'plant-sendto.py': ('import socket\ns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\ntry:\n    s.sendto(b"x", ("192.0.2.1", 9))\n'
+                        'except OSError:\n    pass\n', True, False),
+    'plant-getaddrinfo.py': ('import socket\ntry:\n    socket.getaddrinfo("no-such-host.invalid", 443)\nexcept OSError:\n    pass\n', True, False),
+    'plant-gethostbyname.py': ('import socket\ntry:\n    socket.gethostbyname("no-such-host.invalid")\nexcept OSError:\n    pass\n', True, False),
+    'plant-gethostbyaddr.py': ('import socket\ntry:\n    socket.gethostbyaddr("192.0.2.1")\nexcept OSError:\n    pass\n', True, False),
+    'plant-string-command.py': ('import subprocess\ntry:\n    subprocess.run("ssh no-such-host.invalid")\nexcept OSError:\n    pass\n', True, False),
+    'plant-getnameinfo.py': ('import socket\ntry:\n    socket.getnameinfo(("192.0.2.1", 9), 0)\nexcept OSError:\n    pass\n', True, False),
+    'plant-sendmsg.py': ('import socket\ns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\ntry:\n    s.sendmsg([b"x"], [], 0, ("192.0.2.1", 9))\n'
+                         'except OSError:\n    pass\n', True, True),
     'plant-caught-and-hidden.py': ('import subprocess\ntry:\n    subprocess.run(["ssh", "no-such-host.invalid"])\nexcept Exception:\n    pass\n'
-                                   'print("carried on")\n', True),
+                                   'print("carried on")\n', True, False),
+    'plant-exit-1.py': ('import sys\nsys.exit(1)\n', True, False),
+    # Named like an EXIT_EXCEPTIONS entry: the exceptions apply to the repository's own tests only.
+    'render-public-ui.py': ('import sys\nsys.exit(1)\n', True, False),
 }
+# Windows only: os.startfile does not exist elsewhere.
+STARTFILE_PLANT = ('plant-startfile.py', 'import os\ntry:\n    os.startfile(%r)\nexcept OSError:\n    pass\n' % GONE)
+# Run with a loopback proxy set in the base environment: only the proxy removal lets the lookup be seen.
+PROXY_PLANT = ('plant-https-behind-proxy.py', 'import urllib.request\ntry:\n    urllib.request.urlopen("https://no-such-host.invalid/", timeout=5)\n'
+               'except Exception:\n    pass\n')
+# Judged as tests/live files: name -> (source, a problem is expected?)
+LIVE_PLANTS = {
+    'plant-refuses.py': (REFUSAL, False),
+    'plant-exit-3-no-line.py': ('import sys\nsys.exit(3)\n', True),
+    'plant-line-exit-0.py': (REFUSAL.replace('sys.exit(3)', 'sys.exit(0)'), True),
+}
+TIMEOUT_PLANT = ('plant-sleeps.py', 'import time\ntime.sleep(60)\n')
+
+
+def self_checks(work, shims):
+    """Checks of the guard's own pieces, with no test run. Returns the failures."""
+    failed = []
+    env = child_env({OPT_IN: TARGET, 'HTTPS_PROXY': 'http://127.0.0.1:9', 'https_proxy': 'x', 'All_Proxy': 'x', 'PATH': 'base'}, shims, 'log')
+    if OPT_IN in env or any(key.lower().endswith('_proxy') for key in env):
+        failed.append('the built environment keeps the opt-in or a proxy: %r' % sorted(env))
+    if not env['PATH'].startswith(shims + os.pathsep):
+        failed.append('the built environment does not put the shims first')
+    if enough_live(['a', 'b', 'c']) or not enough_live(['a', 'b', 'c', 'd']):
+        failed.append('the tests/live count check does not refuse 3')
+    if stale_exceptions({'no-such-test.py': 'x'}, os.path.join(ROOT, 'tests')) != ['no-such-test.py']:
+        failed.append('the exception list check does not name a missing test')
+    # The shims-first check refuses shims that another folder's tools shadow.
+    shadow = os.path.join(work, 'shadow')
+    make_shims(shadow)
+    if not shims_first(shims, shadow + os.pathsep + shims):
+        failed.append('the shims-first check passed shims placed after another folder with the same tools')
+    for line in failed:
+        print('FAIL self-check: ' + line)
+    if not failed:
+        print('PASS self-checks: environment, live count, exception list, shims first')
+    return failed
+
+
+def run_plants(work, shims):
+    failed = []
+    judged = []
+    plants = os.path.join(work, 'plants')
+    live = os.path.join(plants, 'live')
+    os.makedirs(live)
+
+    def plant(folder, name, source, expect, timeout=120, base=None):
+        path = os.path.join(folder, name)
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(source)
+        path, rc, err, calls, _ = run_one(path, work, shims, timeout, base)
+        judged.append(path)
+        problems = judge(path, rc, err, calls, real=False)
+        ok = bool(problems) == expect
+        print('%s %s: %s' % ('PASS' if ok else 'FAIL', name, '; '.join(problems) or 'nothing called, rc %r' % (rc,)))
+        if not ok:
+            failed.append(name)
+
+    for name, (source, expect, posix_only) in PLANTS.items():
+        if posix_only and os.name == 'nt':
+            continue
+        plant(plants, name, source, expect)
+    plant(plants, PROXY_PLANT[0], PROXY_PLANT[1], True, base=dict(os.environ, HTTPS_PROXY='http://127.0.0.1:9', https_proxy='http://127.0.0.1:9'))
+    plant(plants, TIMEOUT_PLANT[0], TIMEOUT_PLANT[1], True, timeout=3)
+    if os.name == 'nt':
+        plant(plants, STARTFILE_PLANT[0], STARTFILE_PLANT[1], True)
+    for name, (source, expect) in LIVE_PLANTS.items():
+        plant(live, name, source, expect)
+    # Each real live test with its opt-in block removed must be caught (it calls a host, or fails to refuse).
+    reals = sorted(glob.glob(os.path.join(ROOT, 'tests', 'live', '*.py')))
+    for real in reals:
+        text = open(real, encoding='utf-8').read()
+        block = text[text.index("import os, sys  # PP 12-22"):text.index('sys.exit(3)\n') + len('sys.exit(3)\n')]
+        plant(live, os.path.basename(real), text.replace(block, ''), True, timeout=300)
+    removed = sum(1 for real in reals if os.path.join(live, os.path.basename(real)) in judged)
+    if removed < MIN_LIVE:
+        print('FAIL opt-in removal: only %d tests/live files checked with their opt-in removed' % removed)
+        failed.append('opt-in removal')
+    return failed
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--timeout', type=int, default=1800)
+    parser.add_argument('--plants-only', action='store_true')
     options = parser.parse_args()
-    failed = []
     with tempfile.TemporaryDirectory(prefix='no-live-host-') as work:
         shims = os.path.join(work, 'shims')
         make_shims(shims)
@@ -170,62 +303,40 @@ def main():
         if refused:
             print('no-live-host: ' + refused + ': nothing judged')
             return 2
-        # The PATH check itself fires: shims placed last are refused whenever a real ssh, docker or gh exists.
-        last = os.environ.get('PATH', '') + os.pathsep + shims
-        if any(shutil.which(name, path=os.environ.get('PATH', '')) for name in FORBIDDEN) and not shims_first(shims, last):
-            failed.append('the shims-first check passed shims placed last on PATH')
-
-        # Planted cases: each detector fires, and clean files pass.
-        plants = os.path.join(work, 'plants')
-        os.makedirs(plants)
-        for name, (source, expect) in PLANTS.items():
-            if name == 'plant-child-docker.py' and os.name == 'nt':
-                continue
-            path = os.path.join(plants, name)
-            with open(path, 'w', encoding='utf-8') as handle:
-                handle.write(source)
-            problems = judge(*run_one(path, work, shims, 120))
-            ok = bool(problems) == expect
-            print('%s %s: %s' % ('PASS' if ok else 'FAIL', name, '; '.join(problems) or 'nothing called'))
-            if not ok:
-                failed.append(name)
-        # Each live test with its opt-in block removed must be caught (it calls a host, or fails to refuse).
-        live_plants = os.path.join(work, 'live')
-        os.makedirs(live_plants)
-        for real in sorted(glob.glob(os.path.join(ROOT, 'tests', 'live', '*.py'))):
-            text = open(real, encoding='utf-8').read()
-            block = text[text.index("import os, sys  # PP 12-22"):text.index('sys.exit(3)\n') + len('sys.exit(3)\n')]
-            path = os.path.join(live_plants, os.path.basename(real))
-            with open(path, 'w', encoding='utf-8') as handle:
-                handle.write(text.replace(block, ''))
-            problems = judge(*run_one(path, work, shims, 300))
-            print('%s opt-in removed from live/%s: %s' % ('PASS' if problems else 'FAIL', os.path.basename(real),
-                                                          '; '.join(problems) or 'not caught'))
-            if not problems:
-                failed.append('opt-in removed: ' + os.path.basename(real))
+        failed = self_checks(work, shims) + run_plants(work, shims)
         if failed:
             print('no-live-host: FAILED planted cases: ' + '; '.join(failed))
             return 1
+        planted = len([p for p in PLANTS.values() if not (p[2] and os.name == 'nt')]) + 2 + (os.name == 'nt') + len(LIVE_PLANTS)
+        if options.plants_only:
+            print('no-live-host: planted cases passed (%d), no tests run' % planted)
+            return 0
 
-        # Every real test, without the opt-in variable.
-        tests = sorted(path for path in glob.glob(os.path.join(ROOT, 'tests', '*.py')) if os.path.abspath(path) != SELF)
-        tests += sorted(glob.glob(os.path.join(ROOT, 'tests', 'live', '*.py')))
-        if len(glob.glob(os.path.join(ROOT, 'tests', 'live', '*.py'))) < 4:
-            print('no-live-host: fewer than 4 tests in tests/live: nothing judged')
+        live = sorted(glob.glob(os.path.join(ROOT, 'tests', 'live', '*.py')))
+        if not enough_live(live):
+            print('no-live-host: fewer than %d tests in tests/live: nothing judged' % MIN_LIVE)
             return 2
+        stale = stale_exceptions(EXIT_EXCEPTIONS, os.path.join(ROOT, 'tests'))
+        if stale:
+            print('no-live-host: EXIT_EXCEPTIONS names tests that do not exist: ' + ', '.join(stale))
+            return 2
+        tests = sorted(path for path in glob.glob(os.path.join(ROOT, 'tests', '*.py')) if os.path.abspath(path) != SELF) + live
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, options.jobs)) as pool:
-            for path, rc, err, calls in pool.map(lambda p: run_one(p, work, shims, options.timeout), tests):
-                problems = judge(path, rc, err, calls)
+            for path, rc, err, calls, seconds in pool.map(lambda p: run_one(p, work, shims, options.timeout), tests):
+                problems = judge(path, rc, err, calls, real=True)
                 name = os.path.relpath(path, ROOT).replace(os.sep, '/')
-                print('%s %s (rc %r, %.0f s)%s' % ('FAIL' if problems else 'ok', name, rc, run_one.seconds[path],
-                                                 ': ' + '; '.join(problems) if problems else ''))
+                excepted = ''
+                if rc != 0 and not problems and os.path.basename(path) in EXIT_EXCEPTIONS:
+                    excepted = ' (expected: %s)' % EXIT_EXCEPTIONS[os.path.basename(path)]
+                print('%s %s (rc %r, %.0f s)%s%s' % ('FAIL' if problems else 'ok', name, rc, seconds,
+                                                   ': ' + '; '.join(problems) if problems else '', excepted))
                 if problems:
                     failed.append(name)
     if failed:
         print('no-live-host: FAILED: ' + ', '.join(failed))
         return 1
-    print('no-live-host: passed, %d tests run without %s, none called ssh, docker, gh or a non-loopback host; %d planted cases'
-          % (len(tests), OPT_IN, len(PLANTS) - (os.name == 'nt') + 4))
+    print('no-live-host: passed, %d tests run without %s or a proxy, none started a program other than %s or reached a '
+          'non-loopback host; %d planted cases' % (len(tests), OPT_IN, ', '.join(ALLOWED), planted + len(live)))
     return 0
 
 
