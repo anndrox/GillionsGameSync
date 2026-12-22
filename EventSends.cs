@@ -26,7 +26,8 @@ internal sealed class EventSendSchedule {
     private DateTime quietUntil = DateTime.MinValue;
     private bool quietPending;
 
-    internal EventSendSchedule() {
+    // Public: the configuration fixtures build Plugin without its constructor and create this field with Activator.
+    public EventSendSchedule() {
         foreach (var resource in Resources) schedules[resource] = new();
     }
 

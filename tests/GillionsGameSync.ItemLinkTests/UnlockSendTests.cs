@@ -119,6 +119,7 @@ internal static class UnlockSendTests {
         Console.WriteLine($"Unlock send: a worst-case day of section lines is {bytes} bytes in {lines} lines.");
 
         // 5. The event sends: a baseline, the settle, a section of its own each, the login quiet time, one send after it.
+        Check(Activator.CreateInstance(typeof(EventSendSchedule)) is EventSendSchedule, "public parameterless constructor (GapBaselineTests creates the field)");
         var events = new EventSendSchedule();
         events.Observe(t0, "collectibles", 5); events.Observe(t0, "character", 1); events.Observe(t0, "unknown_section", 1);
         Check(events.Due(t0.AddSeconds(5)) is null, "the first value seen is a baseline, not a send");
