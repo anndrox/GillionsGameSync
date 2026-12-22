@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\CollectibleReadiness.cs" Link="CollectibleReadiness.cs" />
+    <Compile Include="..\..\PortraitShrinkGuard.cs" Link="PortraitShrinkGuard.cs" />
     <Compile Include="..\..\CollectibleOwnership.cs" Link="CollectibleOwnership.cs" />
     <Compile Include="..\..\SyncSectionReport.cs" Link="SyncSectionReport.cs" />
     <Compile Include="..\..\NativeObservationPolicy.cs" Link="NativeObservationPolicy.cs" />

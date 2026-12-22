@@ -976,6 +976,10 @@ public sealed partial class Plugin : IDalamudPlugin {
     private long inventoryCaptureRevision = -1;
     private DateTime nextInventoryAuditUtc;
     private long unlockRevision;
+#if GILLIONS_TEST_BUILD
+    // Portrait lists never shrink (PP 12-22): the shorter lists seen this session, for the way out.
+    private readonly PortraitShrinkSession portraitShrinkSession = new();
+#endif
     private long collectibleCaptureRevision = -1;
     private DateTime nextCollectibleAuditUtc;
 
@@ -2000,6 +2004,11 @@ public sealed partial class Plugin : IDalamudPlugin {
                     state.LastPayloadHashes[snapshot.ResourceType] = snapshot.PayloadHash;
                     if (snapshot.SemanticHash is { } accepted) { state.LastPayloadHashes[RetainerUploadPolicy.SemanticHashKey] = accepted; retainerUploadedAtUtc = DateTime.UtcNow; }
                     if (snapshot.InventoryComponentHashes is not null) state.LastInventoryComponentHashes = snapshot.InventoryComponentHashes;
+#if GILLIONS_TEST_BUILD
+                    // Portrait lists never shrink (PP 12-22): what Gillions accepted becomes the kept portrait lists.
+                    if (snapshot.ResourceType == CollectibleSnapshotPolicy.Resource && GameBuildVersion is { Length: > 0 } acceptedVersion)
+                        state.PortraitKeptLists = PortraitShrinkGuard.AfterAccepted(state.PortraitKeptLists, acceptedVersion, snapshot.PayloadUtf8);
+#endif
                     state.LastSyncUtc = DateTime.UtcNow;
                     AfterAcknowledgedDrain(retired);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -2144,12 +2153,31 @@ public sealed partial class Plugin : IDalamudPlugin {
         var withheldBefore = withheld.Count;
         var snapshots = DirectGameSnapshotCollector.Collect(pluginInterface, clientState, objects, dataManager, unlockState,
             state.RetainerGilBalances, state.RetainerState, scopes, state.InventoryContainers, withheld, budget, state.InventoryContainerReadTimes).ToArray();
+#if GILLIONS_TEST_BUILD
+        GuardPortraitLists(state, snapshots, withheld, withheldBefore);
+#endif
         if (CarriedStamp(state.InventoryContainers) != stamp) RequestConfigurationSave();
         // 0.0.129.5: only a saddlebag's read time moved: a timestamp-only checkpoint (at most one per FreshnessInterval).
         else if (ReadTimeStamp(state.InventoryContainerReadTimes) != readStamp) savePolicy.Refresh();
         if (!background && withheld.Count == withheldBefore && scopes.Contains("shared_fates", StringComparer.Ordinal)) RecordDiagnostic(SharedFateCollector.LastAttemptDiagnostic);
         return snapshots;
     }
+#if GILLIONS_TEST_BUILD
+    // Portrait lists never shrink (PP 12-22): a portrait list lacking an id Gillions accepted for this character is left out
+    // and named (PortraitShrinkGuard). "Every list loaded" means no Collections list was left out of this read for another reason.
+    private void GuardPortraitLists(OwnedCharacterState state, GameSnapshot[] snapshots, List<string> withheld, int withheldBefore) {
+        foreach (var snapshot in snapshots) {
+            if (snapshot.ResourceType != CollectibleSnapshotPolicy.Resource || snapshot.Payload is not Dictionary<string, object> payload) continue;
+            var allLoaded = !withheld.Skip(withheldBefore).Any(entry => entry.StartsWith(CollectibleSnapshotPolicy.Resource, StringComparison.Ordinal));
+            var result = PortraitShrinkGuard.Apply(payload, state.PortraitKeptLists, state.CharacterContentId, GameBuildVersion ?? "", allLoaded,
+                DateTime.UtcNow, portraitShrinkSession);
+            withheld.AddRange(result.Withheld);
+            foreach (var key in result.AcceptedShorter)
+                log.Information("Gillions Game Sync: Collections {Key} read shorter than the list Gillions has, {Reads} times at least {Minutes} minutes apart; sending the shorter list.",
+                    key, PortraitShrinkGuard.AcceptReads, PortraitShrinkGuard.AcceptSpacing.TotalMinutes);
+        }
+    }
+#endif
     private static int CarriedStamp(Dictionary<string, InventoryContainerObservation> store) {
         var stamp = new HashCode();
         foreach (var pair in store.OrderBy(entry => entry.Key, StringComparer.Ordinal)) { stamp.Add(pair.Key); stamp.Add(pair.Value?.ObservedAtUtc); }
@@ -2334,6 +2362,9 @@ public sealed partial class Plugin : IDalamudPlugin {
         requestLifetime.Invalidate(); ClearTransientState(); ClearRetainerServerAcceptance(); retainerUploadedAtUtc = DateTime.MinValue; ClearCharacterFailure();
         lastPresenceSuccessUtc = null; // A new session proves contact again with its own presence.
         permissionAuthority.Bind("", ""); permissionTransitions.Clear(); permissionFreshFrom.Clear(); permissionGranted.Clear();
+#if GILLIONS_TEST_BUILD
+        portraitShrinkSession.Reset();
+#endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         backgroundObservation.Run("appearance reset", (Plugin: this, ContentId: nextContentId, SamePairing: samePairing), now,
             static (state, _) => state.Plugin.ResetAppearance(state.ContentId, state.SamePairing));
