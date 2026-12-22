@@ -5,17 +5,23 @@ calls it:
     serialized later (PrepareSnapshot), so a list the guard removes is never sent;
   - "every list loaded" counts only Collections lists left out by this read, and the guard's own names join the withheld
     list that the not-ready diagnostic and the section status are built from;
-  - the shorter-list log line names the key and the rule, never an id;
+  - the shorter-list log line, compared whole, names the key and the rule, never an id;
+  - nothing but the commit writes the kept lists (R1 W5);
   - the kept lists change only after Gillions accepted a send (a valid receipt, in the commit), from the bytes sent;
   - a new session clears the shorter-list candidates; the kept lists persist with the character;
   - all of it is in the Testing build only.
 Every check has a mutant below that must make it fail.
 """
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ('Plugin.cs', 'SyncOwnership.cs')
 TEST = '#if GILLIONS_TEST_BUILD'
+LOG = ('log.Information("Gillions Game Sync: Collections {Key} read shorter than the list Gillions has, {Reads} times at least {Minutes} '
+       'minutes apart; sending the shorter list.",\n                    key, PortraitShrinkGuard.AcceptReads, PortraitShrinkGuard.AcceptSpacing.TotalMinutes')
+# Any write to the kept lists: "PortraitKeptLists =" or "??=", never "==" (R1 W5 on a777c322).
+KEPT_WRITE = re.compile(r'\bPortraitKeptLists\s*(?:\?\?)?=(?!=)')
 
 
 def between(text, start, end):
@@ -67,10 +73,10 @@ def check(files):
          'G3 every list loaded means no Collections list was left out by this read')
     need('PortraitShrinkGuard.Apply(payload, state.PortraitKeptLists, state.CharacterContentId, GameBuildVersion ?? "", allLoaded,\n                DateTime.UtcNow, portraitShrinkSession);' in guard,
          'G4 Apply gets the kept lists, the character, the game version, every-list-loaded, the time and the session')
-    need(ordered(guard, 'PortraitShrinkGuard.Apply(', 'withheld.AddRange(result.Withheld);'), 'G5 the lists the guard left out join the withheld list')
-    log = between(guard, 'log.Information(', ');')
-    need(log.endswith('key, PortraitShrinkGuard.AcceptReads, PortraitShrinkGuard.AcceptSpacing.TotalMinutes') and guard.count('log.') == 1
-         and 'foreach (var key in result.AcceptedShorter)' in guard, 'G6 the log line names the key and the rule, never an id')
+    need(ordered(guard, 'var result = PortraitShrinkGuard.Apply(', 'withheld.AddRange(result.Withheld);', 'foreach (var key in result.AcceptedShorter)')
+         and len(re.findall(r'\bresult\s*=(?!=)', guard)) == 1, 'G5 the lists the guard left out, from its own result, join the withheld list')
+    need(between(guard, 'log.Information(', ');') == LOG and guard.count('log.') == 1,
+         'G6 the log line, whole, names the key and the rule, never an id')
 
     sync = between(plugin, 'private async Task SyncAutomaticallyAsync(', '\n    private GameSnapshot[] CollectScopes(')
     need(ordered(sync, 'var result = CollectScopes(CurrentState, [scope], background, withheld, budget);',
@@ -91,6 +97,8 @@ def check(files):
     need('if (snapshot.ResourceType == CollectibleSnapshotPolicy.Resource && GameBuildVersion is { Length: > 0 } acceptedVersion)\n                        ' + accept in sync,
          'A2 only an accepted Collections send with a known game version sets the kept lists')
     need(testing_only(plugin, accept), 'A3 the kept lists are set in the Testing build only')
+    need(len(KEPT_WRITE.findall(plugin)) == 1 and not KEPT_WRITE.search(files.get('others', '')),
+         'A4 nothing else writes the kept lists (one write in Plugin.cs, none in the other source files)')
 
     reset = between(plugin, 'private void ResetSessionContext()', '\n    }\n')
     need('portraitShrinkSession.Reset();' in reset and testing_only(plugin, '        portraitShrinkSession.Reset();'), 'R1 a new session clears the candidates (Testing only)')
@@ -101,6 +109,8 @@ def check(files):
 
 def main():
     files = {name: (ROOT / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in NAMES}
+    files['others'] = '\n'.join(path.read_text(encoding='utf-8').replace('\r\n', '\n')
+                                 for path in sorted(ROOT.glob('*.cs')) if path.name not in NAMES)
     failed = check(files)
     if failed:
         raise SystemExit('Portrait never-shrink wiring FAILED: ' + '; '.join(failed))
@@ -121,6 +131,11 @@ def main():
         'no game version': ('Plugin.cs', 'state.CharacterContentId, GameBuildVersion ?? "", allLoaded,', 'state.CharacterContentId, "", allLoaded,', 'G4'),
         'a new session every read': ('Plugin.cs', '                DateTime.UtcNow, portraitShrinkSession);', '                DateTime.UtcNow, new PortraitShrinkSession());', 'G4'),
         'left-out lists not named': ('Plugin.cs', '            withheld.AddRange(result.Withheld);\n', '', 'G5'),
+        'result thrown away': ('Plugin.cs', '            var result = PortraitShrinkGuard.Apply(',
+                               '            var result = new PortraitShrinkResult([], []); _ = PortraitShrinkGuard.Apply(', 'G5'),
+        'result replaced after Apply': ('Plugin.cs', '            withheld.AddRange(result.Withheld);\n',
+                                        '            result = new PortraitShrinkResult([], []);\n            withheld.AddRange(result.Withheld);\n', 'G5'),
+        'ids ahead of the key': ('Plugin.cs', 'Collections {Key} read shorter', 'Collections {Ids} {Key} read shorter', 'G6'),
         'ids in the log': ('Plugin.cs', 'key, PortraitShrinkGuard.AcceptReads, PortraitShrinkGuard.AcceptSpacing.TotalMinutes);',
                            'key, PortraitShrinkGuard.AcceptReads, PortraitShrinkGuard.AcceptSpacing.TotalMinutes, payload[key]);', 'G6'),
         'prepared without the guarded snapshots': ('Plugin.cs', 'snapshots.Select(snapshot => PrepareSnapshot(snapshot, captured.RecordDiagnostics))',
@@ -133,6 +148,13 @@ def main():
                                                          '                failureStage = "snapshot_commit";\n' + accept)], 'A1'),
         'kept from the payload object': ('Plugin.cs', 'AfterAccepted(state.PortraitKeptLists, acceptedVersion, snapshot.PayloadUtf8);',
                                          'AfterAccepted(state.PortraitKeptLists, acceptedVersion, JsonSerializer.SerializeToUtf8Bytes(payload));', 'A1'),
+        'kept lists set outside the commit': ('Plugin.cs', '            withheld.AddRange(result.Withheld);\n',
+                                              '            withheld.AddRange(result.Withheld);\n            state.PortraitKeptLists = null;\n', 'A4'),
+        'kept lists reset elsewhere': ('Plugin.cs', '        portraitShrinkSession.Reset();\n',
+                                       '        portraitShrinkSession.Reset();\n        CurrentState.PortraitKeptLists ??= null;\n', 'A4'),
+        'kept lists written in another file': ('others', '    internal static readonly string[] Keys = ["portraitBackgrounds"',
+                                               '    internal static void Clear(OwnedCharacterState state) => state.PortraitKeptLists = null;\n'
+                                               '    internal static readonly string[] Keys = ["portraitBackgrounds"', 'A4'),
         'any resource kept': ('Plugin.cs', 'if (snapshot.ResourceType == CollectibleSnapshotPolicy.Resource && GameBuildVersion is { Length: > 0 } acceptedVersion)',
                               'if (GameBuildVersion is { Length: > 0 } acceptedVersion)', 'A2'),
         'kept in every build': ('Plugin.cs', '#if GILLIONS_TEST_BUILD\n                    // Portrait lists never shrink (PP 12-22): what Gillions accepted',
@@ -152,7 +174,7 @@ def main():
         hit = check(dict(files, **{name: text}))
         if not any(line.startswith(expect + ' ') for line in hit):
             raise SystemExit(f'Portrait never-shrink wiring: mutant "{label}" survived {expect} (failed: {hit})')
-    print(f'Portrait never-shrink wiring PASS: 17 checks; {len(mutants)} mutants caught, each on its named check.')
+    print(f'Portrait never-shrink wiring PASS: 18 checks; {len(mutants)} mutants caught, each on its named check.')
 
 
 if __name__ == '__main__':
