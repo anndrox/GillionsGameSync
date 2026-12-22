@@ -2,6 +2,9 @@
 
 No Site writes, fixture accounts, credentials in evidence, or DB mutations.
 """
+import os, sys  # PP 12-22: a live-host test runs only on an explicit opt-in naming its target, set by a reviewed line
+if os.environ.get('GILLIONS_LIVE_HOST_TARGET') != 'gillions-codex+test.gillions.app':
+    print('REFUSED live-host test %s: GILLIONS_LIVE_HOST_TARGET is not gillions-codex+test.gillions.app; nothing was run' % os.path.basename(__file__), file=sys.stderr); sys.exit(3)
 import json
 import subprocess
 import shlex
@@ -9,7 +12,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
-root=Path(__file__).resolve().parents[1]
+root=Path(__file__).resolve().parents[2]
 expected='1be7595aec3f9fa2b407b5dbdeec8b8e36e3eb3e'
 labels=json.loads(subprocess.run(['ssh','gillions-codex',"docker inspect --format '{{json .Config.Labels}}' ffxiv-gillions-test-web-1"],check=True,capture_output=True,text=True).stdout)
 assert labels['org.opencontainers.image.revision']==expected,'Rediscover changed TEST before validation.'
