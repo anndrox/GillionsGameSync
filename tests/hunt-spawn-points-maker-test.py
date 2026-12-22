@@ -6,6 +6,7 @@ Site files are not in this repo); the regeneration from the pinned Site files is
 Usage: python -I -X utf8 tests/hunt-spawn-points-maker-test.py
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -94,6 +95,59 @@ def check(source):
                 need(stops(m['main']), 'three arguments (the old usage) stop the maker')
             finally:
                 sys.argv = argv
+            # R1 Q7/Q8 (12-22): main() itself reads each Site file through its own pin. Planted files, with the module's
+            # pins pointed at their sha256; a one-byte change in one file must stop main() on that file's own pin line,
+            # before any output is written. The control run with every file as pinned must write the output.
+            def plant(name, data):
+                path = os.path.join(work, name)
+                with open(path, 'wb') as handle:
+                    handle.write(data)
+                return path, hashlib.sha256(data).hexdigest()
+            input_bytes = json.dumps({'huntPositions': {'368': [pt(10, 10), pt(11, 11), pt(22.6, 30)]},
+                                      'huntFates': {'5': {'id': 5, 'area': pt(12, 13)}},
+                                      'sources': [{'url': 'https://github.com/ffxiv-teamcraft/ffxiv-teamcraft'}]}).encode('utf-8')
+            reference_bytes = json.dumps(CATALOG).encode('utf-8')
+            coverage_bytes = json.dumps(COVERAGE).encode('utf-8')
+            one_byte = {'input': input_bytes.replace(b'"id": 5', b'"id": 6'),
+                        'reference': reference_bytes.replace(b'"SizeFactor": 95', b'"SizeFactor": 96'),
+                        'coverage': coverage_bytes.replace(b'"680"', b'"681"')}
+            for name, good in (('input', input_bytes), ('reference', reference_bytes), ('coverage', coverage_bytes)):
+                bad = one_byte[name]
+                need(len(bad) == len(good) and sum(a != b for a, b in zip(bad, good)) == 1, 'the planted ' + name + ' change is one byte')
+            files = {name: plant(name + '.json', data) for name, data in
+                     (('input', input_bytes), ('reference', reference_bytes), ('coverage', coverage_bytes))}
+            changed = {name: plant(name + '-one-byte.json', data) for name, data in one_byte.items()}
+            pins = {'input': 'INPUT_SHA256', 'reference': 'REFERENCE_SHA256', 'coverage': 'COVERAGE_SHA256'}
+            saved = {name: m[pin] for name, pin in pins.items()}
+
+            def run_main(paths, out):
+                text, argv = io.StringIO(), sys.argv
+                try:
+                    sys.argv = ['make-hunt-spawn-points.py', paths['input'], paths['reference'], paths['coverage'], out]
+                    with contextlib.redirect_stdout(text):
+                        stopped = stops(m['main'])
+                finally:
+                    sys.argv = argv
+                return stopped, text.getvalue().splitlines()
+
+            try:
+                for name, pin in pins.items():
+                    m[pin] = files[name][1]
+                out = os.path.join(work, 'control.json')
+                stopped, lines = run_main({name: files[name][0] for name in pins}, out)
+                need(not stopped and os.path.exists(out) and 'left out 1 map-centre points (X or Y) from 1 targets' in lines,
+                     'main() with every planted file as pinned writes the output (control)')
+                for name in pins:
+                    paths = {other: files[other][0] for other in pins}
+                    paths[name] = changed[name][0]
+                    out = os.path.join(work, name + '-changed-out.json')
+                    stopped, lines = run_main(paths, out)
+                    want = 'STOP: %s sha256 %s is not the pinned %s' % (name, changed[name][1], files[name][1])
+                    need(stopped and lines == [want] and not os.path.exists(out),
+                         'main() stops on a one-byte-changed ' + name + ' file, on its own pin line, with no output')
+            finally:
+                for name, pin in pins.items():
+                    m[pin] = saved[name]
         need(m['REFERENCE_SHA256'] == 'ab622835e41933c7c5ce9a0997654efb0635f931581f412aed9676570d8ae6b9'
              and m['COVERAGE_SHA256'] == '9e08d5755177dddc8f75925b5e687e76d0803b8a6591ed7f644bbc7ff4d694a0'
              and m['SITE_COMMIT'] == 'fe9ea3cd23b6c3d703a06f4bae5d5bb6fec8f5a0', 'the Site inputs are pinned at fe9ea3cd2')
@@ -133,6 +187,14 @@ mutants = {
                           '    if not points:'),
     'old usage accepted': ('if len(sys.argv) != 5:', 'if len(sys.argv) not in (4, 5):'),
     'reference pin moved': ('REFERENCE_SHA256 = "ab622835', 'REFERENCE_SHA256 = "00622835'),
+    # R1 Q7/Q8 (12-22): main() reads a Site file without its pin.
+    'reference read unpinned': ('map_centres(pinned(sys.argv[2], REFERENCE_SHA256, "reference"))',
+                                'map_centres(json.loads(open(sys.argv[2]).read()))'),
+    'coverage read unpinned': ('exempt_targets(pinned(sys.argv[3], COVERAGE_SHA256, "coverage"))',
+                               'exempt_targets(json.loads(open(sys.argv[3]).read()))'),
+    'input read unpinned': ('source = pinned(sys.argv[1], INPUT_SHA256, "input")', 'source = json.loads(open(sys.argv[1]).read())'),
+    'reference checked against the coverage pin': ('pinned(sys.argv[2], REFERENCE_SHA256, "reference")',
+                                                   'pinned(sys.argv[2], COVERAGE_SHA256, "reference")'),
 }
 
 def quiet_check(source):
