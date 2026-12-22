@@ -94,6 +94,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Saddlebag-open contract failed.' }
 # Hunt routing phase 2: local only, flags behind the Hunt maps permission, the Site's poll off while In game is on.
 python (Join-Path $root 'tests/hunt-route-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }
+# #1382 items 5 and 11: the spawn-file maker guards with the Site's per-map-centre X/Y stray rule.
+python (Join-Path $root 'tests/hunt-spawn-points-maker-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn points maker failed.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.PersonalStateTests/GillionsGameSync.PersonalStateTests.csproj') -c Release -- --fixture (Join-Path $root 'artifacts/verification/personal-state/hunt-bills-v1.json')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt/private-state/patch fixtures failed.' }
