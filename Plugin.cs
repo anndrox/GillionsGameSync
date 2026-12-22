@@ -153,6 +153,19 @@ public sealed partial class Plugin : IDalamudPlugin {
     private DateTime nextGilLedgerPollUtc = DateTime.MinValue;
     private DateTime nextGilLedgerUploadUtc = DateTime.MaxValue;
     private readonly InventoryUploadSchedule inventoryUploads = new();
+    // PP 12-22 (the owner's Demimateria book): a section the game says changed goes out within seconds (EventSendSchedule).
+    // Framework thread only, except the event counters, which the game's events bump with Interlocked.
+    private readonly EventSendSchedule eventSends = new();
+    private readonly UnlockJournal unlockJournal = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> unlockSheets = new();
+    private readonly List<string> unlockSheetBatch = new(64);
+    private long questRevision, characterEventRevision, currencyEventRevision;
+    private long collectibleQueuedRevision;
+    private int collectibleUnlockRetries;
+    // PP 12-22: a Sync now pressed while another sync runs starts as soon as that one ends; framework thread only.
+    private bool syncNowQueued;
+    // PP 12-22: background section lines that only repeat the last one are folded into a count; framework thread only.
+    private readonly SectionJournalThinning sectionJournal = new();
     private readonly CharacterRefusalBackoff characterRefusals = new();
     private DateTime nextGilLedgerFlushUtc = DateTime.MinValue;
 #if !GILLIONS_TEST_BUILD && !GILLIONS_PUBLIC_BUILD
@@ -407,6 +420,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         pluginInterface.UiBuilder.OpenMainUi += OpenMain;
         gameInventory.InventoryChangedRaw += OnInventoryChangedRaw;
         unlockState.Unlock += OnProgressionUnlock;
+        clientState.LevelChanged += OnLevelChanged;
+        clientState.ClassJobChanged += OnClassJobChanged;
         chatGui.LogMessage += OnLogMessage;
         chatGui.ChatMessage += OnChatMessage;
         StartJournal();
@@ -849,6 +864,13 @@ public sealed partial class Plugin : IDalamudPlugin {
             }
         });
 #endif
+        // PP 12-22: a queued Sync now starts as soon as the sync it waited for has ended, before any automatic sync.
+        if (syncNowQueued && !syncInFlight) {
+            syncNowQueued = false;
+            JournalAdd(new JournalEntry(now, SyncCategory.Sections, JournalEvent.Started));
+            _ = SyncAsync(queued: true);
+            return;
+        }
         if (pairedClientHydration.TryBeginCharacterSync(syncInFlight, now)) {
             _ = SyncAutomaticallyAsync([PairedClientHydrationState.CharacterResource], SyncRequestMode.Hydration);
             return;
@@ -874,6 +896,20 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.inventoryUploads.Changed(at, TimeSpan.FromMilliseconds(250));
             });
         }
+        // PP 12-22: a game event queues its section within seconds (EventSendSchedule) instead of waiting for its turn in the
+        // rotation: an unlock Collections, a completed quest the quest journal and allied societies, a level or job change the
+        // character, a currency change the currencies. Observed every frame, even while a sync is in flight.
+        var unlocks = Volatile.Read(ref unlockRevision);
+        if (unlocks != collectibleQueuedRevision) { collectibleQueuedRevision = unlocks; collectibleUnlockRetries = 0; }
+        eventSends.Observe(now, CollectibleSnapshotPolicy.Resource, unlocks);
+        var quests = Volatile.Read(ref questRevision);
+        eventSends.Observe(now, "quest_journal", quests);
+        eventSends.Observe(now, "reputation", quests);
+        eventSends.Observe(now, "character", Volatile.Read(ref characterEventRevision));
+        eventSends.Observe(now, "currencies", Volatile.Read(ref currencyEventRevision));
+        unlockSheetBatch.Clear();
+        while (unlockSheetBatch.Count < 64 && unlockSheets.TryDequeue(out var sheet)) unlockSheetBatch.Add(sheet);
+        foreach (var line in unlockJournal.Drain(now, eventSends.Quiet(now), unlockSheetBatch)) JournalAdd(line);
         // Captures above keep running; queued uploads go out once the wait ends.
         if (syncInFlight || characterRefusals.Waiting(now)) return;
         // While contact is lost only presence probes; on return ordinary sync follows hunts.
@@ -887,6 +923,10 @@ public sealed partial class Plugin : IDalamudPlugin {
         }
         if (inventoryUploads.TryDispatch(now)) {
             _ = SyncAutomaticallyAsync(["inventory"]);
+            return;
+        }
+        if (eventSends.Due(now) is { } changed) {
+            _ = SyncAutomaticallyAsync([changed]);
             return;
         }
         if (retainerUploadServerSupported && now >= nextRetainerUploadUtc) {
@@ -979,12 +1019,23 @@ public sealed partial class Plugin : IDalamudPlugin {
     private long collectibleCaptureRevision = -1;
     private DateTime nextCollectibleAuditUtc;
 
-    private void OnProgressionUnlock(Lumina.Excel.RowRef _) => Interlocked.Increment(ref unlockRevision);
+    private void OnProgressionUnlock(Lumina.Excel.RowRef unlock) {
+        Interlocked.Increment(ref unlockRevision);
+        // PP 12-22: a completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.
+        if (unlock.Is<Lumina.Excel.Sheets.Quest>()) Interlocked.Increment(ref questRevision);
+        if (unlockSheets.Count < 256) unlockSheets.Enqueue(unlock.RowType?.Name ?? "other");
+    }
 
-    private void OnInventoryChangedRaw(IReadOnlyCollection<InventoryEventArgs> _) {
+    // PP 12-22: a job level or a job change queues the Character section.
+    private void OnLevelChanged(uint classJobId, uint level) => Interlocked.Increment(ref characterEventRevision);
+    private void OnClassJobChanged(uint classJobId) => Interlocked.Increment(ref characterEventRevision);
+
+    private void OnInventoryChangedRaw(IReadOnlyCollection<InventoryEventArgs> changes) {
         if (disposed || !framework.IsInFrameworkUpdateThread || !clientState.IsLoggedIn || !configuration.AutomaticSync || !HasPairedSession) return;
         RefreshSessionContext();
         if (activeOwnedState is null) return;
+        // PP 12-22: a change in a currency container queues the Currencies section (EventSendSchedule).
+        if (changes.Any(change => change.Item.ContainerType == GameInventoryType.Currency)) Interlocked.Increment(ref currencyEventRevision);
         inventoryRevision++;
         NativeInventoryCollector.InvalidateRetainerBags();
         // The event itself is a copied native state notification. We take the
@@ -1812,7 +1863,9 @@ public sealed partial class Plugin : IDalamudPlugin {
         await SyncAsync(force: false, background: true, scopes: scopes, mode: mode);
     }
 
-    private async Task SyncAsync(bool force = true, bool background = false, IEnumerable<string>? scopes = null, SyncRequestMode mode = SyncRequestMode.Manual) {
+    // queued (PP 12-22): a Sync now that waited for another sync; its waits were skipped and its private refresh ran when it was pressed.
+    private async Task SyncAsync(bool force = true, bool background = false, IEnumerable<string>? scopes = null, SyncRequestMode mode = SyncRequestMode.Manual,
+        bool queued = false) {
         CapturedSnapshotBatch? captured = null;
         SyncRequestPermit? operationPermit = null;
         var ownsSync = false;
@@ -1829,7 +1882,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 // Manual personal refresh is independent of ordinary-sync flight
                 // and opt-out. It skips transport waits only (owner rule 3), never
                 // Retry-After, 429, a refusal or permissions.
-                if (!disposed && force && mode == SyncRequestMode.Manual) {
+                if (!disposed && force && mode == SyncRequestMode.Manual && !queued) {
                     SyncNowSkipWaits();
                     RefreshSessionContext();
                     // Release B (Reviewer D2): Sync now does not run a paused Hunt read either.
@@ -1844,7 +1897,15 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
                 // Local preconditions are not connection failures.
                 if (disposed) throw new SyncNotStartedException("Game Sync is shutting down.");
-                if (syncInFlight) throw new SyncNotStartedException("A sync is already in progress. Please wait.");
+                if (syncInFlight) {
+                    // PP 12-22: Sync now is never lost to a sync already in flight (the start-up syncs, a rotation turn).
+                    if (force && mode == SyncRequestMode.Manual) {
+                        syncNowQueued = true;
+                        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Sections, JournalEvent.Queued));
+                        throw new SyncNotStartedException(SyncSectionReport.Queued);
+                    }
+                    throw new SyncNotStartedException("A sync is already in progress. Please wait.");
+                }
                 RefreshSessionContext();
                 if (!HasPairedSession || activeOwnedState is null) throw new SyncNotStartedException("Pair and log into a character before syncing.");
                 if (marketConditions[ConditionFlag.BetweenAreas] || marketConditions[ConditionFlag.BetweenAreas51])
@@ -1876,6 +1937,9 @@ public sealed partial class Plugin : IDalamudPlugin {
             });
             long? scannedInventoryRevision = null;
             long? scannedCollectibleRevision = null;
+            // PP 12-22, for the journal: the scopes a background turn did not read (nothing new, audit not due), and each read's time.
+            var notDue = new HashSet<string>(StringComparer.Ordinal);
+            var readMilliseconds = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var scope in laterScopes) {
                 var permit = captured.Permit;
                 var budget = new NativeRowBudget();
@@ -1896,8 +1960,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                         }
                         var now = DateTime.UtcNow;
                         if (background && (scope == "inventory" && inventoryCaptureRevision == inventoryVersion && now < nextInventoryAuditUtc
-                            || scope == "collectibles" && collectibleCaptureRevision == progressionVersion && now < nextCollectibleAuditUtc))
+                            || scope == "collectibles" && collectibleCaptureRevision == progressionVersion && now < nextCollectibleAuditUtc)) {
+                            notDue.Add(scope);
                             return Array.Empty<GameSnapshot>();
+                        }
                         budget.NextTick();
                         var stopwatch = Stopwatch.StartNew();
                         try {
@@ -1924,6 +1990,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     captured = captured with { Snapshots = [.. captured.Snapshots, .. more] };
                     break;
                 }
+                if (collectTicks > 0 && !notDue.Contains(scope)) readMilliseconds[scope] = (int)Math.Min(int.MaxValue, Math.Round(collectTotalMs));
                 if (captured.RecordDiagnostics && collectTicks > 0)
                     RecordDiagnostic(NativeCollectionSummary(scope, collectTicks, collectTotalMs, collectMaxMs));
             }
@@ -2068,12 +2135,16 @@ public sealed partial class Plugin : IDalamudPlugin {
                 }
                 var notReady = WithheldResources(withheld);
                 if (background && notReady.Contains("inventory", StringComparer.Ordinal)) inventoryUploads.Requeue(DateTime.UtcNow, TimeSpan.FromSeconds(2));
+                // PP 12-22: an unlock whose Collections read was withheld whole is tried again shortly, a few times.
+                if (background && notReady.Contains(CollectibleSnapshotPolicy.Resource, StringComparer.Ordinal))
+                    RequeueUnlockedCollectibles(DateTime.UtcNow);
                 if (mode == SyncRequestMode.Hydration && notReady.Contains(PairedClientHydrationState.CharacterResource, StringComparer.Ordinal))
                     pairedClientHydration.RetryCharacterSync(DateTime.UtcNow.AddSeconds(5));
                 if (notReady.Length > 0) RecordDiagnostic($"Not ready, not uploaded (Site keeps prior data): {string.Join("; ", withheld.Distinct(StringComparer.Ordinal))}.");
-                sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background);
+                sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background, notDue, readMilliseconds);
                 sendSectionReport = syncStatusServerSupported;
-                if (!background) settingsMessage = SyncSectionReport.Message(sectionReport, submitted > 0);
+                // PP 12-22: Sync now's line says when it finished; anything held back is named in plain words (Message).
+                if (!background) settingsMessage = SyncSectionReport.Stamped(SyncSectionReport.Message(sectionReport, submitted > 0), submitted > 0, DateTime.Now);
             });
             // Not awaited: the status never holds the sync open (Reviewer 1); it fails silently on its own.
             if (sendSectionReport && sectionReport is not null && !SyncSectionReport.OnlyLocalSections(sectionReport))
@@ -2088,6 +2159,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (background && activeOwnedState?.PendingGilLedgerEvents.Count > 0 && nextGilLedgerUploadUtc == DateTime.MaxValue)
                     nextGilLedgerUploadUtc = DateTime.UtcNow.AddSeconds(2);
                 if (background && scopes?.Contains("inventory") == true) inventoryUploads.Requeue(DateTime.UtcNow, TimeSpan.FromSeconds(2));
+                if (background && scopes?.Contains(CollectibleSnapshotPolicy.Resource) == true) RequeueUnlockedCollectibles(DateTime.UtcNow);
             });
         } catch (Exception error) {
             // Record the original failure before framework recovery can fail or
@@ -2166,18 +2238,32 @@ public sealed partial class Plugin : IDalamudPlugin {
     // Framework thread only. Keeps the last status of each section for the logged-in character, logs it to /xllog (every
     // section on a manual sync; on a background sync only a section whose line changed) and returns this sync's report.
     private IReadOnlyList<SyncSectionStatus> RecordSectionStatuses(IReadOnlyList<string> sections, IReadOnlySet<string> sent,
-        IReadOnlyList<string> withheld, IReadOnlyDictionary<string, SyncSectionPark> parks, bool background) {
+        IReadOnlyList<string> withheld, IReadOnlyDictionary<string, SyncSectionPark> parks, bool background,
+        IReadOnlySet<string> notDue, IReadOnlyDictionary<string, int> readMilliseconds) {
         if (!ReferenceEquals(activeOwnedState, sectionStatusOwner)) {
-            sectionStatuses.Clear(); sectionLastSent.Clear(); sectionStatusOwner = activeOwnedState;
+            sectionStatuses.Clear(); sectionLastSent.Clear(); sectionJournal.Clear(); sectionStatusOwner = activeOwnedState;
         }
-        var statuses = SyncSectionReport.Build(sections, sent, withheld, parks, DateTime.UtcNow, sectionLastSent);
+        var now = DateTime.UtcNow;
+        var statuses = SyncSectionReport.Build(sections, sent, withheld, parks, now, sectionLastSent);
         foreach (var status in statuses) {
             sectionStatuses.TryGetValue(status.Resource, out var previous);
             if (SyncSectionReport.ShouldLog(!background, previous, status)) log.Information("{Line}", SyncSectionReport.LogLine(status));
             sectionStatuses[status.Resource] = status;
             if (status.LastSentUtc is { } last) sectionLastSent[status.Resource] = last;
+            // PP 12-22: every section's read, send and skip, with its reason, in the sync journal (SectionJournal: names only).
+            var entry = SectionJournal.Entry(status, notDue.Contains(status.Resource), readMilliseconds.TryGetValue(status.Resource, out var ms) ? ms : null,
+                !background, now);
+            if (sectionJournal.Next(entry, !background, now) is { } kept) JournalAdd(kept);
         }
         return statuses;
+    }
+
+    // Framework thread. PP 12-22: an unlock whose Collections send could not go out is tried again after the settle time, up
+    // to UnlockUploadSchedule.Retries times for that unlock; after that the rotation's turn sends it.
+    private void RequeueUnlockedCollectibles(DateTime now) {
+        if (collectibleCaptureRevision == Volatile.Read(ref unlockRevision) || collectibleUnlockRetries >= UnlockUploadSchedule.Retries) return;
+        collectibleUnlockRetries++;
+        eventSends.Requeue(CollectibleSnapshotPolicy.Resource, now, UnlockUploadSchedule.Settle);
     }
 
     // Framework thread only. The Advanced tab and support summary lines, in sync order, for the logged-in character.
@@ -2317,7 +2403,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         lock (diagnosticsLock) diagnostics.Clear();
         uiState = PluginUiSnapshot.Empty;
         uiRefreshPolicy.Reset();
-        gilLedgerDirty = false; inventoryUploads.Reset(); nextGilLedgerUploadUtc = DateTime.MaxValue;
+        gilLedgerDirty = false; inventoryUploads.Reset(); eventSends.Restart(); collectibleUnlockRetries = 0; syncNowQueued = false; nextGilLedgerUploadUtc = DateTime.MaxValue;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         nextGcMissionsUploadUtc = DateTime.MaxValue;
 #endif
@@ -3348,6 +3434,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         chatGui.LogMessage -= OnLogMessage;
         gameInventory.InventoryChangedRaw -= OnInventoryChangedRaw;
         unlockState.Unlock -= OnProgressionUnlock;
+        clientState.LevelChanged -= OnLevelChanged;
+        clientState.ClassJobChanged -= OnClassJobChanged;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         foreach (var cancellation in personalCancellation.Values) { cancellation.Cancel(); cancellation.Dispose(); }
         personalCancellation.Clear(); personalHttp.Dispose();

@@ -212,6 +212,24 @@ internal static class SyncSectionReport {
 
     internal static bool IsMessage(string value) => MessageShape.IsMatch(value);
 
+    // PP 12-22: Sync now says when it finished: "Sent at" when anything went out, else "Checked at", in the PC's local time.
+    internal const string Queued = "Sync now is queued: sending when the current sync finishes.";
+    internal static string Stamped(string message, bool anySent, DateTime localNow) =>
+        message + string.Format(CultureInfo.InvariantCulture, anySent ? " Sent at {0:HH:mm:ss}." : " Checked at {0:HH:mm:ss}.", localNow);
+    private static readonly Regex StampShape = new(@"^(?<message>.{1,2000}?) (?:Sent|Checked) at (?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.$",
+        RegexOptions.CultureInvariant | RegexOptions.Singleline, TimeSpan.FromMilliseconds(50));
+    // The message without its time, when it has exactly one; the public UI then checks that message as before.
+    internal static bool TryUnstamp(string value, out string message) {
+        message = "";
+        if (value.Length > 2100) return false;
+        try {
+            var match = StampShape.Match(value);
+            if (!match.Success) return false;
+            message = match.Groups["message"].Value;
+            return true;
+        } catch (RegexMatchTimeoutException) { return false; }
+    }
+
     // The support summary block: one status line per section from the last sync.
     internal static string Summary(IReadOnlyList<SyncSectionStatus> statuses, DateTime nowUtc) =>
         statuses.Count == 0 ? "Sections: no sync this session"

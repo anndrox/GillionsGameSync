@@ -20,7 +20,12 @@ namespace GillionsGameSync;
 
 internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload, Housing, HousingContainer, HousingWindow, InventoryLocations, ItemOrderWhere,
     // 0.0.129.6: Hunt uploads wait for the PC clock ("wait" = seconds ahead), are held 15 s or more, then no longer wait ("ms").
-    ClockWait, ClockHeld, ClockOk }
+    ClockWait, ClockHeld, ClockOk,
+    // PP 12-22: a section a sync covered that was read and matched what Gillions has ("unchanged"), was not read because nothing
+    // changed and its audit is not due ("notdue"), or was left out with a reason ("skipped"). "sent" is the existing Sent.
+    Unchanged, Skipped, NotDue,
+    // PP 12-22: Dalamud's Unlock event, as the sheet names only (UnlockJournal).
+    Unlock }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
 // Typed facts: game sheet row ids, gil, quantities and fixed words only. One reference field (Route) holds any of them,
@@ -66,6 +71,13 @@ internal sealed record JournalInventoryLocations(string[] Observed, string[] Car
 // column (from 1), or none.
 internal sealed record JournalItemOrderWhere(uint[] ItemIds, (string Section, string Reason)[] Sections,
     (string Section, string Container, int Slot, int? Tab, int? Row, int? Column)[] Stacks) : JournalFact;
+// PP 12-22 (category sections): one section of one sync. Resource is a section name, Reason a fixed reason code, Lists the
+// Collections list keys left out and Sources the game sheet or native state each waited for (or, for "unlock", the sheets). Fixed names only: never an id,
+// an item, a count, a name or a payload. Manual marks Sync now.
+internal sealed record JournalSection(string Resource, string Reason, string[] Lists, string[] Sources, bool Manual) : JournalFact {
+    // How many lines like this one were folded since the last one kept (SectionJournalThinning, UnlockJournal); written as "rep".
+    internal int Repeats { get; init; }
+}
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
@@ -156,6 +168,15 @@ internal static class Journal {
         } catch (JsonException) { return null; }
     }
     internal static string? SafeToken(string? token) => token is not null && Regex.IsMatch(token, "^[0-9a-f]{8}$") ? token : null;
+    // PP 12-22 (sections): a section name or reason code (lower case and underscores), a Collections list key (camelCase
+    // letters), a game sheet or native state name (letters and digits). Anything else is dropped; "res" becomes "other".
+    internal const int SectionListsMax = 32;
+    private static readonly Regex SectionNamePattern = new("^[a-z][a-z_]{1,39}$", RegexOptions.CultureInvariant);
+    private static readonly Regex ListKeyPattern = new("^[a-z][A-Za-z]{1,39}$", RegexOptions.CultureInvariant);
+    private static readonly Regex SourceNamePattern = new("^[A-Z][A-Za-z0-9]{1,47}$", RegexOptions.CultureInvariant);
+    internal static string? SafeSectionName(string? name) => name is not null && SectionNamePattern.IsMatch(name) ? name : null;
+    internal static string? SafeListKey(string? key) => key is not null && ListKeyPattern.IsMatch(key) ? key : null;
+    internal static string? SafeSourceName(string? name) => name is not null && SourceNamePattern.IsMatch(name) ? name : null;
     // Release B: a .NET exception type name only (never a message), and a component name from the registry only.
     private static readonly Regex ErrorTypePattern = new("^[A-Z][A-Za-z0-9]{0,54}Exception$", RegexOptions.CultureInvariant);
     internal const string TotalFeature = "all features";
@@ -181,7 +202,7 @@ internal static class Journal {
     internal static string EventText(JournalEvent e) => e switch {
         JournalEvent.SyncNow => "syncnow", JournalEvent.CaughtUp => "caughtup", JournalEvent.SelfCheck => "selfcheck",
         JournalEvent.UnderBudget => "underbudget", JournalEvent.HousingContainer => "container", JournalEvent.HousingWindow => "window",
-        JournalEvent.InventoryLocations => "locations", JournalEvent.ItemOrderWhere => "where",
+        JournalEvent.InventoryLocations => "locations", JournalEvent.ItemOrderWhere => "where", JournalEvent.NotDue => "notdue",
         _ => e.ToString().ToLowerInvariant(),
     };
 
@@ -243,6 +264,24 @@ internal static class Journal {
         if (SafeErrorType(e.ErrorType) is { } errorType) w.WriteString("error", errorType);
         if (e.LowMicroseconds is { } low) w.WriteNumber("p95_lo_us", low);
         if (e.HighMicroseconds is { } high) w.WriteNumber("p95_hi_us", high);
+        if (e.Route is JournalSection sectionLine) {
+            w.WriteString("res", SafeSectionName(sectionLine.Resource) ?? "other");
+            if (SafeSectionName(sectionLine.Reason) is { } why) w.WriteString("why", why);
+            var lists = sectionLine.Lists.Take(SectionListsMax).Select(SafeListKey).OfType<string>().ToArray();
+            if (lists.Length > 0) {
+                w.WriteStartArray("lists");
+                foreach (var key in lists) w.WriteStringValue(key);
+                w.WriteEndArray();
+            }
+            var sources = sectionLine.Sources.Take(SectionListsMax).Select(SafeSourceName).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+            if (sources.Length > 0) {
+                w.WriteStartArray("src");
+                foreach (var source in sources) w.WriteStringValue(source);
+                w.WriteEndArray();
+            }
+            if (sectionLine.Repeats > 0) w.WriteNumber("rep", sectionLine.Repeats);
+            if (sectionLine.Manual) w.WriteBoolean("manual", true);
+        }
         if (e.Route is JournalRouteTarget chosen) {
             w.WriteNumber("mob", chosen.Target);
             w.WriteNumber("terr", chosen.Territory);

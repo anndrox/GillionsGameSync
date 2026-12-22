@@ -44,6 +44,14 @@ experience = experience.replace(row_merge, '')
 sync_result_arm="        _ when SyncSectionReport.IsMessage(value) => value,\n"
 assert experience.count(sync_result_arm)==1
 experience=experience.replace(sync_result_arm,'')
+# PP 12-22 (the owner's learned book): a Sync now pressed during another sync is queued with a visible line, and its result
+# says when it finished. Exactly these two arms, each reading only SyncSectionReport's fixed shapes.
+sync_now_arms=("        // PP 12-22: a Sync now pressed during another sync is queued, and its result says when it finished.\n"
+               "        SyncSectionReport.Queued => value,\n"
+               "        _ when SyncSectionReport.TryUnstamp(value, out var message)\n"
+               "            && (message is \"Sync completed.\" or \"Your supported data is already current.\" || SyncSectionReport.IsMessage(message)) => value,\n")
+assert experience.count(sync_now_arms)==1
+experience=experience.replace(sync_now_arms,'')
 assert 'SyncSectionReport' not in outside_status(experience)
 # Disconnect may report either confirmed Site revocation or a local-only clear.
 for line in [

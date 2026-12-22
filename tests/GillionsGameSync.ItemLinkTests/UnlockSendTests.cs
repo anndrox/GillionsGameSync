@@ -1,0 +1,168 @@
+using System.Text;
+using System.Text.Json;
+using GillionsGameSync;
+
+// PP 12-22 (the owner's Master Carpenter: Demimateria stayed "Need" while the inventory was fresh): a game event queues its
+// section within seconds (UnlockUploadSchedule, EventSendSchedule), and every section's read, send and skip is a journal line
+// (SectionJournal, SectionJournalThinning, UnlockJournal, JournalSection) with fixed names only.
+internal static class UnlockSendTests {
+    internal static void Run() {
+        var checks = 0;
+        void Check(bool ok, string why) { checks++; if (!ok) throw new Exception("Unlock send: " + why); }
+        var t0 = new DateTime(2026, 12, 22, 21, 40, 0, DateTimeKind.Utc);
+
+        // 1. The schedule: 2 s settle, at most one send per 10 s, never later than 10 s after the first unsent unlock.
+        Check(UnlockUploadSchedule.Settle == TimeSpan.FromSeconds(2) && UnlockUploadSchedule.Window == TimeSpan.FromSeconds(10)
+            && UnlockUploadSchedule.Retries == 6, "settle 2 s, window 10 s, 6 retries");
+        Check(InventoryUploadSchedule.Window == TimeSpan.FromSeconds(3), "the inventory window stays 3 s (shared ChangeUploadSchedule)");
+        var one = new UnlockUploadSchedule();
+        Check(!one.TryDispatch(t0), "no unlock, no send");
+        one.Changed(t0, UnlockUploadSchedule.Settle);
+        Check(!one.TryDispatch(t0.AddSeconds(1.9)) && one.TryDispatch(t0.AddSeconds(2)), "one learned book goes out 2 s later, not on the rotation's turn");
+        Check(!one.TryDispatch(t0.AddSeconds(60)), "one unlock, one send");
+        // A quest reward or a card pack: an unlock every 500 ms for 30 s, checked on 100 ms framework ticks.
+        var burst = new UnlockUploadSchedule(); var sends = new List<DateTime>(); var firstUnsent = DateTime.MaxValue; var worst = TimeSpan.Zero;
+        for (var ms = 0; ms <= 45000; ms += 100) {
+            var now = t0.AddMilliseconds(ms);
+            if (ms <= 30000 && ms % 500 == 0) { burst.Changed(now, UnlockUploadSchedule.Settle); if (firstUnsent == DateTime.MaxValue) firstUnsent = now; }
+            if (burst.TryDispatch(now)) { sends.Add(now); if (now - firstUnsent > worst) worst = now - firstUnsent; firstUnsent = DateTime.MaxValue; }
+        }
+        Check(sends.Zip(sends.Skip(1)).All(pair => pair.Second - pair.First >= UnlockUploadSchedule.Window), "at most one Collections send per 10 s");
+        Check(worst <= UnlockUploadSchedule.Window + TimeSpan.FromMilliseconds(100), "no unlock waits longer than 10 s (" + worst + ")");
+        Check(sends.Count is >= 3 and <= 5 && sends[^1] >= t0.AddSeconds(30), "61 unlocks in 30 s are about 4 sends, the last after the final unlock (" + sends.Count + ")");
+        // A send that could not go out is tried again after the settle time.
+        var retry = new UnlockUploadSchedule();
+        retry.Changed(t0, UnlockUploadSchedule.Settle);
+        Check(retry.TryDispatch(t0.AddSeconds(2)), "first try");
+        retry.Requeue(t0.AddSeconds(3), UnlockUploadSchedule.Settle);
+        Check(!retry.TryDispatch(t0.AddSeconds(4.9)) && retry.TryDispatch(t0.AddSeconds(5)), "a withheld send is tried again 2 s later");
+        retry.Reset();
+        Check(!retry.TryDispatch(t0.AddHours(1)), "a session reset drops a pending send");
+
+        // 2. Journal lines, one per section status, fixed names only.
+        string Line(in JournalEntry entry) {
+            var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer)) Journal.Write(writer, entry);
+            return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        }
+        SyncSectionStatus Status(string resource, SyncSectionOutcome outcome, string reason = "", SyncSectionList[]? lists = null, int? http = null, string code = "") =>
+            new(resource, outcome, reason, lists ?? [], http, code, t0, null);
+        var sent = SectionJournal.Entry(Status("collectibles", SyncSectionOutcome.Sent), false, 41, false, t0);
+        Check(Line(sent) == """{"t":"2026-12-22T21:40:00.000Z","c":"sections","e":"sent","ms":41,"res":"collectibles"}""", "sent: " + Line(sent));
+        var unchanged = SectionJournal.Entry(Status("collectibles", SyncSectionOutcome.Unchanged), false, 38, false, t0);
+        Check(Line(unchanged) == """{"t":"2026-12-22T21:40:00.000Z","c":"sections","e":"unchanged","ms":38,"res":"collectibles"}""", "unchanged: " + Line(unchanged));
+        var notDue = SectionJournal.Entry(Status("collectibles", SyncSectionOutcome.Unchanged), true, 5, false, t0);
+        Check(Line(notDue) == """{"t":"2026-12-22T21:40:00.000Z","c":"sections","e":"notdue","res":"collectibles"}""", "notdue has no read time: " + Line(notDue));
+        var held = SectionJournal.Entry(Status("collectibles", SyncSectionOutcome.Sent, SyncSectionReport.ListsNotReady,
+            [new("portraitConditions", "BannerCondition", 123), new("titleIds", "TitleList", null)]), false, 52, true, t0);
+        Check(Line(held) == """{"t":"2026-12-22T21:40:00.000Z","c":"sections","e":"sent","ms":52,"res":"collectibles","why":"lists_not_ready","lists":["portraitConditions","titleIds"],"src":["BannerCondition","TitleList"],"manual":true}""",
+            "a send without two lists names the lists and their sources, never the row: " + Line(held));
+        var refused = SectionJournal.Entry(Status("inventory", SyncSectionOutcome.Skipped, SyncSectionReport.SiteRefused, null, 409, "CHARACTER_NOT_LINKED"), false, 12, false, t0);
+        Check(Line(refused) == """{"t":"2026-12-22T21:40:00.000Z","c":"sections","e":"skipped","ms":12,"status":409,"code":"CHARACTER_NOT_LINKED","res":"inventory","why":"site_refused"}""",
+            "a refusal keeps the HTTP status and the Site's code: " + Line(refused));
+        var stale = SectionJournal.Entry(Status("collectibles", SyncSectionOutcome.Skipped, SyncSectionReport.ChangedDuringRead), false, null, false, t0);
+        Check(Line(stale) == """{"t":"2026-12-22T21:40:00.000Z","c":"sections","e":"skipped","res":"collectibles","why":"changed_during_read"}""", "changed during the read: " + Line(stale));
+        // Anything that is not a fixed name is dropped: a name, an id, a number, spaces, a URL.
+        var hostile = new JournalEntry(t0, SyncCategory.Sections, JournalEvent.Skipped) {
+            Route = new JournalSection("Fixture Adventurer", "Fixture World", ["8135", "Master Carpenter: Demimateria", "https://x"], ["row 17", "a b"], false) };
+        Check(Line(hostile) == """{"t":"2026-12-22T21:40:00.000Z","c":"sections","e":"skipped","res":"other"}""", "hostile values never reach the journal: " + Line(hostile));
+        var many = new JournalEntry(t0, SyncCategory.Sections, JournalEvent.Sent) {
+            Route = new JournalSection("collectibles", "", [.. Enumerable.Range(0, 40).Select(i => "list" + new string((char)('a' + i % 26), 2))], [], false) };
+        Check(JsonDocument.Parse(Line(many)).RootElement.GetProperty("lists").GetArrayLength() == Journal.SectionListsMax, "at most 32 list keys");
+
+        // 3. What a background turn keeps: Sync now everything; a repeat of the same section, step and reason is folded.
+        JournalEntry? Kept(SectionJournalThinning thin, in JournalEntry entry, bool manual, DateTime at) => thin.Next(entry, manual, at);
+        var thin = new SectionJournalThinning();
+        Check(Kept(thin, notDue, false, t0) is not null, "the first line for a section is kept");
+        Check(Kept(thin, notDue, false, t0.AddSeconds(30)) is null, "a notdue repeat inside 30 minutes is folded");
+        Check(Kept(thin, unchanged, false, t0.AddSeconds(60)) is not null, "the first unchanged after notdue is kept");
+        Check(Kept(thin, notDue, false, t0.AddSeconds(90)) is null, "notdue and unchanged alternating are each thinned on their own");
+        Check(Kept(thin, unchanged, false, t0.AddSeconds(120)) is null, "an unchanged repeat inside 30 minutes is folded");
+        Check(Kept(thin, notDue, true, t0.AddSeconds(150)) is not null, "Sync now keeps every line");
+        Check(Kept(thin, notDue, false, t0.AddMinutes(29)) is null, "still folded at 29 minutes");
+        var again = Kept(thin, notDue, false, t0.AddMinutes(30).AddSeconds(150));
+        Check(again is not null && Line(again.Value).Contains("\"rep\":1,") is false && Line(again.Value).EndsWith("\"rep\":1}"),
+            "a Sync now line restarts the count; the 29-minute repeat is counted on the next kept line: " + (again is null ? "dropped" : Line(again.Value)));
+        Check(Kept(thin, notDue, false, t0.AddMinutes(30).AddSeconds(180)) is null, "folded again");
+        Check(Kept(thin, notDue, false, t0.AddMinutes(62)) is null, "28 minutes later: still folded");
+        var counted = Kept(thin, notDue, false, t0.AddMinutes(63));
+        Check(counted is not null && Line(counted.Value).EndsWith("\"rep\":2}"), "the next kept line carries the count: " + (counted is null ? "dropped" : Line(counted.Value)));
+        Check(Kept(thin, stale, false, t0.AddMinutes(21)) is not null && Kept(thin, stale, false, t0.AddMinutes(31)) is not null && Kept(thin, stale, false, t0.AddMinutes(31).AddSeconds(30)) is null,
+            "a skip with a reason is kept, then thinned inside 10 minutes");
+        Check(Kept(thin, sent, false, t0) is not null && Kept(thin, sent, false, t0.AddSeconds(119)) is null && Kept(thin, sent, false, t0.AddSeconds(120)) is not null,
+            "sends thin inside 2 minutes");
+        Check(Kept(thin, unchanged, false, t0.AddMinutes(-5)) is not null, "a clock moved backwards keeps the line");
+        Check(SectionJournalThinning.SendRepeat == TimeSpan.FromMinutes(2) && SectionJournalThinning.SkipRepeat == TimeSpan.FromMinutes(10)
+            && SectionJournalThinning.Repeat == TimeSpan.FromMinutes(30), "the thinning windows");
+        var unchangedWithout = SectionJournal.Entry(Status("collectibles", SyncSectionOutcome.Unchanged, SyncSectionReport.ListsNotReady, [new("titleIds", "TitleList", null)]), false, 30, false, t0);
+        Check(Kept(thin, unchangedWithout, false, t0.AddMinutes(-4)) is not null, "a new reason is kept");
+        thin.Clear();
+        Check(Kept(thin, notDue, false, t0.AddMinutes(-4)) is not null, "a character change starts afresh");
+
+        // 4. A worst-case day of background lines fits the budget: 12 sections (the rotation has 10), a turn every 30 s (each
+        // section read on its turn, notdue the rest), inventory and currencies each sending every 3 s all day, a skip every 30 s.
+        var day = new SectionJournalThinning(); long bytes = 0; var lines = 0;
+        string[] sections = [.. Enumerable.Range(0, 12).Select(i => "section_" + (char)('a' + i))];
+        for (var second = 0; second < 86400; second += 3) {
+            var at = t0.AddSeconds(second);
+            void Add(in JournalEntry entry) { if (day.Next(entry, false, at) is { } kept) { bytes += Encoding.UTF8.GetByteCount(Line(kept)) + 1; lines++; } }
+            Add(SectionJournal.Entry(Status("inventory", SyncSectionOutcome.Sent), false, 20, false, at));
+            Add(SectionJournal.Entry(Status("currencies", SyncSectionOutcome.Sent), false, 20, false, at));
+            if (second % 30 != 0) continue;
+            var turn = second / 30 % sections.Length;
+            for (var i = 0; i < sections.Length; i++)
+                Add(SectionJournal.Entry(Status(sections[i], SyncSectionOutcome.Unchanged), i != turn, 25, false, at));
+            Add(SectionJournal.Entry(Status("collectibles", SyncSectionOutcome.Skipped, SyncSectionReport.ChangedDuringRead), false, 25, false, at));
+        }
+        Check(bytes <= SectionJournalThinning.DayBudget, $"a worst-case day of section lines is {bytes} bytes in {lines} lines, over {SectionJournalThinning.DayBudget}");
+        Check(SectionJournalThinning.DayBudget * 3 <= SyncJournal.MaximumBytes, "the day budget is at most a third of one journal file");
+        Console.WriteLine($"Unlock send: a worst-case day of section lines is {bytes} bytes in {lines} lines.");
+
+        // 5. The event sends: a baseline, the settle, a section of its own each, the login quiet time, one send after it.
+        var events = new EventSendSchedule();
+        events.Observe(t0, "collectibles", 5); events.Observe(t0, "character", 1); events.Observe(t0, "unknown_section", 1);
+        Check(events.Due(t0.AddSeconds(5)) is null, "the first value seen is a baseline, not a send");
+        events.Observe(t0.AddSeconds(10), "collectibles", 6);
+        Check(events.Due(t0.AddSeconds(11.9)) is null && events.Due(t0.AddSeconds(12)) == "collectibles" && events.Due(t0.AddSeconds(30)) is null, "a mount goes out 2 s later, once");
+        events.Observe(t0.AddSeconds(40), "character", 2); events.Observe(t0.AddSeconds(40), "collectibles", 7);
+        Check(events.Due(t0.AddSeconds(42)) == "collectibles" && events.Due(t0.AddSeconds(42)) == "character" && events.Due(t0.AddSeconds(42)) is null,
+            "two sections changed: each sends once, Collections first");
+        events.Observe(t0.AddSeconds(50), "unknown_section", 2);
+        Check(events.Due(t0.AddSeconds(60)) is null, "a section with no event of its own is never queued");
+        events.Restart();
+        Check(events.Quiet(t0.AddMinutes(4)) && events.Quiet(t0.AddHours(4)), "after a restart, quiet until the character is in the world, however long that takes");
+        var login = t0.AddMinutes(5); // a 30 s loading screen: the first frame in the world
+        for (var i = 0; i < 40; i++) { events.Observe(login.AddSeconds(i * 0.25), "collectibles", 100 + i); events.Observe(login.AddSeconds(i * 0.25), "quest_journal", i); }
+        Check(events.Quiet(login.AddSeconds(14.9)) && events.Due(login.AddSeconds(14.9)) is null, "the login fill raises no send during the quiet time");
+        var afterQuiet = new List<string>();
+        for (var ms = 15000; ms <= 60000; ms += 100) if (events.Due(login.AddMilliseconds(ms)) is { } due) afterQuiet.Add(due);
+        Check(afterQuiet.SequenceEqual(["collectibles", "quest_journal"]), "the login fill is one send per section, after the quiet time: " + string.Join(",", afterQuiet));
+        events.Restart();
+        events.Observe(login.AddMinutes(1), "character", 50);
+        Check(events.Quiet(login.AddMinutes(1).AddSeconds(14)) && !events.Quiet(login.AddMinutes(1).AddSeconds(-30)), "a wall clock moved backwards ends the quiet time");
+        Check(events.Due(login.AddMinutes(1).AddSeconds(15)) is null && events.Due(login.AddMinutes(1).AddSeconds(17)) == "character", "a change in the first frame after a restart is the one send, 2 s after the quiet time");
+        events.Requeue("collectibles", login.AddMinutes(2), UnlockUploadSchedule.Settle);
+        Check(events.Due(login.AddMinutes(2).AddSeconds(2)) == "collectibles", "a withheld send is tried again");
+        events.Requeue("unknown_section", login.AddMinutes(3), UnlockUploadSchedule.Settle);
+        Check(events.Due(login.AddMinutes(4)) is null, "an unknown section cannot be requeued");
+        Check(EventSendSchedule.LoginQuiet == TimeSpan.FromSeconds(15)
+            && EventSendSchedule.Resources.SequenceEqual(["collectibles", "character", "reputation", "quest_journal", "currencies"]), "the quiet time and the sections with an event");
+
+        // 6. The unlock journal: which sheets raised the event, never a row id; the login fill as one line; 30 lines a minute.
+        var unlocks = new UnlockJournal();
+        Check(unlocks.Drain(t0, false, []).Count == 0, "no event, no line");
+        Check(unlocks.Drain(t0, true, ["Mount", "Quest", "Mount"]).Count == 0 && unlocks.Drain(t0, true, ["SecretRecipeBook"]).Count == 0, "quiet: counted, not written");
+        var fill = unlocks.Drain(t0.AddSeconds(15), false, []);
+        Check(fill.Count == 1 && Line(fill[0]) == """{"t":"2026-12-22T21:40:15.000Z","c":"sections","e":"unlock","res":"unlocks","why":"login","src":["Mount","Quest","SecretRecipeBook"],"rep":3}""",
+            "the login fill: " + (fill.Count == 1 ? Line(fill[0]) : fill.Count + " lines"));
+        var book = unlocks.Drain(t0.AddSeconds(20), false, ["SecretRecipeBook"]);
+        Check(book.Count == 1 && Line(book[0]) == """{"t":"2026-12-22T21:40:20.000Z","c":"sections","e":"unlock","res":"unlocks","src":["SecretRecipeBook"]}""", "a book: " + (book.Count == 1 ? Line(book[0]) : book.Count + " lines"));
+        var flood = unlocks.Drain(t0.AddSeconds(21), false, [.. Enumerable.Repeat("Mount", 40)]);
+        Check(flood.Count == UnlockJournal.PerMinute - 1, "at most 30 lines a minute: " + flood.Count);
+        var nextMinute = unlocks.Drain(t0.AddSeconds(81), false, ["Mount"]);
+        Check(nextMinute.Count == 1 && Line(nextMinute[0]).Contains("\"rep\":11"), "the next line counts the folded ones: " + (nextMinute.Count == 1 ? Line(nextMinute[0]) : nextMinute.Count + " lines"));
+        var hostileSheet = unlocks.Drain(t0.AddSeconds(200), false, ["Mount\"id\":8135"]);
+        Check(hostileSheet.Count == 1 && !Line(hostileSheet[0]).Contains("8135"), "a sheet name that is not a plain name never reaches the journal: " + Line(hostileSheet[0]));
+        Console.WriteLine($"Unlock send tests passed: {checks} checks.");
+    }
+}

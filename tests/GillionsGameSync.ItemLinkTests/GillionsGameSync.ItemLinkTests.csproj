@@ -12,6 +12,8 @@
     <Compile Include="..\..\CollectibleReadiness.cs" Link="CollectibleReadiness.cs" />
     <Compile Include="..\..\CollectibleOwnership.cs" Link="CollectibleOwnership.cs" />
     <Compile Include="..\..\SyncSectionReport.cs" Link="SyncSectionReport.cs" />
+    <Compile Include="..\..\SectionJournal.cs" Link="SectionJournal.cs" />
+    <Compile Include="..\..\EventSends.cs" Link="EventSends.cs" />
     <Compile Include="..\..\NativeObservationPolicy.cs" Link="NativeObservationPolicy.cs" />
     <Compile Include="..\..\InventoryCarriedReadTimes.cs" Link="InventoryCarriedReadTimes.cs" />
     <Compile Include="..\..\RetainerListingReads.cs" Link="RetainerListingReads.cs" />

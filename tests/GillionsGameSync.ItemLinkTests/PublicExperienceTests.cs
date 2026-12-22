@@ -87,6 +87,16 @@ internal static class PublicExperienceTests {
         Check(PublicConnectionPresentation.PairingUrl("http://example.invalid").Length==0,"invalid origin cannot enable plaintext pairing");
         Check(PublicConnectionPresentation.ActionMessage("Gillions could not complete the request. Pending records were kept; please try again.",true).Contains("fresh one-time code"),"pairing failure provides a safe recovery remedy");
         Check(PublicConnectionPresentation.ActionMessage("Sync completed.")=="Sync completed.","manual sync result remains visible");
+        // PP 12-22: the queued line, and the result with the time it finished, stay visible; nothing else rides on a time.
+        var stampAt=new DateTime(2026,12,22,21,43,58);
+        Check(PublicConnectionPresentation.ActionMessage(SyncSectionReport.Queued)=="Sync now is queued: sending when the current sync finishes.","a queued Sync now is shown");
+        Check(SyncSectionReport.Stamped("Sync completed.",true,stampAt)=="Sync completed. Sent at 21:43:58." && SyncSectionReport.Stamped("Your supported data is already current.",false,stampAt)=="Your supported data is already current. Checked at 21:43:58.","the stamp");
+        Check(PublicConnectionPresentation.ActionMessage(SyncSectionReport.Stamped("Sync completed.",true,stampAt))=="Sync completed. Sent at 21:43:58.","a stamped result is shown");
+        Check(PublicConnectionPresentation.ActionMessage(SyncSectionReport.Stamped("Your supported data is already current.",false,stampAt)).EndsWith("Checked at 21:43:58."),"a stamped unchanged result is shown");
+        var held=SyncSectionReport.Stamped("Not ready yet, kept unchanged on Gillions: Collections. Try again in a moment.",true,stampAt);
+        Check(SyncSectionReport.IsMessage("Not ready yet, kept unchanged on Gillions: Collections. Try again in a moment.") && PublicConnectionPresentation.ActionMessage(held)==held,"a stamped held-back result names the section: "+held);
+        foreach(var stampedMarker in new[]{"secret-token Sent at 21:43:58.","Sync completed. Sent at 25:43:58.","Sync completed. Sent at 21:43:58. Sent at 21:43:58.","Sync completed. Sent at 21:43:58","Sync completed.\nSent at 21:43:58.",new string('x',3000)+" Sent at 21:43:58."})
+            Check(PublicConnectionPresentation.ActionMessage(stampedMarker).Length==0,"a time never carries another message: "+stampedMarker[..Math.Min(60,stampedMarker.Length)]);
         var watch=System.Diagnostics.Stopwatch.StartNew();
         for(int i=0;i<10000;i++) state.Update(true,100,Snapshot(i),i);
         Console.WriteLine($"Public UX/Hunt Progress PASS: {checks} assertions; 10,000 synthetic model updates {watch.Elapsed.TotalMilliseconds:F2} ms (not in-game frame cost).");

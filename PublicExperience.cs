@@ -76,6 +76,10 @@ internal static class PublicConnectionPresentation {
             ? "Pairing did not complete. Check the destination and connection, then create a fresh one-time code there and try again."
             : value,
         _ when SyncSectionReport.IsMessage(value) => value,
+        // PP 12-22: a Sync now pressed during another sync is queued, and its result says when it finished.
+        SyncSectionReport.Queued => value,
+        _ when SyncSectionReport.TryUnstamp(value, out var message)
+            && (message is "Sync completed." or "Your supported data is already current." || SyncSectionReport.IsMessage(message)) => value,
         _ => ""
     };
 }
