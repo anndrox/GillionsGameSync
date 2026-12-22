@@ -443,6 +443,12 @@ def check(files):
     need('if (!known || open.Length == 0 && done.Length == 0 && fateLeftOut.Length == 0) { DimLine(NoBillsLine); return; }' in page,
          'a list of only FATE targets still says what was left out')
     need('HuntDimRow("Left out, FATE targets: "' in page, 'the page names the targets left out')
+    # R1 #116 FULL PASS nits (12-21): three UI mutants survived; each now has its check.
+    need('if (fateLeftOut.Length > 0) {\n            HuntDimRow("Left out, FATE targets: "' in page, 'the left-out line shows for one FATE target too')
+    need('fateLeftOut.GroupBy(row => (row.TargetId, row.MapId)).Select(group => group.First().Target.Name)' in page,
+         'the left-out names are one per target and map, as the page counts them')
+    need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        SettingsGroup("Hunt route");\n        var skipFate = configuration.SkipHuntFateTargets;' in ui,
+         'the Skip FATE targets checkbox sits under its own Hunt route header')
     toggle = between(ui, 'if (ImGui.Checkbox("Skip FATE targets", ref skipFate)) QueueUiAction(() => {', 'SettingsHelp(')
     need('configuration.SkipHuntFateTargets = skipFate;' in toggle and 'huntRoutePendingTrigger = RouteChange.Bill;' in toggle
          and 'RequestConfigurationSave();' in toggle, 'the checkbox saves and re-plans as a bill change')
@@ -552,6 +558,9 @@ mutants = {
     'checkbox does not save (#1479)': ('PluginPublicUi.cs', '            configuration.SkipHuntFateTargets = skipFate;\n            huntRoutePendingTrigger = RouteChange.Bill; // #1479: the routable targets changed, as a bill change does\n            RequestConfigurationSave();',
         '            configuration.SkipHuntFateTargets = skipFate;\n            huntRoutePendingTrigger = RouteChange.Bill; // #1479: the routable targets changed, as a bill change does'),
     'checkbox re-plans as nothing (#1479)': ('PluginPublicUi.cs', 'huntRoutePendingTrigger = RouteChange.Bill; // #1479', 'huntRoutePendingTrigger = RouteChange.None; // #1479'),
+    'left-out line only for two or more (#1479, R1)': ('PluginHuntsPage.cs', 'if (fateLeftOut.Length > 0) {', 'if (fateLeftOut.Length > 1) {'),
+    'left-out names grouped by target only (#1479, R1)': ('PluginHuntsPage.cs', 'fateLeftOut.GroupBy(row => (row.TargetId, row.MapId))', 'fateLeftOut.GroupBy(row => row.TargetId)'),
+    'Hunt route header gone (#1479, R1)': ('PluginPublicUi.cs', '        SettingsGroup("Hunt route");\n', ''),
     'error keeps routing': ('PluginHuntRoute.cs', 'HuntRouteActive => !huntRouteBroken && !Isolation', 'HuntRouteActive => !Isolation'),
     'Site switch ignored': ('PluginHuntRoute.cs', 'private bool HuntRouteReporting => HuntRouteActive && !huntRouteSiteWebsite;', 'private bool HuntRouteReporting => HuntRouteActive;'),
     'lease only while lost (0.0.124)': ('PluginHuntRoute.cs', 'HuntRouteOwnFlags.HeldConsent(contact.Lost, huntRouteHandBack.LocalFlags), Environment.TickCount64);', 'false, Environment.TickCount64);'),
