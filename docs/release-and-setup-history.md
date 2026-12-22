@@ -1,5 +1,13 @@
 # Gillions Game Sync
 
+## Stable 1.0.31.24 (prepared)
+
+The Hunts flag goes where the target is. It marks the spawn area nearest you, the same one gillions.app shows, it moves when the route moves on, and the stray X 22.6 spawn points in The Dravanian Forelands are gone.
+
+Like 1.0.31.11 and 1.0.31.12, it is the previous Stable (1.0.31.23) plus a small reviewed set of commits, not a Testing source with the Stable identity. Testing carries the same fix from 0.0.129.6 (anndrox/GillionsGameSync#114).
+
+See the [candidate notes](releases/v1.0.31.24.md).
+
 ## Stable 1.0.31.12 (prepared)
 
 Retainer listings stay current. When you open a retainer's market listings and nothing has changed, Game Sync now tells Gillions it read them again, so the Retainers and Retainer Listings pages show them as seen now instead of when they last changed.
