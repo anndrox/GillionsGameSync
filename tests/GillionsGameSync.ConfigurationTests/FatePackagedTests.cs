@@ -12,7 +12,8 @@ internal static class FatePackagedTests {
         Check(plugin.GetConstructors().Single().GetParameters().Any(p=>p.ParameterType==typeof(Dalamud.Plugin.Services.IFateTable))==true,"FATE service injection missing.");
         var config=assembly.GetType("GillionsGameSync.PluginConfiguration",true)!;
         var fateProperties = config.GetProperties().Where(p => p.Name.Contains("Fate", StringComparison.OrdinalIgnoreCase)).Select(p => p.Name).ToHashSet();
-        Check(fateProperties.SetEquals(["TrackedFateAlerts", "TrackedFateAlertSound", "TrackedFateChatTab"]), // both builds since Stable 1.0.31.23
+        // #1479 (owner 12-21): SkipHuntFateTargets is a Hunt route preference; it reads no FATE and sends nothing.
+        Check(fateProperties.SetEquals(["TrackedFateAlerts", "TrackedFateAlertSound", "TrackedFateChatTab", "SkipHuntFateTargets"]), // both builds since Stable 1.0.31.23
             "Only local alert settings may persist. FATE collection has no configuration permission or history.");
 
         Type T(string name) => assembly.GetType("GillionsGameSync."+name,true)!;

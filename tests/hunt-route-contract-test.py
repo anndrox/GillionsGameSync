@@ -425,6 +425,33 @@ def check(files):
     need('AllowWhenDisabled' not in page + tab + glue and ui.count('AllowWhenDisabled') == 1
          and 'if(!uiState.Model.CanSync && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))' in ui,
          'no disabled control shows a live tooltip: the one left says why Sync now is disabled')
+    # #1479 (owner 12-21): "Skip FATE targets", off by default, leaves FATE-linked targets out of the route, its counts and Skip.
+    need('    public bool SkipHuntFateTargets { get; set; }\n' in plugin, 'Skip FATE targets is a saved setting, off by default')
+    need('local ? [.. huntRouteFollower.Skipped] : [], configuration.SkipHuntFateTargets);' in glue, 'the route capture carries the setting')
+    need(".Append(capture.SkipFate ? 'F' : 'f').Append('|')" in between(glue, 'private string HuntRouteSignature(', 'private RouteChange HuntRouteTrigger('),
+         'turning the setting on or off re-plans (it is in the signature)')
+    input_from = between(glue, 'private HuntRouteInput HuntRouteInputFrom(', 'RoutePoint? start = null;')
+    need('var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.FateId, capture.SkipFate).Kept;\n'
+         '        foreach (var group in routable.GroupBy(row => (row.TargetId, row.MapId))) {' in input_from,
+         'FATE-linked targets are no stops, so Skip and the counts never see them')
+    plan_fn = between(glue, 'private HuntRouteResult PlanHuntRoute(', 'private void ApplyHuntRoute(')
+    need(plan_fn.index('HuntRouteInputFrom(geography, capture)') < plan_fn.index('capture.Skipped'), 'the FATE skip comes before Skip')
+    targets = between(page, 'private void DrawHuntTargets(', 'Section("Targets", summary, tooltip: tip);')
+    need('(open, fateLeftOut) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);\n#endif\n'
+         '        int left = open.GroupBy(' in targets, 'the page count and lists leave FATE-linked targets out')
+    need(targets.count('HuntFateSkip.Split(') == 1 and targets.index('var done = known ?') < targets.index('HuntFateSkip.Split('), 'done rows are found before the FATE split, once')
+    need('if (!known || open.Length == 0 && done.Length == 0 && fateLeftOut.Length == 0) { DimLine(NoBillsLine); return; }' in page,
+         'a list of only FATE targets still says what was left out')
+    need('HuntDimRow("Left out, FATE targets: "' in page, 'the page names the targets left out')
+    # R1 #116 FULL PASS nits (12-21): three UI mutants survived; each now has its check.
+    need('if (fateLeftOut.Length > 0) {\n            HuntDimRow("Left out, FATE targets: "' in page, 'the left-out line shows for one FATE target too')
+    need('fateLeftOut.GroupBy(row => (row.TargetId, row.MapId)).Select(group => group.First().Target.Name)' in page,
+         'the left-out names are one per target and map, as the page counts them')
+    need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        SettingsGroup("Hunt route");\n        var skipFate = configuration.SkipHuntFateTargets;' in ui,
+         'the Skip FATE targets checkbox sits under its own Hunt route header')
+    toggle = between(ui, 'if (ImGui.Checkbox("Skip FATE targets", ref skipFate)) QueueUiAction(() => {', 'SettingsHelp(')
+    need('configuration.SkipHuntFateTargets = skipFate;' in toggle and 'huntRoutePendingTrigger = RouteChange.Bill;' in toggle
+         and 'RequestConfigurationSave();' in toggle, 'the checkbox saves and re-plans as a bill change')
     return failed
 
 
@@ -517,6 +544,23 @@ mutants = {
     'resource Testing-only again (Stable 1.0.31.23)': ('GillionsGameSync.csproj', '<EmbeddedResource Include="data/hunt', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt'),
     'network in the glue': ('PluginHuntRoute.cs', 'private void ResetHuntRouteFollower() {', 'private void ResetHuntRouteFollower() { _ = personalHttp;'),
     'second send': ('PluginHuntRouteReport.cs', 'private void LeaveHuntRouteFlow() {', 'private void LeaveHuntRouteFlow() { _ = personalHttp.SendAsync(null!);'),
+    'FATE skip on by default (#1479)': ('Plugin.cs', '    public bool SkipHuntFateTargets { get; set; }\n', '    public bool SkipHuntFateTargets { get; set; } = true;\n'),
+    'route capture drops the FATE setting (#1479)': ('PluginHuntRoute.cs', 'local ? [.. huntRouteFollower.Skipped] : [], configuration.SkipHuntFateTargets);', 'local ? [.. huntRouteFollower.Skipped] : []);'),
+    'FATE setting not in the signature (#1479)': ('PluginHuntRoute.cs', ".Append(capture.SkipFate ? 'F' : 'f').Append('|')", ''),
+    'route ignores the FATE setting (#1479)': ('PluginHuntRoute.cs', 'row => row.FateId, capture.SkipFate).Kept;', 'row => row.FateId, false).Kept;'),
+    'route plans every open row again (#1479)': ('PluginHuntRoute.cs', 'foreach (var group in routable.GroupBy(', 'foreach (var group in capture.Rows.Where(row => !row.Target.Complete).GroupBy('),
+    'page counts FATE targets (#1479)': ('PluginHuntsPage.cs', '        (open, fateLeftOut) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);\n', ''),
+    'page split before done (#1479)': ('PluginHuntsPage.cs',
+        '        var open = known ? bills.Rows.Where(row => !row.Target.Complete).ToArray() : [];\n',
+        '        var open = known ? bills.Rows.Where(row => !row.Target.Complete).ToArray() : [];\n        (open, _) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);\n'),
+    'only-FATE list says no bills (#1479)': ('PluginHuntsPage.cs', ' && done.Length == 0 && fateLeftOut.Length == 0) {', ' && done.Length == 0) {'),
+    'left-out line gone (#1479)': ('PluginHuntsPage.cs', 'HuntDimRow("Left out, FATE targets: "', 'DimLine("Left out, FATE targets: "'),
+    'checkbox does not save (#1479)': ('PluginPublicUi.cs', '            configuration.SkipHuntFateTargets = skipFate;\n            huntRoutePendingTrigger = RouteChange.Bill; // #1479: the routable targets changed, as a bill change does\n            RequestConfigurationSave();',
+        '            configuration.SkipHuntFateTargets = skipFate;\n            huntRoutePendingTrigger = RouteChange.Bill; // #1479: the routable targets changed, as a bill change does'),
+    'checkbox re-plans as nothing (#1479)': ('PluginPublicUi.cs', 'huntRoutePendingTrigger = RouteChange.Bill; // #1479', 'huntRoutePendingTrigger = RouteChange.None; // #1479'),
+    'left-out line only for two or more (#1479, R1)': ('PluginHuntsPage.cs', 'if (fateLeftOut.Length > 0) {', 'if (fateLeftOut.Length > 1) {'),
+    'left-out names grouped by target only (#1479, R1)': ('PluginHuntsPage.cs', 'fateLeftOut.GroupBy(row => (row.TargetId, row.MapId))', 'fateLeftOut.GroupBy(row => row.TargetId)'),
+    'Hunt route header gone (#1479, R1)': ('PluginPublicUi.cs', '        SettingsGroup("Hunt route");\n', ''),
     'error keeps routing': ('PluginHuntRoute.cs', 'HuntRouteActive => !huntRouteBroken && !Isolation', 'HuntRouteActive => !Isolation'),
     'Site switch ignored': ('PluginHuntRoute.cs', 'private bool HuntRouteReporting => HuntRouteActive && !huntRouteSiteWebsite;', 'private bool HuntRouteReporting => HuntRouteActive;'),
     'lease only while lost (0.0.124)': ('PluginHuntRoute.cs', 'HuntRouteOwnFlags.HeldConsent(contact.Lost, huntRouteHandBack.LocalFlags), Environment.TickCount64);', 'false, Environment.TickCount64);'),

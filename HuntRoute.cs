@@ -513,6 +513,21 @@ internal static class HuntRoutePlanner {
 
 }
 
+// #1479 (owner 12-21, PP ruling 12-21): "Skip FATE targets", off by default. With it on, a bill target the game links to
+// a hunt FATE (MobHuntTarget.FATE, the row's FateId) is left out of the route, its counts and its Skip. Checked 12-21 for
+// all 96 FATE-linked targets: none has an ordinary spawn on its bill's map in the pinned public monster data (the spawn
+// file's 36 point sets for them are positions recorded in that same FATE), so the FATE link alone decides.
+internal static class HuntFateSkip {
+    internal static bool LeftOut(bool setting, uint fateId) => setting && fateId != 0;
+
+    internal static (T[] Kept, T[] LeftOut) Split<T>(IEnumerable<T> rows, Func<T, uint> fateId, bool setting) {
+        var kept = new List<T>();
+        var left = new List<T>();
+        foreach (var row in rows) (LeftOut(setting, fateId(row)) ? left : kept).Add(row);
+        return ([.. kept], [.. left]);
+    }
+}
+
 internal enum RouteChange : byte { None, Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer }
 
 // 0.0.125 (PP ruling 3, Reviewer R3): what a Hunt Progress row click does. A target in the current plan: that leg, pinned
