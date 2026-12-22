@@ -1,7 +1,10 @@
 """Running TEST modules, simulated SQL only; no authenticated HTTP/game claim."""
+import os, sys  # PP 12-22: a live-host test runs only on an explicit opt-in naming its target, set by a reviewed line
+if os.environ.get('GILLIONS_LIVE_HOST_TARGET') != 'gillions-codex+test.gillions.app':
+    print('REFUSED live-host test %s: GILLIONS_LIVE_HOST_TARGET is not gillions-codex+test.gillions.app; nothing was run' % os.path.basename(__file__), file=sys.stderr); sys.exit(3)
 import json, subprocess, shlex, urllib.request, urllib.error
 from pathlib import Path
-root=Path(__file__).resolve().parents[1]
+root=Path(__file__).resolve().parents[2]
 expected='36327f9cf624ca44d535a30e71fade2853762e74'
 labels=json.loads(subprocess.run(['ssh','gillions-codex',"docker inspect --format '{{json .Config.Labels}}' ffxiv-gillions-test-web-1"],check=True,capture_output=True,text=True).stdout)
 assert labels['org.opencontainers.image.revision']==expected,'Rediscover changed TEST before validation.'

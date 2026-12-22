@@ -3,13 +3,16 @@
 Uses established ssh/docker tooling, no credentials, DB writes, new services or
 Site source changes. HTTPS anonymous rejection is exercised from this workstation.
 """
+import os, sys  # PP 12-22: a live-host test runs only on an explicit opt-in naming its target, set by a reviewed line
+if os.environ.get('GILLIONS_LIVE_HOST_TARGET') != 'gillions-codex+test.gillions.app':
+    print('REFUSED live-host test %s: GILLIONS_LIVE_HOST_TARGET is not gillions-codex+test.gillions.app; nothing was run' % os.path.basename(__file__), file=sys.stderr); sys.exit(3)
 import json
 from pathlib import Path
 import subprocess
 import urllib.request
 import urllib.error
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 fixture = root / 'artifacts/verification/travel/travel-context-v1.json'
 proof = fixture.with_name('site-protocol-proof.json')
 expected = '93007035e6cce8636e10a356dcda4fb07c3dfd1c'
