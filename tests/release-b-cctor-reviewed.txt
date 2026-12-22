@@ -118,6 +118,8 @@ GillionsGameSync.Plugin+<>c	static fields: <>c,Action`2,Func`2
 GillionsGameSync.PluginConfiguration+<>c	static fields: <>c,Func`2
 GillionsGameSync.PluginUiRefreshPolicy	static fields: TimeSpan
 GillionsGameSync.PluginUiSnapshot	static fields: PluginUiSnapshot
+GillionsGameSync.PortraitShrinkGuard	static fields: String[],TimeSpan (portrait list keys and the 10-minute spacing; PP 12-22 never-shrink)
+GillionsGameSync.PortraitShrinkGuard+<>c	static fields: <>c,Func`2
 GillionsGameSync.PreJit	release B: ExcludedTypes, an empty HashSet
 GillionsGameSync.ProgressionSnapshotPolicy	static fields: Byte[],Int32,Byte
 GillionsGameSync.ProgressionSnapshotPolicy+<>c	static fields: <>c,Func`2,Func`3

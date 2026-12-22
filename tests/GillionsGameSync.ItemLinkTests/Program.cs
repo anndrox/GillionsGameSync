@@ -8,6 +8,7 @@ PermissionAuthorityTests.Run();
 await Testing99PerformanceTests.Run();
 SyncFailureDiagnosticTests.Run();
 CollectibleReadinessTests.Run();
+PortraitShrinkGuardTests.Run();
 CollectibleOwnershipTests.Run();
 GlamourDresserSnapshotTests.Run();
 SyncSectionReportTests.Run();

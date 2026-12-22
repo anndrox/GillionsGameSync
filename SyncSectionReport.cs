@@ -26,9 +26,10 @@ internal sealed record SyncSectionPark(int? HttpStatus, string Code, bool Waitin
 // HTTP statuses. Character names, worlds, content ids, tokens and payloads never reach these inputs.
 internal static class SyncSectionReport {
     internal const string NotLoaded = "not_loaded";
-    // A section the game loads only while the player has its window or list open (glamour plates, Shared FATEs, the quest
-    // journal, allied societies). Not having it is the usual state, Gillions keeps the last copy, and trying again doesn't
-    // help, so it is reported but never costs "Sync completed." or asks to try again.
+    // A section reported as "not opened" when it can't be read: glamour plates, Shared FATEs, the quest journal and GC missions
+    // load only while the player has their window or list open. Allied societies (reputation) are read from QuestManager with no
+    // window (ReputationCollector); they share this reason only for the rare failed read. Gillions keeps the last copy, and trying
+    // again doesn't help, so it is reported but never costs "Sync completed." or asks to try again.
     internal const string NotOpened = "not_opened";
     internal const string AchievementsWindow = "achievements_window";
     internal const string ChangedDuringRead = "changed_during_read";
