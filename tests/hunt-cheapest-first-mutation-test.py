@@ -5,7 +5,7 @@ automatic Hunt maps permission; a clicked one always shows), and W9 each rule of
 flagged once when the gate allows its map, replaced by a newer command, cleared).
 
 Copies HuntRouteTests, the sources it links and the data it reads to a temp folder, runs a CONTROL first (H14 and H15
-must pass; the only other failure allowed is the known P2 timing flake), then applies one mutation at a time, builds
+must pass, and no other case may fail: 12-22, the route cases no longer depend on the runner's speed), then applies one mutation at a time, builds
 and runs it there. A mutant counts as caught only when the named case fails with the expected message (the line
 "FAIL <case>: <message>"). A build error, a pass, or a different failure is not a catch. The working tree is never
 modified.
@@ -23,7 +23,6 @@ H15 = 'H15 cheapest from here on the fixture'
 W8 = 'W8 a live sighting the member did not click'
 W9 = 'W9 a website flag dropped in town is held'
 # A known base failure, also on 8e7e8b2: a planner time budget on a loaded runner. Nothing else may fail in CONTROL.
-TOLERATED = ('P2 (0.0.128.3) regions no longer go in blocks',)
 mutations = [
     ('the follower ignores the fare from here (0.0.129.5)', 'HuntRoute.cs',
      '!(ClearlyBetter(fresh, kept) || CheaperFromHere(fresh, kept))', '!ClearlyBetter(fresh, kept)',
@@ -107,10 +106,10 @@ with tempfile.TemporaryDirectory(prefix='gillions-cheapest-first-mutation-') as 
     shutil.copy2(root / 'data' / 'hunt-spawn-points-v1.json', base / 'data' / 'hunt-spawn-points-v1.json')
     shutil.copy2(root / 'GillionsGameSync.csproj', base / 'GillionsGameSync.csproj')  # FindRoot's marker; not built
     fails, passes = run(tests)
-    unexpected = [line for line in fails if not line.startswith(TOLERATED)]
+    unexpected = fails
     if unexpected or not all(any(p.startswith(case) for p in passes) for case in (H14, H15, W8, W9)):
         raise SystemExit(f'CONTROL failed: {unexpected or "H14, H15, W8 or W9 did not pass"}; fix the suite before mutating.')
-    print(f'CONTROL passed ({len(passes)} cases; tolerated: {[line[:40] for line in fails]}).')
+    print(f'CONTROL passed ({len(passes)} cases, none failed).')
     caught = 0
     for label, name, before, after, case, message in mutations:
         original = (root / name).read_text(encoding='utf-8')
