@@ -61,6 +61,14 @@ foreach (var (name, defaultValue) in awarenessSettings) {
         && Equals(property.GetValue(JsonConvert.DeserializeObject("{\"AutomaticSync\":true}", configurationType)), defaultValue),
         $"Hunt awareness setting {name} defaults for new and existing configurations.");
 }
+// #1479 (owner 12-21): "Skip FATE targets" is off for new and existing configurations, and a saved choice loads back.
+{
+    var skipFate = configurationType.GetProperty("SkipHuntFateTargets");
+    Assert(skipFate is not null && Equals(skipFate.GetValue(Activator.CreateInstance(configurationType)), false)
+        && Equals(skipFate.GetValue(JsonConvert.DeserializeObject("{\"AutomaticSync\":true}", configurationType)), false)
+        && Equals(skipFate.GetValue(JsonConvert.DeserializeObject("{\"SkipHuntFateTargets\":true}", configurationType)), true),
+        "Skip FATE targets defaults off for new and existing configurations and keeps a saved choice.");
+}
 var pluginType = pluginAssembly.GetType("GillionsGameSync.Plugin", throwOnError: true)!;
 var partyFinderOptIn = configurationType.GetProperty("EnablePartyFinderContributions")!;
 Assert(!(bool)partyFinderOptIn.GetValue(Activator.CreateInstance(configurationType))!,
