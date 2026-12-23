@@ -28,6 +28,7 @@ GillionsGameSync.DesynthesisResults+<>c	static fields: <>c,Func`2
 GillionsGameSync.DirectGameSnapshotCollector	static fields: RetainerResultViewCache
 GillionsGameSync.DirectGameSnapshotCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.DurableEvidenceBudget+<>c	static fields: <>c,CreateValueCallback,Func`2
+GillionsGameSync.EventSendSchedule	static fields: TimeSpan,String[] (the 15 s login quiet time and the five section names; PP 12-22 event sends)
 GillionsGameSync.FateDiscovery	static fields: String[],String
 GillionsGameSync.FateDiscovery+<>c	static fields: <>c,Func`2
 GillionsGameSync.FateEpochState+<>c	static fields: <>c,Func`2
@@ -136,6 +137,8 @@ GillionsGameSync.RetainerPresencePolicy	static fields: Regex,Int32
 GillionsGameSync.RetainerUploadPolicy	static fields: TimeSpan,HashSet`1,String
 GillionsGameSync.RetainerUploadPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.RetainerVentureSnapshotPolicy+<>c	static fields: <>c,Func`2
+GillionsGameSync.SectionJournal+<>c	static fields: <>c,Func`2 (PP 12-22 section journal lambda cache; reads nothing)
+GillionsGameSync.SectionJournalThinning	static fields: TimeSpan (the 2, 10 and 30 minute thinning windows; PP 12-22 section journal)
 GillionsGameSync.SelfCheckFacts	static fields: Regex
 GillionsGameSync.SelfCheckFacts+<>c	static fields: <>c,Func`2
 GillionsGameSync.SharedFateCollector	static fields: String
@@ -156,5 +159,6 @@ GillionsGameSync.TransportRetryPolicy	static fields: Int32[],Int32,Double
 GillionsGameSync.TravelPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.TravelRefusalBackoff	static fields: TimeSpan
 GillionsGameSync.TravelSyncPolicy+<>c	static fields: <>c,Func`2
+GillionsGameSync.UnlockUploadSchedule	static fields: TimeSpan (the 2 s settle and the 10 s window; PP 12-22 unlock send)
 GillionsGameSync.XivpfEndpointPolicy	static fields: Uri
 GillionsGameSync.XivpfEndpoints+<>c	static fields: <>c,Func`2

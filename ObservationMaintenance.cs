@@ -27,8 +27,24 @@ public sealed class ObservationSavePolicy {
 // most once per window, and never later than one window after the first unsent
 // change, so the website stays within about three seconds of the game
 // (#1360, PP 12-13: 10 s became 3 s; the 1.5 s settle stays).
-public sealed class InventoryUploadSchedule {
+public sealed class InventoryUploadSchedule() : ChangeUploadSchedule(Window) {
     public static readonly TimeSpan Window = TimeSpan.FromSeconds(3);
+}
+
+// An unlock (a learned master book or folklore tome, a portrait kit, a mount, a card, a title) goes out within seconds
+// instead of on Collections' turn in the 30 s rotation, about every 4.5 minutes on Stable (PP 12-22: the owner's
+// Master Carpenter: Demimateria stayed "Need" on the tome guide while the inventory was already fresh). A burst of
+// unlocks (a quest reward, a set of cards) settles for 2 s and is one Collections send, at most one every 10 s.
+public sealed class UnlockUploadSchedule() : ChangeUploadSchedule(Window) {
+    public static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan Window = TimeSpan.FromSeconds(10);
+    // An unlock whose Collections read could not go out (the whole section was withheld: changed during the read, or not
+    // loaded yet) is tried again after Settle, up to this many times; the rotation picks it up after that.
+    public const int Retries = 6;
+}
+
+// One change-driven upload: at most once per window, and never later than one window after the first unsent change.
+public class ChangeUploadSchedule(TimeSpan window) {
     private DateTime lastDispatch = DateTime.MinValue, pendingSince = DateTime.MaxValue;
     public DateTime Due { get; private set; } = DateTime.MaxValue;
     public void Changed(DateTime now, TimeSpan settle) {
@@ -36,9 +52,9 @@ public sealed class InventoryUploadSchedule {
         if (lastDispatch > now) lastDispatch = DateTime.MinValue;
         if (pendingSince != DateTime.MaxValue && pendingSince > now) pendingSince = now;
         if (pendingSince == DateTime.MaxValue) pendingSince = now;
-        var latest = pendingSince.Add(Window);
+        var latest = pendingSince.Add(window);
         var target = now.Add(settle) < latest ? now.Add(settle) : latest;
-        var earliest = lastDispatch == DateTime.MinValue ? DateTime.MinValue : lastDispatch.Add(Window);
+        var earliest = lastDispatch == DateTime.MinValue ? DateTime.MinValue : lastDispatch.Add(window);
         Due = target > earliest ? target : earliest;
     }
     public bool TryDispatch(DateTime now) {
