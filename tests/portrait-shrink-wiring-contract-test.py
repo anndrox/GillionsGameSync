@@ -85,7 +85,7 @@ def check(files):
     prepare = between(plugin, 'private PreparedSnapshot PrepareSnapshot(GameSnapshot snapshot, bool recordDiagnostics) {', '\n    }\n')
     need('var payloadUtf8 = JsonSerializer.SerializeToUtf8Bytes(snapshot.Payload);' in prepare, 'S2 the payload is serialized when prepared, after the guard')
     need(ordered(sync, 'var result = CollectScopes(CurrentState, [scope], background, withheld, budget);', 'var notReady = WithheldResources(withheld);',
-                 'sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background);'),
+                 'sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background, notDue, readMilliseconds);'),
          'S3 the not-ready diagnostic and the section status read the withheld list after collection')
     accept = 'state.PortraitKeptLists = PortraitShrinkGuard.AfterAccepted(state.PortraitKeptLists, acceptedVersion, snapshot.PayloadUtf8);'
     need(ordered(sync, 'SnapshotRequest("/api/game-sync/sync", captured.Permit, snapshot.ResourceType, nonce, snapshot.PayloadUtf8);',
@@ -142,8 +142,8 @@ def main():
                                                    'captured.Snapshots.Select(snapshot => PrepareSnapshot(snapshot, false))', 'S1'),
         'serialized before the guard': ('Plugin.cs', 'var payloadUtf8 = JsonSerializer.SerializeToUtf8Bytes(snapshot.Payload);',
                                         'var payloadUtf8 = snapshot.SerializedAtCollection;', 'S2'),
-        'status from a copy': ('Plugin.cs', 'sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background);',
-                               'sectionReport = RecordSectionStatuses(laterScopes, sent, withheldAtStart, parks, background);', 'S3'),
+        'status from a copy': ('Plugin.cs', 'sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background, notDue, readMilliseconds);',
+                               'sectionReport = RecordSectionStatuses(laterScopes, sent, withheldAtStart, parks, background, notDue, readMilliseconds);', 'S3'),
         'kept before the receipt is checked': ('Plugin.cs', [(accept, ''), ('                failureStage = "snapshot_commit";\n',
                                                          '                failureStage = "snapshot_commit";\n' + accept)], 'A1'),
         'kept from the payload object': ('Plugin.cs', 'AfterAccepted(state.PortraitKeptLists, acceptedVersion, snapshot.PayloadUtf8);',
