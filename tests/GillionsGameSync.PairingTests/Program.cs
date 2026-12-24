@@ -22,6 +22,16 @@ static Task<GillionsHttpException> Failure(int status, string body, string type 
     SyncResponsePolicy.ReadFailureAsync(new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, type) }, default);
 static string Answer(string code, string error) => "{\"ok\":false,\"code\":\"" + code + "\",\"error\":\"" + error + "\"}";
 const string ProxyPage = "<html><head><title>403 Forbidden</title></head><body><center><h1>403 Forbidden</h1></center><hr><center>nginx</center></body></html>";
+// A plugin or PC restart (PP 12-24: nobody renews within one session): a new plugin with what was saved. Dalamud saves the
+// whole configuration together, and the real PluginConfiguration keeps every block field across a save and load
+// (ConfigurationTests, BlockRecordRestartTests); this copies every field of the stub, and nothing that was not saved.
+Plugin Restarted(Plugin before) {
+    var after = new Plugin();
+    foreach (var field in typeof(StubConfiguration).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+        field.SetValue(after.configuration, field.GetValue(before.configuration));
+    before.Dispose();
+    return after;
+}
 void Enrolls(Plugin p) { p.Handler.Status = HttpStatusCode.OK; p.Handler.Body = "{\"ok\":true,\"device_id\":\"device-2\",\"token\":\"token-2-at-least-twenty-four\"}"; }
 void Kept(Plugin p, string what) {
     Check(p.configuration.ActiveSession?.DeviceId == "device-1" && p.configuration.DeviceId == "device-1"
@@ -74,6 +84,24 @@ foreach (var (code, error, warning) in new[] { ("TRIAL_EXPIRED", "Trial expired.
             Check(p.Window().Warning?.Contains(warning, StringComparison.Ordinal) == true, "the window did not say why: " + p.Window().Warning);
             await Renew(p);
             EndedOff(p, "off, then blocked");
+        });
+        await Case($"{code}: on, blocked, the plugin restarted, then {renewal}: it comes back on", async () => {
+            var p = Paired();
+            p.Rejected(await Failure(403, Answer(code, error)));
+            p = Restarted(p);
+            Check(!p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == code && p.configuration.SyncBlockedAutomaticWasOn, "the restart lost the block or its record");
+            Check(p.Window().Warning?.EndsWith(PluginWindowModel.RenewedPressSync, StringComparison.Ordinal) == true, "after the restart the window did not say to press Sync now: " + p.Window().Warning);
+            await Renew(p);
+            Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "" && !p.configuration.SyncBlockedAutomaticWasOn && p.Window().Warning is null,
+                "after the restart the renewal did not turn it back on, or left the record");
+        });
+        await Case($"{code}: off, blocked, the plugin restarted, then {renewal}: it stays off and the window offers the switch", async () => {
+            var p = Paired(automatic: false);
+            p.Rejected(await Failure(403, Answer(code, error)));
+            p = Restarted(p);
+            Check(!p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == code && !p.configuration.SyncBlockedAutomaticWasOn, "the restart changed the block or its record");
+            await Renew(p);
+            EndedOff(p, "off, blocked, restarted");
         });
         await Case($"{code}: a block saved by an older plugin without a record, then {renewal}: it stays off and the window offers the switch", async () => {
             var p = Paired(automatic: false);
