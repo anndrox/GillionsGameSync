@@ -16,7 +16,11 @@ internal sealed record SyncSectionList(string Key, string Source, uint? Row);
 // How one section of one sync ended. Reason is a fixed code (see SyncSectionReport); HttpStatus and Code are kept only
 // for a section Gillions refused. LastSentUtc is the last time this session sent the section.
 internal sealed record SyncSectionStatus(string Resource, SyncSectionOutcome Outcome, string Reason, IReadOnlyList<SyncSectionList> Lists,
-    int? HttpStatus, string Code, DateTime ObservedUtc, DateTime? LastSentUtc);
+    int? HttpStatus, string Code, DateTime ObservedUtc, DateTime? LastSentUtc) {
+    // PP 12-24 (PC audit 3): withheld until the game loads it for this character in this login (NativeLoginLoads). Window only:
+    // the status Gillions receives keeps its fixed reason (not_opened).
+    internal bool LoginLoad { get; init; }
+}
 
 // A section Gillions refused (Waiting is false) or that waits out the retry delay after a refusal (Waiting is true).
 internal sealed record SyncSectionPark(int? HttpStatus, string Code, bool Waiting);
@@ -92,11 +96,13 @@ internal static class SyncSectionReport {
                 result.Add(new(resource, SyncSectionOutcome.Skipped, park.Waiting ? SiteRetryWait : SiteRefused, lists,
                     park.HttpStatus is >= 100 and <= 599 ? park.HttpStatus : null, SafeToken(park.Code), now, last));
             else if (whole is not null)
-                result.Add(new(resource, SyncSectionOutcome.Skipped,
+                result.Add(new SyncSectionStatus(resource, SyncSectionOutcome.Skipped,
                     whole == nameof(NativeAvailability.StaleContext) ? ChangedDuringRead
                     : lists.Count > 0 ? ListsNotReady
                     : resource == "achievements" ? AchievementsWindow
-                    : OpenInGameSections.Contains(resource) ? NotOpened : NotLoaded, lists, null, "", now, last));
+                    : OpenInGameSections.Contains(resource) ? NotOpened : NotLoaded, lists, null, "", now, last) {
+                    LoginLoad = withheld.Any(entry => entry.StartsWith(resource + ":", StringComparison.Ordinal) && NativeLoginLoads.IsLoginLoad(entry)),
+                });
             else
                 result.Add(new(resource, sent.Contains(resource) ? SyncSectionOutcome.Sent : SyncSectionOutcome.Unchanged,
                     lists.Count > 0 ? ListsNotReady : "", lists, null, "", now, last));
@@ -164,6 +170,9 @@ internal static class SyncSectionReport {
     internal const string AchievementsStep = "Open the Achievements window in game, then sync again.";
     // The game has the title list only once its window has been opened this login (Testing's titleIds).
     internal const string TitlesStep = "Open Character > Profile > Acquired Titles once, then sync.";
+    // PP 12-24 (PC audit 3): what the player does for a section the login load watch holds back.
+    internal const string PlatesStep = "Open your glamour plates once after logging in to update them.";
+    internal const string SharedFatesStep = "Open the Shared FATE window once after logging in to update it.";
 
     private static bool WaitsForTitlesWindow(SyncSectionList list) => list.Key == "titleIds" && list.Source == "TitleList";
 
@@ -178,7 +187,9 @@ internal static class SyncSectionReport {
         var partial = statuses.Where(status => status.Outcome != SyncSectionOutcome.Skipped && status.Lists.Count > 0).ToArray();
         var achievements = statuses.Any(status => status.Outcome == SyncSectionOutcome.Skipped && status.Reason == AchievementsWindow);
         var titles = statuses.Any(status => status.Lists.Any(WaitsForTitlesWindow));
-        if (paused.Length == 0 && notReady.Length == 0 && partial.Length == 0 && !achievements)
+        var platesStep = statuses.Any(status => status.LoginLoad && status.Resource == "glamour_plates");
+        var fatesStep = statuses.Any(status => status.LoginLoad && status.Resource == "shared_fates");
+        if (paused.Length == 0 && notReady.Length == 0 && partial.Length == 0 && !achievements && !platesStep && !fatesStep)
             return anySent ? "Sync completed." : "Your supported data is already current.";
         var sentences = new List<string>();
         if (paused.Length > 0) sentences.Add($"Gillions paused updates for {string.Join(", ", paused)}. Game Sync will retry.");
@@ -187,6 +198,8 @@ internal static class SyncSectionReport {
         if (notReady.Length > 0 || partial.Any(status => status.Lists.Any(list => !WaitsForTitlesWindow(list)))) sentences.Add("Try again in a moment.");
         if (achievements) sentences.Add(AchievementsStep);
         if (titles) sentences.Add(TitlesStep);
+        if (platesStep) sentences.Add(PlatesStep);
+        if (fatesStep) sentences.Add(SharedFatesStep);
         return string.Join(" ", sentences);
     }
 
@@ -206,8 +219,9 @@ internal static class SyncSectionReport {
         var tryAgain = "(?:(?:" + notReady + ")(?: " + partial + ")* Try again in a moment\\.|" + partial + "(?: " + partial + ")*(?: Try again in a moment\\.)?)";
         var step = Regex.Escape(AchievementsStep);
         var titlesStep = Regex.Escape(TitlesStep);
+        var loginSteps = "(?:(?<=\\.) )?(?:" + Regex.Escape(PlatesStep) + ")?(?:(?<=\\.) )?(?:" + Regex.Escape(SharedFatesStep) + ")?";
         // paused, then the not-ready and left-out sentences, then the Achievements step, then the titles step; at least one of them.
-        return new Regex("^(?=.)(?:" + paused + ")?(?:(?<=\\.) )?(?:" + tryAgain + ")?(?:(?<=\\.) )?(?:" + step + ")?(?:(?<=\\.) )?(?:" + titlesStep + ")?$", RegexOptions.CultureInvariant);
+        return new Regex("^(?=.)(?:" + paused + ")?(?:(?<=\\.) )?(?:" + tryAgain + ")?(?:(?<=\\.) )?(?:" + step + ")?(?:(?<=\\.) )?(?:" + titlesStep + ")?" + loginSteps + "$", RegexOptions.CultureInvariant);
     }
 
     internal static bool IsMessage(string value) => MessageShape.IsMatch(value);

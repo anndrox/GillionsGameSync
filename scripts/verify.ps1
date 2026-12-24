@@ -105,6 +105,8 @@ python (Join-Path $root 'tests/market-contribution-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Passive market source boundaries failed.' }
 python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'PC audit 1 wiring (automatic sync back on, pairing kept, link pause) failed.' }
+python (Join-Path $root 'tests/login-load-wiring-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Login load watch wiring (glamour plates, Shared FATEs, saddlebags) failed.' }
 
 & (Join-Path $root 'tests/dalamud-manifest-contract-test.ps1')
 # The package fixture replaces existing local ZIPs. The uninstall fixture

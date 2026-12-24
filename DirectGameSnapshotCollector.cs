@@ -146,7 +146,9 @@ public static class DirectGameSnapshotCollector {
         }
         if (selected.Contains("shared_fates")) {
             var sharedFates = SharedFateCollector.ReadComplete();
-            if (sharedFates == null) withheld?.Add("shared_fates:" + NativeAvailability.NotLoaded);
+            // PP 12-24 (PC audit 3): the tabs have no owner; complete tabs count only once loaded for this character in this login.
+            if (sharedFates != null && !NativeLoginLoads.SharedFates.Fresh(SharedFateCollector.Probe(out _))) withheld?.Add(NativeLoginLoads.Withheld("shared_fates"));
+            else if (sharedFates == null) withheld?.Add("shared_fates:" + NativeAvailability.NotLoaded);
             else yield return new GameSnapshot("shared_fates", new {
                 character = identity,
                 schemaVersion = 1,
@@ -192,7 +194,9 @@ public static class DirectGameSnapshotCollector {
             // The manager is unavailable outside some normal client states.
             // Absence is not proof that every plate was cleared, so retain the
             // last successful server snapshot until a loaded manager is read.
-            if (plates != null) yield return new GameSnapshot("glamour_plates", new { character = identity, complete = true, plates });
+            // PP 12-24 (PC audit 3): the plates have no owner; they count only once loaded for this character in this login.
+            if (plates != null && !NativeLoginLoads.Plates.Fresh(GlamourPlateCollector.Probe(out _))) withheld?.Add(NativeLoginLoads.Withheld("glamour_plates"));
+            else if (plates != null) yield return new GameSnapshot("glamour_plates", new { character = identity, complete = true, plates });
             else withheld?.Add("glamour_plates:" + NativeAvailability.NotLoaded);
         }
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -339,6 +343,24 @@ internal static class ReputationCollector {
 internal static class SharedFateCollector {
     public static string LastAttemptDiagnostic { get; private set; } = "Shared FATE collector has not run.";
 
+    // PP 12-24 (PC audit 3): the login load watch's view of the Shared FATE window: whether it is open, and a key of the tabs as
+    // read; null when the agent is missing or no zone is filled. Every frame: no allocation.
+    internal static unsafe ulong? Probe(out bool shown) {
+        shown = false;
+        var agent = AgentFateProgress.Instance();
+        if (agent == null) return null;
+        shown = agent->IsAddonShown();
+        var hash = LoginLoadWatch.Seed;
+        var any = false;
+        foreach (ref var tab in agent->Tabs)
+            foreach (ref var zone in tab.Zones) {
+                any |= zone.TerritoryTypeId != 0;
+                hash = LoginLoadWatch.Mix(LoginLoadWatch.Mix(LoginLoadWatch.Mix(hash, zone.TerritoryTypeId), (ulong)zone.CurrentRank << 8 | zone.MaxRank),
+                    (ulong)zone.FateProgress << 16 | zone.NeededFates);
+            }
+        return any ? hash : null;
+    }
+
     public static unsafe SharedFateRead? ReadComplete() {
         try {
             var agent = AgentFateProgress.Instance();
@@ -468,6 +490,27 @@ internal static class GlamourPlateCollector {
         // the player deliberately cleared every plate. Omit the resource so
         // Gillions retains the last positively loaded snapshot instead.
         return result.Count > 0 ? result.ToArray() : null;
+    }
+
+    // PP 12-24 (PC audit 3): the login load watch's view of the plates: the request flag, and a key of the plates as loaded; null
+    // when the manager is missing, the plates aren't loaded, or every plate is empty. Every frame: no allocation.
+    internal static unsafe ulong? Probe(out bool requested) {
+        requested = false;
+        var manager = MirageManager.Instance();
+        if (manager == null) return null;
+        requested = manager->GlamourPlatesRequested;
+        if (!manager->GlamourPlatesLoaded) return null;
+        var hash = LoginLoadWatch.Seed;
+        var any = false;
+        for (var plateIndex = 0; plateIndex < 20; plateIndex++) {
+            var plate = manager->GlamourPlates[plateIndex];
+            for (var slotIndex = 0; slotIndex < 12; slotIndex++) {
+                var itemId = plate.ItemIds[slotIndex];
+                any |= itemId != 0;
+                hash = LoginLoadWatch.Mix(LoginLoadWatch.Mix(LoginLoadWatch.Mix(hash, itemId), plate.Stain0Ids[slotIndex]), plate.Stain1Ids[slotIndex]);
+            }
+        }
+        return any ? hash : null;
     }
 }
 
@@ -604,6 +647,9 @@ internal static class NativeInventoryCollector {
         var manager = InventoryManager.Instance();
         if (manager == null) return null;
         var reads = new List<ContainerRead>(PlayerContainers.Length);
+        // PP 12-24 (PC audit 3): a saddlebag still holding the previous character's items is read as not loaded (CarriedCharacterGuard).
+        var player = PlayerState.Instance();
+        var character = player != null && player->IsLoaded ? player->ContentId : 0;
         foreach (var containerType in PlayerContainers) {
             var container = manager->GetInventoryContainer(containerType);
             var location = containerType.ToString();
@@ -617,6 +663,8 @@ internal static class NativeInventoryCollector {
                 return (true, new(item.ItemId, highQuality ? 0 : item.Quantity, highQuality ? item.Quantity : 0,
                     containerType == InventoryType.EquippedItems ? item.Quantity : 0, location, InventoryObservationPolicy.NativeSource));
             });
+            if (InventoryObservationPolicy.CarriedLocations.Contains(location, StringComparer.Ordinal)
+                && !NativeLoginLoads.Saddlebags.Accept(character, location, CarriedCharacterGuard.Key(rows), rows.Length == 0)) { reads.Add(new(location, false, [])); continue; }
             reads.Add(new(location, true, rows));
         }
         var assembled = InventoryObservationPolicy.Assemble(reads, carried, DateTime.UtcNow);
