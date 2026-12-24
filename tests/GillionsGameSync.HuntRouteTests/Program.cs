@@ -47,23 +47,28 @@ Case("F3 sample fares from the Site, including relay crossings", () => {
 var spawnPath = Path.Combine(root, "data", "hunt-spawn-points-v1.json");
 var spawnBytes = File.ReadAllBytes(spawnPath);
 // Stable 1.0.31.25 / Testing 0.0.129.8 (PC credits review 12-24): Teamcraft's points built in, the wiki's in a file of their own.
-// Joined they are 1.0.31.24's single file byte for byte (hunt-spawn-files-joined-test.py rebuilds it, sha256 4b389e34), so every
-// case below that reads "the shipped file" reads the two joined, as the plugin does.
+// Joined they are 1.0.31.24's single file except the 27 targets hunt-spawn-files-joined-test.py lists (the 25 live map targets now
+// from the wiki, and a missed row each for 573 and 579), so every case below that reads "the shipped file" reads the two joined.
 var wikiBytes = File.ReadAllBytes(Path.Combine(root, "data", HuntSpawnFile.WikiFileName));
 HuntSpawnFile JoinedSpawns() => HuntSpawnFile.Join(HuntSpawnFile.Parse(spawnBytes), HuntSpawnFile.Parse(wikiBytes), out _)!;
-Case("S1 the two spawn files are the generated files (one line, no CR) and parse; joined, they are 1.0.31.24's file", () => {
+Case("S1 the two spawn files are the generated files (one line, no CR) and parse; joined, 1.0.31.24's file with 27 targets changed", () => {
     Check(!spawnBytes.Contains((byte)13) && !spawnBytes.Contains((byte)10) && !wikiBytes.Contains((byte)13) && !wikiBytes.Contains((byte)10),
         "the spawn files must be one line with no line ending");
-    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "b91e53f45d376436bf833292ab4e7d132918f6a3823e86b6fa5c9df41023a537", "Teamcraft spawn file sha256 (Site fe9ea3cd2)");
-    Check(Convert.ToHexStringLower(SHA256.HashData(wikiBytes)) == "bc0b7f0ecfb399cf035cac6fd1bf951924f6f06720ec6ac08a23d39b3def9cb9", "wiki spawn file sha256 (Site fe9ea3cd2)");
+    Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "563a93f506da3543267f04e6d39dd6f907ce977b4a724f7404ea90ce34a3883b", "Teamcraft spawn file sha256 (Site fe9ea3cd2)");
+    Check(Convert.ToHexStringLower(SHA256.HashData(wikiBytes)) == "69595e9da2b6c35a2661162ba3c3c67d3df20cd775d0995369c25d927a5170fe", "wiki spawn file sha256 (Site fe9ea3cd2, PC 12-24)");
     var main = HuntSpawnFile.Parse(spawnBytes);
     var wiki = HuntSpawnFile.Parse(wikiBytes);
     Check(main is not null && wiki is not null, "parse");
-    Check(main!.Targets.Count == 644 && main.Targets.Values.Sum(t => t.Points.Length) == 16643 && main.Fates.Count == 95, "Teamcraft counts");
-    Check(wiki!.Targets.Count == 78 && wiki.Targets.Values.Sum(t => t.Points.Length) == 929 && wiki.Fates.Keys.SequenceEqual([238u]), "wiki counts");
+    Check(main!.Targets.Count == 619 && main.Targets.Values.Sum(t => t.Points.Length) == 16497 && main.Fates.Count == 95, "Teamcraft counts");
+    Check(wiki!.Targets.Count == 103 && wiki.Targets.Values.Sum(t => t.Points.Length) == 984 && wiki.Fates.Keys.SequenceEqual([238u]), "wiki counts");
     var file = HuntSpawnFile.Join(main, wiki, out var state);
     Check(state == "used" && file is not null, "joined: " + state);
-    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17572 && file.Fates.Count == 96, "counts (17585 less the 13 #1382 strays)");
+    Check(file!.Targets.Count == 722 && file.Targets.Values.Sum(t => t.Points.Length) == 17481 && file.Fates.Count == 96,
+        "counts (1.0.31.24's 17572, less the 25's 146 live map points, plus their 53 wiki points and the 2 missed rows)");
+    Check(file.Targets[143].MapId == 5 && file.Targets[143].Points.SequenceEqual([new RoutePoint(21.5, 21.4), new RoutePoint(25, 22.6)]) && !main.Targets.ContainsKey(143),
+        "Sylvan Snarl (143) from the wiki, with its real point at the map centre");
+    Check(file.Targets[573].Points.Length == 10 && file.Targets[573].Points.Contains(new RoutePoint(31.6, 20.2)) && file.Targets[579].Points.Contains(new RoutePoint(12.2, 35.9)),
+        "the rows the Site's reading missed for 573 and 579");
     Check(file.Targets[251].Points.Length == 23 && !main.Targets.ContainsKey(251) && main.Targets.ContainsKey(801), "White Joker from the wiki file; 801 from Teamcraft's");
     Check(file.Targets[1].MapId == 53 && file.Targets[1].Points[0] == new RoutePoint(13.5, 25.4), "target 1");
     Check(file.Fates[366] == new HuntSpawnFate(20, new RoutePoint(14.41, 6.84)), "FATE 366");
@@ -76,16 +81,21 @@ Case("S1 the two spawn files are the generated files (one line, no CR) and parse
 // x != 21.5 point of the target within 3.0. Kept: targets with only x 21.5 points (124, 236) and Yumcax's published table (680).
 // 0.0.129.6 (#1382): since Site fe9ea3cd2 the Site's file itself has none of them (the maker's rule leaves out 0), so the
 // 183 are counted against the 492702fe source.
-Case("S3 no spawn point is a stray map-centre record (the Site's rule): x 21.5 and more than 3.0 from every other point of its target", () => {
+// Stable 1.0.31.25 (PP 12-24): the rule is for Teamcraft's points; the wiki file's points are published table rows and keep
+// their centre points (Yumcax 680 at 21.5, 5.7; Sylvan Snarl 143 at 21.5, 21.4).
+Case("S3 no Teamcraft spawn point is a stray map-centre record (the Site's rule): x 21.5 and more than 3.0 from every other point of its target", () => {
     var file = JoinedSpawns();
+    var wikiFile = HuntSpawnFile.Parse(wikiBytes)!;
     static double Distance(RoutePoint a, RoutePoint b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
-    var strays = file.Targets.Where(t => t.Key != 680 && t.Value.Points.Any(p => p.X == 21.5
+    var strays = file.Targets.Where(t => !wikiFile.Targets.ContainsKey(t.Key) && t.Value.Points.Any(p => p.X == 21.5
         && t.Value.Points.Any(q => q.X != 21.5) && t.Value.Points.Where(q => q.X != 21.5).All(q => Distance(p, q) > 3.0))).Select(t => t.Key).ToArray();
     Check(strays.Length == 0, "stray centre points in targets " + string.Join(",", strays));
     Check(file.Targets[742].Points.All(p => p.X < 20) && file.Targets[723].Points.All(p => p.X < 20), "Fly Agaric or Turali Morbol kept its stray point");
     Check(file.Targets[124].Points.Length > 0 && file.Targets[236].Points.Length > 0, "a target with only x 21.5 points lost them (the Site keeps them)");
     Check(file.Targets[680].Points.Contains(new RoutePoint(21.5, 5.7)), "Yumcax's published table lost its 21.5 point");
-    Check(file.Targets.Values.Sum(t => t.Points.Count(p => p.X == 21.5)) == 285 - 183, "x 21.5 points kept: 285 in the source, 183 left out");
+    Check(file.Targets.Values.Sum(t => t.Points.Count(p => p.X == 21.5)) == 285 - 183 - 4 + 1,
+        "x 21.5 points kept: 285 in the source, 183 left out (1.0.31.24: 102), less the 25 live map targets' 4, plus Sylvan Snarl's");
+    Check(wikiFile.Targets.Where(t => t.Value.Points.Any(p => p.X == 21.5)).Select(t => t.Key).Order().SequenceEqual([143u, 680u]), "the wiki file's centre points: 143 and 680");
 });
 
 // 0.0.129.6 (#1382, PP 12-19): Site fe9ea3cd2's filter uses each map's own centre, so on The Dravanian Forelands (map 212,
@@ -132,7 +142,7 @@ Case("W1 the wiki file beside the DLL: missing, empty, too large, malformed or o
             var joined = HuntSpawnFile.Join(main, wiki, out var state);
             Check(ReferenceEquals(joined, main) && state is "not used" or "overlaps, not used",
                 why + ": the built-in file alone was not used (" + state + ")");
-            Check(joined!.Targets.Count == 644 && joined.Targets[1].Points[0] == new RoutePoint(13.5, 25.4) && joined.Fates.Count == 95, why + ": a built-in point was lost");
+            Check(joined!.Targets.Count == 619 && joined.Targets[1].Points[0] == new RoutePoint(13.5, 25.4) && joined.Fates.Count == 95, why + ": a built-in point was lost");
         }
         Check(Read(out var missing) is null && missing == "missing", "missing: " + missing);
         Only(Read(out _), "missing");
@@ -1292,9 +1302,10 @@ var areaVectors = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "tests
 
 Case("A1 every target in the shipped file: the plugin's spawn areas equal the Site's own code's (hunt-area-vectors-v1.json)", () => {
     var source = areaVectors.GetProperty("source");
-    // Made from 1.0.31.24's single file, which the two files rebuild byte for byte (hunt-spawn-files-joined-test.py).
-    Check(source.GetProperty("spawnFileSha256").GetString() == "4b389e3458423ca759aaef70f8039614d5bd92ff0adef13d6334ef83adce3a9a",
-        "the vectors were made from another spawn file: run scripts/make-hunt-area-vectors.mjs again");
+    // Made from the two shipped files, joined as the plugin joins them (Stable 1.0.31.25, PP 12-24).
+    Check(source.GetProperty("spawnFileSha256").GetString() == Convert.ToHexStringLower(SHA256.HashData(spawnBytes))
+        && source.GetProperty("wikiFileSha256").GetString() == Convert.ToHexStringLower(SHA256.HashData(wikiBytes)),
+        "the vectors were made from other spawn files: run scripts/make-hunt-area-vectors.mjs again");
     Check(source.GetProperty("model").GetString() == "hunt-primary-radius-v2", "another Site area model");
     var file = JoinedSpawns();
     int areas = 0;
@@ -1305,7 +1316,7 @@ Case("A1 every target in the shipped file: the plugin's spawn areas equal the Si
         Check(actual.SequenceEqual(expected), $"target {id}: {string.Join(" ", actual)} vs the Site's {string.Join(" ", expected)}");
         areas += actual.Length;
     }
-    Check(file.Targets.Count == 722 && areaVectors.GetProperty("targets").EnumerateObject().Count() == 722 && areas == 2910, $"722 targets, {areas} areas");
+    Check(file.Targets.Count == 722 && areaVectors.GetProperty("targets").EnumerateObject().Count() == 722 && areas == 2908, $"722 targets, {areas} areas");
 });
 
 Case("A2 the owner's cases: Gelato and Syricta flag an area anchor, the Site's point off the map", () => {

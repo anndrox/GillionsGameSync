@@ -7,8 +7,7 @@ its own license, listed here.
 
 Built into the plugin's DLL (data/hunt-spawn-points-v1.json in the source). Taken from monsters.json and fates.json in
 https://github.com/ffxiv-teamcraft/ffxiv-teamcraft at commit acc77d406cc50a78caf0210f805ec7b069607af0, through the Gillions
-website's pinned reference file. The points of 25 hunt targets on maps 4 and 5 come from Teamcraft's map data service
-(getMappyData); the file lists them by target under that source.
+website's pinned reference file.
 
 Teamcraft's license, unchanged, from
 https://github.com/ffxiv-teamcraft/ffxiv-teamcraft/blob/acc77d406cc50a78caf0210f805ec7b069607af0/LICENSE:
@@ -35,8 +34,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-2. Console Games Wiki: B-rank and FATE spawn points
+2. Console Games Wiki: B-rank, FATE and other hunt spawn points
 
 In the file hunt-spawn-points-wiki-v1.json beside the plugin's DLL, not in the DLL. It is under the GNU Free Documentation
-License; its notice, history and license text are in HUNT-POINTS-WIKI-LICENSE.txt beside it. A release without that file
-does not have these points.
+License; its notice, the pages and revisions used, their principal authors and the license text are in
+HUNT-POINTS-WIKI-LICENSE.txt beside it. It holds the B-rank tables, FATE 238 and 25 hunt targets in Central Shroud and East
+Shroud, from the location tables of Console Games Wiki (https://ffxiv.consolegameswiki.com) and its contributors.
