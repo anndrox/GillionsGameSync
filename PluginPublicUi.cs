@@ -509,8 +509,8 @@ public sealed partial class Plugin {
         if(uiState.Model.Warning is { } warnings)
             foreach(var full in warnings.Split("\n\n",StringSplitOptions.RemoveEmptyEntries))
                 list.Add(full switch {
-                    _ when full.StartsWith("Your Gillions trial has ended",StringComparison.Ordinal) => new("Your Gillions trial has ended. Check your account on Gillions. "+PluginWindowModel.RenewedPressSync,full,2,"Open Gillions",null,UiOrigin),
-                    _ when full.StartsWith("This Gillions account is disabled",StringComparison.Ordinal) => new("This Gillions account is disabled. Check it on Gillions. "+PluginWindowModel.RenewedPressSync,full,2,"Open Gillions",null,UiOrigin),
+                    _ when full.StartsWith("Your Gillions trial has ended",StringComparison.Ordinal) => new("Your Gillions trial has ended. Check your account on Gillions. "+PluginWindowModel.ActiveAgainPressSync,full,2,"Open Gillions",null,UiOrigin),
+                    _ when full.StartsWith("This Gillions account is disabled",StringComparison.Ordinal) => new("This Gillions account is disabled. Check it on Gillions. "+PluginWindowModel.ActiveAgainPressSync,full,2,"Open Gillions",null,UiOrigin),
                     _ when full.StartsWith("Offline storage is full",StringComparison.Ordinal) => new("Offline storage is full. Recording is paused.",full,1,null,null,null),
                     _ when full.StartsWith("Pair this device to continue",StringComparison.Ordinal) => new("Pair this device to continue.",full,1,"Connect to Gillions",() => { pairingRepair=HasPairedSession; publicUi.ShowPairing(); },null),
                     // PC audit 12-24 finding 1: automatic sync off, with the way to turn it on.

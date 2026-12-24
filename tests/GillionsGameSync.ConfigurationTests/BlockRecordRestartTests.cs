@@ -2,7 +2,7 @@ using System.Reflection;
 using Dalamud.Configuration;
 using Newtonsoft.Json.Linq;
 
-// PC review 12-24 (r2), PP 12-24: a renewal comes after a plugin or PC restart, so the block and its record must survive
+// PC review 12-24 (r2), PP 12-24: an account is active again only after a plugin or PC restart, so the block and its record must survive
 // Dalamud's real save and load of the real PluginConfiguration. A configuration 1.0.31.24 saved during a block has no record
 // and loads as "was off". tests/GillionsGameSync.PairingTests runs the real block and unblock code across a restart.
 internal static class BlockRecordRestartTests {
