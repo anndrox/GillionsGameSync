@@ -2,7 +2,7 @@
 
 ## 1.0.31.25 (Stable candidate)
 
-Automatic sync that was stuck off can be turned back on, after a renewal the window says to press Sync now, a wrong pairing code no longer disconnects you, the release holds the license notices and credits for the hunt spawn points, and 25 hunt targets take fewer suggested spots from Console Games Wiki. See the [release notes](releases/v1.0.31.25.md).
+Automatic sync that was stuck off can be turned back on, once an account is active again the window says to press Sync now, a wrong pairing code no longer disconnects you, the release holds the license notices and credits for the hunt spawn points, and 25 hunt targets take fewer suggested spots from Console Games Wiki. See the [release notes](releases/v1.0.31.25.md).
 
 ## 1.0.31.24 (Stable candidate)
 

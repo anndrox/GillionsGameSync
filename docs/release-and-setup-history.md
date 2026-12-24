@@ -2,7 +2,7 @@
 
 ## Stable 1.0.31.25 (prepared)
 
-Automatic sync that was stuck off can be turned back on, and after a renewal the window says to press Sync now; automatic sync comes back on with the first accepted sync only if it was on before the block. A wrong pairing code no longer disconnects you. Links and map flags from gillions.app pause only for a refusal from Gillions itself. The hunt spawn points ship with their license notices and credits: Teamcraft's built in, Console Games Wiki's in a file of their own beside the plugin, with 25 targets in Central Shroud and East Shroud now from the wiki.
+Automatic sync that was stuck off can be turned back on, and once an account is active again the window says to press Sync now; automatic sync comes back on with the first accepted sync only if it was on before the block. A wrong pairing code no longer disconnects you. Links and map flags from gillions.app pause only for a refusal from Gillions itself. The hunt spawn points ship with their license notices and credits: Teamcraft's built in, Console Games Wiki's in a file of their own beside the plugin, with 25 targets in Central Shroud and East Shroud now from the wiki.
 
 Like 1.0.31.24, it is the previous Stable (1.0.31.24) plus a small reviewed set of commits, not a Testing source with the Stable identity. No login watch, saddlebag guard or new read of game memory: those come with Testing 0.0.129.8 first.
 

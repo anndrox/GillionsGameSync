@@ -58,7 +58,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Sync reliability wiring failed.' }
 # 0.0.126.1 item 1: the real item-link poll clears Item links behind on a valid Gillions answer.
 python (Join-Path $root 'tests/item-link-poll-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Item-link poll fixtures failed.' }
-# PC audit 12-24 findings 1 and 2: the real pairing and account block (a trial that ends and is renewed, a wrong code, a proxy 403).
+# PC audit 12-24 findings 1 and 2: the real pairing and account block (a trial that ends and an account active again, a wrong code, a proxy 403).
 python (Join-Path $root 'tests/pairing-joined-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Pairing joined tests failed.' }
 # Release A point 5: the outage suite must catch a broken retry schedule and contact gate.
