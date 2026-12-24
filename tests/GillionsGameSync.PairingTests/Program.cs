@@ -51,6 +51,43 @@ foreach (var (code, error, warning) in new[] { ("TRIAL_EXPIRED", "Trial expired.
         Check(p.configuration.ActiveSession?.DeviceId == "device-2" && p.configuration.DeviceToken == "token-2-at-least-twenty-four", "the new pairing was not taken");
         Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "" && p.Window().Warning is null, "the new pairing left automatic sync off");
     });
+    // PC review 12-24 finding 2 (PP 12-24): a block remembers whether automatic sync was on; only then does a renewal turn it on.
+    foreach (var renewal in new[] { "an accepted sync", "a new pairing" }) {
+        async Task Renew(Plugin p) {
+            if (renewal == "an accepted sync") { p.Accepted(1); return; }
+            p.configuration.PairingCode = "NEWCODE1"; Enrolls(p);
+            await p.Pair();
+            Check(p.configuration.ActiveSession?.DeviceId == "device-2", "the new pairing was not taken");
+        }
+        void EndedOff(Plugin p, string what) {
+            Check(!p.configuration.AutomaticSync, what + ": automatic sync was turned on");
+            Check(p.configuration.SyncBlockedCode == "" && p.configuration.SyncBlockedMessage == "" && !p.configuration.SyncBlockedAutomaticWasOn, what + ": the block was not cleared");
+            Check(p.Window().Warning == PluginWindowModel.AutomaticOff, what + ": the window did not offer the switch: " + p.Window().Warning);
+        }
+        await Case($"{code}: automatic sync off, then blocked, then {renewal}: it stays off and the window offers the switch", async () => {
+            var p = Paired(automatic: false);
+            p.Rejected(await Failure(403, Answer(code, error)));
+            Check(!p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == code && !p.configuration.SyncBlockedAutomaticWasOn, "the block did not record off");
+            Check(p.Window().Warning?.Contains(warning, StringComparison.Ordinal) == true, "the window did not say why: " + p.Window().Warning);
+            await Renew(p);
+            EndedOff(p, "off, then blocked");
+        });
+        await Case($"{code}: a block saved by an older plugin without a record, then {renewal}: it stays off and the window offers the switch", async () => {
+            var p = Paired(automatic: false);
+            p.configuration.SyncBlockedCode = code; p.configuration.SyncBlockedMessage = error;
+            await Renew(p);
+            EndedOff(p, "older block");
+        });
+        await Case($"{code}: on, blocked, blocked again, then {renewal}: the first record is kept and it comes back on", async () => {
+            var p = Paired();
+            p.Rejected(await Failure(403, Answer(code, error)));
+            p.Rejected(await Failure(403, Answer(code == "TRIAL_EXPIRED" ? "ACCOUNT_DISABLED" : "TRIAL_EXPIRED", "Blocked again.")));
+            Check(!p.configuration.AutomaticSync && p.configuration.SyncBlockedAutomaticWasOn, "the second block overwrote the record");
+            await Renew(p);
+            Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "" && !p.configuration.SyncBlockedAutomaticWasOn && p.Window().Warning is null,
+                "the renewal did not turn it back on, or left the record");
+        });
+    }
 }
 await Case("automatic sync the member turned off stays off, and the window says how to turn it on", async () => {
     var p = Paired(automatic: false);

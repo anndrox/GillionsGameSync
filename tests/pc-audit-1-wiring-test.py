@@ -3,7 +3,9 @@ The same file on Stable 1.0.31.25 and Testing 0.0.129.8 (finding 5 is Testing's,
 Source only: no network, game state or build. PcReview123Tests covers the window's line; ItemLinkPollTests runs
 the real link poll for finding 3; testing-distribution-contract-test.py pins the pairing kept until a new code is accepted.
   1. Automatic sync that the plugin turned off for a blocked account (the only place it is turned off, always with the block
-     code) comes back on when Gillions accepts a sync or a new pairing; a saved "off" without the code is shown with a button,
+     code) comes back on when Gillions accepts a sync or a new pairing, but only if it was on at the first block (PC review 12-24
+     finding 2: the block records it; a block an older plugin saved has no record and stays off); a saved "off" without the code
+     is shown with a button,
      and a member's own "off" keeps its documented meaning (docs/privacy.md: recurring collection is off, so the line says that Gil
      changes and venture results aren't recorded).
   2. A pairing attempt changes nothing saved but the cleared code until Gillions accepts it.
@@ -29,14 +31,18 @@ RECORDED = ('Observe("Retainer ventures", now,', 'Observe("Gil ledger", now,', '
 PRESENCE = '        if (!presenceInFlight && now >= nextRetainerPresenceUtc)\n'
 OFF_TEXT = 'public const string AutomaticOff = "Automatic sync is off, so Gil changes and venture results aren\'t recorded. You can still sync manually, or turn it back on.";'
 LEDGER = '        if (disposed || !framework.IsInFrameworkUpdateThread || !clientState.IsLoggedIn || !configuration.AutomaticSync || !HasPairedSession) return false;\n'
-TURNED_OFF = 'configuration.AutomaticSync = false; configuration.SyncBlockedCode = rejection.Code;'
+TURNED_OFF = ('                    if (string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;\n'
+              '                    configuration.AutomaticSync = false; configuration.SyncBlockedCode = rejection.Code;')
 SYNC_BACK_ON = ('                if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {\n'
-                '                    // PC audit 12-24 finding 1: the plugin turned automatic sync off only with the block code (never the member),\n'
-                '                    // so an accepted sync turns it back on with the code.\n'
-                '                    configuration.AutomaticSync = true; configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; RequestConfigurationSave();\n'
+                '                    // PC audit 12-24 finding 1: an accepted sync ends the block; automatic sync comes back on only if the block turned\n'
+                '                    // it off (PC review 12-24 finding 2: a member\'s own "off", or a block an older plugin saved without a record, stays\n'
+                '                    // off, and the window offers the switch).\n'
+                '                    if (configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;\n'
+                '                    configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false; RequestConfigurationSave();\n'
                 '                }\n')
-PAIR_BACK_ON = ('                if (!string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.AutomaticSync = true;\n'
-                '                configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = "";\n')
+PAIR_BACK_ON = ('                if (!string.IsNullOrEmpty(configuration.SyncBlockedCode) && configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;\n'
+                '                configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false;\n')
+RECORD = 'public bool SyncBlockedAutomaticWasOn { get; set; }\n'
 BUTTON = ('PluginWindowModel.AutomaticOff => new("Automatic sync is off.",full,1,"Turn on automatic sync",'
           '() => QueueUiAction(() => { configuration.AutomaticSync = true; RequestConfigurationSave(); }),null),')
 OFF_LINE = 'if (paired && !automatic && string.IsNullOrEmpty(blockedCode)) warnings.Add(AutomaticOff);'
@@ -60,6 +66,9 @@ def check(files):
 
     need(plugin.count('configuration.AutomaticSync = false') == 1 and TURNED_OFF in plugin,
          'A1 the plugin turns automatic sync off in one place, always with the block code')
+    need(plugin.count('configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;') == 1 and plugin.count(RECORD) == 1
+         and plugin.count('configuration.SyncBlockedAutomaticWasOn = false;') == 2 and plugin.count('SyncBlockedAutomaticWasOn') == 6,
+         'R1 the first block records whether automatic sync was on; only an ended block clears the record, and nothing else sets it')
     need(SYNC_BACK_ON in between(plugin, 'failureStage = "final_commit";', 'var notReady = WithheldResources(withheld);'),
          'A2 an accepted sync after a block turns automatic sync back on and clears the code')
     pair = between(plugin, 'private async Task PairAsync() {', '\n    private async Task DisconnectAsync()')
@@ -91,15 +100,22 @@ def main():
         raise SystemExit('PC audit 1 wiring FAILED: ' + '; '.join(failed))
     # label: (file, old, new, the check that must fail)
     mutants = {
-        'a second place turns it off': ('Plugin.cs', 'configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = "";\n                RefreshSessionContext();',
-                                        'configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.AutomaticSync = false;\n                RefreshSessionContext();', 'A1'),
+        'a second place turns it off': ('Plugin.cs', 'configuration.SyncBlockedAutomaticWasOn = false;\n                RefreshSessionContext();',
+                                        'configuration.SyncBlockedAutomaticWasOn = false; configuration.AutomaticSync = false;\n                RefreshSessionContext();', 'A1'),
         'off without the code': ('Plugin.cs', TURNED_OFF, 'configuration.AutomaticSync = false; configuration.SyncBlockedCode = "";', 'A1'),
-        'a sync leaves it off': ('Plugin.cs', '                    configuration.AutomaticSync = true; configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; RequestConfigurationSave();',
-                                 '                    configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; RequestConfigurationSave();', 'A2'),
+        'a sync leaves it off': ('Plugin.cs', '                    if (configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;\n', '', 'A2'),
         'any sync turns it on': ('Plugin.cs', '                if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {\n                    // PC audit',
                                  '                if (true) {\n                    // PC audit', 'A2'),
-        'pairing leaves it off': ('Plugin.cs', '                if (!string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.AutomaticSync = true;\n', '', 'A3'),
-        'pairing undoes a member off': ('Plugin.cs', 'if (!string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.AutomaticSync = true;', 'configuration.AutomaticSync = true;', 'A3'),
+        'pairing leaves it off': ('Plugin.cs', '                if (!string.IsNullOrEmpty(configuration.SyncBlockedCode) && configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;\n', '', 'A3'),
+        'pairing undoes a member off': ('Plugin.cs', 'if (!string.IsNullOrEmpty(configuration.SyncBlockedCode) && configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;', 'configuration.AutomaticSync = true;', 'A3'),
+        'pairing ignores the record': ('Plugin.cs', 'if (!string.IsNullOrEmpty(configuration.SyncBlockedCode) && configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;', 'if (!string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.AutomaticSync = true;', 'A3'),
+        'sync ignores the record': ('Plugin.cs', '                    if (configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;\n', '                    configuration.AutomaticSync = true;\n', 'A2'),
+        'a second block overwrites the record': ('Plugin.cs', '                    if (string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;\n', '                    configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;\n', 'A1'),
+        'block records nothing': ('Plugin.cs', '                    if (string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;\n', '', 'A1'),
+        'record kept after a sync': ('Plugin.cs', 'configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false; RequestConfigurationSave();', 'configuration.SyncBlockedMessage = ""; RequestConfigurationSave();', 'A2'),
+        'record kept after a pairing': ('Plugin.cs', 'configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false;\n                RefreshSessionContext();', 'configuration.SyncBlockedMessage = "";\n                RefreshSessionContext();', 'A3'),
+        'record set somewhere else': ('Plugin.cs', '                configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false;\n', '                configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false; configuration.SyncBlockedAutomaticWasOn = true;\n', 'R1'),
+        'record not saved': ('Plugin.cs', RECORD, 'public bool SyncBlockedAutomaticWasOn { get; private set; }\n', 'R1'),
         'off never shown': ('PluginWindowModel.cs', OFF_LINE, '', 'A4'),
         'off shown during a block': ('PluginWindowModel.cs', '!automatic && string.IsNullOrEmpty(blockedCode)', '!automatic', 'A4'),
         'button does nothing': ('PluginPublicUi.cs', '{ configuration.AutomaticSync = true; RequestConfigurationSave(); }', '{ RequestConfigurationSave(); }', 'A4'),
@@ -124,7 +140,7 @@ def main():
         hit = check(dict(files, **{name: files[name].replace(old, new)}))
         if not any(line.startswith(expect + ' ') for line in hit):
             raise SystemExit(f'PC audit 1 wiring: mutant "{label}" survived {expect} (failed: {hit})')
-    print(f'PC audit 1 wiring PASS: 8 checks; {len(mutants)} mutants caught, each on its named check.')
+    print(f'PC audit 1 wiring PASS: 9 checks; {len(mutants)} mutants caught, each on its named check.')
 
 
 if __name__ == '__main__':
