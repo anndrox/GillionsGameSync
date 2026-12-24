@@ -31,6 +31,15 @@ internal static class PcReview123Tests {
         Check(!Window(busy: false).CanSync, "still queued after the sync ended: Sync now stays off");
         Check(queue.Ready(syncInFlight: false, betweenAreas: false), "after the loading screen the queued press starts");
         queue.Clear(); // what SyncAsync does once the queued sync holds the sync
+        // PC review of f1faae27, finding 7: a press dropped at a logout takes its line with it; any other line stays.
+        foreach (var line in new[] { SyncNowQueue.WaitingForSync, SyncNowQueue.WaitingForLoadingScreen }) {
+            var dropped = new SyncNowQueue(); dropped.Press();
+            Check(dropped.Drop(line) == "" && !dropped.Queued, "finding 7: a dropped press clears its line: " + line);
+        }
+        var notMine = new SyncNowQueue(); notMine.Press();
+        Check(notMine.Drop("Sync completed.") == "Sync completed." && !notMine.Queued, "finding 7: another line stays when the press is dropped");
+        Check(new SyncNowQueue().Drop(SyncNowQueue.WaitingForSync) == SyncNowQueue.WaitingForSync && new SyncNowQueue().Drop(null) == "",
+            "finding 7: with nothing queued the line is not touched (and none stays none)");
         Check(Shown(SyncNowQueue.StartedLine) == "Sync now has started: sending now." && SyncNowQueue.StartedLine != SyncSectionReport.Queued,
             "finding 8: the line changes when the queued sync starts, and the window shows it");
         Check(Window(busy: true).CanSync && !queue.Ready(false, false), "the queued press is used once; Sync now can be pressed again");

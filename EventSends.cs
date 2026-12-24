@@ -135,6 +135,14 @@ internal sealed class SyncNowQueue {
     // The queued sync has really started (it holds the sync), or can never start (logged out, unpaired, shutting down).
     internal void Clear() => Queued = false;
 
+    // PC review of f1faae27, finding 7: a queued press that can never start (logout, session reset) is dropped together with its
+    // window line; any other line stays. Returns the line to keep.
+    internal string Drop(string? message) {
+        var keep = Queued && message is WaitingForSync or WaitingForLoadingScreen ? "" : message ?? "";
+        Queued = false;
+        return keep;
+    }
+
     // The window's line while a press is queued.
     internal static string Line(bool betweenAreas) => betweenAreas ? WaitingForLoadingScreen : WaitingForSync;
 

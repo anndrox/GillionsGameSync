@@ -2497,7 +2497,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         lock (diagnosticsLock) diagnostics.Clear();
         uiState = PluginUiSnapshot.Empty;
         uiRefreshPolicy.Reset();
-        gilLedgerDirty = false; inventoryUploads.Reset(); eventSends.Restart(); syncNowQueue.Clear(); nextGilLedgerUploadUtc = DateTime.MaxValue;
+        gilLedgerDirty = false; inventoryUploads.Reset(); eventSends.Restart(); settingsMessage = syncNowQueue.Drop(settingsMessage); nextGilLedgerUploadUtc = DateTime.MaxValue;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         nextGcMissionsUploadUtc = DateTime.MaxValue;
 #endif
