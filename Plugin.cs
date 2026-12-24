@@ -279,7 +279,8 @@ public sealed partial class Plugin : IDalamudPlugin {
     private const int RetainerReceiptCorrelationSeconds = 5;
     private const int AutomaticFailureRetrySeconds = 10;
     private const int ItemLinkPollIntervalSeconds = 5;
-    private const int UnsupportedItemLinkRetryMinutes = 15;
+    // PC audit 12-24 finding 3: the link poll waits out a refusal from Gillions (WebsitePollRefusal) until Sync now or a returning connection.
+    private bool itemLinkRefusalPause;
     private const int NormalVentureResultCaptureIntervalMilliseconds = 250;
     private const int NormalVentureRosterCaptureIntervalMilliseconds = 30000;
     private const int ActiveVentureRosterCaptureIntervalMilliseconds = 1000;
@@ -450,9 +451,12 @@ public sealed partial class Plugin : IDalamudPlugin {
                 pairingInFlight = true;
                 ownsPairAttempt = true;
                 pairingFailureMessage = "";
-                configuration.PairingRequired = true;
+                // PC audit 12-24 finding 2: a working pairing is kept until Gillions accepts the new code; a wrong or used code, or a
+                // failed connection, leaves it as it was. Nothing read under the old pairing goes out under the new one: every send
+                // carries its pairing's session and token (SyncRequestLifetime.Accepts), and the new pairing's generation resets
+                // the session context below.
                 var pairingCode = configuration.PairingCode; configuration.PairingCode = "";
-                ResetSessionContext(); RefreshSessionContext(); RequestConfigurationSave();
+                RequestConfigurationSave();
                 return requestLifetime.Capture(SyncRequestMode.Pair, activeRetainerCharacterContentId, null, origin, pairingCode);
             });
             using var request = Request("/api/game-sync/enroll", permit, new { version = PluginVersion });
@@ -468,6 +472,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 configuration.SyncPersonalHunts = false; configuration.SyncPersonalSubmarines = false;
 #endif
+                // PC audit 12-24 finding 1: automatic sync that the plugin turned off for a blocked account comes back on.
+                if (!string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.AutomaticSync = true;
                 configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = "";
                 RefreshSessionContext(); pairedClientHydration.PairingSucceeded();
                 presenceFailureCount = 0; nextRetainerPresenceUtc = DateTime.MinValue;
@@ -1019,12 +1025,12 @@ public sealed partial class Plugin : IDalamudPlugin {
 #else
             using var pollResponse = await SendAsync(pollRequest, permit);
 #endif
-            if (pollResponse.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented) {
-                await CommitAsync(permit, _ => BackoffItemLinkPoll(TimeSpan.FromMinutes(UnsupportedItemLinkRetryMinutes)));
-                return;
-            }
-            if (pollResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) {
-                await CommitAsync(permit, _ => BackoffItemLinkPoll(TimeSpan.FromMinutes(5)));
+            // PC audit 12-24 finding 3: only a refusal from Gillions itself pauses links and map flags; a proxy or login page with the
+            // same status is a connection failure (the catch below). Sync now and a returning connection end the pause.
+            if (WebsitePollRefusal.Pauses((int)pollResponse.StatusCode)) {
+                var refusal = await SyncResponsePolicy.ReadFailureAsync(pollResponse, permit.Cancellation);
+                if (WebsitePollRefusal.Pause(refusal) is not { } pause) throw refusal;
+                await CommitAsync(permit, _ => { BackoffItemLinkPoll(pause); itemLinkRefusalPause = true; });
                 return;
             }
             await EnsureSuccessfulResponse(pollResponse, permit.Cancellation);
@@ -2039,7 +2045,9 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (submitted > 0) characterRefusals.Reset();
                 if (submitted > 0) { ordinaryBackoff.Clear(); ordinaryTransportWait = false; SyncSucceeded(SyncCategory.Sections); }
                 if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {
-                    configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; RequestConfigurationSave();
+                    // PC audit 12-24 finding 1: the plugin turned automatic sync off only with the block code (never the member),
+                    // so an accepted sync turns it back on with the code.
+                    configuration.AutomaticSync = true; configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; RequestConfigurationSave();
                 }
                 // Only an upload that was actually accepted proves the character is linked.
                 // A sync that sent nothing proves nothing about an earlier refusal.

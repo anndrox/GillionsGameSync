@@ -109,6 +109,18 @@ public static class SyncResponsePolicy {
     };
 }
 
+// PC audit 12-24 finding 3: the website link poll (item links, Party Finder links, map flags) pauses only when Gillions itself
+// refused it: 15 minutes for an endpoint it doesn't offer (404, 405, 501), 5 for a refused device (401, 403). The same status from a
+// proxy, captive portal or login page is no answer from Gillions; it is a connection failure, shown and retried like one.
+internal static class WebsitePollRefusal {
+    internal static TimeSpan Unsupported => TimeSpan.FromMinutes(15);
+    internal static TimeSpan Refused => TimeSpan.FromMinutes(5);
+    internal static bool Pauses(int status) => status is 404 or 405 or 501 or 401 or 403;
+    // The pause for this answer, or null when it is not one Gillions gave (the caller then treats it as a connection failure).
+    internal static TimeSpan? Pause(GillionsHttpException failure) =>
+        !failure.SiteAnswer ? null : failure.Status is 404 or 405 or 501 ? Unsupported : failure.Status is 401 or 403 ? Refused : null;
+}
+
 public sealed record GilLedgerEvent(string EventId, DateTime OccurredAtUtc, long GilDelta, string Kind, string Confidence, int? ItemId, int? ItemQuantity, string? RetainerId, string? RetainerName, uint? LogMessageId, int[] LogIntegerParameters, string? CharacterName = null, string? CharacterWorld = null);
 public sealed record PendingRetainerSale(string SaleId, DateTime OccurredAtUtc, long Amount, int? ItemId, int ItemQuantity, string? RetainerId, string? RetainerName);
 

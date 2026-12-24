@@ -59,7 +59,7 @@ public sealed partial class Plugin : IDisposable {
     private readonly HttpClient http;
     internal readonly PollHandler Handler = new();
     private static readonly string PluginVersion = "0.0.0.0";
-    private const int UnsupportedItemLinkRetryMinutes = 15;
+    private bool itemLinkRefusalPause;
     private readonly SyncRequestPermit currentPermit = new();
     private SyncRequestPermit CapturePermit(SyncRequestMode mode) => currentPermit;
     private bool PermitIsCurrent(SyncRequestPermit p) => !disposed;
@@ -105,6 +105,13 @@ public sealed partial class Plugin : IDisposable {
     internal void Succeeded(SyncCategory category) => SyncSucceeded(category);
     internal bool ContactLost => contact.Lost;
     internal int ItemLinkFailures => itemLinkBackoff.Failures;
+    // PC audit 12-24 finding 3: whether the link poll may go at now + after, read without taking a turn.
+    internal bool PollDueAt(TimeSpan after) {
+        var field = typeof(WebsiteCommandPollClock).GetField("nextUtc", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        return DateTime.UtcNow.Add(after) >= (DateTime)field.GetValue(websiteItemPoll)!;
+    }
+    internal SyncCategory[] ClearWaits() => ClearTransportWaits();
+    internal bool RefusalPause => itemLinkRefusalPause;
     internal int ProcessorCalls => itemLinkRequestProcessor.Calls;
     // The once-a-second reliability tick (TickReliability) at a later clock: the 60 s behind threshold without waiting.
     internal string? BehindLine(long ahead) => behind.Line(Environment.TickCount64 + ahead, _ => null);

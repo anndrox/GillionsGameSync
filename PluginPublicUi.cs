@@ -513,6 +513,8 @@ public sealed partial class Plugin {
                     _ when full.StartsWith("This Gillions account is disabled",StringComparison.Ordinal) => new("This Gillions account is disabled. Check it on Gillions.",full,2,"Open Gillions",null,UiOrigin),
                     _ when full.StartsWith("Offline storage is full",StringComparison.Ordinal) => new("Offline storage is full. Recording is paused.",full,1,null,null,null),
                     _ when full.StartsWith("Pair this device to continue",StringComparison.Ordinal) => new("Pair this device to continue.",full,1,"Connect to Gillions",() => { pairingRepair=HasPairedSession; publicUi.ShowPairing(); },null),
+                    // PC audit 12-24 finding 1: automatic sync off, with the way to turn it on.
+                    PluginWindowModel.AutomaticOff => new("Automatic sync is off.",full,1,"Turn on automatic sync",() => QueueUiAction(() => { configuration.AutomaticSync = true; RequestConfigurationSave(); }),null),
                     _ when full.StartsWith("Recording resumed after an offline-storage gap",StringComparison.Ordinal) => new("Recording resumed after an offline-storage gap.",full,1,null,null,null),
                     _ => new(full,full,1,null,null,null),
                 });
