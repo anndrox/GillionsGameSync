@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory(prefix='gillions-sighting-mutation-') as temp:
         shutil.copy2(root / name, base / name)
     (base / 'data').mkdir()
     shutil.copy2(root / 'data' / 'hunt-spawn-points-v1.json', base / 'data' / 'hunt-spawn-points-v1.json')
+    shutil.copy2(root / 'data' / 'hunt-spawn-points-wiki-v1.json', base / 'data' / 'hunt-spawn-points-wiki-v1.json')  # read with it (PP 12-24)
     shutil.copy2(root / 'GillionsGameSync.csproj', base / 'GillionsGameSync.csproj')  # FindRoot's marker; not built
     fails, passes = run(tests)
     unexpected = [line for line in fails if not line.startswith(TOLERATED)]

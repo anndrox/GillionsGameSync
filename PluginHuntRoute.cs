@@ -492,12 +492,17 @@ public sealed partial class Plugin {
         }
         HuntSpawnFile? spawns = null;
         using (var stream = typeof(Plugin).Assembly.GetManifestResourceStream(HuntSpawnFile.ResourceName)) {
-            if (stream is not null && stream.Length is > 0 and <= 4 * 1024 * 1024) {
+            if (stream is not null && stream.Length is > 0 and <= HuntSpawnFile.MaximumFileBytes) {
                 var bytes = new byte[stream.Length];
                 stream.ReadExactly(bytes);
                 spawns = HuntSpawnFile.Parse(bytes);
             }
         }
+        // The wiki points: a file of their own beside the DLL (licensed apart); missing or damaged, every other point is used.
+        var main = spawns is null ? "refused" : "read";
+        var wiki = HuntSpawnFile.ReadWiki(pluginInterface.AssemblyLocation.DirectoryName, out var read);
+        spawns = HuntSpawnFile.Join(spawns, wiki, out var joined);
+        log.Information("Hunt spawn points: built-in file {Main}; wiki file {Read}, {Joined}.", main, read, joined);
         return new(new TeleportFares(places, relays), [.. aetherytes], spawns);
     }
 
