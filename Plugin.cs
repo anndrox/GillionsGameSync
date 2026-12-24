@@ -437,13 +437,19 @@ public sealed partial class Plugin : IDalamudPlugin {
             pairingRepair = HasPairedSession;
             publicUi.ShowPairing();
         }
-        else if (arguments.Trim().Equals("sync", StringComparison.OrdinalIgnoreCase)) _ = SyncAsync();
+        // PC audit 12-24 finding 5: the chat command answers in chat with the line the window shows.
+        else if (arguments.Trim().Equals("sync", StringComparison.OrdinalIgnoreCase)) { settingsMessage = ""; _ = SyncFromChatAsync(); }
 #if GILLIONS_TEST_BUILD
         // Testing 0.0.129.5 (Forgejo #1321 item 2, the owner check): where the game shows each stack of an item.
         else if (arguments.TrimStart().StartsWith("where ", StringComparison.OrdinalIgnoreCase)) ItemOrderWhere(arguments.TrimStart()[6..].Trim());
 #endif
         else publicUi.ShowMain();
         settingsVisible = publicUi.Visible;
+    }
+
+    private async Task SyncFromChatAsync() {
+        await SyncAsync();
+        await framework.RunOnFrameworkThread(() => { if (!disposed) chatGui.Print(PublicConnectionPresentation.ChatLine(settingsMessage), "Gillions"); });
     }
 
     private unsafe ulong ReadLocalContentId() {

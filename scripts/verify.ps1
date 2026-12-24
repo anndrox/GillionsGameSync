@@ -35,6 +35,8 @@ python (Join-Path $root 'tests/presence-local-preferences-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Presence local preferences failed.' }
 python (Join-Path $root 'tests/unlock-send-wiring-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Unlock send, queued Sync now and section journal wiring failed.' }
+python (Join-Path $root 'tests/pc-audit-5-chat-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'PC audit 5: /gillionssync sync answers in chat failed.' }
 python (Join-Path $root 'tests/native-fingerprints-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Native fingerprint sets failed.' }
 python (Join-Path $root 'tests/channel-equivalence-test.py')

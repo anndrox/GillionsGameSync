@@ -46,6 +46,22 @@ assert experience.count(sync_result_arm)==1
 experience=experience.replace(sync_result_arm,'')
 # PP 12-22 (the owner's learned book): a Sync now pressed during another sync is queued with a visible line, and its result
 # says when it finished. Exactly these two arms, each reading only SyncSectionReport's fixed shapes.
+# PC review 12-24 findings 2 and 8 and PC audit 12-24 finding 5 (PP 12-24): the queued line names the loading screen it waits for and
+# changes when the sync starts; the refusals of a sync that never started are shown; the chat command answers with the window's line.
+# Exactly these lines, each a fixed text or SyncNowQueue's fixed lines; reversed to the PP 12-22 arm below.
+queue_arms=("        // PC review 12-24 findings 2 and 8: the queued line names a loading screen it waits for, and changes when the sync starts;\n"
+            "        // a Sync now refused by a loading screen says so.\n"
+            "        SyncNowQueue.WaitingForSync or SyncNowQueue.WaitingForLoadingScreen or SyncNowQueue.StartedLine\n"
+            "            or \"Wait for the loading screen to finish, then sync again.\" => value,\n"
+            "        // PC audit 12-24 finding 5: the other two refusals of a sync that never started are shown too.\n"
+            "        \"A sync is already in progress. Please wait.\" or \"Pair and log into a character before syncing.\" => value,\n")
+assert experience.count(queue_arms)==1
+experience=experience.replace(queue_arms,"        SyncSectionReport.Queued => value,\n")
+chat_line=("    // PC audit 12-24 finding 5: /gillionssync sync answers in chat with the line the window shows, or says it didn't finish.\n"
+           "    internal const string ChatFallback = \"Sync now did not complete. Please try again.\";\n"
+           "    internal static string ChatLine(string value) => ActionMessage(value) is { Length: > 0 } shown ? shown : ChatFallback;\n")
+assert experience.count(chat_line)==1
+experience=experience.replace(chat_line,'')
 sync_now_arms=("        // PP 12-22: a Sync now pressed during another sync is queued, and its result says when it finished.\n"
                "        SyncSectionReport.Queued => value,\n"
                "        _ when SyncSectionReport.TryUnstamp(value, out var message)\n"
