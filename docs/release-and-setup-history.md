@@ -1,5 +1,13 @@
 # Gillions Game Sync
 
+## Stable 1.0.31.25 (prepared)
+
+Automatic sync that was stuck off can be turned back on, and it comes back by itself after a trial is renewed. A wrong pairing code no longer disconnects you. Links and map flags from gillions.app pause only for a refusal from Gillions itself. After a character switch, no other character's glamour plates, Shared FATE progress or saddlebag is sent.
+
+Like 1.0.31.24, it is the previous Stable (1.0.31.24) plus a small reviewed set of commits, not a Testing source with the Stable identity. Testing 0.0.129.8 carries the same changes (PC audit of 2026-12-24, findings 1 to 3, and the login load watch).
+
+See the [candidate notes](releases/v1.0.31.25.md).
+
 ## Stable 1.0.31.24 (prepared)
 
 The Hunts flag goes where the target is. It marks the spawn area nearest you, the same one gillions.app shows, it moves when the route moves on, and the stray X 22.6 spawn points in The Dravanian Forelands are gone.
