@@ -22,6 +22,10 @@ if (args.Length == 4 && args[3] == "--wire-baseline") {
     await WireContractPackagedTests.RunAsync(pluginAssembly, fixturePath, baseline: true);
     return;
 }
+if (args.Length == 4 && args[3] == "--block-record-restart") {
+    BlockRecordRestartTests.Run(pluginAssembly, Path.Combine(fixturePath, "block-record-restart"));
+    return;
+}
 if (args.Length == 4 && args[3] == "--desynthesis-check") {
     DesynthesisPackagedTests.Run(pluginAssembly);
     return;
@@ -134,6 +138,7 @@ var serialize = typeof(PluginConfigurations).GetMethod("SerializeConfig", Bindin
 var load = typeof(PluginConfigurations).GetMethod("LoadForType")!.MakeGenericMethod(configurationType);
 var configurations = new PluginConfigurations(fixturePath);
 var product = pluginAssembly.GetName().Name!;
+BlockRecordRestartTests.Run(pluginAssembly, Path.Combine(fixturePath, "block-record-restart"));
 var beastmasterView = pluginAssembly.GetType("GillionsGameSync.BeastmasterLocalView");
 var beastmasterReadiness = pluginAssembly.GetType("GillionsGameSync.BeastmasterReadiness");
 Assert(pluginAssembly.GetType("GillionsGameSync.BeastmasterDiagnostic") is null,
