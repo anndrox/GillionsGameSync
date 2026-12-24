@@ -37,6 +37,9 @@ foreach (var (code, error, warning) in new[] { ("TRIAL_EXPIRED", "Trial expired.
         Check(!p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == code, "the block did not turn automatic sync off with its code");
         Check(p.Window().Warning?.Contains(warning, StringComparison.Ordinal) == true && p.Window().Warning?.Contains(PluginWindowModel.AutomaticOff, StringComparison.Ordinal) == false,
             "the window did not say why (or said the member turned it off): " + p.Window().Warning);
+        // PC review 12-24 (r2): the line says what to do after a renewal.
+        Check(p.Window().Warning?.EndsWith("Check your account on the website. Renewed? Press Sync now.", StringComparison.Ordinal) == true,
+            "the window did not say to press Sync now after a renewal: " + p.Window().Warning);
         p.Accepted(0);
         Check(!p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == code, "a sync that sent nothing cleared the block");
         p.Accepted(1);

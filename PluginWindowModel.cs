@@ -15,12 +15,15 @@ public sealed class PluginUiRefreshPolicy {
 }
 
 public sealed record PluginWindowModel(string Connection, string Status, string? Warning, bool CanSync) {
+    // PC review 12-24 (r2): what to do once a trial is renewed or an account enabled again (the block ends with an accepted sync).
+    public const string RenewedPressSync = "Renewed? Press Sync now.";
     // docs/privacy.md: with it off, recurring collection is off, so Gil changes and venture results aren't recorded; the line says so.
     public const string AutomaticOff = "Automatic sync is off, so Gil changes and venture results aren't recorded. You can still sync manually, or turn it back on.";
     public static PluginWindowModel Create(bool paired, bool needsPairing, bool loggedIn, bool automatic, bool busy, bool storagePaused, bool hadGap, string blockedCode) {
         var warnings = new System.Collections.Generic.List<string>();
-        if (blockedCode == "TRIAL_EXPIRED") warnings.Add("Your Gillions trial has ended. Check your account on the website.");
-        if (blockedCode == "ACCOUNT_DISABLED") warnings.Add("This Gillions account is disabled. Check your account on the website.");
+        // PC review 12-24 (r2): the block ends with the first sync Gillions accepts, so the line says what to do after a renewal.
+        if (blockedCode == "TRIAL_EXPIRED") warnings.Add("Your Gillions trial has ended. Check your account on the website. " + RenewedPressSync);
+        if (blockedCode == "ACCOUNT_DISABLED") warnings.Add("This Gillions account is disabled. Check your account on the website. " + RenewedPressSync);
         if (storagePaused) warnings.Add("Offline storage is full. Saved records are safe, but new event recording is paused. Recording resumes when acknowledged uploads make room; missed events cannot be recovered. Older pairings still count toward the limit.");
         if (needsPairing) warnings.Add("Pair this device to continue. Older local records with unverified ownership stay preserved and inactive. Your website history is unchanged.");
         // PC audit 12-24 finding 1: a saved "off" with no block code was the member's choice (a switch up to 1.0.30), or was left

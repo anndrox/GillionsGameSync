@@ -45,6 +45,9 @@ PAIR_BACK_ON = ('                if (!string.IsNullOrEmpty(configuration.SyncBlo
 RECORD = 'public bool SyncBlockedAutomaticWasOn { get; set; }\n'
 BUTTON = ('PluginWindowModel.AutomaticOff => new("Automatic sync is off.",full,1,"Turn on automatic sync",'
           '() => QueueUiAction(() => { configuration.AutomaticSync = true; RequestConfigurationSave(); }),null),')
+RENEWED = ('_ when full.StartsWith("Your Gillions trial has ended",StringComparison.Ordinal) => new("Your Gillions trial has ended. Check your account on Gillions. "+PluginWindowModel.RenewedPressSync,full,2,',
+           '_ when full.StartsWith("This Gillions account is disabled",StringComparison.Ordinal) => new("This Gillions account is disabled. Check it on Gillions. "+PluginWindowModel.RenewedPressSync,full,2,')
+RENEWED_TEXT = 'public const string RenewedPressSync = "Renewed? Press Sync now.";'
 OFF_LINE = 'if (paired && !automatic && string.IsNullOrEmpty(blockedCode)) warnings.Add(AutomaticOff);'
 PAIR_START = ('                pairingInFlight = true;\n                ownsPairAttempt = true;\n                pairingFailureMessage = "";\n')
 PAIR_SAVE = ('                var pairingCode = configuration.PairingCode; configuration.PairingCode = "";\n'
@@ -69,6 +72,8 @@ def check(files):
     need(plugin.count('configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;') == 1 and plugin.count(RECORD) == 1
          and plugin.count('configuration.SyncBlockedAutomaticWasOn = false;') == 2 and plugin.count('SyncBlockedAutomaticWasOn') == 6,
          'R1 the first block records whether automatic sync was on; only an ended block clears the record, and nothing else sets it')
+    need(all(line in ui for line in RENEWED) and RENEWED_TEXT in model and model.count('" + RenewedPressSync);') == 2,
+         'R2 both block lines, short and full, say "Renewed? Press Sync now."')
     need(SYNC_BACK_ON in between(plugin, 'failureStage = "final_commit";', 'var notReady = WithheldResources(withheld);'),
          'A2 an accepted sync after a block turns automatic sync back on and clears the code')
     pair = between(plugin, 'private async Task PairAsync() {', '\n    private async Task DisconnectAsync()')
@@ -115,6 +120,10 @@ def main():
         'record kept after a sync': ('Plugin.cs', 'configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false; RequestConfigurationSave();', 'configuration.SyncBlockedMessage = ""; RequestConfigurationSave();', 'A2'),
         'record kept after a pairing': ('Plugin.cs', 'configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false;\n                RefreshSessionContext();', 'configuration.SyncBlockedMessage = "";\n                RefreshSessionContext();', 'A3'),
         'record set somewhere else': ('Plugin.cs', '                configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false;\n', '                configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false; configuration.SyncBlockedAutomaticWasOn = true;\n', 'R1'),
+        'short trial line without it': ('PluginPublicUi.cs', 'Check your account on Gillions. "+PluginWindowModel.RenewedPressSync', 'Check your account on Gillions."', 'R2'),
+        'short disabled line without it': ('PluginPublicUi.cs', 'Check it on Gillions. "+PluginWindowModel.RenewedPressSync', 'Check it on Gillions."', 'R2'),
+        'full lines without it': ('PluginWindowModel.cs', 'on the website. " + RenewedPressSync);\n        if (blockedCode == "ACCOUNT_DISABLED")', 'on the website.");\n        if (blockedCode == "ACCOUNT_DISABLED")', 'R2'),
+        'other words': ('PluginWindowModel.cs', RENEWED_TEXT, 'public const string RenewedPressSync = "Sync comes back by itself.";', 'R2'),
         'record not saved': ('Plugin.cs', RECORD, 'public bool SyncBlockedAutomaticWasOn { get; private set; }\n', 'R1'),
         'off never shown': ('PluginWindowModel.cs', OFF_LINE, '', 'A4'),
         'off shown during a block': ('PluginWindowModel.cs', '!automatic && string.IsNullOrEmpty(blockedCode)', '!automatic', 'A4'),
@@ -140,7 +149,7 @@ def main():
         hit = check(dict(files, **{name: files[name].replace(old, new)}))
         if not any(line.startswith(expect + ' ') for line in hit):
             raise SystemExit(f'PC audit 1 wiring: mutant "{label}" survived {expect} (failed: {hit})')
-    print(f'PC audit 1 wiring PASS: 9 checks; {len(mutants)} mutants caught, each on its named check.')
+    print(f'PC audit 1 wiring PASS: 10 checks; {len(mutants)} mutants caught, each on its named check.')
 
 
 if __name__ == '__main__':
