@@ -130,6 +130,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Passive market source boundaries failed.' }
 # non-loopback host, and each tests/live file refuses. One job: the mutation tests share dotnet build folders.
 python (Join-Path $root 'tests/no-live-host-test.py') --jobs 1
 if ($LASTEXITCODE -ne 0) { throw 'A test reached, or would reach, a live host without the opt-in.' }
+python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'PC audit 1 wiring (automatic sync back on, pairing kept, link pause) failed.' }
 
 & (Join-Path $root 'tests/dalamud-manifest-contract-test.ps1')
 # The package fixture replaces existing local ZIPs. The uninstall fixture

@@ -72,6 +72,34 @@ await Case("IL4 an answered poll with nothing behind writes no caughtup line", a
     Check(p.Level(Later) == SyncHealthLevel.Green, "a plain answered poll changed the dot");
 });
 
+// PC audit 12-24 finding 3: only a refusal Gillions itself gave pauses links and map flags; Sync now and a returning connection end it.
+await Case("IL5 a 404, 405, 501, 401 or 403 from a proxy or login page is a connection failure, not a pause", async () => {
+    foreach (var status in new[] { 404, 405, 501, 401, 403 })
+    foreach (var body in new[] { "<html>hotel login</html>", """{"message":"not found"}""", """{"ok":false,"code":"UPSTREAM_UNAVAILABLE","error":"down"}""" }) {
+        using var p = new Plugin();
+        p.Handler.Status = (System.Net.HttpStatusCode)status; p.Handler.Body = body;
+        await p.Poll();
+        Check(p.ItemLinkFailures == 1 && p.ContactLost && !p.RefusalPause, status + " " + body + " was not a connection failure");
+        Check(!p.PollDueAt(TimeSpan.Zero) && p.PollDueAt(TimeSpan.FromMinutes(1)), status + " " + body + " was not on the short connection backoff");
+        Check(p.ClearWaits().Contains(SyncCategory.ItemLink) && p.PollDueAt(TimeSpan.Zero), status + ": a returning connection did not ask again");
+    }
+});
+
+await Case("IL6 a refusal from Gillions pauses links 15 or 5 minutes, and Sync now or a returning connection ends it", async () => {
+    foreach (var (status, minutes) in new[] { (404, 15), (405, 15), (501, 15), (401, 5), (403, 5) }) {
+        using var p = new Plugin();
+        p.Handler.Status = (System.Net.HttpStatusCode)status;
+        p.Handler.Body = status == 404 ? """{"ok":false,"error":"Unknown game-sync endpoint."}""" : """{"ok":false,"code":"DEVICE_REVOKED","error":"Device revoked."}""";
+        await p.Poll();
+        Check(p.RefusalPause && p.ItemLinkFailures == 0 && !p.ContactLost, status + " from Gillions was not a refusal pause");
+        Check(!p.PollDueAt(TimeSpan.FromMinutes(minutes - 1)) && p.PollDueAt(TimeSpan.FromMinutes(minutes) + TimeSpan.FromSeconds(1)), status + ": the pause is not " + minutes + " minutes");
+        Check(p.ClearWaits().Contains(SyncCategory.ItemLink) && p.PollDueAt(TimeSpan.Zero) && !p.RefusalPause, status + ": Sync now did not end the pause");
+        Check(!p.ClearWaits().Contains(SyncCategory.ItemLink), status + ": a second Sync now asked again with no pause");
+        await p.Poll();
+        Check(p.RefusalPause, status + ": a refusal that still holds did not pause again");
+    }
+});
+
 Console.WriteLine(JsonSerializer.Serialize(new { fixtureOnly = true, passed, failed, assertions, results }, new JsonSerializerOptions { WriteIndented = true }));
 Console.WriteLine($"Item-link poll fixtures: {passed}/{passed + failed} passed");
 return failed == 0 ? 0 : 1;
