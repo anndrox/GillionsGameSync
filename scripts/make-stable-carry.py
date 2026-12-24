@@ -1,0 +1,73 @@
+"""Write data/stable-carry/<tag>.json: every line a Stable release added outside its release files (Plugin lane 12-24).
+
+  python -I -B scripts/make-stable-carry.py <tag> <base commit> <release head> <output>
+
+PP 12-24 (Forgejo #1615 item 14): Stable 1.0.31.25 carried fixes that `main` did not have yet. Until a Testing version that has
+them is on `main`, a Stable cut from this source must not lose them, and git history cannot prove it: after the landing, git
+counts the release commits as already on `main`. So this pins contents. tests/stable-carry-test.py checks that every pinned line
+is in its file. The list is made once per Stable from `git diff <base> <release head>`, in the release's own repository.
+
+RELEASE_FILES are the release's own files (version, feed, checksum, notes, history, version checks), which every source has in
+its own form. WAIVED lines are left out with the reason; RENAMED maps a release path to where this source keeps it.
+"""
+import json
+import subprocess
+import sys
+
+RELEASE_FILES = {
+    'data/GillionsGameSync.json', 'docs/CHANGELOG.md', 'docs/release-and-setup-history.md',
+    'tests/public-candidate-contract-test.py', 'tests/stable-readiness-contract-test.ps1',
+}
+RELEASE_PREFIXES = ('data/releases/', 'docs/releases/')
+# 1.0.31.25 (PP 12-24): each with why its lines are not pinned.
+WAIVED = {
+    'GillionsGameSync.csproj': ('<Version>', 'each channel keeps its own version number'),
+    'tests/GillionsGameSync.HuntRouteTests/Program.cs': (None, "9c3d60d's clock-proof route cases; Testing has the same fix in its own "
+                                                               'form (77b29fd, #122: an ample planner budget, the shipped 50 ms in its own case)'),
+    'tests/hunt-sighting-mutation-test.py': ('TOLERATED = ', "9c3d60d's empty tolerance list; Testing's copy tolerates nothing (no such list)"),
+}
+RENAMED = {'tests/hunt-sighting-mutation-test.py': 'tests/hunt-cheapest-first-mutation-test.py'}
+
+
+def git(*args):
+    return subprocess.run(['git', *args], capture_output=True, check=True).stdout.decode('utf-8')
+
+
+def main():
+    if len(sys.argv) != 5:
+        raise SystemExit('usage: make-stable-carry.py <tag> <base> <release head> <output>')
+    tag, base, head, output = sys.argv[1:]
+    files, waived = {}, {}
+    for path in git('diff', '--name-only', base, head).split():
+        if path in RELEASE_FILES or path.startswith(RELEASE_PREFIXES):
+            continue
+        added = []
+        for line in git('diff', '-U0', base, head, '--', path).splitlines():
+            if line.startswith('+') and not line.startswith('+++'):
+                text = line[1:]
+                if text.strip() and text not in added:
+                    added.append(text)
+        rule = WAIVED.get(path)
+        if rule:
+            prefix, reason = rule
+            skip = [t for t in added if prefix is None or t.strip().startswith(prefix)]
+            if not skip:
+                raise SystemExit(f'STOP waiver for {path} matches no added line')
+            waived[path] = {'reason': reason, 'lines': len(skip)}
+            added = [t for t in added if t not in skip]
+        if added:
+            files[RENAMED.get(path, path)] = added
+    document = {
+        'release': tag, 'base': git('rev-parse', base).strip(), 'releaseHead': git('rev-parse', head).strip(),
+        'meaning': 'Every line this Stable added outside its release files. tests/stable-carry-test.py fails a source that lacks one.',
+        'licenseFiles': ['THIRD-PARTY-NOTICES.txt', 'HUNT-POINTS-WIKI-LICENSE.txt'],
+        'files': files, 'waived': waived,
+    }
+    with open(output, 'w', encoding='utf-8', newline='\n') as out:
+        json.dump(document, out, ensure_ascii=True, indent=1)
+        out.write('\n')
+    print(f'{tag}: {sum(len(v) for v in files.values())} lines in {len(files)} files; waived {len(waived)} files')
+
+
+if __name__ == '__main__':
+    main()

@@ -34,6 +34,14 @@ if (-not [Uri]::TryCreate($PublicBaseUrl, [UriKind]::Absolute, [ref]$parsedOrigi
 if ($Channel -eq 'testing' -and $PublicBaseUrl -cne 'https://test.gillions.app') {
   throw 'Testing packages must use the established exact HTTPS TEST default.'
 }
+# PP 12-24 (Forgejo #1615 item 14): a Stable package needs every fix of the last Stable and its license files in this source,
+# by contents (tests/stable-carry-test.py; git history cannot prove it after a landing). Windows has python, claude-vm python3.
+if ($Channel -eq 'stable') {
+  $python = @(Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if (-not $python.Count) { throw 'A Stable package checks the last Stable fixes with Python, and no python or python3 was found.' }
+  & $python[0].Source -I -B (Join-Path $root 'tests/stable-carry-test.py')
+  if ($LASTEXITCODE -ne 0) { throw 'This source lacks a fix or a license file of the last Stable (tests/stable-carry-test.py).' }
+}
 $allowedRepositories = @('/anndrox/GillionsGameSync')
 if ($Channel -eq 'testing') { $allowedRepositories += '/anndrox/GillionsGameSync-Testing' }
 $parsedRepository = $null

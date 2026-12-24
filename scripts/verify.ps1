@@ -144,6 +144,9 @@ python (Join-Path $root 'tests/no-live-host-test.py') --jobs 1
 if ($LASTEXITCODE -ne 0) { throw 'A test reached, or would reach, a live host without the opt-in.' }
 python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'PC audit 1 wiring (automatic sync back on, pairing kept, link pause) failed.' }
+# PP 12-24 (#1615 item 14): every fix and license file of the last Stable is still here, by contents, with its firing cases.
+python (Join-Path $root 'tests/stable-carry-test.py') --self-test
+if ($LASTEXITCODE -ne 0) { throw 'A fix or a license file of the last Stable is missing (stable carry).' }
 
 & (Join-Path $root 'tests/dalamud-manifest-contract-test.ps1')
 # The package fixture replaces existing local ZIPs. The uninstall fixture
