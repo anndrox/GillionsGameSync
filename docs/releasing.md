@@ -184,6 +184,15 @@ A Stable release branch normally starts from the Testing source on `main`, so it
 3. Replace step 7's tree check with two checks: the tag's tree equals the release head's tree, and the landing commit's diff from `main` equals the release commit's diff, line for line.
 4. The landing commit is a new head: it needs its own review and its own publication approval. Open it as its own PR into `main` and merge it with a merge commit right after publishing, because the Stable feed is read from `main` and players get the release only when it lands. The release PR then shows as merged.
 
+**The exception: Stable 1.0.31.25 (Partner ruling, 2026-12-24).** 1.0.31.25 was e2aea531 (v1.0.31.24) plus fixes that `main` did not carry yet, so the premise above failed. It landed anyway (#127), because a landing changes only the release files and every other file keeps `main`'s code. The fixes reached the Testing source as ordinary commits in Testing 0.0.129.8, and the 0.0.129.8 PR lists each commit of e2aea531..aa22ab98 with where it is. When a landing goes ahead before `main` has the fixes:
+
+- Say so in the landing PR and its kit, and list every release commit with where its change goes on the Testing source. Nothing may be fixed in Stable and missing in Testing.
+- Bring the fixes into Testing with `git cherry-pick -x`, or by hand, **never by merging the release branch**. After the landing, the release head is a parent of `main`, so git counts every release commit as already on `main`. A merge of the release branch then brings nothing, without a warning, and a branch that merged it earlier loses the fixes when it meets the new `main`.
+- Prove it by contents, not by history. After merging the new `main` into the Testing branch, every file the release changed holds the release's lines, except where the PR says why.
+- Until that Testing version is on `main`, no Stable is cut from `main`. An urgent Stable starts from the last Stable tag.
+- After the landing, run the public check with the release's own copy of `scripts/verify-public-stable-release.ps1` from its tag, pinned by sha256. `main`'s copy may expect another package. Also check that `main`'s Testing feed (`data/GillionsGameSyncTesting.json`) is byte for byte what it was before.
+
+
 
 Never replace an artifact under an existing version or publish a testing artifact as stable. `DownloadLinkTesting` in the stable entry intentionally equals the stable release URL. The entry does not expose `TestingAssemblyVersion` or `TestingDalamudApiLevel`, so Dalamud cannot select that field as a testing build. Gillions testing uses the distinct `GillionsGameSyncTest` identity and testing feed; it is not published through stable GitHub Releases.
 
