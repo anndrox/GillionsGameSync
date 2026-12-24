@@ -103,7 +103,7 @@ internal static class LoginLoadWatchTests {
         relogOther.Observe(0, false, PlatesA, 40);
         relogOther.Observe(A, false, PlatesA, 50);
         relogOther.Observe(A, false, PlatesA, 60);
-        Check(!relogOther.Fresh(PlatesA), "back to A after B: A's earlier set is not reused (B came in between)");
+        Check(relogOther.Fresh(PlatesA), "back to A after B, who never opened them: A's own set counts again at once (PC finding 5)");
         var relogStale = new LoginLoadWatch();
         relogStale.Observe(A, false, PlatesA, 0);
         relogStale.Observe(A, false, PlatesA, 10);
@@ -219,35 +219,17 @@ internal static class LoginLoadWatchTests {
         Check(new LoginLoadWatch().State == "not observed" && off.State == "logged out", "state words before observing and while logged out");
         Check(fates.State == "signal=off, rose=yes, data=present, previous character's=no, fresh=yes", $"state line: {fates.State}");
 
-        // Saddlebags (PP 12-24): only the previous character's contents are held back, until they change once.
-        const ulong BagA = 0x5A, BagB = 0x5B, Empty = 0x50;
-        var bags = new CarriedCharacterGuard();
-        Check(bags.Accept(A, "SaddleBag1", BagA, false), "A: the first character's saddlebag is taken (nothing to compare)");
-        Check(!bags.Accept(0, "SaddleBag1", BagA, false) && !bags.Accept(0, "SaddleBag3", BagA, true), "no character: never taken, and nothing changes");
-        Check(!bags.Accept(B, "SaddleBag1", BagA, false) && bags.Holding && bags.State == "held: SaddleBag1", "A to B with IsLoaded on: A's saddlebag is not B's");
-        Check(!bags.Accept(B, "SaddleBag1", BagA, false), "B: still held while it is A's");
-        Check(bags.Accept(B, "PremiumSaddleBag1", BagA, false), "B: a container A was never seen with is taken");
-        Check(bags.Accept(B, "SaddleBag1", BagB, false) && !bags.Holding, "B opens the saddlebag: B's own contents are taken");
-        Check(bags.Accept(B, "SaddleBag1", BagA, false), "B: once it differed, any later read is B's");
-        Check(!bags.Accept(A, "SaddleBag1", BagA, false), "B to A: B's last saddlebag in memory is not A's");
-        Check(bags.Accept(A, "SaddleBag1", BagB, false), "A: A's own contents after the change are taken");
-        var third = new CarriedCharacterGuard();
-        third.Accept(A, "SaddleBag1", BagA, false);
-        third.Accept(B, "SaddleBag1", BagA, false);
-        Check(third.Accept(0x3333, "SaddleBag2", BagB, false) && !third.Holding, "a third character starts with nothing held");
-        var emptyBags = new CarriedCharacterGuard();
-        emptyBags.Accept(A, "SaddleBag2", Empty, true);
-        Check(emptyBags.Accept(B, "SaddleBag2", Empty, true), "an empty saddlebag is never held");
-        var relogBags = new CarriedCharacterGuard();
-        relogBags.Accept(A, "SaddleBag1", BagA, false);
-        relogBags.Accept(0, "SaddleBag1", BagA, false);
-        Check(relogBags.Accept(A, "SaddleBag1", BagA, false) && !relogBags.Holding, "relog to the same character: nothing held");
+        // Saddlebags (PC finding 1): each container has a watch like the plates; the saddlebag window is the signal. A bag that
+        // equals this character's own stored copy is taken too (nothing new for Gillions).
+        const ulong BagA = 0x5A, BagB = 0x5B;
         InventoryRow Row(uint item, int nq, int hq) => new(item, nq, hq, 0, "SaddleBag1", InventoryObservationPolicy.NativeSource);
-        Check(CarriedCharacterGuard.Key([Row(1, 2, 0)]) != CarriedCharacterGuard.Key([Row(1, 3, 0)])
-              && CarriedCharacterGuard.Key([Row(1, 2, 0)]) != CarriedCharacterGuard.Key([Row(1, 0, 2)])
-              && CarriedCharacterGuard.Key([Row(1, 2, 0)]) != CarriedCharacterGuard.Key([Row(1, 2, 1)])
-              && CarriedCharacterGuard.Key([Row(1, 1, 0), Row(2, 1, 0)]) != CarriedCharacterGuard.Key([Row(2, 1, 0), Row(1, 1, 0)])
-              && CarriedCharacterGuard.Key([Row(1, 2, 0)]) != CarriedCharacterGuard.Key([Row(2, 2, 0)]), "the key covers item, quantity, HQ and order");
+        var ownStore = new InventoryContainerObservation { Items = [new() { ItemId = 1, Quantity = 2 }, new() { ItemId = 3, HqQuantity = 1 }] };
+        Check(NativeLoginLoads.SameAsStored([Row(1, 2, 0), Row(3, 0, 1)], ownStore), "the rows equal the stored copy");
+        Check(!NativeLoginLoads.SameAsStored([Row(3, 0, 1), Row(1, 2, 0)], ownStore) && !NativeLoginLoads.SameAsStored([Row(1, 2, 0)], ownStore)
+              && !NativeLoginLoads.SameAsStored([Row(1, 3, 0), Row(3, 0, 1)], ownStore) && !NativeLoginLoads.SameAsStored([Row(1, 2, 0), Row(3, 1, 0)], ownStore)
+              && !NativeLoginLoads.SameAsStored([Row(1, 2, 0), Row(4, 0, 1)], ownStore) && !NativeLoginLoads.SameAsStored([], null)
+              && !NativeLoginLoads.SameAsStored([Row(1, 2, 0), Row(3, 0, 1)], null), "order, count, quantity, HQ and item all count; no store, no match");
+        Check(NativeLoginLoads.SameAsStored([], new InventoryContainerObservation()), "an empty bag equals an empty stored copy");
         // A held saddlebag is read as not loaded: the store keeps B's own copy and nothing of A's is sent; B's first real load
         // replaces the carried copy of that container as a whole (what is already stored wrong for someone).
         var store = new Dictionary<string, InventoryContainerObservation>(StringComparer.Ordinal) {
@@ -286,7 +268,7 @@ internal static class LoginLoadWatchTests {
         var plates = SyncSectionReport.Build(sections, new HashSet<string>(), [NativeLoginLoads.Withheld("glamour_plates")], none, now, lastSent);
         Check(SyncSectionReport.Message(plates, anySent: false) == "Open your glamour plates once after logging in to update them.", "plates only: the PP's sentence");
         var fateOnly = SyncSectionReport.Build(sections, new HashSet<string>(), [NativeLoginLoads.Withheld("shared_fates")], none, now, lastSent);
-        Check(SyncSectionReport.Message(fateOnly, anySent: false) == "Open the Shared FATE window once after logging in to update it.", "Shared FATEs only: the PP's sentence");
+        Check(SyncSectionReport.Message(fateOnly, anySent: false) == "Open the Shared FATE window and each of its tabs once after logging in to update it.", "Shared FATEs only: the PP's sentence");
         Check(SyncSectionReport.IsMessage(SyncSectionReport.Message(plates, false)) && SyncSectionReport.IsMessage(SyncSectionReport.Message(fateOnly, false)), "each alone is shown");
         var plain = SyncSectionReport.Build(sections, new HashSet<string> { "currencies" }, ["glamour_plates:NotLoaded", "shared_fates:NotLoaded"], none, now, lastSent);
         Check(plain.All(s => !s.LoginLoad) && SyncSectionReport.Message(plain, anySent: true) == "Sync completed.", "an ordinary not-loaded skip asks nothing, as before");
@@ -295,19 +277,130 @@ internal static class LoginLoadWatchTests {
         Check(titlesMessage == SyncSectionReport.AchievementsStep + " " + SyncSectionReport.PlatesStep && SyncSectionReport.IsMessage(titlesMessage), $"after the Achievements step: {titlesMessage}");
         Check(!SyncSectionReport.IsMessage(SyncSectionReport.SharedFatesStep + " " + SyncSectionReport.PlatesStep), "the window keeps the fixed order");
         var names = NativeLoginLoads.Flags().Select(flag => flag.Name).ToArray();
-        Check(names.SequenceEqual(["plates_previous_character", "plates_fresh", "fates_previous_character", "fates_fresh", "saddlebags_held"]), "the watch's login flag names");
+        Check(names.SequenceEqual(["plates_previous_character", "plates_fresh", "fate_tab1_previous_character", "fate_tab1_fresh", "fate_tab2_previous_character",
+            "fate_tab2_fresh", "fate_tab3_previous_character", "fate_tab3_fresh", "saddlebag1_previous_character", "saddlebag2_previous_character",
+            "premiumsaddlebag1_previous_character", "premiumsaddlebag2_previous_character", "saddlebags_held"]), "the watch's login flag names: " + string.Join(", ", names));
+        Check(names.All(Journal.LoginFlagNames.Contains), "every watch flag is a name the sync log writes");
+        var changeNames = NativeLoginLoads.FateChangeFlags([true, false, true], [1, null, 3]);
+        Check(changeNames.SequenceEqual([("fate_tab1_changed", true), ("fate_tab1_filled", true), ("fate_tab2_changed", false), ("fate_tab2_filled", false),
+            ("fate_tab3_changed", true), ("fate_tab3_filled", true)]) && changeNames.All(flag => Journal.LoginFlagNames.Contains(flag.Name)),
+            "the first FATE change says which tabs changed together and which have data");
         Check(!new LoginLoadWatch().HoldsPrevious && !off.HoldsPrevious, "never observed or logged out: not the previous character's");
-        // The shared watches' values (only this test drives them): plates fresh for A, Shared FATEs holding A's tabs for B, a saddlebag held.
+        // The shared watches' values (only this test drives them): plates fresh for A, tab 1 holding A's tab for B, a saddlebag held.
         NativeLoginLoads.Plates.Observe(A, false, null, 0);
         NativeLoginLoads.Plates.Observe(A, false, PlatesA, 10);
-        NativeLoginLoads.SharedFates.Observe(A, false, TabsA, 0);
-        NativeLoginLoads.SharedFates.Observe(B, false, TabsA, 10);
-        NativeLoginLoads.SharedFates.Observe(B, false, TabsA, 20);
-        NativeLoginLoads.Saddlebags.Accept(A, "SaddleBag1", BagA, false);
-        NativeLoginLoads.Saddlebags.Accept(B, "SaddleBag1", BagA, false);
-        Check(NativeLoginLoads.Flags().SequenceEqual([("plates_previous_character", false), ("plates_fresh", true), ("fates_previous_character", true), ("fates_fresh", false), ("saddlebags_held", true)]),
-            "the watch's login flag values: " + string.Join(", ", NativeLoginLoads.Flags()));
+        NativeLoginLoads.FateTabWatches[0].Observe(A, false, 0xF1, 0);
+        NativeLoginLoads.FateTabWatches[0].Observe(B, false, 0xF1, 10);
+        NativeLoginLoads.FateTabWatches[0].Observe(B, false, 0xF1, 20);
+        NativeLoginLoads.SaddlebagWatches[1].Observe(A, false, BagA, 0);
+        NativeLoginLoads.SaddlebagWatches[1].Observe(B, false, BagA, 10);
+        NativeLoginLoads.SaddlebagWatches[1].Observe(B, false, BagA, 20);
+        Check(!NativeLoginLoads.AcceptSaddlebag("SaddleBag2", BagA, [Row(9, 1, 0)], null) && NativeLoginLoads.SaddlebagsHeld, "B: A's bag is held back");
+        var flagValues = NativeLoginLoads.Flags().ToDictionary(flag => flag.Name, flag => flag.On);
+        Check(!flagValues["plates_previous_character"] && flagValues["plates_fresh"] && flagValues["fate_tab1_previous_character"] && !flagValues["fate_tab1_fresh"]
+              && !flagValues["fate_tab2_previous_character"] && flagValues["saddlebag2_previous_character"] && !flagValues["saddlebag1_previous_character"]
+              && flagValues["saddlebags_held"], "the watch's login flag values: " + string.Join(", ", NativeLoginLoads.Flags()));
+        Check(NativeLoginLoads.AcceptSaddlebag("SaddleBag2", BagA, [Row(9, 1, 0)], new() { Items = [new() { ItemId = 9, Quantity = 1 }] }) && !NativeLoginLoads.SaddlebagsHeld,
+            "B: the same bag equal to B's own stored copy is taken, and nothing is held");
         Check(NativeLoginLoads.Describe().StartsWith("Login load watch: glamour plates ", StringComparison.Ordinal) && NativeLoginLoads.Describe().Contains("; saddlebags "), "the diagnostic line");
+        PcReviewCases(Check, settle, BagB);
         Console.WriteLine($"Login load watch: {checks} checks passed.");
+    }
+
+    // The PC's review of f1faae27 (12-24), findings 1-5, and the single-character reload the PP asked for. Each case failed on
+    // f1faae27 (scratch/plugin-01298-login-cases-before-*/login-cases-before.txt) and must hold here.
+    private static void PcReviewCases(Action<bool, string> Check, long settle, ulong BagB) {
+        const ulong KA = 0xA1, KB = 0xB1;
+        // F2, relog: A, B, B again; A's plates still in memory. B opens the window, the answer is slow: never B's.
+        var relog = new LoginLoadWatch();
+        relog.Observe(A, false, null, 0); relog.Observe(A, false, KA, 10);
+        relog.Observe(0, false, KA, 20); relog.Observe(B, false, KA, 30); relog.Observe(B, false, KA, 40);
+        relog.Observe(0, false, KA, 50); relog.Observe(B, false, KA, 60);
+        relog.Observe(B, true, KA, 100);
+        for (var t = 200L; t <= 100 + 3 * settle; t += 700) relog.Observe(B, true, KA, t);
+        Check(!relog.Fresh(KA) && relog.HoldsPrevious, "F2 relog: A's plates never count for B after B's relog, however long the window is open");
+        relog.Observe(B, false, null, 40000); relog.Observe(B, false, KA, 40010);
+        Check(!relog.Fresh(KA), "F2 relog: A's plates gone and back never count for B");
+        relog.Observe(B, true, KB, 40100);
+        Check(relog.Fresh(KB), "F2 relog: B's own plates count once they replace A's");
+        // F2, reload on B after a switch: A is in this PC's settings; A's plates in memory; slow answer: never B's.
+        var reload = new LoginLoadWatch { OtherKnownOnThisPc = id => id == B };
+        reload.Observe(B, false, KA, 0); reload.Observe(B, true, KA, 100);
+        for (var t = 200L; t <= 100 + 3 * settle; t += 700) reload.Observe(B, true, KA, t);
+        Check(!reload.Fresh(KA), "F2 reload: with another character known on this PC, data of unknown owner never counts by time");
+        reload.Observe(B, true, KB, 40000);
+        Check(reload.Fresh(KB), "F2 reload: B's own answer after the opening counts");
+        // The single-character reload (PP 12-24): nobody else known; opening is enough, without the contents changing.
+        var single = new LoginLoadWatch { OtherKnownOnThisPc = _ => false };
+        single.Observe(A, false, KA, 0); single.Observe(A, true, KA, 100); single.Observe(A, false, KA, 300);
+        single.Observe(A, false, KA, 100 + settle - 1);
+        Check(!single.Fresh(KA), "one character, reload: not before the settle time");
+        single.Observe(A, false, KA, 100 + settle);
+        Check(single.Fresh(KA), "one character, reload: opened once (closed again), the same contents count after the settle time");
+        // F3: one watch per tab; B's first tab loading never makes A's other two count.
+        var tabs = new[] { new LoginLoadWatch(), new LoginLoadWatch(), new LoginLoadWatch() };
+        void Tabs(ulong who, bool shown, ulong? t1, ulong? t2, ulong? t3, long at) {
+            tabs[0].Observe(who, shown, t1, at); tabs[1].Observe(who, shown, t2, at); tabs[2].Observe(who, shown, t3, at);
+        }
+        Tabs(A, false, null, null, null, 0); Tabs(A, false, 1, 2, 3, 10);
+        Tabs(0, false, 1, 2, 3, 20); Tabs(B, false, 1, 2, 3, 30); Tabs(B, true, 1, 2, 3, 40); Tabs(B, true, 9, 2, 3, 50);
+        Check(tabs[0].Fresh(9) && !tabs[1].Fresh(2) && !tabs[2].Fresh(3), "F3: B's first tab counts, A's other two do not");
+        Check(!SharedFates(tabs, [9, 2, 3]), "F3: the set is not sent while two tabs are A's");
+        Tabs(B, true, 9, 8, 7, 60);
+        Check(SharedFates(tabs, [9, 8, 7]), "F3: once every tab is B's, the set counts");
+        Check(!SharedFates(tabs, [null, null, null]), "F3: no tab with data: nothing counts");
+        // F4: A's plates arrive after A's logout, then gone and back during B's login: A's, never B's.
+        var late = new LoginLoadWatch();
+        late.Observe(A, false, null, 0); late.Observe(0, false, null, 10); late.Observe(0, false, KA, 20);
+        late.Observe(B, false, KA, 30); late.Observe(B, false, null, 40); late.Observe(B, false, KA, 50);
+        Check(!late.Fresh(KA), "F4: plates that arrived after A's logout are A's, never B's");
+        late.Observe(0, false, KA, 60); late.Observe(A, false, KA, 70); late.Observe(A, true, KA, 80); late.Observe(A, true, KA, 80 + settle);
+        Check(late.Fresh(KA), "F4: back on A, A's late answer counts once A opens the window (the settle time)");
+        // F5: A (plates loaded), B without opening, A again: A's own plates count at once.
+        var back = new LoginLoadWatch();
+        back.Observe(A, false, null, 0); back.Observe(A, false, KA, 10);
+        back.Observe(0, false, KA, 20); back.Observe(B, false, KA, 30); back.Observe(B, false, KA, 40);
+        back.Observe(0, false, KA, 50); back.Observe(A, false, KA, 60); back.Observe(A, false, KA, 70);
+        Check(back.Fresh(KA), "F5: A's own plates count again at once");
+        // F5 where A never had them counted (a reload on A, then B, then A): opening is enough, as with one character.
+        var backReload = new LoginLoadWatch { OtherKnownOnThisPc = _ => true };
+        backReload.Observe(A, false, KA, 0); backReload.Observe(0, false, KA, 10); backReload.Observe(B, false, KA, 20); backReload.Observe(B, false, KA, 30);
+        Check(!backReload.Fresh(KA), "F5 fixture: B never takes them");
+        backReload.Observe(0, false, KA, 40); backReload.Observe(A, false, KA, 50); backReload.Observe(A, true, KA, 60);
+        backReload.Observe(A, true, KA, 60 + settle - 1);
+        Check(!backReload.Fresh(KA), "F5: A opens them: not before the settle time");
+        backReload.Observe(A, true, KA, 60 + settle);
+        Check(backReload.Fresh(KA), "F5: A opens them: what A left in memory counts for A after the settle time");
+        // F1: saddlebags. A's bag changed after its last read, never read, or a reload on B: none counts for B.
+        var bag = new LoginLoadWatch();
+        bag.Observe(A, false, null, 0); bag.Observe(A, true, 0x51, 10); bag.Observe(A, true, 0x52, 20); // A changes the bag
+        bag.Observe(0, false, 0x52, 30); bag.Observe(B, false, 0x52, 40); bag.Observe(B, true, 0x52, 50);
+        for (var t = 100L; t <= 50 + 3 * settle; t += 700) bag.Observe(B, true, 0x52, t);
+        Check(!bag.Fresh(0x52) && !NativeLoginLoads.SameAsStored([new InventoryRow(5, 1, 0, 0, "SaddleBag1", InventoryObservationPolicy.NativeSource)], null),
+            "F1: A's bag, changed after any read, never counts for B");
+        var bagReload = new LoginLoadWatch { OtherKnownOnThisPc = _ => true };
+        bagReload.Observe(B, false, 0x52, 0); bagReload.Observe(B, true, 0x52, 10);
+        for (var t = 100L; t <= 10 + 3 * settle; t += 700) bagReload.Observe(B, true, 0x52, t);
+        Check(!bagReload.Fresh(0x52), "F1: after a reload on B (A known on this PC), the bag in memory never counts by time");
+        bagReload.Observe(B, true, BagB, 40000);
+        Check(bagReload.Fresh(BagB), "F1: B's own bag after B opens the saddlebag counts");
+        var bagSingle = new LoginLoadWatch { OtherKnownOnThisPc = _ => false };
+        bagSingle.Observe(A, false, 0x51, 0); bagSingle.Observe(A, true, 0x51, 10); bagSingle.Observe(A, true, 0x51, 10 + settle);
+        Check(bagSingle.Fresh(0x51), "one character, reload: opening the saddlebag is enough, without the contents changing");
+        var bagLoad = new LoginLoadWatch();
+        bagLoad.Observe(B, false, null, 0); bagLoad.Observe(B, true, 0x53, 10);
+        Check(bagLoad.Fresh(0x53), "a saddlebag loaded in this login (not loaded, then loaded) counts");
+        // Bounds: a forgotten owner never counts by time where another character is known.
+        var bounded = new LoginLoadWatch { OtherKnownOnThisPc = _ => true };
+        bounded.Observe(A, false, null, 0);
+        for (var i = 0UL; i <= LoginLoadWatch.KeysMax; i++) { bounded.Observe(A, false, 0x1000 + i, 10); bounded.Observe(A, false, null, 11); }
+        bounded.Observe(A, false, 0x1000, 12); bounded.Observe(0, false, 0x1000, 13); bounded.Observe(B, false, 0x1000, 14); bounded.Observe(B, true, 0x1000, 15);
+        bounded.Observe(B, true, 0x1000, 15 + 2 * settle);
+        Check(!bounded.Fresh(0x1000), "past the key bound: A's data never counts for B");
+    }
+
+    private static bool SharedFates(LoginLoadWatch[] tabs, ulong?[] keys) {
+        for (var i = 0; i < tabs.Length; i++) NativeLoginLoads.FateTabWatches[i] = tabs[i];
+        return NativeLoginLoads.SharedFatesFresh(keys);
     }
 }

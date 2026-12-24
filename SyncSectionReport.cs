@@ -175,7 +175,8 @@ internal static class SyncSectionReport {
     internal const string TitlesStep = "Open Character > Profile > Acquired Titles once, then sync.";
     // PP 12-24 (PC audit 3): what the player does for a section the login load watch holds back.
     internal const string PlatesStep = "Open your glamour plates once after logging in to update them.";
-    internal const string SharedFatesStep = "Open the Shared FATE window once after logging in to update it.";
+    // PC review of f1faae27, finding 3: each tab counts on its own, so the step names the tabs.
+    internal const string SharedFatesStep = "Open the Shared FATE window and each of its tabs once after logging in to update it.";
 
     private static bool WaitsForTitlesWindow(SyncSectionList list) => list.Key == "titleIds" && list.Source == "TitleList";
 

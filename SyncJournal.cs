@@ -81,7 +81,7 @@ internal sealed record JournalSection(string Resource, string Reason, string[] L
     internal int Repeats { get; init; }
 }
 // Testing 0.0.129.8 (PP 12-24, PC audit 3): which loaded flags of game memory with no owner are on at a character's first frame,
-// and what the login load watch and the saddlebag guard see. Fixed flag names only (LoginFlagNames), never an id, item or name.
+// and what the login load watches see (plates, each Shared FATE tab, each saddlebag container). Fixed flag names only (LoginFlagNames), never an id, item or name.
 internal sealed record JournalLoginFlags(string[] On, string[] Off) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
@@ -153,7 +153,11 @@ internal static class Journal {
     internal static readonly System.Collections.Generic.HashSet<string> LoginFlagNames = new(StringComparer.Ordinal) {
         "saddlebag1", "saddlebag2", "premiumsaddlebag1", "premiumsaddlebag2", "retainerpage1", "retainers_ready", "retainer_selected",
         "dresser_requested", "dresser_loaded", "plates_requested", "plates_loaded", "armoire_loaded", "achievements_loaded", "titles_loaded",
-        "fate_tabs_filled", "plates_previous_character", "plates_fresh", "fates_previous_character", "fates_fresh", "saddlebags_held",
+        "fate_tabs_filled", "plates_previous_character", "plates_fresh", "saddlebags_held",
+        // PC review of f1faae27: per FATE tab and per saddlebag container, and at a login's first Shared FATE change.
+        "fate_tab1_previous_character", "fate_tab1_fresh", "fate_tab2_previous_character", "fate_tab2_fresh", "fate_tab3_previous_character", "fate_tab3_fresh",
+        "saddlebag1_previous_character", "saddlebag2_previous_character", "premiumsaddlebag1_previous_character", "premiumsaddlebag2_previous_character",
+        "fate_tab1_changed", "fate_tab1_filled", "fate_tab2_changed", "fate_tab2_filled", "fate_tab3_changed", "fate_tab3_filled",
     };
     internal static string SafeLocationName(string? name) => name is not null && LocationNamePattern.IsMatch(name) ? name : "other";
     // The three location lists of an inventory payload (top-level observedLocations, carriedLocations, unobservedLocations);

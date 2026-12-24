@@ -206,6 +206,15 @@ public sealed partial class Plugin : IDalamudPlugin {
     private readonly object diagnosticsLock = new();
     // Testing 0.0.129.8 (PP 12-24): the character the login flags line was last written for; framework thread only.
     private ulong loginFlagsContentId;
+    // PP 12-24 (PC review of f1faae27): the login load watch's per-frame inputs (framework thread only, no allocation per frame):
+    // the FATE tab keys, which tabs changed, the character whose first FATE change was written this login, and the cached answer
+    // to whether this PC's settings know another character.
+    private readonly ulong?[] loginFateTabKeys = new ulong?[NativeLoginLoads.FateTabs];
+    private readonly bool[] loginFateTabChanged = new bool[NativeLoginLoads.FateTabs];
+    private ulong loginFateChangeContentId, otherKnownFor;
+    private bool otherKnownValue;
+    private readonly IGameGui saddlebagWindowGui;
+    private const string SaddlebagWindow = "InventoryBuddy";
     private readonly List<string> diagnostics = [];
     private DateTime diagnosticRecordingUntilUtc = DateTime.MinValue;
     private static readonly string PluginVersion = typeof(Plugin).Assembly.GetName().Version?.ToString(4) ?? "unavailable";
@@ -354,6 +363,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         pillFont = pluginInterface.UiBuilder.FontAtlas?.NewDelegateFontHandle(build => Dalamud.Interface.ManagedFontAtlas.FontAtlasBuildToolkitUtilities.OnPreBuild(build,
             toolkit => toolkit.AddDalamudDefaultFont(Math.Max(10f, Dalamud.Interface.UiBuilder.DefaultFontSizePx * .8f))));
         configuration.OwnedCharacters ??= new(StringComparer.Ordinal);
+        saddlebagWindowGui = gameGui;
+        NativeLoginLoads.OtherKnownOnThisPc = OtherCharacterKnown;
         configuration.CoverageGap ??= new();
         if (configuration.ActiveSession is null || !configuration.ActiveSession.IsValid(configuration.DeviceId, configuration.DeviceToken)) {
             if (!string.IsNullOrWhiteSpace(configuration.DeviceToken)) { configuration.PairingRequired = true; RequestConfigurationSave(); }
@@ -809,8 +820,28 @@ public sealed partial class Plugin : IDalamudPlugin {
                     NativeLoginLoads.Plates.Observe(contentId, platesShown, plates, Environment.TickCount64);
                 }
                 if (NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {
-                    var fates = SharedFateCollector.Probe(out var shown);
-                    NativeLoginLoads.SharedFates.Observe(contentId, shown, fates, Environment.TickCount64);
+                    // PC finding 3: one watch per tab, so one tab that loads never makes the other two count.
+                    SharedFateCollector.ProbeTabs(out var shown, plugin.loginFateTabKeys);
+                    var anyChanged = false;
+                    for (var tab = 0; tab < NativeLoginLoads.FateTabs; tab++) {
+                        plugin.loginFateTabChanged[tab] = NativeLoginLoads.FateTabWatches[tab].Observe(contentId, shown, plugin.loginFateTabKeys[tab], Environment.TickCount64);
+                        anyChanged |= plugin.loginFateTabChanged[tab];
+                    }
+                    // Diagnostics only (PP 12-24): whether the tabs fill together, once per login.
+                    if (contentId == 0) plugin.loginFateChangeContentId = 0;
+                    else if (anyChanged && plugin.loginFateChangeContentId != contentId) {
+                        plugin.loginFateChangeContentId = contentId;
+                        plugin.RecordFateChangeFlags(NativeLoginLoads.FateChangeFlags(plugin.loginFateTabChanged, plugin.loginFateTabKeys));
+                    }
+                }
+                // PC finding 1: each saddlebag container has its own watch; the saddlebag window opening is the signal. Inventory
+                // reads have no native family gate, as the inventory read itself.
+                var bagShown = plugin.SaddlebagWindowShown();
+                for (var bag = 0; bag < NativeLoginLoads.SaddlebagWatches.Length; bag++) {
+                    var watch = NativeLoginLoads.SaddlebagWatches[bag];
+                    var counted = watch.IsFresh;
+                    watch.Observe(contentId, bagShown, NativeInventoryCollector.CarriedKey(bag), Environment.TickCount64);
+                    if (!counted && watch.IsFresh) plugin.SaddlebagCountsNow();
                 }
                 // Testing 0.0.129.8, diagnostics only (PP 12-24): which loaded flags survive a character change (the owner's check).
                 // It reads the dresser, plates, armoire and the FATE agent too, so it runs only where both families are supported.
@@ -2202,7 +2233,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     pairedClientHydration.RetryCharacterSync(DateTime.UtcNow.AddSeconds(5));
                 if (notReady.Length > 0) RecordDiagnostic($"Not ready, not uploaded (Site keeps prior data): {string.Join("; ", withheld.Distinct(StringComparer.Ordinal))}.");
                 // PP 12-24: what the login load watch saw, for the owner's two-character check (no content id, no data).
-                if (withheld.Any(NativeLoginLoads.IsLoginLoad) || NativeLoginLoads.Saddlebags.Holding) RecordDiagnostic(NativeLoginLoads.Describe());
+                if (withheld.Any(NativeLoginLoads.IsLoginLoad) || NativeLoginLoads.SaddlebagsHeld) RecordDiagnostic(NativeLoginLoads.Describe());
                 sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background, notDue, readMilliseconds);
                 sendSectionReport = syncStatusServerSupported;
                 // PP 12-22: Sync now's line says when it finished; anything held back is named in plain words (Message).
@@ -3457,6 +3488,36 @@ public sealed partial class Plugin : IDalamudPlugin {
     internal static string NativeCollectionSummary(string scope, int ticks, double totalMilliseconds, double maxMilliseconds) =>
         string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"Native collection [{scope}]: {ticks} {(ticks == 1 ? "tick" : "ticks")}, {totalMilliseconds:N2} ms total, max {maxMilliseconds:N2} ms on framework thread.");
+
+    // PP 12-24 (PC review of f1faae27): framework thread (the login load watch). Whether this PC's settings know a character other
+    // than this one, in any pairing generation; worked out once per character on screen.
+    private bool OtherCharacterKnown(ulong contentId) {
+        if (contentId == otherKnownFor) return otherKnownValue;
+        var id = contentId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        otherKnownFor = contentId;
+        otherKnownValue = configuration.OwnedCharacters.Values.Any(state => state.CharacterContentId != id);
+        return otherKnownValue;
+    }
+
+    private unsafe bool SaddlebagWindowShown() {
+        var addon = (FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase*)saddlebagWindowGui.GetAddonByName(SaddlebagWindow, 1).Address;
+        return addon != null && addon->IsVisible;
+    }
+
+    // A saddlebag container just came to count for this character (after an opening the watch saw): read it once, as an opened
+    // saddlebag does (Testing 0.0.129.5), so a read that came too early is not the last one.
+    private void SaddlebagCountsNow() {
+        if (disposing || !configuration.AutomaticSync || string.IsNullOrWhiteSpace(configuration.DeviceToken)) return;
+        inventoryUploads.Changed(DateTime.UtcNow, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));
+    }
+
+    // Testing 0.0.129.8 (PP 12-24, diagnostics only): at a login's first Shared FATE change, which tabs changed in that frame.
+    private void RecordFateChangeFlags((string Name, bool On)[] flags) {
+        RecordDiagnostic("Login flags at the first Shared FATE change: " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");
+        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
+            Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),
+        });
+    }
 
     // Testing 0.0.129.8 (PP 12-24): the login flags, in the diagnostic log and in the sync log export (fixed names, on or off).
     private void RecordLoginFlags((string Name, bool On)[] native) {

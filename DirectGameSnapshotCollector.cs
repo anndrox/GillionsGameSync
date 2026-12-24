@@ -159,8 +159,11 @@ public static class DirectGameSnapshotCollector {
         }
         if (selected.Contains("shared_fates")) {
             var sharedFates = SharedFateCollector.ReadComplete();
-            // PP 12-24 (PC audit 3): the tabs have no owner; complete tabs count only once loaded for this character in this login.
-            if (sharedFates != null && !NativeLoginLoads.SharedFates.Fresh(SharedFateCollector.Probe(out _))) withheld?.Add(NativeLoginLoads.Withheld("shared_fates"));
+            // PP 12-24 (PC audit 3, PC finding 3): the tabs have no owner; complete tabs count only once each tab with data counts for
+            // this character (LoginLoadWatch, one watch per tab).
+            var fateTabKeys = new ulong?[NativeLoginLoads.FateTabs];
+            SharedFateCollector.ProbeTabs(out _, fateTabKeys);
+            if (sharedFates != null && !NativeLoginLoads.SharedFatesFresh(fateTabKeys)) withheld?.Add(NativeLoginLoads.Withheld("shared_fates"));
             else if (sharedFates == null) withheld?.Add("shared_fates:" + NativeAvailability.NotLoaded);
             else yield return new GameSnapshot("shared_fates", new {
                 character = identity,
@@ -378,26 +381,33 @@ internal static class SharedFateCollector {
         flags.Add(("armoire_loaded", ui != null && ui->Cabinet.IsCabinetLoaded()));
         flags.Add(("achievements_loaded", unlockState.IsAchievementListLoaded));
         flags.Add(("titles_loaded", unlockState.IsTitleListLoaded));
-        flags.Add(("fate_tabs_filled", Probe(out _) is not null));
+        var tabs = new ulong?[NativeLoginLoads.FateTabs];
+        ProbeTabs(out _, tabs);
+        flags.Add(("fate_tabs_filled", Array.Exists(tabs, key => key is not null)));
         return flags.ToArray();
     }
 
-    // PP 12-24 (PC audit 3): the login load watch's view of the Shared FATE window: whether it is open, and a key of the tabs as
-    // read; null when the agent is missing or no zone is filled. Every frame: no allocation.
-    internal static unsafe ulong? Probe(out bool shown) {
+    // PP 12-24 (PC audit 3, PC finding 3): the login load watch's view of the Shared FATE window: whether it is open, and one key
+    // per tab as read, in the agent's tab order (null for a tab with no zone filled; every key null when the agent is missing).
+    // Every frame into the caller's array: no allocation.
+    internal static unsafe void ProbeTabs(out bool shown, ulong?[] keys) {
         shown = false;
+        Array.Clear(keys);
         var agent = AgentFateProgress.Instance();
-        if (agent == null) return null;
+        if (agent == null) return;
         shown = agent->IsAddonShown();
-        var hash = LoginLoadWatch.Seed;
-        var any = false;
-        foreach (ref var tab in agent->Tabs)
+        var position = 0;
+        foreach (ref var tab in agent->Tabs) {
+            if (position >= keys.Length) break;
+            var hash = LoginLoadWatch.Seed;
+            var any = false;
             foreach (ref var zone in tab.Zones) {
                 any |= zone.TerritoryTypeId != 0;
                 hash = LoginLoadWatch.Mix(LoginLoadWatch.Mix(LoginLoadWatch.Mix(hash, zone.TerritoryTypeId), (ulong)zone.CurrentRank << 8 | zone.MaxRank),
                     (ulong)zone.FateProgress << 16 | zone.NeededFates);
             }
-        return any ? hash : null;
+            keys[position++] = any ? hash : null;
+        }
     }
 
     public static unsafe SharedFateRead? ReadComplete() {
@@ -589,6 +599,30 @@ internal static class NativeInventoryCollector {
 
     private static unsafe bool Loaded(InventoryContainer* container) =>
         container != null && container->IsLoaded && container->Items != null && container->Size > 0;
+
+    // PP 12-24 (PC finding 1): the login load watch's key of a carried container (NativeLoginLoads.SaddlebagLocations): null when it
+    // is not loaded; otherwise every row the read takes, with its slot, item, NQ and HQ quantity, so the watch and the read
+    // compare the same data. Every frame: no allocation.
+    internal static unsafe ulong? CarriedKey(int index) {
+        if (index < 0 || index >= CarriedContainers.Length) return null;
+        var manager = InventoryManager.Instance();
+        return manager == null ? null : CarriedKey(manager->GetInventoryContainer(CarriedContainers[index]));
+    }
+
+    private static readonly InventoryType[] CarriedContainers = [InventoryType.SaddleBag1, InventoryType.SaddleBag2, InventoryType.PremiumSaddleBag1, InventoryType.PremiumSaddleBag2];
+
+    private static unsafe ulong? CarriedKey(InventoryContainer* container) {
+        if (!Loaded(container)) return null;
+        var hash = LoginLoadWatch.Seed;
+        for (var index = 0; index < container->Size; index++) {
+            var item = container->Items[index];
+            if (item.ItemId == 0 || item.Quantity <= 0 || item.IsSymbolic) continue;
+            var highQuality = (item.Flags & InventoryItem.ItemFlags.HighQuality) != 0;
+            hash = LoginLoadWatch.Mix(LoginLoadWatch.Mix(LoginLoadWatch.Mix(LoginLoadWatch.Mix(hash, (ulong)index), item.ItemId),
+                highQuality ? 0 : (ulong)item.Quantity), highQuality ? (ulong)item.Quantity : 0);
+        }
+        return hash;
+    }
     // These are player-owned containers resident in normal client state. Retainer
     // bags/listings and specialized storage are intentionally not inferred.
     private static readonly InventoryType[] PlayerContainers = [
@@ -689,7 +723,8 @@ internal static class NativeInventoryCollector {
         var manager = InventoryManager.Instance();
         if (manager == null) return null;
         var reads = new List<ContainerRead>(PlayerContainers.Length);
-        // PP 12-24 (PC audit 3): a saddlebag still holding the previous character's items is read as not loaded (CarriedCharacterGuard).
+        // PP 12-24 (PC audit 3, PC finding 1): a saddlebag is taken only when its login load watch counts it for this character or it
+        // equals this character's stored copy; otherwise it is read as not loaded (NativeLoginLoads.AcceptSaddlebag).
         var player = PlayerState.Instance();
         var character = player != null && player->IsLoaded ? player->ContentId : 0;
         // Testing 0.0.129.5 (#1321): the raw slot of each row read now, by the row object (two equal stacks are two rows).
@@ -710,7 +745,10 @@ internal static class NativeInventoryCollector {
                 return (true, row);
             });
             if (InventoryObservationPolicy.CarriedLocations.Contains(location, StringComparer.Ordinal)
-                && !NativeLoginLoads.Saddlebags.Accept(character, location, CarriedCharacterGuard.Key(rows), rows.Length == 0)) { reads.Add(new(location, false, [])); continue; }
+                && (character == 0 || !NativeLoginLoads.AcceptSaddlebag(location, CarriedKey(container), rows, carried.TryGetValue(location, out var stored) ? stored : null))) {
+                reads.Add(new(location, false, []));
+                continue;
+            }
             reads.Add(new(location, true, rows));
         }
         var now = DateTime.UtcNow;
