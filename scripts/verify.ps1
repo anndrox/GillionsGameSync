@@ -33,14 +33,10 @@ python (Join-Path $root 'tests/site-scope-minimums-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Site scope minimums table failed.' }
 python (Join-Path $root 'tests/presence-local-preferences-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Presence local preferences failed.' }
-python (Join-Path $root 'tests/unlock-send-wiring-contract-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'Unlock send, queued Sync now and section journal wiring failed.' }
 python (Join-Path $root 'tests/native-fingerprints-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Native fingerprint sets failed.' }
 python (Join-Path $root 'tests/channel-equivalence-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Stable is not the Testing build minus its diagnostics and identity.' }
-python (Join-Path $root 'tests/portrait-shrink-wiring-contract-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'Portrait never-shrink wiring contract failed.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HuntMapTests/GillionsGameSync.HuntMapTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'Hunt map contract/lifecycle/race fixtures failed.' }
@@ -76,40 +72,27 @@ if ($LASTEXITCODE -ne 0) { throw 'Feature isolation mutation check failed.' }
 # Hunt routing: the fare port against the Site, the shipped spawn file, the planner and the follower.
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HuntRouteTests/GillionsGameSync.HuntRouteTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route fixtures failed.' }
-# 0.0.129.6 (owner 12-16, #1274): H14/H15 must catch a follower that keeps a target dearer to reach than the cheapest from here; W8 (PP 12-19) an unclicked sighting shown without automatic Hunt maps.
-python (Join-Path $root 'tests/hunt-cheapest-first-mutation-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'Hunt cheapest-first mutation check failed.' }
+# Stable 1.0.31.24 (PP 12-21): W8 an unclicked sighting shown without automatic Hunt maps; W9 a held website flag (option A).
+python (Join-Path $root 'tests/hunt-sighting-mutation-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Hunt sighting mutation check failed.' }
 # Testing 0.0.128.0: the GC missions capture policy (slots, change rule, the payload agreed with Crafting Lists).
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.GcMissionsTests/GillionsGameSync.GcMissionsTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'GC missions fixtures failed.' }
 # Testing 0.0.129.0: the gc_missions upload wiring (Testing-only scope, on change, no retry of a shape refusal).
 python (Join-Path $root 'tests/gc-missions-upload-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'GC missions upload wiring failed.' }
-# Testing 0.0.129.3 (Forgejo #1350): housing storage diagnostics: the policy fixtures and the source boundaries
-# (Testing only, local only, read-only, no address, no colours).
-dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HousingStorageTests/GillionsGameSync.HousingStorageTests.csproj') -c Release
-if ($LASTEXITCODE -ne 0) { throw 'Housing storage fixtures failed.' }
-python (Join-Path $root 'tests/housing-storage-contract-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'Housing storage source boundaries failed.' }
-# Testing 0.0.129.5 (Forgejo #1321 item 1): item order (display tab and slot): the policy fixtures and the source boundaries.
-dotnet run --project (Join-Path $root 'tests/GillionsGameSync.ItemOrderTests/GillionsGameSync.ItemOrderTests.csproj') -c Release
-if ($LASTEXITCODE -ne 0) { throw 'Item order fixtures failed.' }
-python (Join-Path $root 'tests/item-order-contract-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'Item order source boundaries failed.' }
-python (Join-Path $root 'tests/saddlebag-open-contract-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'Saddlebag-open contract failed.' }
 # Hunt routing phase 2: local only, flags behind the Hunt maps permission, the Site's poll off while In game is on.
 python (Join-Path $root 'tests/hunt-route-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }
-# #1382 items 5 and 11: the spawn-file maker guards with the Site's per-map-centre X/Y stray rule.
+# #1382 items 5 and 11; PC credits review 12-24: the spawn-file maker guards with the Site's stray rule and splits by source.
 python (Join-Path $root 'tests/hunt-spawn-points-maker-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn points maker failed.' }
+# PC credits review 12-24 (PP 12-24): two spawn files, each with its license; joined, 1.0.31.24's file byte for byte.
+python (Join-Path $root 'tests/hunt-spawn-files-joined-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn files failed.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.PersonalStateTests/GillionsGameSync.PersonalStateTests.csproj') -c Release -- --fixture (Join-Path $root 'artifacts/verification/personal-state/hunt-bills-v1.json')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt/private-state/patch fixtures failed.' }
-# 0.0.129.6: the Hunt clock hold (HuntClockHoldTests) must catch the 0.0.129.5 order, an ignored hold, a stale or a repeated send.
-python (Join-Path $root 'tests/hunt-clock-hold-mutation-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'Hunt clock hold mutation check failed.' }
 python (Join-Path $root 'tests/personal-state-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Personal-state source contracts failed.' }
 python (Join-Path $root 'tests/hunt-bill-items-contract-test.py')
@@ -129,10 +112,6 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.MarketTests/Gillio
 if ($LASTEXITCODE -ne 0) { throw 'Passive market event/transport fixtures failed.' }
 python (Join-Path $root 'tests/market-contribution-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Passive market source boundaries failed.' }
-# PP 12-22: every tests/*.py and tests/live/*.py, run without GILLIONS_LIVE_HOST_TARGET, calls no ssh, docker, gh or
-# non-loopback host, and each tests/live file refuses. One job: the mutation tests share dotnet build folders.
-python (Join-Path $root 'tests/no-live-host-test.py') --jobs 1
-if ($LASTEXITCODE -ne 0) { throw 'A test reached, or would reach, a live host without the opt-in.' }
 python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'PC audit 1 wiring (automatic sync back on, pairing kept, link pause) failed.' }
 

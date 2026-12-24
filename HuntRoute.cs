@@ -20,10 +20,15 @@ internal readonly record struct RoutePoint(double X, double Y) {
 internal sealed record HuntSpawnTarget(uint MapId, RoutePoint[] Points);
 internal sealed record HuntSpawnFate(uint MapId, RoutePoint Area);
 
-// The community spawn points shipped inside the plugin (data/hunt-spawn-points-v1.json, made by
-// scripts/make-hunt-spawn-points.py from the Site's pinned copy). Points are map coordinates.
+// The community spawn points shipped with the plugin (scripts/make-hunt-spawn-points.py, from the Site's pinned copy). Points are
+// map coordinates. Stable 1.0.31.25 / Testing 0.0.129.8 (PC credits review 12-24, PP 12-24): two files, each licensed on its own.
+// Teamcraft's points are built into the DLL (data/hunt-spawn-points-v1.json); the Console Games Wiki tables are a file of their
+// own beside the DLL in the release ZIP (data/hunt-spawn-points-wiki-v1.json, with HUNT-POINTS-WIKI-LICENSE.txt). The wiki file
+// may be left out: missing, damaged or overlapping, it is not used and every other point still is (Join).
 internal sealed class HuntSpawnFile {
     internal const string ResourceName = "GillionsGameSync.HuntSpawnPoints.json";
+    internal const string WikiFileName = "hunt-spawn-points-wiki-v1.json";
+    internal const int MaximumFileBytes = 4 * 1024 * 1024;
     internal const int MaximumPointsPerTarget = 1024;
     internal IReadOnlyDictionary<uint, HuntSpawnTarget> Targets { get; }
     internal IReadOnlyDictionary<uint, HuntSpawnFate> Fates { get; }
@@ -82,6 +87,44 @@ internal sealed class HuntSpawnFile {
             or KeyNotFoundException or IndexOutOfRangeException or ArgumentException) {
             return null;
         }
+    }
+
+    // The wiki file beside the plugin's DLL; null and the reason when it is missing, too large, unreadable or malformed.
+    internal static HuntSpawnFile? ReadWiki(string? directory, out string state) {
+        try {
+            if (string.IsNullOrEmpty(directory)) { state = "missing"; return null; }
+            var info = new System.IO.FileInfo(System.IO.Path.Combine(directory, WikiFileName));
+            if (!info.Exists) { state = "missing"; return null; }
+            if (info.Length is 0 or > MaximumFileBytes) { state = "damaged"; return null; }
+            var file = Parse(System.IO.File.ReadAllBytes(info.FullName));
+            state = file is null ? "damaged" : "read";
+            return file;
+        } catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException
+            or ArgumentException or NotSupportedException) {
+            state = "damaged";
+            return null;
+        }
+    }
+
+    // The built-in file joined with the wiki file. Without a usable wiki file (null, or a target or FATE in both: a build error),
+    // the built-in file alone; without a built-in file, the wiki file alone; neither, null (the planner routes by zone only).
+    internal static HuntSpawnFile? Join(HuntSpawnFile? main, HuntSpawnFile? wiki, out string state) {
+        if (wiki is null) { state = "not used"; return main; }
+        if (main is null) { state = "alone"; return wiki; }
+        if (wiki.Targets.Keys.Any(main.Targets.ContainsKey) || wiki.Fates.Keys.Any(main.Fates.ContainsKey)) { state = "overlaps, not used"; return main; }
+        // In ascending id order, as Parse reads one file (the generator writes ids ascending): the planner's ties then fall as
+        // they did with 1.0.31.24's single file.
+        // No lambda here: a cached delegate would add a static constructor (tests/release-b-cctor-test.ps1).
+        var targetIds = main.Targets.Keys.Concat(wiki.Targets.Keys).ToArray();
+        Array.Sort(targetIds);
+        var targets = new Dictionary<uint, HuntSpawnTarget>();
+        foreach (var id in targetIds) targets[id] = main.Targets.TryGetValue(id, out var target) ? target : wiki.Targets[id];
+        var fateIds = main.Fates.Keys.Concat(wiki.Fates.Keys).ToArray();
+        Array.Sort(fateIds);
+        var fates = new Dictionary<uint, HuntSpawnFate>();
+        foreach (var id in fateIds) fates[id] = main.Fates.TryGetValue(id, out var fate) ? fate : wiki.Fates[id];
+        state = "used";
+        return new(targets, fates);
     }
 
     private static bool Id(string text, out uint id) =>
