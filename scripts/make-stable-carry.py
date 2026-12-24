@@ -8,7 +8,8 @@ counts the release commits as already on `main`. So this pins contents. tests/st
 is in its file. The list is made once per Stable from `git diff <base> <release head>`, in the release's own repository.
 
 RELEASE_FILES are the release's own files (version, feed, checksum, notes, history, version checks), which every source has in
-its own form. WAIVED lines are left out with the reason; RENAMED maps a release path to where this source keeps it.
+its own form. WAIVED lines are left out with the reason: those starting with a prefix, or (commit:<sha>) exactly the lines that
+one commit added to that file; RENAMED maps a release path to where this source keeps it.
 """
 import json
 import subprocess
@@ -22,8 +23,9 @@ RELEASE_PREFIXES = ('data/releases/', 'docs/releases/')
 # 1.0.31.25 (PP 12-24): each with why its lines are not pinned.
 WAIVED = {
     'GillionsGameSync.csproj': ('<Version>', 'each channel keeps its own version number'),
-    'tests/GillionsGameSync.HuntRouteTests/Program.cs': (None, "9c3d60d's clock-proof route cases; Testing has the same fix in its own "
-                                                               'form (77b29fd, #122: an ample planner budget, the shipped 50 ms in its own case)'),
+    # The PC's review of f1faae27 (c): only the lines 9c3d60d added, not the whole file (the wiki file tests S1, S3, W1 are pinned).
+    'tests/GillionsGameSync.HuntRouteTests/Program.cs': ('commit:9c3d60d', "9c3d60d's clock-proof route cases; Testing has the same fix in its "
+                                                         'own form (77b29fd, #122: an ample planner budget, the shipped 50 ms in its own case)'),
     'tests/hunt-sighting-mutation-test.py': ('TOLERATED = ', "9c3d60d's empty tolerance list; Testing's copy tolerates nothing (no such list)"),
 }
 RENAMED = {'tests/hunt-sighting-mutation-test.py': 'tests/hunt-cheapest-first-mutation-test.py'}
@@ -50,7 +52,12 @@ def main():
         rule = WAIVED.get(path)
         if rule:
             prefix, reason = rule
-            skip = [t for t in added if prefix is None or t.strip().startswith(prefix)]
+            if prefix.startswith('commit:'):
+                own = {line[1:] for line in git('show', '--format=', '-U0', prefix[len('commit:'):], '--', path).splitlines()
+                       if line.startswith('+') and not line.startswith('+++')}
+                skip = [t for t in added if t in own]
+            else:
+                skip = [t for t in added if t.strip().startswith(prefix)]
             if not skip:
                 raise SystemExit(f'STOP waiver for {path} matches no added line')
             waived[path] = {'reason': reason, 'lines': len(skip)}

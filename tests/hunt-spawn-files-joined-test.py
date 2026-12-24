@@ -12,6 +12,8 @@ each with its own sources and license. Source only: no network, game or build.
   J7 The plugin reads the wiki file from its own folder and joins it; missing or damaged, every other point is used (HuntRouteTests W1).
   J8 HUNT-POINTS-WIKI-LICENSE.txt is the PC's notice byte for byte, names every page revision of the wiki file, and holds the
      GNU Free Documentation License.
+  J9 The joined points are what the route planner gets: the geography returns the result of the join, with nothing in between
+     (the PC's review of f1faae27, c: wiki points read but never used passed every source check).
 Every check has a mutant below that must make it fail on that check.
 """
 import hashlib
@@ -111,6 +113,9 @@ JOIN_NONE = '        if (wiki is null) { state = "not used"; return main; }\n'
 JOIN_OVERLAP = ('        if (wiki.Targets.Keys.Any(main.Targets.ContainsKey) || wiki.Fates.Keys.Any(main.Fates.ContainsKey)) '
                 '{ state = "overlaps, not used"; return main; }\n')
 WIKI_NAME = 'internal const string WikiFileName = "hunt-spawn-points-wiki-v1.json";'
+USE = ('        spawns = HuntSpawnFile.Join(spawns, wiki, out var joined);\n'
+       '        log.Information("Hunt spawn points: built-in file {Main}; wiki file {Read}, {Joined}.", main, read, joined);\n'
+       '        return new(new TeleportFares(places, relays), [.. aetherytes], spawns);')
 
 
 def between(text, start, end):
@@ -189,6 +194,8 @@ def check(files):
     need(LOAD in build and build.find('spawns = HuntSpawnFile.Parse(bytes);') < build.find(LOAD) and route.count('HuntSpawnFile.ReadWiki(') == 1
          and JOIN_NONE in join and JOIN_OVERLAP in join and spawn.count(WIKI_NAME) == 1,
          'J7 the plugin reads the wiki file from its own folder and joins it, never in place of the built-in file')
+    need(build.endswith(USE) and build.count('spawns = ') == 3 and route.count('HuntSpawnFile.Join(') == 1,
+         'J9 the route planner gets the joined points')
     return failed
 
 
@@ -234,6 +241,13 @@ def main():
         'a missing wiki file empties the routes': ('HuntRoute.cs', JOIN_NONE, '        if (wiki is null) { state = "not used"; return null; }\n', 'J7'),
         'an overlapping wiki file joined': ('HuntRoute.cs', JOIN_OVERLAP, '', 'J7'),
         'another file name': ('HuntRoute.cs', WIKI_NAME, 'internal const string WikiFileName = "hunt-spawn-points-v1.json";', 'J7'),
+        'joined, then the built-in file returned': ('PluginHuntRoute.cs', '        var main = spawns is null ? "refused" : "read";\n' + LOAD + USE.split('\n', 1)[1],
+                                                    '        var main = spawns is null ? "refused" : "read";\n        var builtIn = spawns;\n' + LOAD
+                                                    + USE.split('\n', 1)[1].replace('[.. aetherytes], spawns);', '[.. aetherytes], builtIn);'), 'J9'),
+        'join result dropped': ('PluginHuntRoute.cs', '[.. aetherytes], spawns);', '[.. aetherytes], null);', 'J9'),
+        'spawns replaced after the join': ('PluginHuntRoute.cs', '        return new(new TeleportFares(places, relays), [.. aetherytes], spawns);',
+                                           '        spawns = HuntSpawnFile.Join(null, wiki, out _);\n        return new(new TeleportFares(places, relays), [.. aetherytes], spawns);', 'J9'),
+        'join thrown away': ('PluginHuntRoute.cs', '        spawns = HuntSpawnFile.Join(spawns, wiki, out var joined);', '        _ = HuntSpawnFile.Join(spawns, wiki, out var joined);', 'J9'),
     }
     for label, (name, old, new, expect) in mutants.items():
         if files[name].count(old) != 1:
@@ -245,7 +259,7 @@ def main():
         hit = check(changed)
         if not any(line.startswith(expect + ' ') for line in hit):
             raise SystemExit(f'Hunt spawn files: mutant "{label}" survived {expect} (failed: {hit})')
-    print(f'Hunt spawn files PASS: 8 checks; {len(mutants)} mutants caught, each on its named check.')
+    print(f'Hunt spawn files PASS: 9 checks; {len(mutants)} mutants caught, each on its named check.')
 
 
 if __name__ == '__main__':
