@@ -100,6 +100,7 @@ GillionsGameSync.NativeCompatibility	static fields: NativeBuild,RuntimeCapabilit
 GillionsGameSync.NativeFingerprints	static fields: IReadOnlyDictionary`2
 GillionsGameSync.NativeInventoryCollector	static fields: Object,Dictionary`2,RetainerContextStability,DateTime,RetainerBagRead,InventoryType[]
 GillionsGameSync.NativeInventoryCollector+<>c	static fields: <>c,Func`2
+GillionsGameSync.NativeLoginLoads	static fields: LoginLoadWatch,LoginLoadWatch,CarriedCharacterGuard (PP 12-24: new empty watches; no Dalamud service or game memory)
 GillionsGameSync.ObservationSavePolicy	static fields: TimeSpan
 GillionsGameSync.PairedSession+<>c	static fields: <>c,Func`2
 GillionsGameSync.PartyFinderContributionListing+<>c	static fields: <>c,Func`2

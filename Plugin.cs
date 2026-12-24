@@ -796,6 +796,14 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.frameworkTickContentId = plugin.CurrentContentId();
                 plugin.RefreshSessionContext();
             })) return;
+            // PP 12-24 (PC audit 3): glamour plates and Shared FATEs count only once loaded for this character in this login.
+            Observe("login load watch", now, static (plugin, _) => {
+                var contentId = plugin.frameworkTickContentId ?? 0;
+                var plates = GlamourPlateCollector.Probe(out var requested);
+                NativeLoginLoads.Plates.Observe(contentId, requested, plates, Environment.TickCount64);
+                var fates = SharedFateCollector.Probe(out var shown);
+                NativeLoginLoads.SharedFates.Observe(contentId, shown, fates, Environment.TickCount64);
+            });
             if (Observe("framework update", now, static (plugin, _) => plugin.UpdateOwnedState()))
                 backgroundObservation.Completed(Environment.TickCount64);
         } finally {
@@ -2177,6 +2185,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (mode == SyncRequestMode.Hydration && notReady.Contains(PairedClientHydrationState.CharacterResource, StringComparer.Ordinal))
                     pairedClientHydration.RetryCharacterSync(DateTime.UtcNow.AddSeconds(5));
                 if (notReady.Length > 0) RecordDiagnostic($"Not ready, not uploaded (Site keeps prior data): {string.Join("; ", withheld.Distinct(StringComparer.Ordinal))}.");
+                // PP 12-24: what the login load watch saw, for the owner's two-character check (no content id, no data).
+                if (withheld.Any(NativeLoginLoads.IsLoginLoad) || NativeLoginLoads.Saddlebags.Holding) RecordDiagnostic(NativeLoginLoads.Describe());
                 sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background, notDue, readMilliseconds);
                 sendSectionReport = syncStatusServerSupported;
                 // PP 12-22: Sync now's line says when it finished; anything held back is named in plain words (Message).
