@@ -25,7 +25,9 @@ internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, Sy
     // changed and its audit is not due ("notdue"), or was left out with a reason ("skipped"). "sent" is the existing Sent.
     Unchanged, Skipped, NotDue,
     // PP 12-22: Dalamud's Unlock event, as the sheet names only (UnlockJournal).
-    Unlock }
+    Unlock,
+    // Testing 0.0.129.8 (PP 12-24): the loaded flags at a character's first frame (JournalLoginFlags).
+    LoginFlags }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
 // Typed facts: game sheet row ids, gil, quantities and fixed words only. One reference field (Route) holds any of them,
@@ -78,6 +80,9 @@ internal sealed record JournalSection(string Resource, string Reason, string[] L
     // How many lines like this one were folded since the last one kept (SectionJournalThinning, UnlockJournal); written as "rep".
     internal int Repeats { get; init; }
 }
+// Testing 0.0.129.8 (PP 12-24, PC audit 3): which loaded flags of game memory with no owner are on at a character's first frame,
+// and what the login load watch and the saddlebag guard see. Fixed flag names only (LoginFlagNames), never an id, item or name.
+internal sealed record JournalLoginFlags(string[] On, string[] Off) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
@@ -144,6 +149,12 @@ internal static class Journal {
     // 0.0.129.4: an inventory container name (a game InventoryType name: letters and digits); anything else is "other".
     private static readonly Regex LocationNamePattern = new("^[A-Z][A-Za-z0-9]{1,40}$", RegexOptions.CultureInvariant);
     internal const int LocationsMax = 64;
+    // Testing 0.0.129.8 (PP 12-24): the only names a login flags entry writes; any other is dropped.
+    internal static readonly System.Collections.Generic.HashSet<string> LoginFlagNames = new(StringComparer.Ordinal) {
+        "saddlebag1", "saddlebag2", "premiumsaddlebag1", "premiumsaddlebag2", "retainerpage1", "retainers_ready", "retainer_selected",
+        "dresser_requested", "dresser_loaded", "plates_requested", "plates_loaded", "armoire_loaded", "achievements_loaded", "titles_loaded",
+        "fate_tabs_filled", "plates_previous_character", "plates_fresh", "fates_previous_character", "fates_fresh", "saddlebags_held",
+    };
     internal static string SafeLocationName(string? name) => name is not null && LocationNamePattern.IsMatch(name) ? name : "other";
     // The three location lists of an inventory payload (top-level observedLocations, carriedLocations, unobservedLocations);
     // null when the payload is not JSON or has none of them. Only string entries are kept.
@@ -369,6 +380,14 @@ internal static class Journal {
                 foreach (var item in stored.Items.Take(5)) w.WriteNumberValue(item);
                 w.WriteEndArray();
             }
+        }
+        if (e.Route is JournalLoginFlags flags) {
+            w.WriteStartArray("on");
+            foreach (var name in flags.On.Where(LoginFlagNames.Contains).Distinct().Take(LoginFlagNames.Count)) w.WriteStringValue(name);
+            w.WriteEndArray();
+            w.WriteStartArray("off");
+            foreach (var name in flags.Off.Where(LoginFlagNames.Contains).Distinct().Take(LoginFlagNames.Count)) w.WriteStringValue(name);
+            w.WriteEndArray();
         }
         if (e.Route is JournalHousingWindow window) {
             w.WriteString("addon", SafeHousingName(window.Addon));

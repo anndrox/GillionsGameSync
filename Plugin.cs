@@ -204,6 +204,8 @@ public sealed partial class Plugin : IDalamudPlugin {
     private readonly PairedClientHydrationState pairedClientHydration = new();
     private int automaticScopeIndex;
     private readonly object diagnosticsLock = new();
+    // Testing 0.0.129.8 (PP 12-24): the character the login flags line was last written for; framework thread only.
+    private ulong loginFlagsContentId;
     private readonly List<string> diagnostics = [];
     private DateTime diagnosticRecordingUntilUtc = DateTime.MinValue;
     private static readonly string PluginVersion = typeof(Plugin).Assembly.GetName().Version?.ToString(4) ?? "unavailable";
@@ -803,6 +805,11 @@ public sealed partial class Plugin : IDalamudPlugin {
                 NativeLoginLoads.Plates.Observe(contentId, requested, plates, Environment.TickCount64);
                 var fates = SharedFateCollector.Probe(out var shown);
                 NativeLoginLoads.SharedFates.Observe(contentId, shown, fates, Environment.TickCount64);
+                // Testing 0.0.129.8, diagnostics only (PP 12-24): which loaded flags survive a character change (the owner's check).
+                if (contentId != plugin.loginFlagsContentId) {
+                    plugin.loginFlagsContentId = contentId;
+                    if (contentId != 0) plugin.RecordLoginFlags(SharedFateCollector.LoginFlags(plugin.unlockState));
+                }
             });
             if (Observe("framework update", now, static (plugin, _) => plugin.UpdateOwnedState()))
                 backgroundObservation.Completed(Environment.TickCount64);
@@ -3441,6 +3448,15 @@ public sealed partial class Plugin : IDalamudPlugin {
     internal static string NativeCollectionSummary(string scope, int ticks, double totalMilliseconds, double maxMilliseconds) =>
         string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"Native collection [{scope}]: {ticks} {(ticks == 1 ? "tick" : "ticks")}, {totalMilliseconds:N2} ms total, max {maxMilliseconds:N2} ms on framework thread.");
+
+    // Testing 0.0.129.8 (PP 12-24): the login flags, in the diagnostic log and in the sync log export (fixed names, on or off).
+    private void RecordLoginFlags((string Name, bool On)[] native) {
+        var flags = native.Concat(NativeLoginLoads.Flags()).ToArray();
+        RecordDiagnostic("Login flags at a character's first frame: " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");
+        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
+            Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),
+        });
+    }
 
     private void RecordDiagnostic(string message) {
         if (!IsDiagnosticRecording) return;

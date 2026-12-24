@@ -356,6 +356,31 @@ internal static class ReputationCollector {
 internal static class SharedFateCollector {
     public static string LastAttemptDiagnostic { get; private set; } = "Shared FATE collector has not run.";
 
+    // Testing 0.0.129.8 (PP 12-24, PC audit 3, diagnostics only): the loaded flags of game memory that has no owner, at a character's
+    // first frame, so one two-character check shows which survive a switch. Fixed names (SyncJournal.LoginFlagNames), on or off.
+    internal static unsafe (string Name, bool On)[] LoginFlags(IUnlockState unlockState) {
+        var flags = new List<(string Name, bool On)>();
+        var inventory = InventoryManager.Instance();
+        foreach (var (type, name) in new[] { (InventoryType.SaddleBag1, "saddlebag1"), (InventoryType.SaddleBag2, "saddlebag2"),
+                     (InventoryType.PremiumSaddleBag1, "premiumsaddlebag1"), (InventoryType.PremiumSaddleBag2, "premiumsaddlebag2"), (InventoryType.RetainerPage1, "retainerpage1") }) {
+            InventoryContainer* container = inventory == null ? null : inventory->GetInventoryContainer(type);
+            flags.Add((name, container != null && container->IsLoaded));
+        }
+        var retainers = RetainerManager.Instance();
+        flags.Add(("retainers_ready", retainers != null && retainers->IsReady));
+        flags.Add(("retainer_selected", retainers != null && retainers->LastSelectedRetainerId != 0));
+        var mirage = MirageManager.Instance();
+        flags.Add(("dresser_requested", mirage != null && mirage->PrismBoxRequested));
+        flags.Add(("dresser_loaded", mirage != null && mirage->PrismBoxLoaded));
+        flags.Add(("plates_requested", mirage != null && mirage->GlamourPlatesRequested));
+        flags.Add(("plates_loaded", mirage != null && mirage->GlamourPlatesLoaded));
+        var ui = UIState.Instance();
+        flags.Add(("armoire_loaded", ui != null && ui->Cabinet.IsCabinetLoaded()));
+        flags.Add(("achievements_loaded", unlockState.IsAchievementListLoaded));
+        flags.Add(("titles_loaded", unlockState.IsTitleListLoaded));
+        flags.Add(("fate_tabs_filled", Probe(out _) is not null));
+        return flags.ToArray();
+    }
 
     // PP 12-24 (PC audit 3): the login load watch's view of the Shared FATE window: whether it is open, and a key of the tabs as
     // read; null when the agent is missing or no zone is filled. Every frame: no allocation.
