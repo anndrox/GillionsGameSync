@@ -125,7 +125,12 @@ for phrase in ['Reconnect Game Sync','You already have a saved pairing.']:
 assert 'shorter windows scroll' not in ui
 plugin=(r/'Plugin.cs').read_text(encoding='utf-8')
 pair=plugin.split('private async Task PairAsync()',1)[1].split('private ',1)[0]
-assert pair.index('!NativeProduct.RequestOrigin(origin)') < pair.index('configuration.PairingRequired = true;')
+assert pair.index('!NativeProduct.RequestOrigin(origin)') < pair.index('pairingInFlight = true;')
+# PC audit 12-24 finding 2: a working pairing is kept until Gillions accepts the new code (a wrong, used or expired code, or a failed
+# connection, leaves it); only the accepted answer replaces it, and the new generation resets the session context.
+assert 'configuration.PairingRequired = true;' not in pair and 'ResetSessionContext(' not in pair and 'ActiveSession = null' not in pair
+accepted=pair.split('var session = PairedSession.Create(',1)[1]
+assert accepted.index('RequirePermit(permit);') < accepted.index('configuration.ActiveSession = session; configuration.PairingRequired = false;') < accepted.index('RefreshSessionContext();')
 permit=plugin.split('private bool PermitIsCurrent(',1)[1].split('private ',1)[0]
 assert 'NativeProduct.RequestOrigin(permit.Origin)' in permit
 assert 'configuration.PairingRequired, configuration.DeviceId, configuration.DeviceToken, NativeProduct.RequestOrigin)' in plugin

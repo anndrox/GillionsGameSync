@@ -103,6 +103,8 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.MarketTests/Gillio
 if ($LASTEXITCODE -ne 0) { throw 'Passive market event/transport fixtures failed.' }
 python (Join-Path $root 'tests/market-contribution-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Passive market source boundaries failed.' }
+python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'PC audit 1 wiring (automatic sync back on, pairing kept, link pause) failed.' }
 
 & (Join-Path $root 'tests/dalamud-manifest-contract-test.ps1')
 # The package fixture replaces existing local ZIPs. The uninstall fixture

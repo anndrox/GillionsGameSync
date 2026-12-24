@@ -117,6 +117,10 @@ public sealed partial class Plugin {
         nextPersonalUtc = DateTime.MinValue;
 #endif
         if (itemLinkBackoff.Failures > 0) { BackoffItemLinkPoll(TimeSpan.Zero); itemLinkBackoff.Clear(); skipped.Add(SyncCategory.ItemLink); }
+        // PC audit 12-24 finding 3: a refused link poll is one cheap request; Sync now and a returning connection ask again, and a
+        // refusal that still holds pauses it again.
+        else if (itemLinkRefusalPause) { BackoffItemLinkPoll(TimeSpan.Zero); skipped.Add(SyncCategory.ItemLink); }
+        itemLinkRefusalPause = false;
         if (ClearOrdinaryTransportWaits()) skipped.Add(SyncCategory.Sections);
         if (ordinaryTransportWait) {
             ordinaryTransportWait = false; ordinaryBackoff.Clear();
