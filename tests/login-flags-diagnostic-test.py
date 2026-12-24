@@ -10,7 +10,8 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ('Plugin.cs', 'DirectGameSnapshotCollector.cs', 'LoginLoadWatch.cs', 'SyncJournal.cs')
-HOOK = ('                if (contentId != plugin.loginFlagsContentId) {\n'
+HOOK = ('                if (contentId != plugin.loginFlagsContentId && NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)\n'
+        '                    && NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {\n'
         '                    plugin.loginFlagsContentId = contentId;\n'
         '                    if (contentId != 0) plugin.RecordLoginFlags(SharedFateCollector.LoginFlags(plugin.unlockState));\n'
         '                }\n')
@@ -42,6 +43,9 @@ def check(files):
 
     frame = between(plugin, 'Observe("login load watch", now, static (plugin, _) => {', '            });\n')
     need(HOOK in frame and plugin.count('SharedFateCollector.LoginFlags(') == 1, 'L1 one entry per character change, never while logged out')
+    # It reads dresser, plates, armoire and the FATE agent: only where both families are supported (no unchecked layout).
+    need('NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)\n                    && NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {' in frame
+         and 0 <= frame.find('var game = plugin.GameBuildVersion;') < frame.find('plugin.loginFlagsContentId &&'), 'L4 read only on a supported runtime for both families')
     flags = between(collector, 'internal static unsafe (string Name, bool On)[] LoginFlags(IUnlockState unlockState) {', '\n    }\n')
     native = re.findall(r'"([a-z0-9_]+)"', flags)
     own = re.findall(r'\("([a-z0-9_]+)",', between(watch, 'internal static (string Name, bool On)[] Flags() => [', '];'))
@@ -59,7 +63,10 @@ def main():
     if failed:
         raise SystemExit('Login flags diagnostic FAILED: ' + '; '.join(failed))
     mutants = {
-        'every frame': ('Plugin.cs', 'if (contentId != plugin.loginFlagsContentId) {', 'if (true) {', 'L1'),
+        'every frame': ('Plugin.cs', 'if (contentId != plugin.loginFlagsContentId && ', 'if (', 'L1'),
+        'flags without the Appearance gate': ('Plugin.cs', 'plugin.loginFlagsContentId && NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)\n', 'plugin.loginFlagsContentId\n', 'L4'),
+        'flags without the Fate gate': ('Plugin.cs', '                    && NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {\n                    plugin.loginFlagsContentId', '                    ) {\n                    plugin.loginFlagsContentId', 'L4'),
+        'flags gated on the wrong family': ('Plugin.cs', '                    && NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {\n                    plugin.loginFlagsContentId', '                    && NativeCompatibility.SupportsRuntime(NativeFamily.Dashboard, game)) {\n                    plugin.loginFlagsContentId', 'L4'),
         'while logged out': ('Plugin.cs', 'if (contentId != 0) plugin.RecordLoginFlags(', 'plugin.RecordLoginFlags(', 'L1'),
         'never remembered': ('Plugin.cs', '                    plugin.loginFlagsContentId = contentId;\n', '', 'L1'),
         'retainer page left out': ('DirectGameSnapshotCollector.cs', ', (InventoryType.RetainerPage1, "retainerpage1")', '', 'L2'),
@@ -75,7 +82,7 @@ def main():
         hit = check(dict(files, **{name: files[name].replace(old, new)}))
         if not any(line.startswith(expect + ' ') for line in hit):
             raise SystemExit(f'Login flags diagnostic: mutant "{label}" survived {expect} (failed: {hit})')
-    print(f'Login flags diagnostic PASS: 3 checks; {len(mutants)} mutants caught, each on its named check.')
+    print(f'Login flags diagnostic PASS: 4 checks; {len(mutants)} mutants caught, each on its named check.')
 
 
 if __name__ == '__main__':

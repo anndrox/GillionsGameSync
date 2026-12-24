@@ -15,12 +15,17 @@ public sealed class PluginUiRefreshPolicy {
 }
 
 public sealed record PluginWindowModel(string Connection, string Status, string? Warning, bool CanSync) {
+    // PC review 12-24 finding 1: a sync in flight no longer turns Sync now off (pressing it then queues it); a press already
+    // queued does. Busy and Queued pick the button's tooltip.
+    public bool Busy { get; init; }
+    public bool Queued { get; init; }
     // PC review 12-24 (r2): what to do once the account is active again (the block ends with an accepted sync). Gillions has no
     // paid plans (PP 12-24): the words never sound like paying.
     public const string ActiveAgainPressSync = "Account active again? Press Sync now.";
     // docs/privacy.md: with it off, recurring collection is off, so Gil changes and venture results aren't recorded; the line says so.
     public const string AutomaticOff = "Automatic sync is off, so Gil changes and venture results aren't recorded. You can still sync manually, or turn it back on.";
-    public static PluginWindowModel Create(bool paired, bool needsPairing, bool loggedIn, bool automatic, bool busy, bool storagePaused, bool hadGap, string blockedCode) {
+    public static PluginWindowModel Create(bool paired, bool needsPairing, bool loggedIn, bool automatic, bool busy, bool storagePaused, bool hadGap, string blockedCode,
+        bool queued = false) {
         var warnings = new System.Collections.Generic.List<string>();
         // PC review 12-24 (r2): the block ends with the first sync Gillions accepts, so the line says what to do once the account is active again.
         if (blockedCode == "TRIAL_EXPIRED") warnings.Add("Your Gillions trial has ended. Check your account on the website. " + ActiveAgainPressSync);
