@@ -87,7 +87,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }
 # #1382 items 5 and 11; PC credits review 12-24: the spawn-file maker guards with the Site's stray rule and splits by source.
 python (Join-Path $root 'tests/hunt-spawn-points-maker-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn points maker failed.' }
-# PC credits review 12-24 (PP 12-24): two spawn files, each with its license; joined, 1.0.31.24's file byte for byte.
+# PC credits review 12-24 (PP 12-24): two spawn files, each with its license; joined, 1.0.31.24's file except the 27 listed targets.
 python (Join-Path $root 'tests/hunt-spawn-files-joined-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn files failed.' }
 

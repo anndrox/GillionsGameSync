@@ -39,7 +39,8 @@ def pt(x, y, m=212):
 
 
 CATALOG = {'maps': [{'RowId': 212, 'SizeFactor': 95, 'OffsetX': 0, 'OffsetY': 0},
-                    {'RowId': 53, 'SizeFactor': 100, 'OffsetX': 0, 'OffsetY': 0}]}
+                    {'RowId': 53, 'SizeFactor': 100, 'OffsetX': 0, 'OffsetY': 0},
+                    {'RowId': 4, 'SizeFactor': 100, 'OffsetX': 0, 'OffsetY': 0}]}
 COVERAGE = {'bRanks': {'680': {'policy': 'published-discrete-set'}, '700': {'policy': 'community-points'}},
             'wikiGaps': {'116': {}}}
 
@@ -98,6 +99,8 @@ def check(source):
                 need(stops(m['main']), 'three arguments (the old usage) stop the maker')
                 sys.argv = ['make-hunt-spawn-points.py', 'one', 'two', 'three', 'four']
                 need(stops(m['main']), 'four arguments (the one-output usage) stop the maker')
+                sys.argv = ['make-hunt-spawn-points.py', 'one', 'two', 'three', 'four', 'five']
+                need(stops(m['main']), 'five arguments (the usage without replacement points) stop the maker')
             finally:
                 sys.argv = argv
             # R1 Q7/Q8 (12-22): main() itself reads each Site file through its own pin. Planted files, with the module's
@@ -119,25 +122,33 @@ def check(source):
                             'wikiGaps': {'116': {'source': page('U%27Ghamaro_Bedesman', 1544835), 'positions': [pt(22, 8.3, 30)], 'fateId': 238}},
                             'ordinarySource': {'url': m['LIVE_MAP'], 'sha256': m['KNOWN_SOURCES'][m['LIVE_MAP']][0], 'capturedAt': '2026-10-04T21:12:03Z'},
                             'ordinarySupplement': {'6': {'positions': [pt(10, 17.1, 53), pt(11.8, 16.8, 53)]}}}
+            # The PC's replacement points (12-24): the live map's one target (6) replaced, in the page's order, with a real point at
+            # its map's centre that the map-centre rule would leave out (as 143's 21.5, 21.4: the other point is 3.7 away); one
+            # missed row added to 251's table.
+            replacement_doc = {'source': 'Console Games Wiki', 'license': 'GFDL', 'note': 'planted',
+                               'targets': [{'target': 6, 'mapId': 53, 'page': 'Crater Golem', 'revision': 1550763, 'points': [[25.0, 22.6], [21.5, 21.4]]}],
+                               'addToExisting': [{'target': 251, 'page': 'White Joker', 'revision': 1550833, 'points': [[11.0, 20.0]]}]}
             input_bytes = json.dumps(input_doc).encode('utf-8')
+            replacement_bytes = json.dumps(replacement_doc).encode('utf-8')
             reference_bytes = json.dumps(CATALOG).encode('utf-8')
             coverage_bytes = json.dumps(coverage_doc).encode('utf-8')
             one_byte = {'input': input_bytes.replace(b'"id": 5', b'"id": 6'),
                         'reference': reference_bytes.replace(b'"SizeFactor": 95', b'"SizeFactor": 96'),
-                        'coverage': coverage_bytes.replace(b'"251"', b'"252"')}
-            for name, good in (('input', input_bytes), ('reference', reference_bytes), ('coverage', coverage_bytes)):
+                        'coverage': coverage_bytes.replace(b'"251"', b'"252"'),
+                        'replacement': replacement_bytes.replace(b'1550763', b'1550764')}
+            for name, good in (('input', input_bytes), ('reference', reference_bytes), ('coverage', coverage_bytes), ('replacement', replacement_bytes)):
                 bad = one_byte[name]
                 need(len(bad) == len(good) and sum(a != b for a, b in zip(bad, good)) == 1, 'the planted ' + name + ' change is one byte')
             files = {name: plant(name + '.json', data) for name, data in
-                     (('input', input_bytes), ('reference', reference_bytes), ('coverage', coverage_bytes))}
+                     (('input', input_bytes), ('reference', reference_bytes), ('coverage', coverage_bytes), ('replacement', replacement_bytes))}
             changed = {name: plant(name + '-one-byte.json', data) for name, data in one_byte.items()}
-            pins = {'input': 'INPUT_SHA256', 'reference': 'REFERENCE_SHA256', 'coverage': 'COVERAGE_SHA256'}
+            pins = {'input': 'INPUT_SHA256', 'reference': 'REFERENCE_SHA256', 'coverage': 'COVERAGE_SHA256', 'replacement': 'REPLACEMENT_SHA256'}
             saved = {name: m[pin] for name, pin in pins.items()}
 
             def run_main(paths, out, wiki_out=None):
                 text, argv = io.StringIO(), sys.argv
                 try:
-                    sys.argv = ['make-hunt-spawn-points.py', paths['input'], paths['reference'], paths['coverage'], out, wiki_out or out + '.wiki']
+                    sys.argv = ['make-hunt-spawn-points.py', paths['input'], paths['reference'], paths['coverage'], paths['replacement'], out, wiki_out or out + '.wiki']
                     with contextlib.redirect_stdout(text):
                         stopped = stops(m['main'])
                 finally:
@@ -155,18 +166,26 @@ def check(source):
                      'main() with every planted file as pinned writes both outputs (control)')
                 if not stopped:
                     team, wiki = (json.load(open(path, encoding='ascii')) for path in (out, out + '.wiki'))
-                    need(sorted(team['targets']) == ['368', '6'] and sorted(team['fates']) == ['5'] and sorted(wiki['targets']) == ['116', '251']
-                         and sorted(wiki['fates']) == ['238'], 'the split: wiki tables and their FATE to the wiki file, the rest to Teamcraft\'s')
-                    need([entry['url'] for entry in team['provenance']][-1] == m['LIVE_MAP'] and team['provenance'][-1]['targets'] == [6]
-                         and len(team['provenance']) == 3, 'the Teamcraft file names its two files and the live map with its targets')
-                    need([(p['page'], p['revision'], p['targets'], p['fates']) for p in wiki['provenance']]
-                         == [("U'Ghamaro Bedesman", 1544835, [116], [238]), ('White Joker', 1550833, [251], [])], 'the wiki file names each page and revision')
+                    need(sorted(team['targets']) == ['368'] and sorted(team['fates']) == ['5'] and sorted(wiki['targets']) == ['116', '251', '6']
+                         and sorted(wiki['fates']) == ['238'], 'the split: wiki tables, their FATE and the replaced live map target to the wiki file')
+                    need([entry['url'] for entry in team['provenance']] == [url for url in m['KNOWN_SOURCES'] if m['KNOWN_SOURCES'][url][1] == 'teamcraft']
+                         and 'getMappyData' not in json.dumps(team) + json.dumps(wiki), 'the Teamcraft file names its two files; no live map data ships')
+                    need(wiki['targets']['6'] == [53, [25.0, 22.6, 21.5, 21.4]],
+                         'a replaced target: the page\'s points in its order, and a real point at the map centre kept (Sylvan Snarl, 143)')
+                    need(wiki['targets']['251'] == [4, [10, 17, 11.0, 20.0, 12, 19]], 'an added row joins its table, sorted')
+                    need([(p['page'], p['revision'], p['targets'], p['fates'], p.get('from')) for p in wiki['provenance']]
+                         == [('Crater Golem', 1550763, [6], [], 'replacement points'), ("U'Ghamaro Bedesman", 1544835, [116], [238], None),
+                             ('White Joker', 1550833, [251], [], None)]
+                         and wiki['provenance'][0]['url'] == m['WIKI_PAGE'] + 'Crater_Golem&oldid=1550763' and 'sha256' not in wiki['provenance'][0],
+                         'the wiki file names each page and revision, the replacement pages as such')
+                    need('changed from 1.0.31.24: 2 targets (6 251)' in lines and any(line.startswith('live map data (') and 'not used' in line for line in lines),
+                         'the maker says what changed, and that the live map data is not used')
 
                 def planted(change):
-                    doc = {'input': json.loads(input_bytes), 'coverage': json.loads(coverage_bytes)}
+                    doc = {'input': json.loads(input_bytes), 'coverage': json.loads(coverage_bytes), 'replacement': json.loads(replacement_bytes)}
                     change(doc)
                     paths = {name: files[name][0] for name in pins}
-                    for name in ('input', 'coverage'):
+                    for name in ('input', 'coverage', 'replacement'):
                         paths[name], m[pins[name]] = plant(name + '-planted.json', json.dumps(doc[name]).encode('utf-8'))
                     try:
                         out = os.path.join(work, 'planted.json')
@@ -176,7 +195,7 @@ def check(source):
                         stopped, lines = run_main(paths, out)
                         return stopped, lines, os.path.exists(out) or os.path.exists(out + '.wiki')
                     finally:
-                        for name in ('input', 'coverage'):
+                        for name in ('input', 'coverage', 'replacement'):
                             m[pins[name]] = files[name][1]
 
                 def stops_without_output(change, name, text):
@@ -209,7 +228,10 @@ def check(source):
                     doc['input']['huntPositions']['251'].append(pt(30, 30, 4))
                 stops_without_output(extra_point, 'a wiki-marked target with a point not in its table stops it', 'its points are not from it')
                 m['MARKED_BUT_TEAMCRAFT'] = {251}
-                stopped, lines, wrote = planted(extra_point)
+                def extra_point_no_rows(doc):  # 251 is Teamcraft's here, so no row is added to its table
+                    extra_point(doc)
+                    doc['replacement']['addToExisting'] = []
+                stopped, lines, wrote = planted(extra_point_no_rows)
                 need(not stopped and wrote and "kept as Teamcraft's: target 251, marked with White Joker revision 1550833" in lines,
                      'a target named in MARKED_BUT_TEAMCRAFT is kept as Teamcraft\'s, and said')
                 stops_without_output(lambda doc: None, 'a MARKED_BUT_TEAMCRAFT target whose points now match its table stops it', 'is no longer a marked target')
@@ -229,6 +251,30 @@ def check(source):
                 def unshipped(doc):
                     doc['coverage']['wikiGaps']['9998'] = dict(doc['coverage']['wikiGaps']['116'], fateId=0)
                 stops_without_output(unshipped, 'a wiki table for a target that is not shipped stops it', 'is not a shipped target')
+                # The replacement points (PC 12-24): every guard fires.
+                def replace_case(change, name, text):
+                    def edit(doc):
+                        change(doc['replacement'], doc)
+                    stops_without_output(edit, name, text)
+                replace_case(lambda r, d: r['targets'].append(dict(r['targets'][0], target=368)), 'a replacement for a target the live map did not give stops it', 'are not exactly the live map targets')
+                replace_case(lambda r, d: r.update(targets=[]), 'a live map target left without replacement stops it', 'are not exactly the live map targets')
+                replace_case(lambda r, d: r['targets'][0].update(mapId=4), 'a replacement on another map stops it', 'not the shipped map')
+                replace_case(lambda r, d: r['targets'][0].update(points=[]), 'a replacement without points stops it', 'has no points')
+                replace_case(lambda r, d: r['targets'][0].update(points=[[25.0, 22.6, 30.0]]), 'a replacement point that is not [x, y] stops it', 'is not [x, y]')
+                replace_case(lambda r, d: r['targets'][0].update(points=[[25.0, 22.6], [25.0, 22.6]]), 'a replacement point listed twice stops it', 'twice')
+                replace_case(lambda r, d: r['targets'][0].update(points=[[50.0, 22.6]]), 'a replacement point off the map stops it', 'coordinate out of range')
+                replace_case(lambda r, d: r['targets'][0].pop('revision'), 'a replacement without its page revision stops it', 'has no page revision')
+                replace_case(lambda r, d: r['targets'][0].update(page='White Joker', revision=1550833), 'a replacement page that is a table\'s page stops it', "already a table's page")
+                replace_case(lambda r, d: r.update(extra=1), 'a replacement file with other keys stops it', 'not the pinned set')
+                replace_case(lambda r, d: r['addToExisting'][0].update(target=368), 'rows added to a Teamcraft target stop it', "not a wiki table's target")
+                replace_case(lambda r, d: r['addToExisting'][0].update(target=6), 'rows added to a replaced target stop it', "not a wiki table's target")
+                replace_case(lambda r, d: r['addToExisting'][0].update(revision=1), 'rows added from another revision stop it', "not its table's")
+                replace_case(lambda r, d: r['addToExisting'][0].update(points=[[12, 19]]), 'a row already in its table stops it', 'already in its table')
+                def rule_on_wiki(doc):
+                    doc['coverage']['bRanks']['251']['policy'] = 'community-points'
+                    doc['input']['huntPositions']['251'].append(pt(21.5, 30, 4))
+                    doc['coverage']['bRanks']['251']['positions'].append(pt(21.5, 30, 4))
+                stops_without_output(rule_on_wiki, 'the map-centre rule leaving out a wiki target\'s point stops it', "runs on Teamcraft's points only")
                 same = run_main({name: files[name][0] for name in pins}, os.path.join(work, 'same.json'), os.path.join(work, 'same.json'))
                 need(same[0], 'one path for both outputs stops it')
                 m['MARKED_BUT_TEAMCRAFT'] = saved_marked
@@ -237,7 +283,7 @@ def check(source):
                     paths[name] = changed[name][0]
                     out = os.path.join(work, name + '-changed-out.json')
                     stopped, lines = run_main(paths, out)
-                    want = 'STOP: %s sha256 %s is not the pinned %s' % (name, changed[name][1], files[name][1])
+                    want = 'STOP: %s sha256 %s is not the pinned %s' % ('replacement points' if name == 'replacement' else name, changed[name][1], files[name][1])
                     need(stopped and lines == [want] and not os.path.exists(out),
                          'main() stops on a one-byte-changed ' + name + ' file, on its own pin line, with no output')
             finally:
@@ -245,6 +291,7 @@ def check(source):
                     m[pin] = saved[name]
         need(m['REFERENCE_SHA256'] == 'ab622835e41933c7c5ce9a0997654efb0635f931581f412aed9676570d8ae6b9'
              and m['COVERAGE_SHA256'] == '9e08d5755177dddc8f75925b5e687e76d0803b8a6591ed7f644bbc7ff4d694a0'
+             and m['REPLACEMENT_SHA256'] == '36944f49d0f3968507068232aac8c7f1f106520f418ae41de8e2593707aa87de'
              and m['SITE_COMMIT'] == 'fe9ea3cd23b6c3d703a06f4bae5d5bb6fec8f5a0', 'the Site inputs are pinned at fe9ea3cd2')
     except Exception as error:  # a mutant that breaks loading counts as caught
         failed.append('error: %r' % (error,))
@@ -280,7 +327,7 @@ mutants = {
     'reference not pinned': ('    if digest != want:\n', '    if False:\n'),
     'kept keeps strays': ('    points = [point for point in points if point not in left_out]\n    if not points:',
                           '    if not points:'),
-    'old usage accepted': ('if len(sys.argv) != 6:', 'if len(sys.argv) not in (5, 6):'),
+    'old usage accepted': ('if len(sys.argv) != 7:', 'if len(sys.argv) not in (6, 7):'),
     'unknown source passes': ('    if url not in KNOWN_SOURCES:\n        fail(', '    if False:\n        fail('),
     'source sha unchecked': ('    if sha256 != KNOWN_SOURCES[url][0]:', '    if False:'),
     'one Teamcraft file enough': ('if kinds.count("teamcraft") != 2:', 'if kinds.count("teamcraft") < 1:'),
@@ -296,8 +343,28 @@ mutants = {
     'marked twice allowed': ('            if key in marked:\n                fail(', '            if False:\n                fail('),
     'wiki FATE unchecked': ('if fate not in fates or not same_points([fates[fate][3]], record):', 'if fate not in fates:'),
     'unshipped wiki table allowed': ('if str(target) != key or target not in targets:\n            fail("wiki table', 'if False:\n            fail("wiki table'),
-    'one path for both': ('    if sys.argv[4] == sys.argv[5]:', '    if False:'),
-    'live targets unlisted': ('dict(live_source, targets=live)', 'dict(live_source, targets=[])'),
+    'one path for both': ('    if sys.argv[5] == sys.argv[6]:', '    if False:'),
+    'live map still listed': ('        "provenance": published,', '        "provenance": published + [{"url": LIVE_MAP}],'),
+    'rule on wiki points allowed': ('    if ran_on & set(wiki_targets):', '    if False:'),
+    'replacement read unpinned': ('replacement = pinned(sys.argv[4], REPLACEMENT_SHA256, "replacement points")', 'replacement = json.loads(open(sys.argv[4]).read())'),
+    'replacement checked against the coverage pin': ('pinned(sys.argv[4], REPLACEMENT_SHA256,', 'pinned(sys.argv[4], COVERAGE_SHA256,'),
+    'replacement pin moved': ('REPLACEMENT_SHA256 = "36944f49', 'REPLACEMENT_SHA256 = "00944f49'),
+    'replacement keys unchecked': ('if sorted(replacement) != ["addToExisting", "license", "note", "source", "targets"]:', 'if False:'),
+    'replacement set unchecked': ('    if replaced != sorted(live):', '    if False:'),
+    'replacement map unchecked': ('if entry.get("mapId") != targets[target][0]:', 'if False:'),
+    'replacement without points': ('if not isinstance(points, list) or not points:', 'if not isinstance(points, list):'),
+    'replacement point shape unchecked': ('if not isinstance(pair, list) or len(pair) != 2:', 'if not isinstance(pair, list):'),
+    'replacement duplicate allowed': ('            if point in out:\n', '            if False:\n'),
+    'replacement range unchecked': ('point = {"map": map_, "x": coordinate(pair[0]), "y": coordinate(pair[1])}', 'point = {"map": map_, "x": pair[0], "y": pair[1]}'),
+    'page revision unchecked': ('if not isinstance(title, str) or not title or isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:', 'if not isinstance(title, str):'),
+    'replacement page reuses a table page': ('        if url in pages:\n', '        if False:\n'),
+    'replacement stays Teamcraft': ('        wiki_targets[target] = page\n        changed.append(target)', '        changed.append(target)'),
+    'replacement points not used': ('        targets[target] = [targets[target][0], [value for point in points for value in (point["x"], point["y"])], points]\n        url = page_address(', '        url = page_address('),
+    'replacement order sorted': ('        points = points_of(entry, target, targets[target][0])\n', '        points = sorted(points_of(entry, target, targets[target][0]), key=lambda p: (p["x"], p["y"]))\n'),
+    'added rows on any target': ('if target not in wiki_targets or target in live:', 'if target not in targets:'),
+    'added rows any revision': ('if (page["page"], page["revision"]) != (title, revision):', 'if False:'),
+    'added rows twice': ('if len({(p["x"], p["y"]) for p in points}) != len(points):', 'if False:'),
+    'added rows unsorted': ('points = sorted(points, key=lambda p: (p["x"], p["y"]))', 'points = points'),
     'reference pin moved': ('REFERENCE_SHA256 = "ab622835', 'REFERENCE_SHA256 = "00622835'),
     # R1 Q7/Q8 (12-22): main() reads a Site file without its pin.
     'reference read unpinned': ('map_centres(pinned(sys.argv[2], REFERENCE_SHA256, "reference"))',
