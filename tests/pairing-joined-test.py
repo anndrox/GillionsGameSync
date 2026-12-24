@@ -1,4 +1,4 @@
-"""PC audit 12-24 findings 1 and 2 (PP 12-24): joined tests of the real pairing and the real account block, in process.
+"""PC audit 12-24 findings 1 and 2, PC review 12-24 finding 2 (PP 12-24): joined tests of the real pairing and the real account block, in process.
 
 Extracts from today's Plugin.cs, into ignored generated files: PairAsync whole, IsAccountAccessBlocked, OperationFailureMessage,
 EnsureSuccessfulResponse, the account-block branch of the sync failure path and the block-clearing branch of an accepted sync;
@@ -45,6 +45,7 @@ ensure = block(plugin, 'private static Task EnsureSuccessfulResponse(HttpRespons
 blocked = block(plugin, 'if (error is GillionsSyncRejectedException rejection && IsAccountAccessBlocked(rejection.Code)) {', '                } else if (background && ownsSync) {')
 accepted = block(plugin, 'if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {', '                // Only an upload that was actually accepted proves the character is linked.')
 assert blocked.count('configuration.AutomaticSync = false') == 1 and accepted.count('configuration.AutomaticSync = true') == 1
+assert blocked.count('configuration.SyncBlockedAutomaticWasOn = ') == 1 and accepted.count('configuration.SyncBlockedAutomaticWasOn') == 2
 (generated / 'PluginPaths.cs').write_text('''// Generated from complete current production code; do not edit.
 using System; using System.Net.Http; using System.Text.Json; using System.Threading; using System.Threading.Tasks;
 namespace GillionsGameSync;

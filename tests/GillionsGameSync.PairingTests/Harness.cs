@@ -39,7 +39,7 @@ internal sealed class StubLog { internal void Warning(string message, params obj
 internal sealed class StubConfiguration {
     internal string PairingCode = "", ServerUrl = "https://test.gillions.app", DeviceToken = "", DeviceId = "", SyncBlockedCode = "", SyncBlockedMessage = "";
     internal PairedSession? ActiveSession;
-    internal bool PairingRequired, SyncPersonalHunts = true, SyncPersonalSubmarines = true, AutomaticSync = true;
+    internal bool PairingRequired, SyncPersonalHunts = true, SyncPersonalSubmarines = true, AutomaticSync = true, SyncBlockedAutomaticWasOn;
 }
 
 public sealed partial class Plugin : IDisposable {

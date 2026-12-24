@@ -496,9 +496,10 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 configuration.SyncPersonalHunts = false; configuration.SyncPersonalSubmarines = false;
 #endif
-                // PC audit 12-24 finding 1: automatic sync that the plugin turned off for a blocked account comes back on.
-                if (!string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.AutomaticSync = true;
-                configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = "";
+                // PC audit 12-24 finding 1: automatic sync that the plugin turned off for a blocked account comes back on; PC review
+                // 12-24 finding 2: only when it was on at the block, so a member's own "off" stays off.
+                if (!string.IsNullOrEmpty(configuration.SyncBlockedCode) && configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;
+                configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false;
                 RefreshSessionContext(); pairedClientHydration.PairingSucceeded();
                 presenceFailureCount = 0; nextRetainerPresenceUtc = DateTime.MinValue;
                 RequestConfigurationSave(); settingsMessage = "Connected. Gillions will load your selected character.";
@@ -2141,9 +2142,11 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (submitted > 0) characterRefusals.Reset();
                 if (submitted > 0) { ordinaryBackoff.Clear(); ordinaryTransportWait = false; SyncSucceeded(SyncCategory.Sections); }
                 if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {
-                    // PC audit 12-24 finding 1: the plugin turned automatic sync off only with the block code (never the member),
-                    // so an accepted sync turns it back on with the code.
-                    configuration.AutomaticSync = true; configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; RequestConfigurationSave();
+                    // PC audit 12-24 finding 1: an accepted sync ends the block; automatic sync comes back on only if the block turned
+                    // it off (PC review 12-24 finding 2: a member's own "off", or a block an older plugin saved without a record, stays
+                    // off, and the window offers the switch).
+                    if (configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;
+                    configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false; RequestConfigurationSave();
                 }
                 // Only an upload that was actually accepted proves the character is linked.
                 // A sync that sent nothing proves nothing about an earlier refusal.
@@ -2210,6 +2213,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (mode == SyncRequestMode.Hydration && SyncFailureDiagnostic.IsTransportStage(failureStage) && error is not GillionsSyncRejectedException)
                     pairedClientHydration.RetryCharacterSync(DateTime.UtcNow.AddSeconds(60));
                 if (error is GillionsSyncRejectedException rejection && IsAccountAccessBlocked(rejection.Code)) {
+                    // PC review 12-24 finding 2: the first block records whether automatic sync was on; a later block keeps that record.
+                    if (string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;
                     configuration.AutomaticSync = false; configuration.SyncBlockedCode = rejection.Code;
                     configuration.SyncBlockedMessage = OperationFailureMessage(error); RequestConfigurationSave(); RefreshSessionContext();
                 } else if (background && ownsSync) {
@@ -3600,6 +3605,9 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public DateTime? LastSyncUtc { get; set; }
     public string SyncBlockedCode { get; set; } = "";
     public string SyncBlockedMessage { get; set; } = "";
+    // Whether automatic sync was on when the account block turned it off (PC review 12-24 finding 2); false for a block saved by an
+    // older plugin, so automatic sync is never turned on without a record.
+    public bool SyncBlockedAutomaticWasOn { get; set; }
     public string LastReadChangelogVersion { get; set; } = "";
     public string GilLedgerSessionId { get; set; } = Guid.NewGuid().ToString("N");
     public List<GilLedgerEvent> PendingGilLedgerEvents { get; set; } = [];
