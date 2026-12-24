@@ -8,25 +8,32 @@ namespace GillionsGameSync;
 // character's data. Such data counts only once the game has loaded it again in this login: after a login, a character change or
 // a plugin start, a read waits until the watch has seen, for this character,
 //   - the data go from not there to there (key null, then a key), or
-//   - the game's load signal rise (plates: GlamourPlatesRequested; Shared FATEs: the window opening), then the data change.
+//   - the window open (plates: the glamour plate window; Shared FATEs: the Shared FATE window), then the data change.
+// The opening must be one the watch saw: a window already open at the first frame of a character (or of the plugin) has to be
+// opened again, so a plugin started after a switch from A to B never takes A's data in memory for B's.
 // Data equal to what was last seen under the previous character in this plugin session never counts, however it arrived: a slow
-// answer after a switch leaves the old data in memory with the signal on. Only when no other character was seen (a plugin
-// started mid-login) does time count: the data still there with the signal on SettleMilliseconds after the rise is this
-// character's. The key is null when there is nothing loaded to read (plates: GlamourPlatesLoaded off, or every plate empty), so
-// every rule needs the game's loaded flag where it has one. Two characters with the same Shared FATE progress stay stale: fine.
+// answer after a switch leaves the old data in memory. When no other character was seen in between (a plugin started
+// mid-login, or the same character back after a logout), time counts too: data loaded SettleMilliseconds after an opening the
+// watch saw, open or closed by then, is this character's; and the same character back with the data it had when it was fresh
+// is fresh again at once (PP 12-24, the relog). The key is null when there is nothing loaded to read (plates:
+// GlamourPlatesLoaded off, or every plate empty), so every rule needs the game's loaded flag where it has one. Two characters
+// with the same Shared FATE progress stay stale: fine.
 // Until then the section is withheld as not loaded (NativeLoginLoads.Withheld) and Gillions keeps what it had: stale, never
 // another character's. Observed every frame on the framework thread; a content id is only compared, never shown or sent.
 internal sealed class LoginLoadWatch {
     internal const long SettleMilliseconds = 10000;
     private bool started, lastSignal, signalRose, fresh, hadCharacter;
     private ulong contentId, previousCharacter;
-    private ulong? lastKey, characterKey, previousKey;
+    private ulong? lastKey, characterKey, previousKey, previousFreshKey;
     private long roseAt;
 
     // nowMilliseconds: Environment.TickCount64.
     internal void Observe(ulong currentContentId, bool signal, ulong? key, long nowMilliseconds) {
         if (!started || currentContentId != contentId) {
-            if (started && contentId != 0) { hadCharacter = true; previousCharacter = contentId; previousKey = characterKey; }
+            if (started && contentId != 0) {
+                hadCharacter = true; previousCharacter = contentId; previousKey = characterKey;
+                previousFreshKey = fresh ? lastKey : null; // what this character had when it left, if it was its own
+            }
             started = true; contentId = currentContentId; lastSignal = signal; lastKey = key; signalRose = false; fresh = false;
             characterKey = currentContentId == 0 ? null : key;
             return;
@@ -38,7 +45,8 @@ internal sealed class LoginLoadWatch {
         else if (otherCharacter && key == previousKey) fresh = false;
         else if (lastKey is null) fresh = true;
         else if (signalRose && key != lastKey) fresh = true;
-        else if (!otherCharacter && signalRose && signal && nowMilliseconds - roseAt >= SettleMilliseconds) fresh = true;
+        else if (!otherCharacter && hadCharacter && key == previousFreshKey) fresh = true;
+        else if (!otherCharacter && signalRose && nowMilliseconds - roseAt >= SettleMilliseconds) fresh = true;
         if (key is not null) characterKey = key;
         lastSignal = signal; lastKey = key;
     }

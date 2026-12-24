@@ -2,9 +2,10 @@
 them for this character in this login (LoginLoadWatch; LoginLoadWatchTests runs the sequences). This pins where the plugin uses it.
 Source only: no network, game state or build.
   F1 Every frame, after the session context, both watches see the character, the signal and the data's key.
+  G1 Game memory is read only on a qualified runtime: each probe behind its family's SupportsRuntime (PP 12-24).
   R1 A plates read that the watch can't vouch for is withheld as the watch's entry, never sent.
   R2 The same for complete Shared FATE tabs.
-  P1 The plates probe: the request flag is the signal; no key unless the plates are loaded and not all empty.
+  P1 The plates probe: the glamour plate window shown is the signal (PP 12-24); no key unless the plates are loaded and not all empty.
   P2 The Shared FATE probe: the window shown is the signal; no key unless a zone is filled.
   S1 A saddlebag read the saddlebag guard holds back is read as not loaded: neither remembered nor sent (CarriedCharacterGuard).
   D1 A watch withhold, or a held saddlebag, writes the watch's state to the diagnostic log.
@@ -31,18 +32,28 @@ SESSION = ('            if (!Observe("session context", now, static (plugin, _) 
            '                plugin.RefreshSessionContext();\n'
            '            })) return;\n')
 FRAME = ('            // PP 12-24 (PC audit 3): glamour plates and Shared FATEs count only once loaded for this character in this login.\n'
+         '            // Game memory is read only on a qualified runtime (SupportsRuntime); elsewhere the watch sees nothing, so plates and\n'
+         '            // Shared FATEs are withheld and Gillions keeps what it had (PP 12-24: stale on a patch day, never an unchecked layout).\n'
          '            Observe("login load watch", now, static (plugin, _) => {\n'
          '                var contentId = plugin.frameworkTickContentId ?? 0;\n'
-         '                var plates = GlamourPlateCollector.Probe(out var requested);\n'
-         '                NativeLoginLoads.Plates.Observe(contentId, requested, plates, Environment.TickCount64);\n'
-         '                var fates = SharedFateCollector.Probe(out var shown);\n'
-         '                NativeLoginLoads.SharedFates.Observe(contentId, shown, fates, Environment.TickCount64);\n')
+         '                var game = plugin.GameBuildVersion;\n')
+PLATES_GATED = ('                if (NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)) {\n'
+                '                    var plates = GlamourPlateCollector.Probe(out var platesShown);\n'
+                '                    NativeLoginLoads.Plates.Observe(contentId, platesShown, plates, Environment.TickCount64);\n'
+                '                }\n')
+FATES_GATED = ('                if (NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {\n'
+               '                    var fates = SharedFateCollector.Probe(out var shown);\n'
+               '                    NativeLoginLoads.SharedFates.Observe(contentId, shown, fates, Environment.TickCount64);\n'
+               '                }\n')
 PLATES = ('            if (plates != null && !NativeLoginLoads.Plates.Fresh(GlamourPlateCollector.Probe(out _))) withheld?.Add(NativeLoginLoads.Withheld("glamour_plates"));\n'
           '            else if (plates != null) yield return new GameSnapshot("glamour_plates", new { character = identity, complete = true, plates });\n')
 FATES = ('            if (sharedFates != null && !NativeLoginLoads.SharedFates.Fresh(SharedFateCollector.Probe(out _))) withheld?.Add(NativeLoginLoads.Withheld("shared_fates"));\n'
          '            else if (sharedFates == null) withheld?.Add("shared_fates:" + NativeAvailability.NotLoaded);\n'
          '            else yield return new GameSnapshot("shared_fates", new {\n')
-PLATE_PROBE = ('        requested = manager->GlamourPlatesRequested;\n'
+PLATE_PROBE = ('        var agent = AgentMiragePrismMiragePlate.Instance();\n'
+               '        shown = agent != null && agent->IsAddonShown();\n'
+               '        var manager = MirageManager.Instance();\n'
+               '        if (manager == null) return null;\n'
                '        if (!manager->GlamourPlatesLoaded) return null;\n')
 FATE_PROBE = '        shown = agent->IsAddonShown();\n'
 DIAGNOSTIC = ('                if (notReady.Length > 0) RecordDiagnostic($"Not ready, not uploaded (Site keeps prior data): {string.Join("; ", withheld.Distinct(StringComparer.Ordinal))}.");\n'
@@ -66,17 +77,23 @@ def check(files):
             failed.append(name)
 
     frame = between(plugin, 'private void OnFrameworkUpdate(IFramework frameworkInstance) {', '        } finally {\n')
-    need(SESSION + FRAME in frame and plugin.count('NativeLoginLoads.Plates.Observe(') == 1 and plugin.count('NativeLoginLoads.SharedFates.Observe(') == 1,
+    watch = between(frame, FRAME, '            });\n')
+    need(SESSION + FRAME in frame and plugin.count('NativeLoginLoads.Plates.Observe(') == 1 and plugin.count('NativeLoginLoads.SharedFates.Observe(') == 1
+         and 'NativeLoginLoads.Plates.Observe(contentId, platesShown, plates, Environment.TickCount64);' in watch
+         and 'NativeLoginLoads.SharedFates.Observe(contentId, shown, fates, Environment.TickCount64);' in watch,
          'F1 every frame, after the session context, both watches see the character, the signal and the key')
+    need(PLATES_GATED in watch and FATES_GATED in watch and plugin.count('GlamourPlateCollector.Probe(') == 1
+         and plugin.count('SharedFateCollector.Probe(') == 1,
+         'G1 each probe only behind its family runtime check')
     need(PLATES in collector and collector.count('yield return new GameSnapshot("glamour_plates"') == 1,
          'R1 a plates read the watch cannot vouch for is withheld, never sent')
     need(FATES in collector and collector.count('yield return new GameSnapshot("shared_fates"') == 1,
          'R2 complete Shared FATE tabs the watch cannot vouch for are withheld, never sent')
-    plate_probe = between(collector, 'internal static unsafe ulong? Probe(out bool requested) {', '\n    }\n')
+    plate_probe = between(between(collector, 'internal static class GlamourPlateCollector {', '\n}\n'), 'internal static unsafe ulong? Probe(out bool shown) {', '\n    }\n')
     need(PLATE_PROBE in plate_probe and 'any |= itemId != 0;' in plate_probe and 'return any ? hash : null;' in plate_probe
          and 'plate.Stain0Ids[slotIndex]' in plate_probe and 'plate.Stain1Ids[slotIndex]' in plate_probe,
-         'P1 the plates probe: request flag, loaded plates only, all-empty is no data, the key covers items and dyes')
-    fate_probe = between(collector, 'internal static unsafe ulong? Probe(out bool shown) {', '\n    }\n')
+         'P1 the plates probe: plate window shown, loaded plates only, all-empty is no data, the key covers items and dyes')
+    fate_probe = between(between(collector, 'internal static class SharedFateCollector {', '\n}\n'), 'internal static unsafe ulong? Probe(out bool shown) {', '\n    }\n')
     need(FATE_PROBE in fate_probe and 'any |= zone.TerritoryTypeId != 0;' in fate_probe and 'return any ? hash : null;' in fate_probe
          and 'zone.CurrentRank' in fate_probe and 'zone.FateProgress' in fate_probe,
          'P2 the Shared FATE probe: window shown, filled zones only, the key covers rank and progress')
@@ -101,7 +118,12 @@ def main():
     mutants = {
         'watch before the session context': ('Plugin.cs', SESSION + FRAME, FRAME + SESSION, 'F1'),
         'watch sees no character': ('Plugin.cs', 'var contentId = plugin.frameworkTickContentId ?? 0;', 'var contentId = 1UL;', 'F1'),
-        'plates signal never on': ('Plugin.cs', 'Plates.Observe(contentId, requested, plates,', 'Plates.Observe(contentId, true, plates,', 'F1'),
+        'plates signal never on': ('Plugin.cs', 'Plates.Observe(contentId, platesShown, plates,', 'Plates.Observe(contentId, true, plates,', 'F1'),
+        'plates ungated': ('Plugin.cs', '                if (NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)) {\n', '                {\n', 'G1'),
+        'FATEs ungated': ('Plugin.cs', '                if (NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {\n', '                {\n', 'G1'),
+        'FATEs gated on the wrong family': ('Plugin.cs', 'SupportsRuntime(NativeFamily.Fate, game)', 'SupportsRuntime(NativeFamily.Dashboard, game)', 'G1'),
+        'plates gated on no game': ('Plugin.cs', 'SupportsRuntime(NativeFamily.Appearance, game)', 'SupportsRuntime(NativeFamily.Appearance, "2026.09.15.0000.0000")', 'G1'),
+        'probe read outside the gate': ('Plugin.cs', '                var game = plugin.GameBuildVersion;\n', '                var game = plugin.GameBuildVersion;\n                _ = SharedFateCollector.Probe(out _);\n', 'G1'),
         'FATE signal never on': ('Plugin.cs', 'SharedFates.Observe(contentId, shown, fates,', 'SharedFates.Observe(contentId, false, fates,', 'F1'),
         'plates sent unvouched': ('DirectGameSnapshotCollector.cs', '            else if (plates != null) yield return', '            if (plates != null) yield return', 'R1'),
         'plates watch asks the wrong key': ('DirectGameSnapshotCollector.cs', '!NativeLoginLoads.Plates.Fresh(GlamourPlateCollector.Probe(out _))', '!NativeLoginLoads.Plates.Fresh(null)', 'R1'),
@@ -110,7 +132,8 @@ def main():
                                  '            if', 'R2'),
         'FATEs withheld as ordinary': ('DirectGameSnapshotCollector.cs', 'withheld?.Add(NativeLoginLoads.Withheld("shared_fates"));', 'withheld?.Add("shared_fates:" + NativeAvailability.NotLoaded);', 'R2'),
         'plates unloaded still keyed': ('DirectGameSnapshotCollector.cs', '        if (!manager->GlamourPlatesLoaded) return null;\n', '', 'P1'),
-        'plates signal is the loaded flag': ('DirectGameSnapshotCollector.cs', 'requested = manager->GlamourPlatesRequested;', 'requested = manager->GlamourPlatesLoaded;', 'P1'),
+        'plates signal is the request flag': ('DirectGameSnapshotCollector.cs', 'shown = agent != null && agent->IsAddonShown();\n        var manager = MirageManager.Instance();\n        if (manager == null) return null;\n', 'var manager = MirageManager.Instance();\n        if (manager == null) return null;\n        shown = manager->GlamourPlatesRequested;\n', 'P1'),
+        'plates signal never on (probe)': ('DirectGameSnapshotCollector.cs', 'shown = agent != null && agent->IsAddonShown();', 'shown = false;', 'P1'),
         'empty plates keyed': ('DirectGameSnapshotCollector.cs', 'any |= itemId != 0;', 'any = true;', 'P1'),
         'dyes not keyed': ('DirectGameSnapshotCollector.cs', ', plate.Stain0Ids[slotIndex]), plate.Stain1Ids[slotIndex]);', ', 0), 0);', 'P1'),
         'FATE signal always off': ('DirectGameSnapshotCollector.cs', 'shown = agent->IsAddonShown();', 'shown = false;', 'P2'),
@@ -136,7 +159,7 @@ def main():
         hit = check(dict(files, **{name: files[name].replace(old, new)}))
         if not any(line.startswith(expect + ' ') for line in hit):
             raise SystemExit(f'Login load wiring: mutant "{label}" survived {expect} (failed: {hit})')
-    print(f'Login load wiring PASS: 8 checks; {len(mutants)} mutants caught, each on its named check.')
+    print(f'Login load wiring PASS: 9 checks; {len(mutants)} mutants caught, each on its named check.')
 
 
 if __name__ == '__main__':

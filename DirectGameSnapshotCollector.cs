@@ -531,13 +531,15 @@ internal static class GlamourPlateCollector {
         return result.Count > 0 ? result.ToArray() : null;
     }
 
-    // PP 12-24 (PC audit 3): the login load watch's view of the plates: the request flag, and a key of the plates as loaded; null
-    // when the manager is missing, the plates aren't loaded, or every plate is empty. Every frame: no allocation.
-    internal static unsafe ulong? Probe(out bool requested) {
-        requested = false;
+    // PP 12-24 (PC audit 3): the login load watch's view of the plates: whether the glamour plate window is open (the player's
+    // "open your glamour plates"), and a key of the plates as loaded; null when the manager is missing, the plates aren't
+    // loaded, or every plate is empty. Every frame: no allocation.
+    internal static unsafe ulong? Probe(out bool shown) {
+        shown = false;
+        var agent = AgentMiragePrismMiragePlate.Instance();
+        shown = agent != null && agent->IsAddonShown();
         var manager = MirageManager.Instance();
         if (manager == null) return null;
-        requested = manager->GlamourPlatesRequested;
         if (!manager->GlamourPlatesLoaded) return null;
         var hash = LoginLoadWatch.Seed;
         var any = false;

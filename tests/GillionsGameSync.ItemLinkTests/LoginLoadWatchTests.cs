@@ -89,10 +89,37 @@ internal static class LoginLoadWatchTests {
         relog.Observe(0, false, PlatesA, 200);
         Check(!relog.HoldsPrevious, "logged out: the login flags never say the previous character's");
         relog.Observe(A, false, PlatesA, 300);
-        Check(!relog.Fresh(PlatesA), "relog to A: the earlier login's freshness is not reused");
+        relog.Observe(A, false, PlatesA, 310);
+        Check(relog.Fresh(PlatesA), "relog to A, nobody in between: the set A had when it was fresh is A's again (PP 12-24)");
         relog.Observe(A, false, null, 400);
         relog.Observe(A, false, PlatesA, 500);
         Check(relog.Fresh(PlatesA), "relog to A: a load in this login (gone, then back) counts");
+        // The relog rule needs the same character, nobody in between, its own fresh set, and that exact set.
+        var relogOther = new LoginLoadWatch();
+        relogOther.Observe(A, false, null, 0);
+        relogOther.Observe(A, false, PlatesA, 10);
+        relogOther.Observe(0, false, PlatesA, 20);
+        relogOther.Observe(B, false, PlatesA, 30);
+        relogOther.Observe(0, false, PlatesA, 40);
+        relogOther.Observe(A, false, PlatesA, 50);
+        relogOther.Observe(A, false, PlatesA, 60);
+        Check(!relogOther.Fresh(PlatesA), "back to A after B: A's earlier set is not reused (B came in between)");
+        var relogStale = new LoginLoadWatch();
+        relogStale.Observe(A, false, PlatesA, 0);
+        relogStale.Observe(A, false, PlatesA, 10);
+        Check(!relogStale.Fresh(PlatesA), "fixture: A never had a fresh set");
+        relogStale.Observe(0, false, PlatesA, 20);
+        relogStale.Observe(A, false, PlatesA, 30);
+        relogStale.Observe(A, false, PlatesA, 40);
+        Check(!relogStale.Fresh(PlatesA), "relog to A: a set that was not fresh when A left is not made fresh by the relog");
+        var relogChanged = new LoginLoadWatch();
+        relogChanged.Observe(A, false, null, 0);
+        relogChanged.Observe(A, false, PlatesA, 10);
+        relogChanged.Observe(0, false, PlatesA, 20);
+        relogChanged.Observe(0, false, PlatesA2, 30);
+        relogChanged.Observe(A, false, PlatesA2, 40);
+        relogChanged.Observe(A, false, PlatesA2, 50);
+        Check(!relogChanged.Fresh(PlatesA2), "relog to A: a set other than the one A had when fresh is not reused");
 
         // A plugin update in the middle of a login, plates already loaded.
         var update = new LoginLoadWatch();
@@ -109,7 +136,22 @@ internal static class LoginLoadWatchTests {
         var updateOn = new LoginLoadWatch();
         updateOn.Observe(A, true, PlatesA, 0);
         for (var t = 100; t <= 30000; t += 900) updateOn.Observe(A, true, PlatesA, t);
-        Check(!updateOn.Fresh(PlatesA), "plugin start with the request flag already on: no rise seen, never counts");
+        Check(!updateOn.Fresh(PlatesA), "plugin start with the window already open: no opening seen, never counts");
+
+        // PP 12-24: A switches to B, then the plugin restarts (an update). B is the first character of this plugin run and A's
+        // plates are still in memory: they never count for B without an opening the watch saw.
+        var restart = new LoginLoadWatch();
+        restart.Observe(B, true, PlatesA, 0);
+        for (var t = 100; t <= 3 * settle; t += 700) restart.Observe(B, true, PlatesA, t);
+        Check(!restart.Fresh(PlatesA), "restart after a switch: the window open at the plugin start never counts, however long");
+        restart.Observe(B, false, PlatesA, 40000);
+        for (var t = 40100; t <= 40000 + 3 * settle; t += 700) restart.Observe(B, false, PlatesA, t);
+        Check(!restart.Fresh(PlatesA), "restart after a switch: closed and never reopened: A's plates never count for B");
+        restart.Observe(B, true, PlatesA, 80000);
+        restart.Observe(B, true, PlatesA, 80000 + settle - 1);
+        Check(!restart.Fresh(PlatesA), "restart after a switch: opened, before the settle time: not yet");
+        restart.Observe(B, true, PlatesB, 80500 + settle - 1);
+        Check(restart.Fresh(PlatesB), "restart after a switch: B's own set replacing the old one after the opening counts");
 
         // Plates gone again (a zone change clears them): no longer fresh until they come back.
         var gone = new LoginLoadWatch();
@@ -147,8 +189,13 @@ internal static class LoginLoadWatchTests {
         fatesSame.Observe(A, false, TabsA, 0);
         fatesSame.Observe(A, true, TabsA, 10);
         fatesSame.Observe(A, false, TabsA, 200);
+        fatesSame.Observe(A, false, TabsA, 10 + settle - 1);
+        Check(!fatesSame.Fresh(TabsA), "FATEs: before the settle time after the opening: not yet");
         fatesSame.Observe(A, false, TabsA, 10 + settle);
-        Check(!fatesSame.Fresh(TabsA), "FATEs: a window closed again before the answer was due proves nothing");
+        Check(fatesSame.Fresh(TabsA), "FATEs: the settle time after an opening the watch saw, closed or open, with the tabs loaded: A's (PP 12-24)");
+        fatesSame.Observe(A, false, null, 15000);
+        fatesSame.Observe(A, false, TabsA, 15001);
+        fatesSame.Observe(A, false, null, 15002);
         fatesSame.Observe(A, true, TabsA, 20000);
         fatesSame.Observe(A, true, TabsA, 20000 + settle);
         Check(fatesSame.Fresh(TabsA), "FATEs: the window open past the settle time with the same tabs: they are A's");

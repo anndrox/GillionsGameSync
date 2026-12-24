@@ -799,14 +799,23 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.RefreshSessionContext();
             })) return;
             // PP 12-24 (PC audit 3): glamour plates and Shared FATEs count only once loaded for this character in this login.
+            // Game memory is read only on a qualified runtime (SupportsRuntime); elsewhere the watch sees nothing, so plates and
+            // Shared FATEs are withheld and Gillions keeps what it had (PP 12-24: stale on a patch day, never an unchecked layout).
             Observe("login load watch", now, static (plugin, _) => {
                 var contentId = plugin.frameworkTickContentId ?? 0;
-                var plates = GlamourPlateCollector.Probe(out var requested);
-                NativeLoginLoads.Plates.Observe(contentId, requested, plates, Environment.TickCount64);
-                var fates = SharedFateCollector.Probe(out var shown);
-                NativeLoginLoads.SharedFates.Observe(contentId, shown, fates, Environment.TickCount64);
+                var game = plugin.GameBuildVersion;
+                if (NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)) {
+                    var plates = GlamourPlateCollector.Probe(out var platesShown);
+                    NativeLoginLoads.Plates.Observe(contentId, platesShown, plates, Environment.TickCount64);
+                }
+                if (NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {
+                    var fates = SharedFateCollector.Probe(out var shown);
+                    NativeLoginLoads.SharedFates.Observe(contentId, shown, fates, Environment.TickCount64);
+                }
                 // Testing 0.0.129.8, diagnostics only (PP 12-24): which loaded flags survive a character change (the owner's check).
-                if (contentId != plugin.loginFlagsContentId) {
+                // It reads the dresser, plates, armoire and the FATE agent too, so it runs only where both families are supported.
+                if (contentId != plugin.loginFlagsContentId && NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)
+                    && NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {
                     plugin.loginFlagsContentId = contentId;
                     if (contentId != 0) plugin.RecordLoginFlags(SharedFateCollector.LoginFlags(plugin.unlockState));
                 }
