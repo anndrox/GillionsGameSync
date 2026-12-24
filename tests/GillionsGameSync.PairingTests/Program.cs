@@ -1,0 +1,106 @@
+using System.Net;
+using System.Text;
+using GillionsGameSync;
+
+// PC audit 12-24 findings 1 and 2 (PP 12-24): joined replays of the real PairAsync, the real account-block and block-clearing
+// lines, the real refusal reading (SyncResponsePolicy.ReadFailureAsync) and the real window model. The Site answers below
+// are the shapes Gillions sends (ok:false with a code and an error text); a proxy page is HTML.
+int assertions = 0, passed = 0, failed = 0;
+void Check(bool value, string message) { assertions++; if (!value) throw new Exception(message); }
+async Task Case(string name, Func<Task> run) {
+    try { await run(); passed++; Console.WriteLine("PASS " + name); }
+    catch (Exception e) { failed++; Console.WriteLine("FAIL " + name + ": " + e.Message); }
+}
+const string Origin = "https://test.gillions.app";
+Plugin Paired(bool automatic = true) {
+    var p = new Plugin();
+    p.configuration.ActiveSession = new PairedSession(Origin, "device-1", "token-1-at-least-twenty-four");
+    p.configuration.DeviceId = "device-1"; p.configuration.DeviceToken = "token-1-at-least-twenty-four"; p.configuration.AutomaticSync = automatic;
+    return p;
+}
+static Task<GillionsHttpException> Failure(int status, string body, string type = "application/json") =>
+    SyncResponsePolicy.ReadFailureAsync(new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, type) }, default);
+static string Answer(string code, string error) => "{\"ok\":false,\"code\":\"" + code + "\",\"error\":\"" + error + "\"}";
+const string ProxyPage = "<html><head><title>403 Forbidden</title></head><body><center><h1>403 Forbidden</h1></center><hr><center>nginx</center></body></html>";
+void Enrolls(Plugin p) { p.Handler.Status = HttpStatusCode.OK; p.Handler.Body = "{\"ok\":true,\"device_id\":\"device-2\",\"token\":\"token-2-at-least-twenty-four\"}"; }
+void Kept(Plugin p, string what) {
+    Check(p.configuration.ActiveSession?.DeviceId == "device-1" && p.configuration.DeviceId == "device-1"
+        && p.configuration.DeviceToken == "token-1-at-least-twenty-four" && !p.configuration.PairingRequired, what + ": the working pairing was not kept");
+    Check(p.configuration.PairingCode == "" && p.pairingFailureMessage != "", what + ": the code was kept or no failure was shown");
+    Check(p.Window().CanSync, what + ": the window no longer offers a sync");
+}
+
+foreach (var (code, error, warning) in new[] { ("TRIAL_EXPIRED", "Trial expired.", "trial has ended"), ("ACCOUNT_DISABLED", "Account disabled.", "account is disabled") }) {
+    await Case($"{code}: blocked, then an accepted sync after the renewal turns automatic sync back on", async () => {
+        var p = Paired();
+        p.Rejected(await Failure(403, Answer(code, error)));
+        Check(!p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == code, "the block did not turn automatic sync off with its code");
+        Check(p.Window().Warning?.Contains(warning, StringComparison.Ordinal) == true && p.Window().Warning?.Contains(PluginWindowModel.AutomaticOff, StringComparison.Ordinal) == false,
+            "the window did not say why (or said the member turned it off): " + p.Window().Warning);
+        p.Accepted(0);
+        Check(!p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == code, "a sync that sent nothing cleared the block");
+        p.Accepted(1);
+        Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "" && p.configuration.SyncBlockedMessage == "", "the accepted sync did not turn it back on");
+        Check(p.Window().Warning is null, "a warning stayed after the renewal: " + p.Window().Warning);
+    });
+    await Case($"{code}: blocked, then paired again with a new code turns automatic sync back on", async () => {
+        var p = Paired();
+        p.Rejected(await Failure(403, Answer(code, error)));
+        p.configuration.PairingCode = "NEWCODE1"; Enrolls(p);
+        await p.Pair();
+        Check(p.configuration.ActiveSession?.DeviceId == "device-2" && p.configuration.DeviceToken == "token-2-at-least-twenty-four", "the new pairing was not taken");
+        Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "" && p.Window().Warning is null, "the new pairing left automatic sync off");
+    });
+}
+await Case("automatic sync the member turned off stays off, and the window says how to turn it on", async () => {
+    var p = Paired(automatic: false);
+    p.Accepted(1);
+    Check(!p.configuration.AutomaticSync, "an accepted sync turned the member's choice back on");
+    p.configuration.PairingCode = "NEWCODE1"; Enrolls(p);
+    await p.Pair();
+    Check(p.configuration.ActiveSession?.DeviceId == "device-2" && !p.configuration.AutomaticSync, "pairing again turned the member's choice back on");
+    Check(p.Window().Warning == PluginWindowModel.AutomaticOff, "the window did not show the automatic-off line: " + p.Window().Warning);
+});
+foreach (var (status, code) in new[] { (400, "INVALID_PAIRING_CODE"), (404, "PAIRING_CODE_NOT_FOUND"), (409, "PAIRING_CODE_USED"), (410, "PAIRING_CODE_EXPIRED") }) {
+    await Case($"a wrong or used code (HTTP {status}) keeps the working pairing", async () => {
+        var p = Paired();
+        p.configuration.PairingCode = "WRONG123"; p.Handler.Status = (HttpStatusCode)status; p.Handler.Body = Answer(code, "Pairing code is invalid or expired.");
+        await p.Pair();
+        Check(p.Handler.Requests == 1, "the code was not sent once");
+        Kept(p, $"HTTP {status}");
+        Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "", "a wrong code changed automatic sync");
+    });
+}
+await Case("a failed connection while pairing keeps the working pairing", async () => {
+    var p = Paired();
+    p.configuration.PairingCode = "NEWCODE1"; p.Handler.Throw = new HttpRequestException("connection reset");
+    await p.Pair();
+    Kept(p, "connection reset");
+    Check(p.ConnectionFailures == 1, "the failed connection was not counted");
+});
+await Case("an answer that is not a pairing keeps the working pairing", async () => {
+    var p = Paired();
+    p.configuration.PairingCode = "NEWCODE1"; p.Handler.Body = "{\"ok\":false}";
+    await p.Pair();
+    Kept(p, "ok:false");
+});
+await Case("a 403 from a proxy page is not an account block", async () => {
+    var p = Paired();
+    var proxy = await Failure(403, ProxyPage, "text/html");
+    Check(!proxy.SiteAnswer, "the proxy page was read as an answer from Gillions");
+    p.Rejected(proxy);
+    Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "" && p.configuration.SyncBlockedMessage == "", "a proxy 403 turned automatic sync off");
+    Check(p.Window().Warning is null, "a proxy 403 showed a warning: " + p.Window().Warning);
+    var json403 = await Failure(403, "{\"message\":\"Forbidden\"}");
+    p.Rejected(json403);
+    Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "", "a proxy's own JSON 403 turned automatic sync off");
+});
+await Case("a 403 from a proxy page while pairing keeps the working pairing", async () => {
+    var p = Paired();
+    p.configuration.PairingCode = "NEWCODE1"; p.Handler.Status = HttpStatusCode.Forbidden; p.Handler.Body = ProxyPage;
+    await p.Pair();
+    Kept(p, "proxy 403");
+    Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "", "a proxy 403 while pairing changed automatic sync");
+});
+Console.WriteLine($"Pairing joined tests: {passed}/{passed + failed} passed, {assertions} assertions. Synthetic, not live network evidence.");
+if (failed > 0) Environment.Exit(1);
