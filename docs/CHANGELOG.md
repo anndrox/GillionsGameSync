@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.25 (Stable candidate)
+
+Automatic sync that was stuck off can be turned back on, a wrong pairing code no longer disconnects you, and after a character switch no other character's glamour plates, Shared FATE progress or saddlebag is sent. See the [release notes](releases/v1.0.31.25.md).
+
 ## 1.0.31.24 (Stable candidate)
 
 A Hunts fix: the flag marks the spawn area nearest you, the same one gillions.app shows, and it moves when the route moves on. See the [release notes](releases/v1.0.31.24.md).
