@@ -22,7 +22,7 @@ project = 'GillionsGameSync.HuntRouteTests'
 W8 = 'W8 a live sighting the member did not click'
 W9 = 'W9 a website flag dropped in town is held'
 # A known base failure, also on 8e7e8b2: a planner time budget on a loaded runner. Nothing else may fail in CONTROL.
-TOLERATED = ('P2 (0.0.128.3) regions no longer go in blocks',)
+TOLERATED = ()  # PP 12-24: the order cases no longer depend on the clock (HuntRouteTests Planned), so nothing is tolerated
 mutations = [
     ('an unclicked sighting shown with automatic off (fail open)', 'HuntRouteClick.cs',
      'sighting && !explicitClick && !automaticAllowed;', 'false;',
