@@ -25,8 +25,16 @@ public sealed record PluginWindowModel(string Connection, string Status, string?
         var warning = warnings.Count == 0 ? null : string.Join("\n\n", warnings);
         var status = !paired ? "Enter a one-time pairing code from Gillions." : !loggedIn ? "Log into a character to sync."
             : busy ? "Syncingâ€¦" : automatic ? "Automatic sync is on." : "Automatic sync is off. You can still sync manually.";
-        return new(paired ? "Connected" : "Not connected", status, warning, paired && loggedIn && !busy);
+        return new(paired ? "Connected" : "Not connected", status, warning, SyncNowQueue.CanPress(paired, loggedIn, queued)) { Busy = busy, Queued = queued };
     }
+
+    // The Sync now button's tooltip: why it is off, or what pressing it does while a sync runs; null when there is nothing to say.
+    public string? SyncTooltip(bool paired) =>
+        !paired ? "Connect to Gillions before syncing."
+        : Status.StartsWith("Log into", StringComparison.Ordinal) ? "Log into a character before syncing."
+        : Queued ? "Sync now is already queued: it sends when the current sync finishes."
+        : Busy ? "A sync is running. Press to send again as soon as it finishes."
+        : null;
 }
 
 public sealed record PluginUiSnapshot(PluginWindowModel Model, bool Paired, bool Pairing, bool Automatic, bool ItemLinks, bool PartyFinderContributions,

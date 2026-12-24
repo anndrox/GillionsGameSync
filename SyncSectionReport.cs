@@ -114,6 +114,8 @@ internal static class SyncSectionReport {
         string.Join(", ", status.Lists.Select(list => $"{CollectibleSnapshotPolicy.Label(list.Key)} ({Detail(list)})"));
 
     private static string Labels(SyncSectionStatus status) => string.Join(", ", status.Lists.Select(list => CollectibleSnapshotPolicy.Label(list.Key)));
+    private static string Labels(IEnumerable<SyncSectionList> lists) => string.Join(", ", lists.Select(list => CollectibleSnapshotPolicy.Label(list.Key)));
+    private static bool KeptLonger(SyncSectionList list) => list.Source == PortraitShrinkGuard.Source;
 
     internal static string ReasonText(SyncSectionStatus status) => status.Reason switch {
         NotLoaded => "not loaded in game yet",
@@ -176,7 +178,10 @@ internal static class SyncSectionReport {
         var paused = statuses.Where(status => status.Reason is SiteRefused or SiteRetryWait).Select(status => Name(status.Resource)).ToArray();
         var notReady = statuses.Where(status => status.Outcome == SyncSectionOutcome.Skipped && status.Reason is not (SiteRefused or SiteRetryWait or NotOpened or AchievementsWindow))
             .Select(status => status.Lists.Count > 0 ? $"{Name(status.Resource)} (not ready: {Labels(status)})" : Name(status.Resource)).ToArray();
-        var partial = statuses.Where(status => status.Outcome != SyncSectionOutcome.Skipped && status.Lists.Count > 0).ToArray();
+        // PC review 12-24 finding 5: a portrait list held back because it read shorter (PortraitShrunk) gets its own sentence and
+        // never asks to try again soon; it needs a whole read, or the same shorter read three times at least 10 minutes apart.
+        var partial = statuses.Where(status => status.Outcome != SyncSectionOutcome.Skipped && status.Lists.Any(list => !KeptLonger(list))).ToArray();
+        var kept = statuses.Where(status => status.Outcome != SyncSectionOutcome.Skipped).SelectMany(status => status.Lists).Where(KeptLonger).ToArray();
         var achievements = statuses.Any(status => status.Outcome == SyncSectionOutcome.Skipped && status.Reason == AchievementsWindow);
         var titles = statuses.Any(status => status.Lists.Any(WaitsForTitlesWindow));
         if (paused.Length == 0 && notReady.Length == 0 && partial.Length == 0 && !achievements)
@@ -184,8 +189,9 @@ internal static class SyncSectionReport {
         var sentences = new List<string>();
         if (paused.Length > 0) sentences.Add($"Gillions paused updates for {string.Join(", ", paused)}. Game Sync will retry.");
         if (notReady.Length > 0) sentences.Add($"Not ready yet, kept unchanged on Gillions: {string.Join(", ", notReady)}.");
-        foreach (var status in partial) sentences.Add($"{Name(status.Resource)} were sent without {Labels(status)} (not ready yet).");
-        if (notReady.Length > 0 || partial.Any(status => status.Lists.Any(list => !WaitsForTitlesWindow(list)))) sentences.Add("Try again in a moment.");
+        foreach (var status in partial) sentences.Add($"{Name(status.Resource)} were sent without {Labels(status.Lists.Where(list => !KeptLonger(list)))} (not ready yet).");
+        if (notReady.Length > 0 || partial.Any(status => status.Lists.Any(list => !WaitsForTitlesWindow(list) && !KeptLonger(list)))) sentences.Add("Try again in a moment.");
+        if (kept.Length > 0) sentences.Add($"Gillions keeps your longer list of {Labels(kept)}: this read was shorter.");
         if (achievements) sentences.Add(AchievementsStep);
         if (titles) sentences.Add(TitlesStep);
         return string.Join(" ", sentences);
@@ -203,6 +209,7 @@ internal static class SyncSectionReport {
         var paused = "Gillions paused updates for " + List(name) + "\\. Game Sync will retry\\.";
         var notReady = "Not ready yet, kept unchanged on Gillions: " + List(notReadyItem) + "\\.";
         var partial = name + " were sent without " + labels + " \\(not ready yet\\)\\.";
+        var keptLonger = "Gillions keeps your longer list of " + labels + ": this read was shorter\\.";
         // Not-ready sentences always end with "Try again"; left-out sentences alone may not (titles only).
         var tryAgain = "(?:(?:" + notReady + ")(?: " + partial + ")* Try again in a moment\\.|" + partial + "(?: " + partial + ")*(?: Try again in a moment\\.)?)";
         var step = Regex.Escape(AchievementsStep);

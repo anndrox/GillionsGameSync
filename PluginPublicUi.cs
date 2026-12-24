@@ -554,12 +554,11 @@ public sealed partial class Plugin {
         Section("Features");
         DrawFeatureHealth(h);
         ImGui.Dummy(new Vector2(0,4*s));
-        // Actions: Sync now (disabled with its reason on hover) · Open Gillions ↗ · Privacy ↗.
+        // Actions: Sync now (on while a sync runs, which queues it; off with its reason on hover) · Open Gillions ↗ · Privacy ↗.
         ImGui.BeginDisabled(!uiState.Model.CanSync);
         if(ImGui.Button("Sync now")) _=SyncAsync();
         ImGui.EndDisabled();
-        if(!uiState.Model.CanSync && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            Tooltip(!uiState.Paired ? "Connect to Gillions before syncing." : uiState.Model.Status.StartsWith("Log into",StringComparison.Ordinal) ? "Log into a character before syncing." : "A sync is already in progress. Please wait.");
+        if(uiState.Model.SyncTooltip(uiState.Paired) is { } syncTip && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) Tooltip(syncTip);
         if(!stripOpensGillions) { ImGui.SameLine(); ExternalButton("Open Gillions",UiOrigin); }
         ImGui.SameLine(); ExternalButton("Privacy",PrivacyUrl);
         if(ImGui.IsItemHovered()) Tooltip("Privacy and data controls are managed on Gillions.");

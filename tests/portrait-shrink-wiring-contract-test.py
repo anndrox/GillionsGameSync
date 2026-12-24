@@ -69,7 +69,8 @@ def check(files):
     need(testing_only(plugin, 'private void GuardPortraitLists('), 'G1 GuardPortraitLists is Testing only')
     need('if (snapshot.ResourceType != CollectibleSnapshotPolicy.Resource || snapshot.Payload is not Dictionary<string, object> payload) continue;' in guard,
          'G2 only the Collections payload is guarded')
-    need('var allLoaded = !withheld.Skip(withheldBefore).Any(entry => entry.StartsWith(CollectibleSnapshotPolicy.Resource, StringComparison.Ordinal));' in guard,
+    # PC review 12-24 finding 5: titles waiting for their window don't count against it (PortraitShrinkGuard.EveryListLoaded, tested in PcReview123Tests).
+    need('var allLoaded = PortraitShrinkGuard.EveryListLoaded(withheld.Skip(withheldBefore));' in guard,
          'G3 every list loaded means no Collections list was left out by this read')
     need('PortraitShrinkGuard.Apply(payload, state.PortraitKeptLists, state.CharacterContentId, GameBuildVersion ?? "", allLoaded,\n                DateTime.UtcNow, portraitShrinkSession);' in guard,
          'G4 Apply gets the kept lists, the character, the game version, every-list-loaded, the time and the session')
@@ -126,8 +127,8 @@ def main():
                                  '#if GILLIONS_TEST_BUILD || true\n    // Portrait lists never shrink (PP 12-22): a portrait list lacking', 'G1'),
         'every resource guarded': ('Plugin.cs', 'if (snapshot.ResourceType != CollectibleSnapshotPolicy.Resource || snapshot.Payload is not',
                                    'if (snapshot.Payload is not', 'G2'),
-        'always every list loaded': ('Plugin.cs', 'var allLoaded = !withheld.Skip(withheldBefore).Any(', 'var allLoaded = true || !withheld.Skip(withheldBefore).Any(', 'G3'),
-        'earlier reads count': ('Plugin.cs', 'var allLoaded = !withheld.Skip(withheldBefore).Any(', 'var allLoaded = !withheld.Any(', 'G3'),
+        'always every list loaded': ('Plugin.cs', 'var allLoaded = PortraitShrinkGuard.EveryListLoaded(', 'var allLoaded = true || PortraitShrinkGuard.EveryListLoaded(', 'G3'),
+        'earlier reads count': ('Plugin.cs', 'EveryListLoaded(withheld.Skip(withheldBefore));', 'EveryListLoaded(withheld);', 'G3'),
         'no game version': ('Plugin.cs', 'state.CharacterContentId, GameBuildVersion ?? "", allLoaded,', 'state.CharacterContentId, "", allLoaded,', 'G4'),
         'a new session every read': ('Plugin.cs', '                DateTime.UtcNow, portraitShrinkSession);', '                DateTime.UtcNow, new PortraitShrinkSession());', 'G4'),
         'left-out lists not named': ('Plugin.cs', '            withheld.AddRange(result.Withheld);\n', '', 'G5'),

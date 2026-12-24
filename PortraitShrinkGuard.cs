@@ -47,6 +47,15 @@ internal static class PortraitShrinkGuard {
 
     internal static string Withheld(string key) => $"{CollectibleSnapshotPolicy.PartResource(key)}:{NativeAvailability.NotLoaded}:{Source}:";
 
+    // "Every Collections list loaded" for the way out: no Collections list was left out of this read. PC review 12-24 finding 4:
+    // the titles list waits for its window (Acquired Titles), not for the game to load, so it doesn't count; a player who never
+    // opens that window can still have a shorter portrait list accepted.
+    internal static bool EveryListLoaded(IEnumerable<string> withheldThisRead) {
+        var titles = $"{CollectibleSnapshotPolicy.PartResource("titleIds")}:{NativeAvailability.NotLoaded}:TitleList:";
+        return !withheldThisRead.Any(entry => entry.StartsWith(CollectibleSnapshotPolicy.Resource, StringComparison.Ordinal)
+            && !entry.StartsWith(titles, StringComparison.Ordinal));
+    }
+
     // payload: the Collections payload about to be sent (lists as long[]); shrunk lists are removed from it. allLoaded: no
     // Collections list was left out of this read for any other reason. A character or game version that is empty never
     // compares (nothing is held).

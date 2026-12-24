@@ -16,6 +16,7 @@ NativeObservationPolicyTests.Run();
 RetainerUploadPolicyTests.Run();
 InventoryUploadScheduleTests.Run();
 UnlockSendTests.Run();
+PcReview123Tests.Run();
 TravelRefusalBackoffTests.Run();
 CharacterRefusalBackoffTests.Run();
 

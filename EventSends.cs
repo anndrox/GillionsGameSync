@@ -20,9 +20,17 @@ namespace GillionsGameSync;
 internal sealed class EventSendSchedule {
     internal static readonly TimeSpan LoginQuiet = TimeSpan.FromSeconds(15);
     internal static readonly string[] Resources = ["collectibles", "character", "reputation", "quest_journal", "currencies"];
+    // PC review 12-24 finding 6: Dalamud's Unlock also reports kinds that Collections doesn't hold. These no longer start a
+    // Collections read; any other kind, or an unknown one, still does. A quest still queues the quest journal and allied societies.
+    internal static readonly string[] NotCollections = ["Quest", "Action", "Trait", "Recipe", "CraftAction", "GeneralAction",
+        "InstanceContent", "ContentFinderCondition", "PublicContent", "HowTo", "NotebookDivision"];
+    internal static bool CountsForCollections(string? sheet) => sheet is null || Array.IndexOf(NotCollections, sheet) < 0;
     private readonly Dictionary<string, UnlockUploadSchedule> schedules = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> seen = new(StringComparer.Ordinal);
     private readonly HashSet<string> duringQuiet = new(StringComparer.Ordinal);
+    // PC review 12-24 finding 3: the event sends Due handed out that have not gone out yet, and how often each was tried again.
+    private readonly HashSet<string> dispatched = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> retries = new(StringComparer.Ordinal);
     private DateTime quietUntil = DateTime.MinValue;
     private bool quietPending;
 
@@ -38,6 +46,8 @@ internal sealed class EventSendSchedule {
     internal void Restart() {
         foreach (var schedule in schedules.Values) schedule.Reset();
         duringQuiet.Clear();
+        dispatched.Clear();
+        retries.Clear();
         quietPending = true;
     }
 
@@ -57,6 +67,7 @@ internal sealed class EventSendSchedule {
         if (known && last == revision) return;
         seen[resource] = revision;
         if (!known) return;
+        retries[resource] = 0; // a new event: its send gets the full number of tries again
         if (Quiet(now)) duringQuiet.Add(resource);
         else schedule.Changed(now, UnlockUploadSchedule.Settle);
     }
@@ -70,7 +81,7 @@ internal sealed class EventSendSchedule {
             duringQuiet.Clear();
         }
         foreach (var resource in Resources)
-            if (schedules[resource].TryDispatch(now)) return resource;
+            if (schedules[resource].TryDispatch(now)) { dispatched.Add(resource); return resource; }
         return null;
     }
 
@@ -78,6 +89,57 @@ internal sealed class EventSendSchedule {
     internal void Requeue(string resource, DateTime now, TimeSpan delay) {
         if (schedules.TryGetValue(resource, out var schedule)) schedule.Requeue(now, delay);
     }
+
+    // PC review 12-24 finding 3: the section went out, or was found unchanged, so an event send waiting for it is done.
+    internal void Sent(string resource) {
+        dispatched.Remove(resource);
+        retries.Remove(resource);
+    }
+
+    // PC review 12-24 finding 3: a section sync sent nothing (a loading screen, the data changed during the read, not loaded,
+    // a failed connection). If an event send handed out by Due is waiting for it, it is tried again after delay, at most
+    // UnlockUploadSchedule.Retries times for one event; after that the rotation sends it. A rotation turn that sent nothing
+    // queues nothing. True when it was queued again.
+    internal bool NotSent(string resource, DateTime now, TimeSpan delay) {
+        if (!dispatched.Contains(resource) || !schedules.TryGetValue(resource, out var schedule)) return false;
+        var tried = retries.TryGetValue(resource, out var count) ? count : 0;
+        if (tried >= UnlockUploadSchedule.Retries) { dispatched.Remove(resource); return false; }
+        retries[resource] = tried + 1;
+        dispatched.Remove(resource);
+        schedule.Requeue(now, delay);
+        return true;
+    }
+
+    // Diagnostics and tests: whether an event send for this section has been handed out and not yet gone out.
+    internal bool Waiting(string resource) => dispatched.Contains(resource);
+}
+
+// PC review 12-24 findings 1, 2 and 8: one place decides whether Sync now can be pressed, when a queued press starts and which
+// line the window shows, so the window and the frame loop can't disagree.
+//   - Sync now can be pressed while a sync runs (it is then queued); it is off only once a press is already queued.
+//   - A queued press starts when no sync is in flight and no loading screen is up; the mark stays until it really starts.
+//   - The line: queued behind a sync, queued behind a loading screen, then "started" once the queued sync is running.
+internal sealed class SyncNowQueue {
+    internal const string WaitingForSync = SyncSectionReport.Queued;
+    internal const string WaitingForLoadingScreen = "Sync now is queued: sending when the loading screen ends.";
+    internal const string StartedLine = "Sync now has started: sending now.";
+
+    internal bool Queued { get; private set; }
+
+    // Sync now pressed while another sync is in flight.
+    internal void Press() => Queued = true;
+
+    // Every frame: whether the queued press may start now.
+    internal bool Ready(bool syncInFlight, bool betweenAreas) => Queued && !syncInFlight && !betweenAreas;
+
+    // The queued sync has really started (it holds the sync), or can never start (logged out, unpaired, shutting down).
+    internal void Clear() => Queued = false;
+
+    // The window's line while a press is queued.
+    internal static string Line(bool betweenAreas) => betweenAreas ? WaitingForLoadingScreen : WaitingForSync;
+
+    // The Sync now button: on while a sync runs; off only before pairing, while logged out, or once a press is queued.
+    internal static bool CanPress(bool paired, bool loggedIn, bool queued) => paired && loggedIn && !queued;
 }
 
 // PP 12-22: which game sheets raised Dalamud's Unlock event, so a Testing check can show that a book, a kit and a mount each do

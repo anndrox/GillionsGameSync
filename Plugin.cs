@@ -160,10 +160,11 @@ public sealed partial class Plugin : IDalamudPlugin {
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> unlockSheets = new();
     private readonly List<string> unlockSheetBatch = new(64);
     private long questRevision, characterEventRevision, currencyEventRevision;
-    private long collectibleQueuedRevision;
-    private int collectibleUnlockRetries;
+    // PC review 12-24 finding 6: only an unlock of a kind Collections holds queues a Collections send.
+    private long collectibleEventRevision;
     // PP 12-22: a Sync now pressed while another sync runs starts as soon as that one ends; framework thread only.
-    private bool syncNowQueued;
+    // PC review 12-24 findings 1, 2 and 8: SyncNowQueue also decides the button and the window's line.
+    private readonly SyncNowQueue syncNowQueue = new();
     // PP 12-22: background section lines that only repeat the last one are folded into a count; framework thread only.
     private readonly SectionJournalThinning sectionJournal = new();
     private readonly CharacterRefusalBackoff characterRefusals = new();
@@ -865,12 +866,14 @@ public sealed partial class Plugin : IDalamudPlugin {
         });
 #endif
         // PP 12-22: a queued Sync now starts as soon as the sync it waited for has ended, before any automatic sync.
-        if (syncNowQueued && !syncInFlight) {
-            syncNowQueued = false;
+        // PC review 12-24 finding 2: not during a loading screen; the press stays queued, and the line says why, until it starts.
+        var betweenAreas = BetweenAreas();
+        if (syncNowQueue.Ready(syncInFlight, betweenAreas)) {
             JournalAdd(new JournalEntry(now, SyncCategory.Sections, JournalEvent.Started));
             _ = SyncAsync(queued: true);
             return;
         }
+        if (syncNowQueue.Queued && !syncInFlight && settingsMessage != SyncNowQueue.Line(betweenAreas)) settingsMessage = SyncNowQueue.Line(betweenAreas);
         if (pairedClientHydration.TryBeginCharacterSync(syncInFlight, now)) {
             _ = SyncAutomaticallyAsync([PairedClientHydrationState.CharacterResource], SyncRequestMode.Hydration);
             return;
@@ -899,9 +902,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         // PP 12-22: a game event queues its section within seconds (EventSendSchedule) instead of waiting for its turn in the
         // rotation: an unlock Collections, a completed quest the quest journal and allied societies, a level or job change the
         // character, a currency change the currencies. Observed every frame, even while a sync is in flight.
-        var unlocks = Volatile.Read(ref unlockRevision);
-        if (unlocks != collectibleQueuedRevision) { collectibleQueuedRevision = unlocks; collectibleUnlockRetries = 0; }
-        eventSends.Observe(now, CollectibleSnapshotPolicy.Resource, unlocks);
+        eventSends.Observe(now, CollectibleSnapshotPolicy.Resource, Volatile.Read(ref collectibleEventRevision));
         var quests = Volatile.Read(ref questRevision);
         eventSends.Observe(now, "quest_journal", quests);
         eventSends.Observe(now, "reputation", quests);
@@ -1025,9 +1026,12 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void OnProgressionUnlock(Lumina.Excel.RowRef unlock) {
         Interlocked.Increment(ref unlockRevision);
+        var sheet = unlock.RowType?.Name;
+        // PC review 12-24 finding 6: a recipe, trait, action, quest or duty is not in Collections and no longer reads it again.
+        if (EventSendSchedule.CountsForCollections(sheet)) Interlocked.Increment(ref collectibleEventRevision);
         // PP 12-22: a completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.
         if (unlock.Is<Lumina.Excel.Sheets.Quest>()) Interlocked.Increment(ref questRevision);
-        if (unlockSheets.Count < 256) unlockSheets.Enqueue(unlock.RowType?.Name ?? "other");
+        if (unlockSheets.Count < 256) unlockSheets.Enqueue(sheet ?? "other");
     }
 
     // PP 12-22: a job level or a job change queues the Character section.
@@ -1904,19 +1908,21 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (syncInFlight) {
                     // PP 12-22: Sync now is never lost to a sync already in flight (the start-up syncs, a rotation turn).
                     if (force && mode == SyncRequestMode.Manual) {
-                        syncNowQueued = true;
+                        syncNowQueue.Press();
                         JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Sections, JournalEvent.Queued));
-                        throw new SyncNotStartedException(SyncSectionReport.Queued);
+                        throw new SyncNotStartedException(SyncNowQueue.WaitingForSync);
                     }
                     throw new SyncNotStartedException("A sync is already in progress. Please wait.");
                 }
                 RefreshSessionContext();
                 if (!HasPairedSession || activeOwnedState is null) throw new SyncNotStartedException("Pair and log into a character before syncing.");
-                if (marketConditions[ConditionFlag.BetweenAreas] || marketConditions[ConditionFlag.BetweenAreas51])
-                    throw new SyncNotStartedException("Wait for the loading screen to finish, then sync again.");
+                if (BetweenAreas())
+                    throw new SyncNotStartedException(queued ? SyncNowQueue.WaitingForLoadingScreen : "Wait for the loading screen to finish, then sync again.");
                 var permit = CapturePermit(mode);
                 operationPermit = permit;
                 syncInFlight = true; ownsSync = true;
+                // PC review 12-24 findings 2 and 8: the queued press is used only now that its sync holds the sync, and the line says so.
+                if (queued) { syncNowQueue.Clear(); settingsMessage = SyncNowQueue.StartedLine; }
                 var state = CurrentState;
                 var selectedScopes = (scopes ?? RetainerClientPolicy.BuildSyncScopes(SyncScopes, retainerUploadServerSupported))
                     .Where(scope => retainerUploadServerSupported || scope != RetainerClientPolicy.ResourceType).ToArray();
@@ -2144,9 +2150,13 @@ public sealed partial class Plugin : IDalamudPlugin {
                 }
                 var notReady = WithheldResources(withheld);
                 if (background && notReady.Contains("inventory", StringComparer.Ordinal)) inventoryUploads.Requeue(DateTime.UtcNow, TimeSpan.FromSeconds(2));
-                // PP 12-22: an unlock whose Collections read was withheld whole is tried again shortly, a few times.
-                if (background && notReady.Contains(CollectibleSnapshotPolicy.Resource, StringComparer.Ordinal))
-                    RequeueUnlockedCollectibles(DateTime.UtcNow);
+                // PP 12-22: an event's section whose read was withheld whole (changed during the read, not loaded) is tried again
+                // shortly, a few times; PC review 12-24 finding 3: every event section, not only Collections. A section read
+                // whole ends its event send.
+                if (background && scopes is not null)
+                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains))
+                        if (notReady.Contains(resource, StringComparer.Ordinal)) RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);
+                        else if (!parked.Contains(resource)) eventSends.Sent(resource);
                 if (mode == SyncRequestMode.Hydration && notReady.Contains(PairedClientHydrationState.CharacterResource, StringComparer.Ordinal))
                     pairedClientHydration.RetryCharacterSync(DateTime.UtcNow.AddSeconds(5));
                 if (notReady.Length > 0) RecordDiagnostic($"Not ready, not uploaded (Site keeps prior data): {string.Join("; ", withheld.Distinct(StringComparer.Ordinal))}.");
@@ -2168,7 +2178,12 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (background && activeOwnedState?.PendingGilLedgerEvents.Count > 0 && nextGilLedgerUploadUtc == DateTime.MaxValue)
                     nextGilLedgerUploadUtc = DateTime.UtcNow.AddSeconds(2);
                 if (background && scopes?.Contains("inventory") == true) inventoryUploads.Requeue(DateTime.UtcNow, TimeSpan.FromSeconds(2));
-                if (background && scopes?.Contains(CollectibleSnapshotPolicy.Resource) == true) RequeueUnlockedCollectibles(DateTime.UtcNow);
+                // PC review 12-24 finding 3: every event section, not only Collections, is tried again after a loading screen.
+                if (background && scopes is not null)
+                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);
+                // PC review 12-24 finding 2: a queued press that can never start (logged out, unpaired, shutting down) is dropped
+                // with its reason shown; one that waits for a loading screen stays queued.
+                if (queued && notStarted.Message != SyncNowQueue.WaitingForLoadingScreen) syncNowQueue.Clear();
             });
         } catch (Exception error) {
             // Record the original failure before framework recovery can fail or
@@ -2205,6 +2220,9 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (activeOwnedState?.RetainerState.PendingResultEvents.Count > 0 || scopes?.Contains(RetainerClientPolicy.ResourceType) == true)
                         nextRetainerUploadUtc = now.Add(delay);
                     if (scopes?.Contains("inventory") == true) inventoryUploads.Requeue(now, delay);
+                    // PC review 12-24 finding 3: an event section whose sync failed is tried again on the same delay, a few times.
+                    if (scopes is not null)
+                        foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, now, delay);
                 }
                 // The connection state names a background refusal; only an account stop replaces the action message.
                 if (!background || error is GillionsSyncRejectedException blockedAccount && IsAccountAccessBlocked(blockedAccount.Code)) settingsMessage = OperationFailureMessage(error);
@@ -2240,7 +2258,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private void GuardPortraitLists(OwnedCharacterState state, GameSnapshot[] snapshots, List<string> withheld, int withheldBefore) {
         foreach (var snapshot in snapshots) {
             if (snapshot.ResourceType != CollectibleSnapshotPolicy.Resource || snapshot.Payload is not Dictionary<string, object> payload) continue;
-            var allLoaded = !withheld.Skip(withheldBefore).Any(entry => entry.StartsWith(CollectibleSnapshotPolicy.Resource, StringComparison.Ordinal));
+            var allLoaded = PortraitShrinkGuard.EveryListLoaded(withheld.Skip(withheldBefore));
             var result = PortraitShrinkGuard.Apply(payload, state.PortraitKeptLists, state.CharacterContentId, GameBuildVersion ?? "", allLoaded,
                 DateTime.UtcNow, portraitShrinkSession);
             withheld.AddRange(result.Withheld);
@@ -2288,11 +2306,14 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     // Framework thread. PP 12-22: an unlock whose Collections send could not go out is tried again after the settle time, up
     // to UnlockUploadSchedule.Retries times for that unlock; after that the rotation's turn sends it.
-    private void RequeueUnlockedCollectibles(DateTime now) {
-        if (collectibleCaptureRevision == Volatile.Read(ref unlockRevision) || collectibleUnlockRetries >= UnlockUploadSchedule.Retries) return;
-        collectibleUnlockRetries++;
-        eventSends.Requeue(CollectibleSnapshotPolicy.Resource, now, UnlockUploadSchedule.Settle);
+    // PC review 12-24 finding 3: an event section that sent nothing is tried again (EventSendSchedule.NotSent: only a send an event
+    // started, at most UnlockUploadSchedule.Retries times). Collections already read since the last unlock has nothing waiting.
+    private void RequeueEventSend(string resource, DateTime now, TimeSpan delay) {
+        if (resource == CollectibleSnapshotPolicy.Resource && collectibleCaptureRevision == Volatile.Read(ref unlockRevision)) { eventSends.Sent(resource); return; }
+        eventSends.NotSent(resource, now, delay);
     }
+
+    private bool BetweenAreas() => marketConditions[ConditionFlag.BetweenAreas] || marketConditions[ConditionFlag.BetweenAreas51];
 
     // Framework thread only. The Advanced tab and support summary lines, in sync order, for the logged-in character.
     private string[] SectionStatusLines(DateTime now) =>
@@ -2361,7 +2382,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         uiState = new PluginUiSnapshot(
             PluginWindowModel.Create(HasPairedSession, configuration.PairingRequired, clientState.IsLoggedIn,
                 configuration.AutomaticSync, syncInFlight, configuration.CoverageGap.Paused,
-                configuration.CoverageGap.StartedAtUtc is not null, configuration.SyncBlockedCode),
+                configuration.CoverageGap.StartedAtUtc is not null, configuration.SyncBlockedCode, syncNowQueue.Queued),
             HasPairedSession, pairingInFlight, configuration.AutomaticSync, configuration.EnableItemLinkRequests,
             PartyFinderContributionEnabled,
             configuration.ActiveSession?.Origin ?? "", activeOwnedState?.LastSyncUtc, settingsMessage,
@@ -2431,7 +2452,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         lock (diagnosticsLock) diagnostics.Clear();
         uiState = PluginUiSnapshot.Empty;
         uiRefreshPolicy.Reset();
-        gilLedgerDirty = false; inventoryUploads.Reset(); eventSends.Restart(); collectibleUnlockRetries = 0; syncNowQueued = false; nextGilLedgerUploadUtc = DateTime.MaxValue;
+        gilLedgerDirty = false; inventoryUploads.Reset(); eventSends.Restart(); syncNowQueue.Clear(); nextGilLedgerUploadUtc = DateTime.MaxValue;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         nextGcMissionsUploadUtc = DateTime.MaxValue;
 #endif
