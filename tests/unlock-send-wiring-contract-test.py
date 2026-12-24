@@ -134,12 +134,12 @@ def check(files):
          in between(retries, 'private void ScheduleOrdinaryRetry(', '\n    }\n'),
          'U6 a refused send of Collections or of any section an event queued retries on the ordinary retry schedule')
     reset = between(plugin, 'private void ClearTransientState() {', '\n    }\n')
-    need('inventoryUploads.Reset(); eventSends.Restart(); syncNowQueue.Clear();' in reset,
+    need('inventoryUploads.Reset(); eventSends.Restart(); settingsMessage = syncNowQueue.Drop(settingsMessage);' in reset,
          'U7 a login, character change, pairing or recovery drops pending sends and a queued Sync now, and starts the quiet time')
     need(IN_FLIGHT in plugin and plugin.count('syncNowQueue.Press();') == 1, 'Q1 Sync now during another sync is queued and journaled; other syncs are refused as before')
     need(ordered(tick, 'PollWebsiteRequests(now);', RUN_QUEUED, 'if (pairedClientHydration.TryBeginCharacterSync(syncInFlight, now)) {', 'if (!configuration.AutomaticSync) return;'),
          'Q2 a queued Sync now starts when no sync is in flight and no loading screen is up, before any automatic sync, with automatic sync on or off')
-    need(START_QUEUED in plugin and plugin.count('syncNowQueue.Clear();') == 3 and 'syncNowQueued' not in plugin,
+    need(START_QUEUED in plugin and plugin.count('syncNowQueue.Clear();') == 2 and plugin.count('syncNowQueue.Drop(') == 1 and 'syncNowQueued' not in plugin,
          'Q5 the queued mark is used only once its sync holds the sync, which changes the line; a loading screen keeps it; a reset drops it')
     need('SyncNowQueue.CanPress(paired, loggedIn, queued)' in files['PluginWindowModel.cs'] and 'syncNowQueue.Queued),' in plugin,
          'Q6 the Sync now button is on while a sync runs and off once a press is queued (SyncNowQueue.CanPress)')
@@ -204,7 +204,7 @@ def main():
         'failure not retried on the ordinary schedule': ('PluginUploadRetries.cs', '        else if (resource == CollectibleSnapshotPolicy.Resource || eventSends.Waiting(resource)) eventSends.Requeue(resource, now, wait);\n', '', 'U6'),
         'ordinary retry only for Collections': ('PluginUploadRetries.cs', 'resource == CollectibleSnapshotPolicy.Resource || eventSends.Waiting(resource)', 'resource == CollectibleSnapshotPolicy.Resource', 'U6'),
         'reset keeps the sends': ('Plugin.cs', 'inventoryUploads.Reset(); eventSends.Restart();', 'inventoryUploads.Reset();', 'U7'),
-        'reset keeps Sync now': ('Plugin.cs', 'eventSends.Restart(); syncNowQueue.Clear();', 'eventSends.Restart();', 'U7'),
+        'reset keeps Sync now': ('Plugin.cs', 'eventSends.Restart(); settingsMessage = syncNowQueue.Drop(settingsMessage);', 'eventSends.Restart();', 'U7'),
         'Sync now refused again': ('Plugin.cs', '                        syncNowQueue.Press();\n', '', 'Q1'),
         'every sync queued': ('Plugin.cs', '                    if (force && mode == SyncRequestMode.Manual) {\n                        syncNowQueue.Press();',
                               '                    if (true) {\n                        syncNowQueue.Press();', 'Q1'),
