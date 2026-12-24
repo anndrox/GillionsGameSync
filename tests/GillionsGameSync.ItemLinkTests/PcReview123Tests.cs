@@ -141,7 +141,8 @@ internal static class PcReview123Tests {
         Check(off.Warning == PluginWindowModel.AutomaticOff, "finding 1: automatic sync off is shown: " + off.Warning);
         Check(PluginWindowModel.Create(true, false, true, true, false, false, false, "").Warning is null, "automatic sync on: nothing to show");
         var blocked = PluginWindowModel.Create(true, false, true, false, false, false, false, "TRIAL_EXPIRED");
-        Check(blocked.Warning == "Your Gillions trial has ended. Check your account on the website.", "during a block only the block is shown: " + blocked.Warning);
+        Check(blocked.Warning == "Your Gillions trial has ended. Check your account on the website. " + PluginWindowModel.ActiveAgainPressSync,
+            "during a block only the block is shown, with what to do once the account is active again (Stable 1.0.31.25): " + blocked.Warning);
         Check(PluginWindowModel.Create(false, true, false, false, false, false, false, "").Warning?.Contains(PluginWindowModel.AutomaticOff) != true,
             "not paired: the off line waits for a pairing");
 
