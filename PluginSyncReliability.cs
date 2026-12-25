@@ -38,7 +38,10 @@ public sealed partial class Plugin {
     private void StartJournal() {
         try {
             if (string.IsNullOrEmpty(configuration.SyncJournalSalt)) { configuration.SyncJournalSalt = Journal.NewSalt(); RequestConfigurationSave(); }
-            journal = new SyncJournal(pluginInterface.GetPluginConfigDirectory());
+            // No folder (a host or test that gives none): no journal, the same best-effort path as an IO error; a SyncJournal
+            // without a folder would throw on its first write (CI red at 89f37eb, when "measure off" reached it).
+            var folder = pluginInterface.GetPluginConfigDirectory();
+            journal = string.IsNullOrEmpty(folder) ? null : new SyncJournal(folder);
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) {
             journal = null; // Best effort; sync never depends on it.
         }

@@ -198,6 +198,10 @@ internal static class AppearanceBackgroundPackagedTests {
         Require(!Recover(0, false) && !Recover(100, true) && !Recover(30_099, true) && Recover(30_100, true), "watchdog recovers only after 30 seconds without a completed paired frame");
         Complete(30_200);
         Require(!Recover(60_199, true) && Recover(60_200, true) && !Recover(100_000, false), "completed frames restart the watchdog and unpaired frames do not recover");
+        // The fixture gives no config folder: StartJournal makes no journal, and the login load measure still runs its login line
+        // ("measure off" on this unchecked runtime) for the character; Dispose then has nothing to write (CI red at 89f37eb).
+        Require(Get("journal") is null, "no config folder: no sync journal");
+        Require(Get("loginFlagsContentId") is ulong seen && seen == character, "the login load measure recorded its login line for the character");
         ((IDisposable)plugin).Dispose();
         Console.WriteLine("Packaged background observation PASS: constructor reentry, frame isolation, post-login upload, warning stacks, flight cleanup and watchdog.");
     }
