@@ -19,7 +19,7 @@ UnlockSendTests.Run();
 PcReview123Tests.Run();
 TravelRefusalBackoffTests.Run();
 CharacterRefusalBackoffTests.Run();
-LoginLoadWatchTests.Run();
+LoginLoadMeasureTests.Run();
 
 static void Assert(bool condition, string message) {
     if (!condition) throw new InvalidOperationException(message);

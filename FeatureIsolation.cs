@@ -27,8 +27,8 @@ internal static class FeatureRegistry {
     // Every Observe("…") and backgroundObservation.Run("…") literal in the source (tests/release-b-contract-test.ps1 checks both ways).
     internal static readonly ComponentSpec[] All = [
         Core("sync reliability"), Core("observation recovery"), Core("session context"),
-        // PP 12-24 (PC audit 3): core, never paused: a paused watch would miss a character switch and keep saying "fresh".
-        Core("login load watch"),
+        // Testing 0.0.129.8 (PP 12-24): core, never paused: a paused measure would miss a character switch and give wrong facts.
+        Core("login load measure"),
         new("framework update", ComponentKind.Container, false, "framework update"),
         Core("settings save"),
         new("status display", ComponentKind.Container, false, "status display"),

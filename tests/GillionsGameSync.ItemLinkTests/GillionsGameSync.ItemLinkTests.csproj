@@ -13,7 +13,7 @@
     <Compile Include="..\..\PortraitShrinkGuard.cs" Link="PortraitShrinkGuard.cs" />
     <Compile Include="..\..\CollectibleOwnership.cs" Link="CollectibleOwnership.cs" />
     <Compile Include="..\..\SyncSectionReport.cs" Link="SyncSectionReport.cs" />
-    <Compile Include="..\..\LoginLoadWatch.cs" Link="LoginLoadWatch.cs" />
+    <Compile Include="..\..\LoginLoadMeasure.cs" Link="LoginLoadMeasure.cs" />
     <Compile Include="..\..\SectionJournal.cs" Link="SectionJournal.cs" />
     <Compile Include="..\..\EventSends.cs" Link="EventSends.cs" />
     <Compile Include="..\..\NativeObservationPolicy.cs" Link="NativeObservationPolicy.cs" />

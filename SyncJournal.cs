@@ -81,7 +81,7 @@ internal sealed record JournalSection(string Resource, string Reason, string[] L
     internal int Repeats { get; init; }
 }
 // Testing 0.0.129.8 (PP 12-24, PC audit 3): which loaded flags of game memory with no owner are on at a character's first frame,
-// and what the login load watches see (plates, each Shared FATE tab, each saddlebag container). Fixed flag names only (LoginFlagNames), never an id, item or name.
+// and what the login load measure sees (plates, each Shared FATE tab, each saddlebag page). Fixed flag names only (LoginFlagNames), never an id, item or name.
 internal sealed record JournalLoginFlags(string[] On, string[] Off) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
@@ -153,11 +153,17 @@ internal static class Journal {
     internal static readonly System.Collections.Generic.HashSet<string> LoginFlagNames = new(StringComparer.Ordinal) {
         "saddlebag1", "saddlebag2", "premiumsaddlebag1", "premiumsaddlebag2", "retainerpage1", "retainers_ready", "retainer_selected",
         "dresser_requested", "dresser_loaded", "plates_requested", "plates_loaded", "armoire_loaded", "achievements_loaded", "titles_loaded",
-        "fate_tabs_filled", "plates_previous_character", "plates_fresh", "saddlebags_held",
-        // PC review of f1faae27: per FATE tab and per saddlebag container, and at a login's first Shared FATE change.
-        "fate_tab1_previous_character", "fate_tab1_fresh", "fate_tab2_previous_character", "fate_tab2_fresh", "fate_tab3_previous_character", "fate_tab3_fresh",
-        "saddlebag1_previous_character", "saddlebag2_previous_character", "premiumsaddlebag1_previous_character", "premiumsaddlebag2_previous_character",
-        "fate_tab1_changed", "fate_tab1_filled", "fate_tab2_changed", "fate_tab2_filled", "fate_tab3_changed", "fate_tab3_filled",
+        "fate_tabs_filled",
+        // PP 12-24 ruling: the login load measure's facts, the same list as its Names() (the item-link tests check that they are equal).
+        "login_first", "login_switch", "login_relog", "login_plugin_load", "change_before_opening", "change_after_first_opening", "change_after_later_opening",
+        "plates_start_empty", "plates_now_empty", "plates_start_equal", "plates_now_equal", "plates_start_different", "plates_now_different", "plates_start_unknown", "plates_now_unknown", "plates_changed",
+        "fate_tab1_start_empty", "fate_tab1_now_empty", "fate_tab1_start_equal", "fate_tab1_now_equal", "fate_tab1_start_different", "fate_tab1_now_different", "fate_tab1_start_unknown", "fate_tab1_now_unknown", "fate_tab1_changed",
+        "fate_tab2_start_empty", "fate_tab2_now_empty", "fate_tab2_start_equal", "fate_tab2_now_equal", "fate_tab2_start_different", "fate_tab2_now_different", "fate_tab2_start_unknown", "fate_tab2_now_unknown", "fate_tab2_changed",
+        "fate_tab3_start_empty", "fate_tab3_now_empty", "fate_tab3_start_equal", "fate_tab3_now_equal", "fate_tab3_start_different", "fate_tab3_now_different", "fate_tab3_start_unknown", "fate_tab3_now_unknown", "fate_tab3_changed",
+        "saddlebag1_start_empty", "saddlebag1_now_empty", "saddlebag1_start_equal", "saddlebag1_now_equal", "saddlebag1_start_different", "saddlebag1_now_different", "saddlebag1_start_unknown", "saddlebag1_now_unknown", "saddlebag1_changed",
+        "saddlebag2_start_empty", "saddlebag2_now_empty", "saddlebag2_start_equal", "saddlebag2_now_equal", "saddlebag2_start_different", "saddlebag2_now_different", "saddlebag2_start_unknown", "saddlebag2_now_unknown", "saddlebag2_changed",
+        "premiumsaddlebag1_start_empty", "premiumsaddlebag1_now_empty", "premiumsaddlebag1_start_equal", "premiumsaddlebag1_now_equal", "premiumsaddlebag1_start_different", "premiumsaddlebag1_now_different", "premiumsaddlebag1_start_unknown", "premiumsaddlebag1_now_unknown", "premiumsaddlebag1_changed",
+        "premiumsaddlebag2_start_empty", "premiumsaddlebag2_now_empty", "premiumsaddlebag2_start_equal", "premiumsaddlebag2_now_equal", "premiumsaddlebag2_start_different", "premiumsaddlebag2_now_different", "premiumsaddlebag2_start_unknown", "premiumsaddlebag2_now_unknown", "premiumsaddlebag2_changed",
     };
     internal static string SafeLocationName(string? name) => name is not null && LocationNamePattern.IsMatch(name) ? name : "other";
     // The three location lists of an inventory payload (top-level observedLocations, carriedLocations, unobservedLocations);

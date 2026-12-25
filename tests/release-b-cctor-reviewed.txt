@@ -100,9 +100,7 @@ GillionsGameSync.NativeCompatibility	static fields: NativeBuild,RuntimeCapabilit
 GillionsGameSync.NativeFingerprints	static fields: IReadOnlyDictionary`2
 GillionsGameSync.NativeInventoryCollector	static fields: Object,Dictionary`2,RetainerContextStability,DateTime,RetainerBagRead,InventoryType[]
 GillionsGameSync.NativeInventoryCollector+<>c	static fields: <>c,Func`2
-GillionsGameSync.NativeLoginLoads	static fields: LoginLoadWatch,LoginLoadWatch[],LoginLoadWatch[],String[],HashSet`1 (PP 12-24, PC review of f1faae27: new empty watches, the four saddlebag names, an empty set; no Dalamud service or game memory)
-GillionsGameSync.NativeLoginLoads+<>c	static fields: <>c,Converter`2 (Describe's lambdas; no Dalamud service or game memory)
-GillionsGameSync.LoginLoadWatch+<>c	static fields: <>c,Func`2 (the default OtherKnownOnThisPc, always false; no Dalamud service or game memory)
+GillionsGameSync.NativeLoginLoads	static fields: LoginLoadMeasure,LoginLoadMeasure[] x3,String[] x7 (PP 12-24 ruling: new empty measures and fixed name lists; no Dalamud service or game memory)
 GillionsGameSync.ObservationSavePolicy	static fields: TimeSpan
 GillionsGameSync.PairedSession+<>c	static fields: <>c,Func`2
 GillionsGameSync.PartyFinderContributionListing+<>c	static fields: <>c,Func`2

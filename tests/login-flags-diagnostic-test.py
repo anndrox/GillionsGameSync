@@ -1,52 +1,57 @@
-"""Testing 0.0.129.8, diagnostics only (PP 12-24, PC audit 3): at each character's first frame the diagnostic log and the sync log
-export (a "loginflags" entry) get the loaded flags of game memory that has no owner (saddlebags, the first retainer page, the
-retainer manager, dresser and plates, armoire, achievements, titles, Shared FATE tabs) and what the login load watch and the
-saddlebag watches see, so one two-character check shows which flags survive a switch: per part, "previous_character" at a
-character's first frame says it still holds what the character before left (PC review of f1faae27). At a login's first Shared
-FATE change a second entry says which tabs changed in that frame and which have data: whether the tabs fill together. Fixed names, on or off: no ids, items or names
-(the export's writer drops any name outside SyncJournal.LoginFlagNames; SyncReliabilityTests checks it). Source only.
-Every check has a mutant below that must fail it.
+"""Testing 0.0.129.8, diagnostics only (PP 12-24 ruling): the sync log export answers the owner's two-character check with fixed
+names, on or off, never content, names or ids (the export's writer drops any name outside SyncJournal.LoginFlagNames;
+SyncReliabilityTests checks it). Source only. Every check has a mutant below that must fail it.
+  L1 At each character's first frame (a switch, a relog, the first login, or a plugin load while logged in) one "loginflags" entry,
+     never while logged out: the game's loaded flags (saddlebags, first retainer page, retainers, dresser, plates, armoire,
+     achievements, titles, Shared FATE tabs) and the measure's start facts.
+  L2 Every name the entries can carry is a fixed name the export allows, and the export allows no other: the 15 loaded flags and
+     the measure's names (how the login started; for plates, each FATE tab and each saddlebag page: empty, equal, different or
+     unknown at the start and now; changed; before the first, after the first or after a later opening).
+  L3 The first-frame entry goes to the diagnostic log and the sync log export, with the measure's start facts.
+  L4 Read only where both the Appearance and the Fate family are supported.
+  L5 At the first change of parts of one window in a login (the plates, the Shared FATE tabs, the saddlebag pages) one entry to the
+     export: which parts changed in that frame (did the tabs come together), after how many openings, and each part now.
+  L6 The words match the measure's states in order, so a fact is never written under another fact's name; an empty part is
+     "empty", never "equal".
 """
 from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ('Plugin.cs', 'DirectGameSnapshotCollector.cs', 'LoginLoadWatch.cs', 'SyncJournal.cs')
-HOOK = ('                if (contentId != plugin.loginFlagsContentId && NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)\n'
-        '                    && NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {\n'
+NAMES = ('Plugin.cs', 'DirectGameSnapshotCollector.cs', 'LoginLoadMeasure.cs', 'SyncJournal.cs')
+BLOCK = ('            Observe("login load measure", now, static (plugin, _) => {\n', '            });\n')
+GATE = ('                var game = plugin.GameBuildVersion;\n'
+        '                if (!NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game) || !NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) return;\n')
+HOOK = ('                if (contentId != plugin.loginFlagsContentId) {\n'
         '                    plugin.loginFlagsContentId = contentId;\n'
         '                    if (contentId != 0) plugin.RecordLoginFlags(SharedFateCollector.LoginFlags(plugin.unlockState));\n'
         '                }\n')
 SOURCES = ('InventoryType.SaddleBag1', 'InventoryType.SaddleBag2', 'InventoryType.PremiumSaddleBag1', 'InventoryType.PremiumSaddleBag2', 'InventoryType.RetainerPage1',
            'retainers->IsReady', 'retainers->LastSelectedRetainerId != 0', 'mirage->PrismBoxRequested', 'mirage->PrismBoxLoaded', 'mirage->GlamourPlatesRequested',
            'mirage->GlamourPlatesLoaded', 'ui->Cabinet.IsCabinetLoaded()', 'unlockState.IsAchievementListLoaded', 'unlockState.IsTitleListLoaded', 'ProbeTabs(out _, tabs);', 'Array.Exists(tabs, key => key is not null)')
-RECORD = ('        var flags = native.Concat(NativeLoginLoads.Flags()).ToArray();\n'
-          '        RecordDiagnostic("Login flags at a character\'s first frame: " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");\n'
-          '        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {\n'
-          '            Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),\n'
-          '        });\n')
-# The watch's names (LoginLoadWatchTests checks the same list from the built code).
-OWN = ['plates_previous_character', 'plates_fresh'] + [f'fate_tab{i}_{kind}' for i in (1, 2, 3) for kind in ('previous_character', 'fresh')] \
-    + [f'{bag}_previous_character' for bag in ('saddlebag1', 'saddlebag2', 'premiumsaddlebag1', 'premiumsaddlebag2')] + ['saddlebags_held']
-CHANGE = [f'fate_tab{i}_{kind}' for i in (1, 2, 3) for kind in ('changed', 'filled')]
-OWN_CODE = ('        var flags = new List<(string Name, bool On)> { ("plates_previous_character", Plates.HoldsPrevious), ("plates_fresh", Plates.IsFresh) };\n'
-            '        for (var i = 0; i < FateTabs; i++) {\n'
-            '            flags.Add(($"fate_tab{i + 1}_previous_character", FateTabWatches[i].HoldsPrevious));\n'
-            '            flags.Add(($"fate_tab{i + 1}_fresh", FateTabWatches[i].IsFresh));\n'
-            '        }\n'
-            '        for (var i = 0; i < SaddlebagLocations.Length; i++)\n'
-            '            flags.Add(($"{SaddlebagLocations[i].ToLowerInvariant()}_previous_character", SaddlebagWatches[i].HoldsPrevious));\n'
-            '        flags.Add(("saddlebags_held", SaddlebagsHeld));\n')
-CHANGE_CODE = ('            flags[2 * i] = ($"fate_tab{i + 1}_changed", i < changed.Length && changed[i]);\n'
-               '            flags[2 * i + 1] = ($"fate_tab{i + 1}_filled", i < tabs.Length && tabs[i] is not null);\n')
-CHANGE_HOOK = ('                    if (contentId == 0) plugin.loginFateChangeContentId = 0;\n'
-               '                    else if (anyChanged && plugin.loginFateChangeContentId != contentId) {\n'
-               '                        plugin.loginFateChangeContentId = contentId;\n'
-               '                        plugin.RecordFateChangeFlags(NativeLoginLoads.FateChangeFlags(plugin.loginFateTabChanged, plugin.loginFateTabKeys));\n'
-               '                    }\n')
-CHANGE_RECORD = ('        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {\n'
-                 '            Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),\n'
-                 '        });\n')
+ENTRY = ('        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {\n'
+         '            Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),\n'
+         '        });')
+RECORD = ('        var flags = native.Concat(NativeLoginLoads.StartFlags()).ToArray();\n'
+          '        RecordDiagnostic("Login flags at a character\'s first frame: " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");\n' + ENTRY)
+CHANGES = ('if (plugin.loginPlatesChanged[0]) plugin.RecordLoginChange("glamour plates", NativeLoginLoads.ChangeFlags(NativeLoginLoads.PlatesNames, NativeLoginLoads.PlatesMeasures, plugin.loginPlatesChanged));',
+           'if (fateChanged) plugin.RecordLoginChange("Shared FATE tabs", NativeLoginLoads.ChangeFlags(NativeLoginLoads.FateTabNames, NativeLoginLoads.FateTabMeasures, plugin.loginFateTabChanged));',
+           'if (bagChanged) plugin.RecordLoginChange("saddlebag pages", NativeLoginLoads.ChangeFlags(NativeLoginLoads.SaddlebagNames, NativeLoginLoads.SaddlebagMeasures, plugin.loginSaddlebagChanged));')
+WORDS = {'LikenessWords': ['empty', 'equal', 'different', 'unknown'], 'StartNames': ['login_first', 'login_switch', 'login_relog', 'login_plugin_load'],
+         'OpeningNames': ['change_before_opening', 'change_after_first_opening', 'change_after_later_opening'],
+         'FateTabNames': ['fate_tab1', 'fate_tab2', 'fate_tab3'], 'SaddlebagNames': ['saddlebag1', 'saddlebag2', 'premiumsaddlebag1', 'premiumsaddlebag2'], 'PlatesNames': ['plates']}
+ENUMS = ('internal enum LoginStart : byte { None, First, Switch, Relog, PluginLoad }', 'internal enum LoginLikeness : byte { Empty, Equal, Different, Unknown }')
+COMPARE = ('    private LoginLikeness Compare(ulong? key) => key is not { } k ? LoginLikeness.Empty : !previousKnown ? LoginLikeness.Unknown\n'
+           '        : previousKey == k ? LoginLikeness.Equal : LoginLikeness.Different;')
+MAPS = ('for (var i = 0; i < StartNames.Length; i++) flags.Add((StartNames[i], (int)start == i + 1));',
+        'for (var i = 0; i < LikenessWords.Length; i++) flags.Add((part + "_" + when + "_" + LikenessWords[i], (int)likeness == i));',
+        'for (var i = 0; i < OpeningNames.Length; i++) flags.Add((OpeningNames[i], Math.Min(openings, 2) == i));')
+NAME_CODE = ('        foreach (var name in StartNames) yield return name;\n'
+             '        foreach (var name in OpeningNames) yield return name;\n'
+             '        foreach (var part in Parts()) {\n'
+             '            foreach (var word in LikenessWords) { yield return part + "_start_" + word; yield return part + "_now_" + word; }\n'
+             '            yield return part + "_changed";\n'
+             '        }\n')
 
 
 def between(text, start, end):
@@ -54,33 +59,41 @@ def between(text, start, end):
     if at < 0:
         return ''
     stop = text.find(end, at + len(start))
-    return text[at:stop if stop >= 0 else len(text)]
+    return '' if stop < 0 else text[at:stop + len(end)]
+
+
+def arrays(measure):
+    return {name: re.findall(r'"([a-z0-9_]+)"', between(measure, f'internal static readonly string[] {name} = [', '];')) for name in WORDS}
 
 
 def check(files):
-    plugin, collector, watch, journal = (files[name] for name in NAMES)
+    plugin, collector, measure, journal = (files[name] for name in NAMES)
     failed = []
 
     def need(ok, name):
         if not ok:
             failed.append(name)
 
-    frame = between(plugin, 'Observe("login load watch", now, static (plugin, _) => {', '            });\n')
-    need(HOOK in frame and plugin.count('SharedFateCollector.LoginFlags(') == 1, 'L1 one entry per character change, never while logged out')
-    # It reads dresser, plates, armoire and the FATE agent: only where both families are supported (no unchecked layout).
-    need('NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)\n                    && NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {' in frame
-         and 0 <= frame.find('var game = plugin.GameBuildVersion;') < frame.find('plugin.loginFlagsContentId &&'), 'L4 read only on a supported runtime for both families')
+    block = between(plugin, *BLOCK)
+    need(HOOK in block and plugin.count('SharedFateCollector.LoginFlags(') == 1 and block.rfind(HOOK) > max(block.find(c) for c in CHANGES),
+         'L1 one first-frame entry per character change, never while logged out, after the parts are measured')
     flags = between(collector, 'internal static unsafe (string Name, bool On)[] LoginFlags(IUnlockState unlockState) {', '\n    }\n')
     native = re.findall(r'"([a-z0-9_]+)"', flags)
-    allowed = re.findall(r'"([a-z0-9_]+)"', between(journal, 'LoginFlagNames = new(StringComparer.Ordinal) {', '};'))
-    need(all(source in flags for source in SOURCES) and len(native) == 15 and sorted(native + OWN + CHANGE) == sorted(allowed) and len(set(allowed)) == len(allowed) == 34
-         and OWN_CODE in between(watch, 'internal static (string Name, bool On)[] Flags() {', '\n    }\n') and CHANGE_CODE in watch,
-         'L2 every flag the owner check reads, by a fixed name the export allows, and no other name')
-    need(RECORD.rstrip('\n') in between(plugin, 'private void RecordLoginFlags((string Name, bool On)[] native) {', '\n    }\n'),
-         'L3 the flags go to the diagnostic log and the sync log export, with the watch and saddlebag flags')
-    need(CHANGE_HOOK in frame and plugin.count('plugin.RecordFateChangeFlags(') == 1
-         and CHANGE_RECORD.rstrip('\n') in between(plugin, 'private void RecordFateChangeFlags((string Name, bool On)[] flags) {', '\n    }\n'),
-         'L5 once per login, at the first Shared FATE change, which tabs changed together goes to the export')
+    listed = between(journal, 'LoginFlagNames = new(StringComparer.Ordinal) {', '    };')
+    allowed = re.findall(r'"([a-z0-9_]+)"', listed)
+    found = arrays(measure)
+    parts = ['plates'] + WORDS['FateTabNames'] + WORDS['SaddlebagNames']
+    expected = WORDS['StartNames'] + WORDS['OpeningNames'] + [f'{p}_{w}_{x}' for p in parts for w in ('start', 'now') for x in WORDS['LikenessWords']] + [f'{p}_changed' for p in parts]
+    need(all(source in flags for source in SOURCES) and len(native) == 15 and sorted(native + expected) == sorted(allowed) and len(set(allowed)) == len(allowed) == 94 and found == WORDS
+         and NAME_CODE in measure and len(set(expected)) == len(expected) == 79 and not set(expected) & set(native),
+         'L2 every name is a fixed name the export allows, and no other')
+    need(RECORD in between(plugin, 'private void RecordLoginFlags((string Name, bool On)[] native) {', '\n    }\n'),
+         'L3 the first-frame entry goes to the diagnostic log and the export, with the start facts')
+    need(block.startswith(BLOCK[0] + GATE), 'L4 read only on a supported runtime for both families')
+    change = between(plugin, 'private void RecordLoginChange(string window, (string Name, bool On)[] flags) {', '\n    }\n')
+    need(all(block.count(c) == 1 for c in CHANGES) and plugin.count('plugin.RecordLoginChange(') == 3 and ENTRY in change,
+         'L5 the first change of each window goes to the export')
+    need(all(e in measure for e in ENUMS) and COMPARE in measure and all(m in measure for m in MAPS), 'L6 the words match the states in order; empty is never equal')
     return failed
 
 
@@ -90,28 +103,29 @@ def main():
     if failed:
         raise SystemExit('Login flags diagnostic FAILED: ' + '; '.join(failed))
     mutants = {
-        'every frame': ('Plugin.cs', 'if (contentId != plugin.loginFlagsContentId && ', 'if (', 'L1'),
-        'flags without the Appearance gate': ('Plugin.cs', 'plugin.loginFlagsContentId && NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game)\n', 'plugin.loginFlagsContentId\n', 'L4'),
-        'flags without the Fate gate': ('Plugin.cs', '                    && NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {\n                    plugin.loginFlagsContentId', '                    ) {\n                    plugin.loginFlagsContentId', 'L4'),
-        'flags gated on the wrong family': ('Plugin.cs', '                    && NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {\n                    plugin.loginFlagsContentId', '                    && NativeCompatibility.SupportsRuntime(NativeFamily.Dashboard, game)) {\n                    plugin.loginFlagsContentId', 'L4'),
+        'every frame': ('Plugin.cs', '                if (contentId != plugin.loginFlagsContentId) {\n', '                {\n', 'L1'),
         'while logged out': ('Plugin.cs', 'if (contentId != 0) plugin.RecordLoginFlags(', 'plugin.RecordLoginFlags(', 'L1'),
         'never remembered': ('Plugin.cs', '                    plugin.loginFlagsContentId = contentId;\n', '', 'L1'),
         'retainer page left out': ('DirectGameSnapshotCollector.cs', ', (InventoryType.RetainerPage1, "retainerpage1")', '', 'L2'),
         'titles left out': ('DirectGameSnapshotCollector.cs', '        flags.Add(("titles_loaded", unlockState.IsTitleListLoaded));\n', '', 'L2'),
         'a name the export drops': ('DirectGameSnapshotCollector.cs', '("titles_loaded", unlockState.IsTitleListLoaded)', '("titles", unlockState.IsTitleListLoaded)', 'L2'),
-        'export allows more': ('SyncJournal.cs', '"plates_fresh", "saddlebags_held",', '"plates_fresh", "saddlebags_held", "character_name",', 'L2'),
-        'export drops a tab flag': ('SyncJournal.cs', ' "fate_tab3_changed", "fate_tab3_filled",', ' "fate_tab3_changed",', 'L2'),
-        'one tab flag only': ('LoginLoadWatch.cs', '        for (var i = 0; i < FateTabs; i++) {\n            flags.Add(($"fate_tab{i + 1}_previous_character"', '        for (var i = 0; i < 1; i++) {\n            flags.Add(($"fate_tab{i + 1}_previous_character"', 'L2'),
-        'bag flags left out': ('LoginLoadWatch.cs', '            flags.Add(($"{SaddlebagLocations[i].ToLowerInvariant()}_previous_character", SaddlebagWatches[i].HoldsPrevious));\n', '            ;\n', 'L2'),
-        'changed says filled': ('LoginLoadWatch.cs', '($"fate_tab{i + 1}_changed", i < changed.Length && changed[i]);', '($"fate_tab{i + 1}_changed", i < tabs.Length && tabs[i] is not null);', 'L2'),
-        'change entry every frame': ('Plugin.cs', 'else if (anyChanged && plugin.loginFateChangeContentId != contentId) {', 'else if (anyChanged) {', 'L5'),
-        'change entry without a change': ('Plugin.cs', 'else if (anyChanged && plugin.loginFateChangeContentId != contentId) {', 'else if (plugin.loginFateChangeContentId != contentId) {', 'L5'),
-        'change entry once ever': ('Plugin.cs', '                    if (contentId == 0) plugin.loginFateChangeContentId = 0;\n                    else if', '                    if', 'L5'),
-        'change entry not exported': ('Plugin.cs', '        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {\n            Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),\n        });\n    }\n\n    // Testing 0.0.129.8 (PP 12-24): the login flags,',
-                                      '    }\n\n    // Testing 0.0.129.8 (PP 12-24): the login flags,', 'L5'),
+        'export allows more': ('SyncJournal.cs', '        "fate_tabs_filled",\n', '        "fate_tabs_filled", "character_name",\n', 'L2'),
+        'export drops a measure name': ('SyncJournal.cs', '"plates_start_unknown", ', '', 'L2'),
+        'a tab left out': ('LoginLoadMeasure.cs', '["fate_tab1", "fate_tab2", "fate_tab3"]', '["fate_tab1", "fate_tab2"]', 'L2'),
+        'changed not named': ('LoginLoadMeasure.cs', '            yield return part + "_changed";\n', '', 'L2'),
+        'start facts left out': ('Plugin.cs', 'var flags = native.Concat(NativeLoginLoads.StartFlags()).ToArray();', 'var flags = native.ToArray();', 'L3'),
         'not in the export': ('Plugin.cs', 'first frame: " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");\n        JournalAdd(new JournalEntry(',
                               'first frame: " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");\n        _ = (new JournalEntry(', 'L3'),
-        'watch flags left out': ('Plugin.cs', 'var flags = native.Concat(NativeLoginLoads.Flags()).ToArray();', 'var flags = native.ToArray();', 'L3'),
+        'Appearance gate left out': ('Plugin.cs', 'if (!NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game) || ', 'if (', 'L4'),
+        'gated on the wrong family': ('Plugin.cs', '!NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) return;', '!NativeCompatibility.SupportsRuntime(NativeFamily.Dashboard, game)) return;', 'L4'),
+        'saddlebag change not recorded': ('Plugin.cs', CHANGES[2], 'if (bagChanged) { }', 'L5'),
+        'change entry not exported': ('Plugin.cs', 'first change of " + window + ": " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");\n        JournalAdd(new JournalEntry(',
+                                      'first change of " + window + ": " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");\n        _ = (new JournalEntry(', 'L5'),
+        'tabs recorded as plates': ('Plugin.cs', 'NativeLoginLoads.ChangeFlags(NativeLoginLoads.FateTabNames, NativeLoginLoads.FateTabMeasures,', 'NativeLoginLoads.ChangeFlags(NativeLoginLoads.PlatesNames, NativeLoginLoads.FateTabMeasures,', 'L5'),
+        'equal and different swapped': ('LoginLoadMeasure.cs', '["empty", "equal", "different", "unknown"]', '["empty", "different", "equal", "unknown"]', 'L2'),
+        'empty counted as equal': ('LoginLoadMeasure.cs', COMPARE, COMPARE.replace('key is not { } k ? LoginLikeness.Empty : !previousKnown', '!previousKnown').replace('previousKey == k', 'previousKey == key'), 'L6'),
+        'start words off by one': ('LoginLoadMeasure.cs', MAPS[0], MAPS[0].replace('(int)start == i + 1', '(int)start == i'), 'L6'),
+        'openings never later': ('LoginLoadMeasure.cs', MAPS[2], MAPS[2].replace('Math.Min(openings, 2) == i', 'Math.Min(openings, 1) == i'), 'L6'),
     }
     for label, (name, old, new, expect) in mutants.items():
         if files[name].count(old) != 1:
@@ -119,7 +133,7 @@ def main():
         hit = check(dict(files, **{name: files[name].replace(old, new)}))
         if not any(line.startswith(expect + ' ') for line in hit):
             raise SystemExit(f'Login flags diagnostic: mutant "{label}" survived {expect} (failed: {hit})')
-    print(f'Login flags diagnostic PASS: 5 checks; {len(mutants)} mutants caught, each on its named check.')
+    print(f'Login flags diagnostic PASS: 6 checks; {len(mutants)} mutants caught, each on its named check.')
 
 
 if __name__ == '__main__':
