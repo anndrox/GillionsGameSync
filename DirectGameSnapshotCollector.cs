@@ -374,33 +374,47 @@ internal static class SharedFateCollector {
         flags.Add(("armoire_loaded", ui != null && ui->Cabinet.IsCabinetLoaded()));
         flags.Add(("achievements_loaded", unlockState.IsAchievementListLoaded));
         flags.Add(("titles_loaded", unlockState.IsTitleListLoaded));
-        var tabs = new ulong?[NativeLoginLoads.FateTabs];
+        var tabs = new LoginPartKey[NativeLoginLoads.FateTabs];
         ProbeTabs(out _, tabs);
-        flags.Add(("fate_tabs_filled", Array.Exists(tabs, key => key is not null)));
+        flags.Add(("fate_tabs_filled", Array.Exists(tabs, key => key.HasData)));
         return flags.ToArray();
     }
 
-    // PP 12-24 (PC audit 3, PC finding 3): the login load measure's view of the Shared FATE window: whether it is open, and one key
-    // per tab as read, in the agent's tab order (null for a tab with no zone filled; every key null when the agent is missing).
-    // Every frame into the caller's array: no allocation.
-    internal static unsafe void ProbeTabs(out bool shown, ulong?[] keys) {
+    // PP 12-24 (REVIEW-3 S3): the login load measure's view of the Shared FATE window: whether it is open, one key per tab as
+    // ReadComplete builds it (LoginLoadKeys.FateKeys), and whether the whole set would be sent (its result). The zones are
+    // copied from memory every frame without allocating; the keys are made again only when that copy changed.
+    private static readonly List<FateZoneRaw[]> FateMemory = [];
+    private static readonly LoginPartKey[] FateKeys = new LoginPartKey[NativeLoginLoads.FateTabs];
+    private static ulong fateMemoryHash;
+    private static int fateMemoryTabs = -1;
+    private static bool fateSendable;
+    internal static unsafe bool ProbeTabs(out bool shown, LoginPartKey[] keys) {
         shown = false;
-        Array.Clear(keys);
         var agent = AgentFateProgress.Instance();
-        if (agent == null) return;
+        if (agent == null) { Array.Fill(keys, LoginPartKey.Nothing); return false; }
         shown = agent->IsAddonShown();
+        var hash = LoginLoadMeasure.Seed;
         var position = 0;
         foreach (ref var tab in agent->Tabs) {
-            if (position >= keys.Length) break;
-            var hash = LoginLoadMeasure.Seed;
-            var any = false;
-            foreach (ref var zone in tab.Zones) {
-                any |= zone.TerritoryTypeId != 0;
-                hash = LoginLoadMeasure.Mix(LoginLoadMeasure.Mix(LoginLoadMeasure.Mix(hash, zone.TerritoryTypeId), (ulong)zone.CurrentRank << 8 | zone.MaxRank),
-                    (ulong)zone.FateProgress << 16 | zone.NeededFates);
+            var zones = tab.Zones;
+            if (position == FateMemory.Count) FateMemory.Add(new FateZoneRaw[zones.Length]);
+            if (FateMemory[position].Length != zones.Length) FateMemory[position] = new FateZoneRaw[zones.Length];
+            var copy = FateMemory[position];
+            for (var i = 0; i < zones.Length; i++) {
+                ref var zone = ref zones[i];
+                copy[i] = new FateZoneRaw(zone.TerritoryTypeId, zone.CurrentRank, zone.MaxRank, zone.FateProgress, zone.NeededFates);
+                hash = LoginLoadMeasure.Mix(LoginLoadMeasure.Mix(LoginLoadMeasure.Mix(hash, copy[i].TerritoryTypeId),
+                    (ulong)copy[i].CurrentRank << 8 | copy[i].MaxRank), (ulong)copy[i].FateProgress << 16 | copy[i].NeededFates);
             }
-            keys[position++] = any ? hash : null;
+            position++;
         }
+        hash = LoginLoadMeasure.Mix(hash, (ulong)position);
+        if (position != fateMemoryTabs || hash != fateMemoryHash) {
+            fateSendable = LoginLoadKeys.FateKeys(FateMemory, position, FateKeys);
+            fateMemoryTabs = position; fateMemoryHash = hash;
+        }
+        FateKeys.CopyTo(keys, 0);
+        return fateSendable;
     }
 
     public static unsafe SharedFateRead? ReadComplete() {
@@ -534,27 +548,28 @@ internal static class GlamourPlateCollector {
         return result.Count > 0 ? result.ToArray() : null;
     }
 
-    // PP 12-24 (PC audit 3): the login load measure's view of the plates: whether the glamour plate window is open (the player's
-    // "open your glamour plates"), and a key of the plates as loaded; null when the manager is missing, the plates aren't
-    // loaded, or every plate is empty. Every frame: no allocation.
-    internal static unsafe ulong? Probe(out bool shown) {
-        shown = false;
+    // PP 12-24 (PC audit 3, REVIEW-3 S1): the login load measure's view of the plates: whether the glamour plate window is open (the
+    // player's "open your glamour plates"), the game's loaded flag (logged only: Read doesn't look at it), and the key of what Read
+    // would send (LoginLoadKeys.PlatesKey). Every frame: no allocation.
+    internal static unsafe LoginPartKey Probe(out bool shown, out bool loadedFlag) {
         var agent = AgentMiragePrismMiragePlate.Instance();
         shown = agent != null && agent->IsAddonShown();
         var manager = MirageManager.Instance();
-        if (manager == null) return null;
-        if (!manager->GlamourPlatesLoaded) return null;
-        var hash = LoginLoadMeasure.Seed;
-        var any = false;
-        for (var plateIndex = 0; plateIndex < 20; plateIndex++) {
+        loadedFlag = manager != null && manager->GlamourPlatesLoaded;
+        if (manager == null) return LoginPartKey.Nothing;
+        Span<uint> itemIds = stackalloc uint[LoginLoadKeys.Plates * LoginLoadKeys.PlateSlots];
+        Span<byte> stain0 = stackalloc byte[LoginLoadKeys.Plates * LoginLoadKeys.PlateSlots];
+        Span<byte> stain1 = stackalloc byte[LoginLoadKeys.Plates * LoginLoadKeys.PlateSlots];
+        for (var plateIndex = 0; plateIndex < LoginLoadKeys.Plates; plateIndex++) {
             var plate = manager->GlamourPlates[plateIndex];
-            for (var slotIndex = 0; slotIndex < 12; slotIndex++) {
-                var itemId = plate.ItemIds[slotIndex];
-                any |= itemId != 0;
-                hash = LoginLoadMeasure.Mix(LoginLoadMeasure.Mix(LoginLoadMeasure.Mix(hash, itemId), plate.Stain0Ids[slotIndex]), plate.Stain1Ids[slotIndex]);
+            for (var slotIndex = 0; slotIndex < LoginLoadKeys.PlateSlots; slotIndex++) {
+                var at = plateIndex * LoginLoadKeys.PlateSlots + slotIndex;
+                itemIds[at] = plate.ItemIds[slotIndex];
+                stain0[at] = plate.Stain0Ids[slotIndex];
+                stain1[at] = plate.Stain1Ids[slotIndex];
             }
         }
-        return any ? hash : null;
+        return LoginLoadKeys.PlatesKey(itemIds, stain0, stain1);
     }
 }
 
@@ -593,31 +608,25 @@ internal static class NativeInventoryCollector {
     private static unsafe bool Loaded(InventoryContainer* container) =>
         container != null && container->IsLoaded && container->Items != null && container->Size > 0;
 
-    // PP 12-24 (PC finding 1): the login load measure's key of a carried container (NativeLoginLoads.SaddlebagLocations): null when it
-    // is not loaded or holds nothing; otherwise every row the read takes, with its slot, item, NQ and HQ quantity, so the measure compares the
-    // data the read takes. Every frame: no allocation.
-    internal static unsafe ulong? CarriedKey(int index) {
-        if (index < 0 || index >= CarriedContainers.Length) return null;
+    // PP 12-24 (PC finding 1, REVIEW-3 S2): the login load measure's key of a carried container (NativeLoginLoads.SaddlebagLocations),
+    // by ReadAllContainers' rules (LoginLoadKeys.BagKey): not loaded, loaded and empty, or the rows the read takes. Every frame: no
+    // allocation.
+    internal static unsafe LoginPartKey CarriedKey(int index) {
+        if (index < 0 || index >= CarriedContainers.Length) return LoginPartKey.Nothing;
         var manager = InventoryManager.Instance();
-        return manager == null ? null : CarriedKey(manager->GetInventoryContainer(CarriedContainers[index]));
+        return manager == null ? LoginPartKey.Nothing : CarriedKey(manager->GetInventoryContainer(CarriedContainers[index]));
     }
 
     private static readonly InventoryType[] CarriedContainers = [InventoryType.SaddleBag1, InventoryType.SaddleBag2, InventoryType.PremiumSaddleBag1, InventoryType.PremiumSaddleBag2];
 
-    private static unsafe ulong? CarriedKey(InventoryContainer* container) {
-        if (!Loaded(container)) return null;
-        var hash = LoginLoadMeasure.Seed;
-        var any = false;
+    private static unsafe LoginPartKey CarriedKey(InventoryContainer* container) {
+        if (!Loaded(container)) return LoginLoadKeys.BagKey(false, []);
+        Span<BagSlotRaw> slots = container->Size <= 256 ? stackalloc BagSlotRaw[container->Size] : new BagSlotRaw[container->Size];
         for (var index = 0; index < container->Size; index++) {
             var item = container->Items[index];
-            if (item.ItemId == 0 || item.Quantity <= 0 || item.IsSymbolic) continue;
-            any = true;
-            var highQuality = (item.Flags & InventoryItem.ItemFlags.HighQuality) != 0;
-            hash = LoginLoadMeasure.Mix(LoginLoadMeasure.Mix(LoginLoadMeasure.Mix(LoginLoadMeasure.Mix(hash, (ulong)index), item.ItemId),
-                highQuality ? 0 : (ulong)item.Quantity), highQuality ? (ulong)item.Quantity : 0);
+            slots[index] = new BagSlotRaw(item.ItemId, item.Quantity, item.IsSymbolic, (item.Flags & InventoryItem.ItemFlags.HighQuality) != 0);
         }
-        // An empty page is "empty", never "equal" to another empty page (PP 12-24).
-        return any ? hash : null;
+        return LoginLoadKeys.BagKey(true, slots);
     }
     // These are player-owned containers resident in normal client state. Retainer
     // bags/listings and specialized storage are intentionally not inferred.

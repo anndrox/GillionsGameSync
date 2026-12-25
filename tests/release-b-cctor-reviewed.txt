@@ -92,6 +92,7 @@ GillionsGameSync.ItemOrderPolicy	static fields: ItemOrderSection,ItemOrderSectio
 GillionsGameSync.Journal	static fields: Regex
 GillionsGameSync.Journal+<>c	static fields: <>c,Func`2 (0.0.129.5 lambda cache; reads nothing)
 GillionsGameSync.JournalHeader	static fields: Regex
+GillionsGameSync.LoginPartKey	static fields: LoginPartKey x2 (PP 12-24, REVIEW-3: the two fixed keys "nothing" and "sent empty"; no Dalamud service or game memory)
 GillionsGameSync.MapFlagPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.MarketContributionSource+<>c	static fields: <>c,Func`1,Func`2
 GillionsGameSync.MarketContributor+<>c	static fields: <>c,Func`1,Func`2
@@ -100,7 +101,7 @@ GillionsGameSync.NativeCompatibility	static fields: NativeBuild,RuntimeCapabilit
 GillionsGameSync.NativeFingerprints	static fields: IReadOnlyDictionary`2
 GillionsGameSync.NativeInventoryCollector	static fields: Object,Dictionary`2,RetainerContextStability,DateTime,RetainerBagRead,InventoryType[]
 GillionsGameSync.NativeInventoryCollector+<>c	static fields: <>c,Func`2
-GillionsGameSync.NativeLoginLoads	static fields: LoginLoadMeasure,LoginLoadMeasure[] x3,String[] x7 (PP 12-24 ruling: new empty measures and fixed name lists; no Dalamud service or game memory)
+GillionsGameSync.NativeLoginLoads	static fields: LoginLoadMeasure,LoginLoadMeasure[] x2,String[] x4,LoginWindow x3,LoginWindow[] (PP 12-24 ruling, REVIEW-3: new empty measures, fixed word and name lists and the three windows built from them; no Dalamud service or game memory)
 GillionsGameSync.ObservationSavePolicy	static fields: TimeSpan
 GillionsGameSync.PairedSession+<>c	static fields: <>c,Func`2
 GillionsGameSync.PartyFinderContributionListing+<>c	static fields: <>c,Func`2
@@ -142,7 +143,7 @@ GillionsGameSync.SectionJournal+<>c	static fields: <>c,Func`2 (PP 12-22 section 
 GillionsGameSync.SectionJournalThinning	static fields: TimeSpan (the 2, 10 and 30 minute thinning windows; PP 12-22 section journal)
 GillionsGameSync.SelfCheckFacts	static fields: Regex
 GillionsGameSync.SelfCheckFacts+<>c	static fields: <>c,Func`2
-GillionsGameSync.SharedFateCollector	static fields: String
+GillionsGameSync.SharedFateCollector	static fields: String,List`1,LoginPartKey[],UInt64,Int32,Boolean (PP 12-24, REVIEW-3: the login load measure's empty copy of the Shared FATE zones, its keys and last result; no Dalamud service or game memory)
 GillionsGameSync.SharedFateCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.SheetRowCache`1	static fields: Object,ObservedSheetRows`1
 GillionsGameSync.SheetRowCache`1+<>c	static fields: <>c,Func`2

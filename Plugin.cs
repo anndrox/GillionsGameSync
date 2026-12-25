@@ -208,9 +208,9 @@ public sealed partial class Plugin : IDalamudPlugin {
     private ulong loginFlagsContentId;
     // Testing 0.0.129.8, diagnostics only (PP 12-24): the login load measure's per-frame inputs (framework thread only, no
     // allocation per frame): the FATE tab keys, and which parts changed for the first time in this frame.
-    private readonly ulong?[] loginFateTabKeys = new ulong?[NativeLoginLoads.FateTabs];
+    private readonly LoginPartKey[] loginFateTabKeys = new LoginPartKey[NativeLoginLoads.FateTabs];
     private readonly bool[] loginFateTabChanged = new bool[NativeLoginLoads.FateTabs];
-    private readonly bool[] loginSaddlebagChanged = new bool[NativeLoginLoads.SaddlebagNames.Length];
+    private readonly bool[] loginSaddlebagChanged = new bool[NativeLoginLoads.SaddlebagMeasures.Length];
     private readonly bool[] loginPlatesChanged = new bool[1];
     private readonly IGameGui saddlebagWindowGui;
     private const string SaddlebagWindow = "InventoryBuddy";
@@ -810,28 +810,39 @@ public sealed partial class Plugin : IDalamudPlugin {
             // Testing 0.0.129.8, diagnostics only (PP 12-24 ruling): the login load measure, for the owner's two-character check. It
             // holds nothing back: plates, Shared FATEs and saddlebags are read and sent as in Stable 1.0.31.25, and nothing here is
             // read by a read, a send or a store. It reads game memory and the saddlebag window only where both the Appearance and the
-            // Fate family are supported (an unchecked runtime measures nothing), and writes only fixed names to the sync log.
+            // Fate family are supported (an unchecked runtime measures nothing, and its logins say so once), and writes only fixed
+            // names to the sync log.
             Observe("login load measure", now, static (plugin, _) => {
                 var game = plugin.GameBuildVersion;
-                if (!NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game) || !NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) return;
+                if (!NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, game) || !NativeCompatibility.SupportsRuntime(NativeFamily.Fate, game)) {
+                    var offId = plugin.frameworkTickContentId ?? 0;
+                    if (offId != plugin.loginFlagsContentId) {
+                        plugin.loginFlagsContentId = offId;
+                        if (offId != 0) plugin.RecordLoginMeasureOff();
+                    }
+                    return;
+                }
                 var contentId = plugin.frameworkTickContentId ?? 0;
-                var plates = GlamourPlateCollector.Probe(out var platesShown);
+                var plates = GlamourPlateCollector.Probe(out var platesShown, out var platesLoaded);
                 plugin.loginPlatesChanged[0] = NativeLoginLoads.Plates.Observe(contentId, platesShown, plates);
-                if (plugin.loginPlatesChanged[0]) plugin.RecordLoginChange("glamour plates", NativeLoginLoads.ChangeFlags(NativeLoginLoads.PlatesNames, NativeLoginLoads.PlatesMeasures, plugin.loginPlatesChanged));
-                SharedFateCollector.ProbeTabs(out var fatesShown, plugin.loginFateTabKeys);
+                if (plugin.loginPlatesChanged[0])
+                    plugin.RecordLoginChange(NativeLoginLoads.PlatesWindow, NativeLoginLoads.ChangeFlags(NativeLoginLoads.PlatesWindow, plugin.loginPlatesChanged, (NativeLoginLoads.PlatesLoaded, platesLoaded)));
+                var fateWhole = SharedFateCollector.ProbeTabs(out var fatesShown, plugin.loginFateTabKeys);
                 var fateChanged = false;
                 for (var tab = 0; tab < NativeLoginLoads.FateTabs; tab++)
                     fateChanged |= plugin.loginFateTabChanged[tab] = NativeLoginLoads.FateTabMeasures[tab].Observe(contentId, fatesShown, plugin.loginFateTabKeys[tab]);
-                if (fateChanged) plugin.RecordLoginChange("Shared FATE tabs", NativeLoginLoads.ChangeFlags(NativeLoginLoads.FateTabNames, NativeLoginLoads.FateTabMeasures, plugin.loginFateTabChanged));
+                if (fateChanged)
+                    plugin.RecordLoginChange(NativeLoginLoads.FateWindow, NativeLoginLoads.ChangeFlags(NativeLoginLoads.FateWindow, plugin.loginFateTabChanged, (NativeLoginLoads.FateSetNow, fateWhole)));
                 var bagShown = plugin.SaddlebagWindowShown();
                 var bagChanged = false;
                 for (var bag = 0; bag < NativeLoginLoads.SaddlebagMeasures.Length; bag++)
                     bagChanged |= plugin.loginSaddlebagChanged[bag] = NativeLoginLoads.SaddlebagMeasures[bag].Observe(contentId, bagShown, NativeInventoryCollector.CarriedKey(bag));
-                if (bagChanged) plugin.RecordLoginChange("saddlebag pages", NativeLoginLoads.ChangeFlags(NativeLoginLoads.SaddlebagNames, NativeLoginLoads.SaddlebagMeasures, plugin.loginSaddlebagChanged));
+                if (bagChanged)
+                    plugin.RecordLoginChange(NativeLoginLoads.SaddlebagWindow, NativeLoginLoads.ChangeFlags(NativeLoginLoads.SaddlebagWindow, plugin.loginSaddlebagChanged));
                 // Which loaded flags and parts are there at a character's first frame, after the parts above were measured.
                 if (contentId != plugin.loginFlagsContentId) {
                     plugin.loginFlagsContentId = contentId;
-                    if (contentId != 0) plugin.RecordLoginFlags(SharedFateCollector.LoginFlags(plugin.unlockState));
+                    if (contentId != 0) plugin.RecordLoginFlags(SharedFateCollector.LoginFlags(plugin.unlockState), fateWhole);
                 }
             });
             if (Observe("framework update", now, static (plugin, _) => plugin.UpdateOwnedState()))
@@ -3475,17 +3486,27 @@ public sealed partial class Plugin : IDalamudPlugin {
         return addon != null && addon->IsVisible;
     }
 
-    // Testing 0.0.129.8 (PP 12-24, diagnostics only): the first change of parts of one window in this login (the login load measure).
-    private void RecordLoginChange(string window, (string Name, bool On)[] flags) {
-        RecordDiagnostic("Login load measure, first change of " + window + ": " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");
+    // Testing 0.0.129.8 (PP 12-24, diagnostics only): a change of parts of one window in this login (the login load measure; each
+    // part's first three changes).
+    private void RecordLoginChange(LoginWindow window, (string Name, bool On)[] flags) {
+        RecordDiagnostic("Login load measure, a change of " + window.Title + ": " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");
         JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
             Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),
         });
     }
 
+    // Testing 0.0.129.8 (PP 12-24, REVIEW-3 4): a login on a runtime the measure doesn't run on, once, so that its silence is no
+    // "nothing seen".
+    private void RecordLoginMeasureOff() {
+        RecordDiagnostic("Login load measure: off, this game version isn't checked for the plates or Shared FATEs.");
+        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
+            Route = new JournalLoginFlags([NativeLoginLoads.Off], []),
+        });
+    }
+
     // Testing 0.0.129.8 (PP 12-24): the login flags, in the diagnostic log and in the sync log export (fixed names, on or off).
-    private void RecordLoginFlags((string Name, bool On)[] native) {
-        var flags = native.Concat(NativeLoginLoads.StartFlags()).ToArray();
+    private void RecordLoginFlags((string Name, bool On)[] native, bool fateSetSendable) {
+        var flags = native.Concat(NativeLoginLoads.StartFlags(fateSetSendable)).ToArray();
         RecordDiagnostic("Login flags at a character's first frame: " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");
         JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
             Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),
