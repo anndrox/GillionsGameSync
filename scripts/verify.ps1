@@ -114,6 +114,8 @@ python (Join-Path $root 'tests/update-notes-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Update window contract failed.' }
 # PP 12-26 (#1666): a Stable release needs its own notes; both Stable scripts refuse a version without them.
 & (Join-Path $root 'tests/stable-notes-check-test.ps1')
+# #1666: a Testing release's text is its own notes file plus fixed lines; the publisher checks it.
+& (Join-Path $root 'tests/testing-release-body-test.ps1')
 # #1382 items 5 and 11; PC credits review 12-24: the spawn-file maker guards with the Site's stray rule and splits by source.
 python (Join-Path $root 'tests/hunt-spawn-points-maker-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn points maker failed.' }

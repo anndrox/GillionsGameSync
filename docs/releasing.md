@@ -17,10 +17,10 @@ below apply only to the original stream and do not authorize overwriting it now.
 ### Publish a new Testing release
 
 1. Give Site the exact four-part Testing assembly version and full game build. TEST must deploy that admission before publication. A source change or an admitted older plugin version is insufficient.
-2. After review and publication approval, merge at the exact reviewed PR head and check out its merge commit. Use the qualified Dalamud SDK and run the Testing publisher with the reviewed notes.
+2. After review and publication approval, merge at the exact reviewed PR head and check out its merge commit. Use the qualified Dalamud SDK and run the Testing publisher. The release text is the version's own notes file, `docs/releases/notes/<version>.md` (the text the update window shows), plus fixed lines: how to install, the license files in the ZIP, a link to the technical page `docs/releases/testing-<version>.md`, the source commit and the ZIP hash. The publisher refuses a version without its own Testing notes file or technical page, and checks the published text against them (`scripts/testing-release-body.ps1`).
 
    ```powershell
-   ./scripts/publish-testing-github-release.ps1 -Version 0.0.103 -GameBuild 2026.11.03.0000.0000 -ReviewedHead <40-character-PR-head> -NotesFile <reviewed-notes-file>
+   ./scripts/publish-testing-github-release.ps1 -Version 0.0.103 -GameBuild 2026.11.03.0000.0000 -ReviewedHead <40-character-PR-head>
    ```
 
 3. The publisher checks live TEST admission before creating the prerelease and again before updating the feed. It verifies the public ZIP and manifest by checksum and checks the canonical Testing feed after the update. Use this script for new Testing publications.

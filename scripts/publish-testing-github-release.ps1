@@ -1,8 +1,7 @@
 param(
   [Parameter(Mandatory = $true)][ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version,
   [Parameter(Mandatory = $true)][ValidatePattern('^\d{4}\.\d{2}\.\d{2}\.\d{4}\.\d{4}$')][string]$GameBuild,
-  [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReviewedHead,
-  [Parameter(Mandatory = $true)][string]$NotesFile
+  [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ReviewedHead
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +16,8 @@ $tag = "v$Version-testing"
 $zipName = "GillionsGameSyncTesting-$Version.zip"
 $manifestName = 'GillionsGameSyncTesting.json'
 $assetUrl = "$repoUrl/releases/download/$tag/$zipName"
-$notes = Get-Content -LiteralPath $NotesFile -Raw
+# #1666: the release text comes from docs/releases/notes/<version>.md plus fixed lines.
+. (Join-Path $PSScriptRoot 'testing-release-body.ps1')
 
 function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 
@@ -38,6 +38,8 @@ $configuredVersion = dotnet msbuild $project -nologo -getProperty:Version -p:Gil
 if ($LASTEXITCODE -ne 0 -or $configuredVersion -cne $assemblyVersion) { throw 'The requested release version differs from the reviewed Testing project version.' }
 
 Assert-TestingSiteAdmission -Version $assemblyVersion -GameBuild $GameBuild
+# A Testing version needs notes of its own and a technical page; refused here, before GitHub is read or a package built.
+$notes = Get-TestingReleaseNotes -Root $root -Version $assemblyVersion
 
 $previous = gh api "${endpoint}?ref=main" | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or -not $previous.sha) { throw 'Could not read the current Testing feed.' }
@@ -61,9 +63,8 @@ if ($entry.Count -ne 1 -or $entry[0].InternalName -cne 'GillionsGameSyncTest' -o
 $zipHash = Get-Sha256 $zip
 $manifestHash = Get-Sha256 $manifest
 $releaseNotes = Join-Path $directory 'publish-notes.md'
-$sourceEvidence = "Source commit $source"
-$hashEvidence = "ZIP SHA-256 $zipHash"
-[IO.File]::WriteAllLines($releaseNotes, @($notes, '', $sourceEvidence, '', $hashEvidence), [Text.UTF8Encoding]::new($false))
+$body = New-TestingReleaseBody -Notes $notes -Version $assemblyVersion -Source $source -ZipHash $zipHash -LicenseFiles (Get-TestingZipLicenseFiles $zip)
+[IO.File]::WriteAllText($releaseNotes, $body + "`n", [Text.UTF8Encoding]::new($false))
 
 $tagRef = git ls-remote --tags "$repoUrl.git" "refs/tags/$tag"
 if ($LASTEXITCODE -ne 0) { throw 'Could not verify the Testing release tag.' }
@@ -79,10 +80,11 @@ if (-not $tagRef) {
 }
 
 $release = gh release view $tag --repo $repo --json "isDraft,isPrerelease,body,url" | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $release.isDraft -or -not $release.isPrerelease -or
-    -not $release.body.Contains($sourceEvidence) -or -not $release.body.Contains($hashEvidence)) {
+if ($LASTEXITCODE -ne 0 -or $release.isDraft -or -not $release.isPrerelease) {
   throw 'The Testing prerelease does not match the reviewed source and ZIP.'
 }
+# The published text must be the notes file and the fixed lines, with this source commit and ZIP hash.
+Assert-TestingReleaseBody -Published $release.body -Expected $body
 $publicZip = Join-Path $directory 'published.zip'
 $publicManifest = Join-Path $directory 'published-manifest.json'
 Invoke-WebRequest -Uri $assetUrl -OutFile $publicZip -TimeoutSec 30
