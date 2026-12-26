@@ -142,8 +142,10 @@ assert without_tab_projection(hunt).replace('NativeCompatibility.SupportsRuntime
 # 0.0.127 (design v9.1 section 3, owner-approved build 2026-12-07): one Gillions window with a page nav replaces Main and
 # Settings, and the Hunt overlay fits its rows (owner ruling B). The window file is rewritten and reviewed whole
 # (Reviewer 1), so it is pinned by its LF-normalized hash instead of the 43a86941 projection; any change needs review.
+# #1666 (owner 12-24, Plugin lane read the difference f9ef3013 to 7f53db57): one more Surface window, the update
+# window, added once by AddUpdateNotes with ShowUpdateNotes and CloseUpdateNotes; Dispose removes it with the others.
 windows=(r/'src/Ui/PublicGameSyncUi.cs').read_bytes().replace(b'\r\n',b'\n')
-assert sha256(windows).hexdigest()=='f9ef3013f81a90c3db38520c5851e9dc927898c0ccdce1cb12c24823f80bc189', \
+assert sha256(windows).hexdigest()=='7f53db574a131b3aa581c3984a0a847a2ff172e5a85fb155a8ac4231df4a663b', \
     'PublicGameSyncUi.cs changed; review the window file and update its pin.'
 ui=(r/'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 # "Window placement and resizing follow Dalamud... shorter windows scroll" is removed by design v9.1 section 3.3.

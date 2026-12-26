@@ -73,6 +73,17 @@ internal sealed class PublicGameSyncUi : IDisposable {
         if(fit) { main.SizeCondition=ImGuiCond.FirstUseEver; fitMainOnce=false; mainFitted(); }
         if(huntWindow.Observe(requestedOpen,hunts.IsOpen,progress.InteractionRevision)) closeHunts();
     }
+    // #1666: the update window, added after construction so the constructor stays as the tests build it. It opens by
+    // itself once after an update and from Support's "What's new"; same ID per channel, so Dalamud keeps its size.
+    private Surface? notes;
+    internal void AddUpdateNotes(Action drawNotes, bool testing) {
+        if(notes is not null) return;
+        notes=new("What's new in Gillions Game Sync"+(testing ? " [TESTING]" : "")+"###GillionsUpdateNotes"+(testing ? "Test" : ""),
+            drawNotes,new(560,620),new(440,400));
+        windows.AddWindow(notes);
+    }
+    internal void ShowUpdateNotes() { if(notes is not null) notes.IsOpen=true; }
+    internal void CloseUpdateNotes() { if(notes is not null) notes.IsOpen=false; }
     public void Dispose()=>windows.RemoveAllWindows();
     private sealed class Surface : Window {
         private readonly Action draw;

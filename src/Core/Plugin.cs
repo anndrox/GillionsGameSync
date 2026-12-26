@@ -340,7 +340,9 @@ public sealed partial class Plugin : IDalamudPlugin {
         this.marketConditions = marketConditions;
         playerState = travelPlayerState;
 #endif
-        configuration = pluginInterface.GetPluginConfig() as PluginConfiguration ?? new PluginConfiguration();
+        var savedConfiguration = pluginInterface.GetPluginConfig() as PluginConfiguration;
+        bool freshInstall = savedConfiguration is null; // #1666: a new install opens no update window
+        configuration = savedConfiguration ?? new PluginConfiguration();
         var pairingUpgraded = configuration.UpgradeDevicePairing();
         if (configuration.CredentialStorageChanged || pairingUpgraded) RequestConfigurationSave();
         // #1668 (owner 12-24): Settings no longer offers a chat channel; a saved other channel moves to Echo once.
@@ -363,6 +365,9 @@ public sealed partial class Plugin : IDalamudPlugin {
             () => QueueUiAction(() => { configuration.UiV2Sized = true; RequestConfigurationSave(); }),
             Enum.IsDefined((GillionsPage)configuration.LastPage) ? (GillionsPage)configuration.LastPage : GillionsPage.Status,
             !configuration.UiV2Sized, !HasPairedSession && !configuration.OnboardingCompleted, IsTesting);
+        // #1666: the update window, once after an update (never on a new install).
+        publicUi.AddUpdateNotes(DrawUpdateNotes, IsTesting);
+        OpenUpdateNotesAfterUpdate(freshInstall);
         // The pill font is optional: without an atlas (a host that has none) the pills use the normal font.
         pillFont = pluginInterface.UiBuilder.FontAtlas?.NewDelegateFontHandle(build => Dalamud.Interface.ManagedFontAtlas.FontAtlasBuildToolkitUtilities.OnPreBuild(build,
             toolkit => toolkit.AddDalamudDefaultFont(Math.Max(10f, Dalamud.Interface.UiBuilder.DefaultFontSizePx * .8f))));
@@ -3632,6 +3637,8 @@ internal sealed record CapturedSnapshotBatch(string CharacterName, string Charac
 public sealed partial class PluginConfiguration : IPluginConfiguration {
     public Dictionary<string,AppearanceChoice> CharacterAppearanceChoices { get; set; } = new();
     public bool ShowHuntProgress { get; set; }
+    // #1666: the version whose update notes were last shown or skipped; "" before #1666.
+    public string LastNotesVersion { get; set; } = "";
     public bool LockHuntProgressPosition { get; set; }
     public bool OnboardingCompleted { get; set; }
     // 0.0.127 (design v9.1 section 3): the one-time 600×460 fit of the one Gillions window, and the last page used.

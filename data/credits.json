@@ -1,0 +1,131 @@
+{
+  "about": "The update window's Credits tab (#1666). Names and wording approved by the owner on 2026-12-24 via the PP (handoffs/plugin/update-window-20261224/mockup-1/CREDITS-LIST.md); the owner sees the finished list once more before the first release. Links open only on a click.",
+  "groups": [
+    {
+      "title": "Gillions",
+      "rows": [
+        {
+          "name": "Gillions Game Sync",
+          "detail": "MIT licence",
+          "url": "https://github.com/anndrox/GillionsGameSync/blob/main/LICENSE"
+        },
+        {
+          "name": "gillions.app",
+          "detail": "made by Gillions",
+          "url": "https://gillions.app"
+        }
+      ]
+    },
+    {
+      "title": "Built on",
+      "rows": [
+        {
+          "name": "Dalamud",
+          "detail": "AGPL-3.0",
+          "url": "https://github.com/goatcorp/Dalamud"
+        },
+        {
+          "name": "FFXIVClientStructs",
+          "detail": "MIT",
+          "url": "https://github.com/aers/FFXIVClientStructs"
+        },
+        {
+          "name": "Lumina",
+          "detail": "WTFPL",
+          "url": "https://github.com/NotAdam/Lumina"
+        },
+        {
+          "name": "Dear ImGui",
+          "detail": "MIT",
+          "url": "https://github.com/ocornut/imgui"
+        },
+        {
+          "name": "Newtonsoft.Json",
+          "detail": "MIT",
+          "url": "https://github.com/JamesNK/Newtonsoft.Json"
+        },
+        {
+          "name": "DalamudPackager",
+          "detail": "EUPL-1.2",
+          "url": "https://github.com/goatcorp/DalamudPackager"
+        },
+        {
+          "name": "DotNet.ReproducibleBuilds",
+          "detail": "MIT",
+          "url": "https://github.com/dotnet/reproducible-builds"
+        }
+      ]
+    },
+    {
+      "title": "Resources Gillions uses",
+      "rows": [
+        {
+          "name": "Console Games Wiki",
+          "detail": "guide sources and links",
+          "url": "https://ffxiv.consolegameswiki.com"
+        },
+        {
+          "name": "FFXIV Teamcraft",
+          "detail": "game data, item and import links",
+          "url": "https://ffxivteamcraft.com"
+        },
+        {
+          "name": "XIVAPI",
+          "detail": "game data",
+          "url": "https://xivapi.com"
+        },
+        {
+          "name": "The Lodestone",
+          "detail": "character and news links",
+          "url": "https://na.finalfantasyxiv.com/lodestone/"
+        },
+        {
+          "name": "xivpf.com",
+          "detail": "Party Finder listings",
+          "url": "https://xivpf.com"
+        },
+        {
+          "name": "Universalis",
+          "detail": "market prices",
+          "url": "https://universalis.app"
+        },
+        {
+          "name": "The Balance",
+          "detail": "job guide links",
+          "url": "https://www.thebalanceffxiv.com"
+        },
+        {
+          "name": "Garland Tools",
+          "detail": "item links",
+          "url": "https://www.garlandtools.org"
+        },
+        {
+          "name": "FFXIV Collect",
+          "detail": "emote links",
+          "url": "https://ffxivcollect.com"
+        },
+        {
+          "name": "Infiziert90's data files",
+          "detail": "raw game data files",
+          "url": "https://github.com/Infiziert90"
+        }
+      ]
+    }
+  ],
+  "thanks": "Thank you to everyone who tests the Testing builds and reports what they find in the Gillions Discord.",
+  "disclaimer": "Gillions is an independent fan-made project and is not affiliated with or endorsed by Square Enix. FFXIV is a registered trademark of Square Enix.",
+  "links": {
+    "discord": {
+      "url": "https://discord.gg/H3yjyuXQuF",
+      "tooltip": "Join the Discord"
+    },
+    "github": {
+      "url": "https://github.com/anndrox/GillionsGameSync",
+      "tooltip": "View on GitHub"
+    },
+    "support": {
+      "url": "https://www.patreon.com/c/Gillions",
+      "tooltip": "Support Gillions on Patreon"
+    }
+  }
+}

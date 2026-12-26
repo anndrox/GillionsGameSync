@@ -741,6 +741,8 @@ public sealed partial class Plugin {
         ImGui.SameLine();
         // Support: one zip of the local sync journal (no tokens, names or IDs) on the Desktop.
         if(ImGui.Button("Export sync log")) ExportSyncLog();
+        ImGui.SameLine();
+        if(ImGui.Button("What's new")) OpenUpdateNotesOnRequest(); // #1666
         if(supportCopyAcknowledged) DimLine("Support summary copied.");
         if(exportStatus is { Length: > 0 } exported) {
             DimLine(exported);

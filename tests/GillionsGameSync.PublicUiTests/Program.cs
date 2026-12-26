@@ -31,6 +31,9 @@ var shared=Proxy(Assembly.Load("Dalamud").GetType("Dalamud.Interface.Textures.IS
 });
 var provider=Proxy(Assembly.Load("Dalamud").GetType("Dalamud.Plugin.Services.ITextureProvider",true)!,(m,a)=> {
     if(m.Name=="GetFromManifestResource"&&Equals(a[1],"GillionsGameSync.Branding.png"))return shared;
+    // #1666: the update window's three link icons.
+    if(m.Name=="GetFromManifestResource"&&a[1] is string icon&&icon.StartsWith("GillionsGameSync.Icons.",StringComparison.Ordinal)
+        &&assembly.GetManifestResourceInfo(icon) is not null)return shared;
     throw new InvalidOperationException("Unexpected texture provider call: "+m.Name);
 });
 Type T(string n)=>assembly.GetType("GillionsGameSync."+n,true)!;
@@ -90,6 +93,10 @@ var cases=new[]{
     ("58-overlay-ten-rows","DrawHuntProgress",true,220f,1f,-1),
     ("59-overlay-wide","DrawHuntProgress",true,480f,1f,-1),
     ("60-overlay-125","DrawHuntProgress",true,300f,1.25f,-1),
+    // #1666: the update window after an update over two versions, its Credits page, and at 150 %.
+    ("70-update-notes","DrawUpdateNotes",true,560f,1f,-1),
+    ("71-update-credits","DrawUpdateNotes",true,560f,1f,-1),
+    ("72-update-notes-150","DrawUpdateNotes",true,560f,1.5f,-1),
 };
 if(args.Length==4 && args[3]=="final") {
     string[] selected=["01","03","10","12","17","19","20","21","23","30","40","50","54","58"];
@@ -234,6 +241,22 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
         }
         Set("watchedFatePoll", poll);
     }
+    if(method=="DrawUpdateNotes") {
+        // #1666: two synthetic versions through the real parser; the window as it opens after an update over both.
+        T("PublicGameSyncUi").GetMethod("AddUpdateNotes",flags)!.Invoke(windows,[(Action)(()=>{}),testing]);
+        var parse=T("UpdateNotes").GetMethod("Parse",BindingFlags.Public|BindingFlags.Static)!;
+        string channel=testing?"Testing":"Stable";
+        object Note(string version,string date,string summary,string body)=>parse.Invoke(null,[version,
+            "# "+version+"\nChannel: "+channel+"\nDate: "+date+"\nSummary: "+summary+"\n\n"+body,new Version(version)])!;
+        var notes=Array.CreateInstance(T("ReleaseNote"),2);
+        notes.SetValue(Note("0.0.130.0","2026-12-27","Settings keeps only your privacy choices, and this window shows what's new after an update.",
+            "## New\n- After an update, this window shows what's new, with the credits.\n## Improved\n- Settings keeps only your privacy choices: Skip FATE targets, Map flags from Gillions, FATE alerts in game and Use Sonar's chat messages, each with a line saying what it asks Gillions or reads.\n## Fixed\n- FATE alert chat lines now always go to Echo.\n"),0);
+        notes.SetValue(Note("0.0.129.9","2026-12-26","A newly learned book, kit or mount reaches gillions.app within seconds.",
+            "## New\n- A newly learned book, Framer's Kit or mount reaches gillions.app about 2 seconds later, instead of waiting its turn.\n"),1);
+        Set("updateNotesShown",notes);
+        Set("updateNotesBadgeCount",2);
+        Set("updateNotesCreditsTab",name.Contains("-credits"));
+    }
     Render(name,plugin,T("Plugin").GetMethod(method,flags)!,width,scale,windows,rows.Length);
 }
 File.WriteAllText(Path.Combine(output,"controlled-render.json"),JsonSerializer.Serialize(new{
@@ -258,7 +281,7 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
         File.WriteAllBytes(Path.Combine(output,"font.rgba"),atlas);
         ImGui.StyleColorsDark();ImGui.GetStyle().ScaleAllSizes(scale);
         bool hunt=draw.Name=="DrawHuntProgress";
-        string surface=hunt?"hunts":draw.Name=="DrawPairingPublic"?"pairing":"main";
+        string surface=hunt?"hunts":draw.Name=="DrawPairingPublic"?"pairing":draw.Name=="DrawUpdateNotes"?"notes":"main";
         var actualWindow=(Window)T("PublicGameSyncUi").GetField(surface,flags)!.GetValue(windows)!;
         var constraints=actualWindow.SizeConstraints!.Value;
         var chosenSize=new Vector2(width*scale,(hunt?180:actualWindow.Size!.Value.Y)*scale);

@@ -19,6 +19,7 @@ GillionsGameSync.CollectibleCollector+<>c__6`1	static fields: <>c__6`1,Func`2
 GillionsGameSync.CollectibleOwnership+<>c	static fields: <>c,Func`2
 GillionsGameSync.CollectibleSnapshotPolicy	static fields: IReadOnlySet`1,IReadOnlyDictionary`2,String
 GillionsGameSync.ConsentStatus	static fields: String[]
+GillionsGameSync.Credits+<>c	static fields: <>c and its cached lambda delegates (compiler lambda cache; #1666 credits parser, System.Text.Json only)
 GillionsGameSync.DalamudPartyFinderContributionSource+<>c	static fields: <>c,Func`3,Func`2
 GillionsGameSync.DashboardLocalView	static fields: String[],AddonEvent[]
 GillionsGameSync.DashboardLocalView+<>c	static fields: <>c,Func`2
@@ -163,5 +164,7 @@ GillionsGameSync.TravelPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.TravelRefusalBackoff	static fields: TimeSpan
 GillionsGameSync.TravelSyncPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.UnlockUploadSchedule	static fields: TimeSpan (the 2 s settle and the 10 s window; PP 12-22 unlock send)
+GillionsGameSync.UpdateNotes	static fields: String[] (the three headings and the two channels; #1666)
+GillionsGameSync.UpdateNotes+<>c	static fields: <>c and its cached lambda delegates (compiler lambda cache; #1666 notes model, no Dalamud)
 GillionsGameSync.XivpfEndpointPolicy	static fields: Uri
 GillionsGameSync.XivpfEndpoints+<>c	static fields: <>c,Func`2

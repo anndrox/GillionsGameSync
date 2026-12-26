@@ -42,6 +42,10 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="assets/GillionsGameSync-icon-v4.png" LogicalName="GillionsGameSync.Branding.png" />
+    <!-- #1666: the update window: one notes file per version, the credits, and the site footer's three icons. -->
+    <EmbeddedResource Include="docs/releases/notes/*.md" LogicalName="GillionsGameSync.Notes.%(Filename).md" />
+    <EmbeddedResource Include="data/credits.json" LogicalName="GillionsGameSync.Credits.json" />
+    <EmbeddedResource Include="assets/icons/*.png" LogicalName="GillionsGameSync.Icons.%(Filename).png" />
     <!-- Hunt routing phase 1: community spawn points, both builds since Stable 1.0.31.23 (scripts/make-hunt-spawn-points.py). -->
     <EmbeddedResource Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />
     <!-- PC credits review 12-24 (PP 12-24): data from others ships with its own license. Teamcraft's notice always; the Console

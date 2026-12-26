@@ -107,6 +107,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Saddlebag-open contract failed.' }
 # Hunt routing phase 2: local only, flags behind the Hunt maps permission, the Site's poll off while In game is on.
 python (Join-Path $root 'tests/hunt-route-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route source boundaries failed.' }
+# #1666: the update window: its notes and credits model with the real files, and its wiring.
+dotnet run --project (Join-Path $root 'tests/GillionsGameSync.UpdateNotesTests/GillionsGameSync.UpdateNotesTests.csproj') -c Release -- $root
+if ($LASTEXITCODE -ne 0) { throw 'Update notes tests failed.' }
+python (Join-Path $root 'tests/update-notes-contract-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Update window contract failed.' }
 # #1382 items 5 and 11; PC credits review 12-24: the spawn-file maker guards with the Site's stray rule and splits by source.
 python (Join-Path $root 'tests/hunt-spawn-points-maker-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn points maker failed.' }
