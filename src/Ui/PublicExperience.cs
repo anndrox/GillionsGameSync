@@ -194,6 +194,8 @@ internal sealed class HuntProgressState {
     private string? activeMarkKey, priorSiteMarkKey, priorFollowedKey;
     internal long InteractionRevision { get; private set; }
     internal bool Visible => visible;
+    // #1668: closed by the player (its X or "Hide until next zone"); cleared by the next zone or a change of the setting.
+    internal bool Suppressed => suppressed;
     internal HuntProgressDisplay Display { get; private set; } = new("", "Hunt progress unavailable", []);
     // 0.0.127: the followed row's key while it is the first row (Gillions follows); the overlay draws it gold.
     internal string? Followed => priorFollowedKey is { } key && key == activeMarkKey ? key : null;

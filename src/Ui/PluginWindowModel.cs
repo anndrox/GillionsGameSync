@@ -15,8 +15,9 @@ public sealed class PluginUiRefreshPolicy {
 }
 
 // #1668 (owner 12-24): Settings holds only what concerns the player's privacy. FATE alerts is one choice of three over the
-// two saved answers (off = Off; on without sound = On; both on = On with sound), and the Hunts page's overlay button says
-// what it will do to the overlay as it is now: the overlay's X hides it until the next zone without changing the setting.
+// two saved answers (off = Off; on without sound = On; both on = On with sound). The Hunts page shows the overlay as one of
+// three states (PC review 12-26): off; on but closed by its X, which holds until the next zone and is said in a line, not
+// only a tooltip; or on.
 public static class SettingsChoices {
     public const int AlertsOff = 0, AlertsOn = 1, AlertsWithSound = 2;
     public static readonly string[] AlertLabels = ["Off", "On", "On with sound"];
@@ -29,8 +30,18 @@ public static class SettingsChoices {
     };
     // Every FATE alert goes to Echo: the chat channel choice left Settings, and a saved other channel moves to Echo at start.
     public const int EchoChatTab = 0;
-    public const string ShowOverlay = "Show overlay", HideOverlay = "Hide overlay";
-    public static string OverlayButton(bool settingOn, bool visible) => settingOn && visible ? HideOverlay : ShowOverlay;
+    public const string ShowOverlay = "Show overlay", HideOverlay = "Hide overlay", TurnOffOverlay = "Turn off";
+    public const string OverlayClosedLine = "Closed until the next zone";
+    public enum Overlay { Off, ClosedUntilNextZone, On }
+    public static Overlay OverlayState(bool settingOn, bool closedByPlayer) =>
+        !settingOn ? Overlay.Off : closedByPlayer ? Overlay.ClosedUntilNextZone : Overlay.On;
+    // The line beside the buttons (null: none) and the buttons, left to right.
+    public static string? OverlayLine(Overlay state) => state == Overlay.ClosedUntilNextZone ? OverlayClosedLine : null;
+    public static string[] OverlayButtons(Overlay state) => state switch {
+        Overlay.Off => [ShowOverlay],
+        Overlay.ClosedUntilNextZone => [ShowOverlay, TurnOffOverlay],
+        _ => [HideOverlay],
+    };
 }
 
 public sealed record PluginWindowModel(string Connection, string Status, string? Warning, bool CanSync) {

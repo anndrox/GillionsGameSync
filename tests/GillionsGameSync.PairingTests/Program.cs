@@ -197,11 +197,21 @@ await Case("FATE alerts: the three labels in the order of the choices", () => {
     Check(SettingsChoices.EchoChatTab == 0, "Echo is not chat tab 0");
     return Task.CompletedTask;
 });
-await Case("Hunts page: the overlay button names what it will do", () => {
-    Check(SettingsChoices.OverlayButton(settingOn: true, visible: true) == "Hide overlay", "a visible overlay does not offer Hide overlay");
-    Check(SettingsChoices.OverlayButton(settingOn: true, visible: false) == "Show overlay", "an overlay closed by its X does not offer Show overlay");
-    Check(SettingsChoices.OverlayButton(settingOn: false, visible: false) == "Show overlay", "the setting off does not offer Show overlay");
-    Check(SettingsChoices.OverlayButton(settingOn: false, visible: true) == "Show overlay", "the setting off offers Hide overlay");
+// PC review 12-26: the overlay closed by its X says so in a line, with two choices; off has only Show overlay.
+await Case("Hunts page: the overlay in its three states", () => {
+    var off = SettingsChoices.OverlayState(settingOn: false, closedByPlayer: false);
+    var offClosed = SettingsChoices.OverlayState(settingOn: false, closedByPlayer: true);
+    var closed = SettingsChoices.OverlayState(settingOn: true, closedByPlayer: true);
+    var on = SettingsChoices.OverlayState(settingOn: true, closedByPlayer: false);
+    Check(off == SettingsChoices.Overlay.Off && offClosed == SettingsChoices.Overlay.Off, "the setting off is not Off");
+    Check(closed == SettingsChoices.Overlay.ClosedUntilNextZone, "the setting on with the overlay closed is not Closed until the next zone");
+    Check(on == SettingsChoices.Overlay.On, "the setting on and the overlay not closed is not On");
+    Check(SettingsChoices.OverlayLine(off) is null, "the setting off shows a line");
+    Check(SettingsChoices.OverlayButtons(off).SequenceEqual(["Show overlay"]), "the setting off does not offer only Show overlay");
+    Check(SettingsChoices.OverlayLine(closed) == "Closed until the next zone", "the closed overlay does not say Closed until the next zone");
+    Check(SettingsChoices.OverlayButtons(closed).SequenceEqual(["Show overlay", "Turn off"]), "the closed overlay does not offer Show overlay and Turn off");
+    Check(SettingsChoices.OverlayLine(on) is null, "the overlay on shows a line");
+    Check(SettingsChoices.OverlayButtons(on).SequenceEqual(["Hide overlay"]), "the overlay on does not offer only Hide overlay");
     return Task.CompletedTask;
 });
 Console.WriteLine($"Pairing joined tests: {passed}/{passed + failed} passed, {assertions} assertions. Synthetic, not live network evidence.");

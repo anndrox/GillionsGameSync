@@ -637,23 +637,45 @@ public sealed partial class Plugin {
         ImGui.Unindent(ImGui.GetFrameHeight()+ImGui.GetStyle().ItemInnerSpacing.X);
     }
 
-    // #1668 (owner 12-24): the overlay's only control outside the overlay, at the right edge under "Targets". Hide turns the
-    // setting off; Show turns it on and opens it once the overlay has taken the new setting (turning the setting on resets an
-    // earlier open), or, with the setting on and the overlay closed by its X, opens it now.
+    // #1668 (owner 12-24, PC review 12-26): the overlay's only control outside the overlay, at the right edge under "Targets".
+    // Off: Show overlay turns the setting on and opens it once the overlay has taken the new setting (turning the setting on
+    // resets an earlier open). Closed by its X: the line says it comes back in the next zone; Show overlay opens it now and
+    // Turn off turns the setting off. On: Hide overlay turns the setting off.
     private void DrawHuntOverlayButton() {
-        bool on = configuration.ShowHuntProgress, visible = on && huntProgress.Visible;
-        string label = SettingsChoices.OverlayButton(on, visible);
-        float width = ImGui.CalcTextSize(label).X + ImGui.GetStyle().FramePadding.X * 2;
+        var state = SettingsChoices.OverlayState(configuration.ShowHuntProgress, huntProgress.Suppressed);
+        string? line = SettingsChoices.OverlayLine(state);
+        string[] buttons = SettingsChoices.OverlayButtons(state);
+        var style = ImGui.GetStyle();
+        float width = buttons.Sum(label => ImGui.CalcTextSize(label).X + style.FramePadding.X * 2) + style.ItemSpacing.X * (buttons.Length - 1);
+        if (line is not null) width += ImGui.CalcTextSize(line).X + style.ItemSpacing.X;
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, ImGui.GetContentRegionAvail().X - width));
-        if (!ImGui.Button(label)) return;
-        QueueUiAction(() => {
-            if (visible) { configuration.ShowHuntProgress = false; RequestConfigurationSave(); }
-            else if (!on) { configuration.ShowHuntProgress = true; huntOverlayOpenPending = true; RequestConfigurationSave(); }
-            else huntProgress.Open();
+        if (line is not null) {
+            ImGui.AlignTextToFramePadding();
+            ImGui.PushStyleColor(ImGuiCol.Text, style.Colors[(int)ImGuiCol.TextDisabled]);
+            ImGui.TextUnformatted(line);
+            ImGui.PopStyleColor();
+            ImGui.SameLine();
+        }
+        for (int i = 0; i < buttons.Length; i++) {
+            if (i > 0) ImGui.SameLine();
+            string label = buttons[i];
+            if (!ImGui.Button(label)) continue;
+            QueueUiAction(() => PressHuntOverlayButton(state, label));
+        }
+    }
+    // Framework thread (QueueUiAction). The state is the one the button was drawn in.
+    private void PressHuntOverlayButton(SettingsChoices.Overlay state, string label) {
+        bool show = label == SettingsChoices.ShowOverlay;
+        if (show && state == SettingsChoices.Overlay.Off) {
+            configuration.ShowHuntProgress = true; huntOverlayOpenPending = true; RequestConfigurationSave();
+        } else if (show) {
+            huntProgress.Open();
+        } else {
+            configuration.ShowHuntProgress = false; RequestConfigurationSave();
+        }
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-            NoteHuntOverlayChoice(!visible); // 0.0.129.6: an overlay the player opened counts as a hunts page
+        NoteHuntOverlayChoice(show); // 0.0.129.6: an overlay the player opened counts as a hunts page
 #endif
-        });
     }
     private bool huntOverlayOpenPending; // Show pressed with the setting off: open once the overlay has taken it. Framework thread.
 

@@ -58,7 +58,7 @@ public sealed partial class Plugin {
     private bool huntRouteSiteChoice;     // a Site pin, skip or defer after the first presence, until the plan applies it
     private string? huntRouteSiteChosen;  // the target that Site choice made current: flagged as from the site's page
     private long huntOverlayDrawnUntil;   // the Hunt overlay drawn in the last second
-    private bool huntOverlayPlayerOpened; // the player turned the overlay on, or pressed "Show overlay now", since load or login
+    private bool huntOverlayPlayerOpened; // the player pressed Show overlay on the Hunts page since load or login (#1668)
 
     // A hunts page open: the Game Sync Hunts page or the player-opened Hunt overlay, drawn in the last second, or the site's
     // /hunts page visible (its active_hunt_focus_v1 lease: renewed every 12 s only while the page is visible, released when
@@ -71,7 +71,7 @@ public sealed partial class Plugin {
         }
     }
 
-    // Settings: the player turned the overlay on or off, or pressed "Show overlay now". Framework thread (QueueUiAction).
+    // The Hunts page's overlay buttons (#1668): Show overlay opens it, Hide overlay or Turn off turns it off. Framework thread (QueueUiAction).
     private void NoteHuntOverlayChoice(bool opened) => huntOverlayPlayerOpened = opened;
 
     // 0.0.129.6: a website hunt_map the member did not click is shown only where the follower's own flag would be.

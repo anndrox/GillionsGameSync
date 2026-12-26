@@ -42,12 +42,16 @@ assert 'Asks Gillions every few seconds for places you picked there, and tells i
 assert "Asks Gillions about every 30 seconds which FATEs you watch and which of them are up. The Hunts page asks this too while it's open." in settings
 assert "Reads Sonar's chat messages and can tell Gillions that a hunt target is up, without sending the messages." in settings
 button=ui.replace('\r\n','\n').split('    private void DrawHuntOverlayButton() {',1)[1].split('\n    }\n',1)[0]
-assert 'SettingsChoices.OverlayButton(on, visible)' in button
-assert 'visible = on && huntProgress.Visible' in button
-assert 'if (visible) { configuration.ShowHuntProgress = false; RequestConfigurationSave(); }' in button
-assert 'else if (!on) { configuration.ShowHuntProgress = true; huntOverlayOpenPending = true; RequestConfigurationSave(); }' in button
-assert 'else huntProgress.Open();' in button
-assert 'NoteHuntOverlayChoice(!visible);' in button
+press=ui.replace('\r\n','\n').split('    private void PressHuntOverlayButton(SettingsChoices.Overlay state, string label) {',1)[1].split('\n    }\n',1)[0]
+assert 'SettingsChoices.OverlayState(configuration.ShowHuntProgress, huntProgress.Suppressed)' in button
+assert 'string? line = SettingsChoices.OverlayLine(state);' in button and 'ImGui.TextUnformatted(line);' in button
+assert 'string[] buttons = SettingsChoices.OverlayButtons(state);' in button and 'if (!ImGui.Button(label)) continue;' in button
+assert 'QueueUiAction(() => PressHuntOverlayButton(state, label));' in button
+assert 'internal bool Suppressed => suppressed;' in (root/'src/Ui/PublicExperience.cs').read_text(encoding='utf-8')
+assert 'if (show && state == SettingsChoices.Overlay.Off) {\n            configuration.ShowHuntProgress = true; huntOverlayOpenPending = true; RequestConfigurationSave();' in press
+assert '} else if (show) {\n            huntProgress.Open();' in press
+assert '} else {\n            configuration.ShowHuntProgress = false; RequestConfigurationSave();' in press
+assert 'NoteHuntOverlayChoice(show);' in press
 assert 'if (plugin.huntOverlayOpenPending) { plugin.huntOverlayOpenPending = false; if (show) plugin.huntProgress.Open(); }' in plugin
 assert plugin.index('plugin.huntProgress.Update(show,') < plugin.index('if (plugin.huntOverlayOpenPending)')
 assert 'configuration.LockHuntProgressPosition = !configuration.LockHuntProgressPosition' in plugin
