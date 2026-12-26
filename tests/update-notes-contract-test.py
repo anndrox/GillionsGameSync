@@ -70,4 +70,6 @@ assert sorted(p.name for p in (root / 'assets/icons').glob('*.png')) == ['discor
 # verify.ps1 runs the model tests and this test.
 assert "tests/GillionsGameSync.UpdateNotesTests/GillionsGameSync.UpdateNotesTests.csproj" in verify
 assert "tests/update-notes-contract-test.py" in verify
+assert "tests/GillionsGameSync.WindowPlacementTests/GillionsGameSync.WindowPlacementTests.csproj" in verify
+assert "tests/window-placement-mutation-test.py" in verify
 print('Update window contract PASS: embedded notes, credits and icons; opens once after an update, never on a new install; links on a click only; nothing sent or read.')

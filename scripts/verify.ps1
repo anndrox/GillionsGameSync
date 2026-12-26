@@ -184,6 +184,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Testing-compatible Release build failed.' }
 $configurationTests = Join-Path $root 'tests/GillionsGameSync.ConfigurationTests/GillionsGameSync.ConfigurationTests.csproj'
 $dalamudPath = dotnet msbuild $project -getProperty:DalamudLibPath -nologo
 if ($LASTEXITCODE -ne 0) { throw 'Unable to identify the actual Dalamud serializer libraries.' }
+# #1666: where the windows open, with the plugin's window file and Dalamud's own ImGui, also on a second monitor.
+dotnet run --project (Join-Path $root 'tests/GillionsGameSync.WindowPlacementTests/GillionsGameSync.WindowPlacementTests.csproj') -c Release -- $dalamudPath
+if ($LASTEXITCODE -ne 0) { throw 'Window placement tests failed.' }
+python (Join-Path $root 'tests/window-placement-mutation-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Window placement mutation check failed.' }
 foreach ($channel in @('stable', 'testing')) {
     $assemblyName = if ($channel -eq 'stable') { 'GillionsGameSync.dll' } else { 'GillionsGameSyncTest.dll' }
     $binary = Join-Path $root "artifacts/verification/$channel/$assemblyName"
