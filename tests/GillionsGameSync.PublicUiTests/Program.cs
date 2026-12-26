@@ -107,6 +107,11 @@ var cases=new[]{
     ("70-update-notes","DrawUpdateNotes",true,560f,1f,-1),
     ("71-update-credits","DrawUpdateNotes",true,560f,1f,-1),
     ("72-update-notes-150","DrawUpdateNotes",true,560f,1.5f,-1),
+    // #1666: the real embedded notes of this build, at the default size and the smallest, at the top and at the end.
+    ("73-update-notes-final","DrawUpdateNotes",true,560f,1f,-1),
+    ("74-update-notes-final-scroll-bottom","DrawUpdateNotes",true,560f,1f,-1),
+    ("75-update-notes-final-min","DrawUpdateNotes",true,560f,1f,-1),
+    ("76-update-notes-final-min-scroll-bottom","DrawUpdateNotes",true,560f,1f,-1),
 };
 if(args.Length==4 && args[3]=="final") {
     string[] selected=["01","03","10","12","17","19","20","21","23","30","40","50","54","58"];
@@ -263,8 +268,15 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
             "## New\n- After an update, this window shows what's new, with the credits.\n## Improved\n- Settings keeps only your privacy choices: Skip FATE targets, Map flags from Gillions, FATE alerts in game and Use Sonar's chat messages, each with a line saying what it asks Gillions or reads.\n## Fixed\n- FATE alert chat lines now always go to Echo.\n"),0);
         notes.SetValue(Note("0.0.129.9","2026-12-26","A newly learned book, kit or mount reaches gillions.app within seconds.",
             "## New\n- A newly learned book, Framer's Kit or mount reaches gillions.app about 2 seconds later, instead of waiting its turn.\n"),1);
+        if(name.Contains("-final")) {
+            // This build's own embedded notes, through the plugin's own reader, newest only: the drawing builds as 0.0.0,
+            // which would show none. A Stable build has no Stable notes yet and shows the empty window.
+            var embedded=(Array)T("Plugin").GetMethod("ReadEmbeddedNotes",BindingFlags.NonPublic|BindingFlags.Static)!.Invoke(null,[])!;
+            notes=Array.CreateInstance(T("ReleaseNote"),Math.Min(embedded.Length,1));
+            if(embedded.Length>0)notes.SetValue(embedded.GetValue(0),0);
+        }
         Set("updateNotesShown",notes);
-        Set("updateNotesBadgeCount",2);
+        Set("updateNotesBadgeCount",name.Contains("-final")?0:2);
         Set("updateNotesCreditsTab",name.Contains("-credits"));
     }
     Render(name,plugin,T("Plugin").GetMethod(method,flags)!,width,scale,windows,rows.Length);
@@ -297,6 +309,7 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
         var chosenSize=new Vector2(width*scale,(hunt?180:actualWindow.Size!.Value.Y)*scale);
         if(name.Contains("-hunts-"))chosenSize.Y=(name.EndsWith("empty") ? 460 : 760)*scale;
         chosenSize=Vector2.Max(chosenSize,constraints.MinimumSize*scale);
+        if(name.Contains("-min"))chosenSize=constraints.MinimumSize*scale;
         var progressModel=hunt?T("Plugin").GetField("huntProgress",flags)!.GetValue(plugin):null;
         var displayProperty=T("HuntProgressState").GetProperty("Display",flags)!;
         var originalDisplay=hunt?displayProperty.GetValue(progressModel):null;
@@ -315,6 +328,8 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
                 frame==2?ImGuiCond.Always:actualWindow.SizeCondition);
             bool open=true;
             if(ImGui.Begin(actualWindow.WindowName,ref open,actualWindow.Flags)) {
+                // The update window's body is its only child window: the next Begin after this is that child's.
+                if(name.Contains("update-notes")&&name.Contains("scroll-bottom"))ImGuiP.SetNextWindowScroll(new Vector2(-1,100000));
                 draw.Invoke(plugin,[]);
                 if(name.Contains("scroll-bottom")&&frame>=4)ImGui.SetScrollY(ImGui.GetScrollMaxY());
             }
