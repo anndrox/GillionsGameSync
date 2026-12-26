@@ -60,6 +60,8 @@ While you're connected and logged in, the plugin checks in with Gillions about e
 
 Without this, Gillions couldn't tell which character is playing or what you allowed.
 
+After a sync, the plugin also tells Gillions which parts were sent, which were skipped and why.
+
 Like every website you visit, Gillions also gets your internet address when the plugin connects.
 
 ## What Gillions can send to your game
@@ -80,6 +82,7 @@ The plugin keeps these in its settings on your PC:
 - your settings
 - the key for your connection to Gillions. Windows encrypts it, so it only works with your Windows account
 - hunt and submarine history
+- the last contents of your saddlebags, so they don't disappear from Gillions while the game hasn't loaded them
 - records that haven't been sent yet
 - a small log of when it synced and what went wrong. It holds no names, and the plugin never sends it by itself
 
