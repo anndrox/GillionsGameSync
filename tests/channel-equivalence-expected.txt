@@ -6,10 +6,10 @@ DashboardLocalView.cs testing-only 323 510ed3d8d19b05bc stable-only 0 e3b0c44298
 DirectGameSnapshotCollector.cs testing-only 6 971bed5c3e4cc6b1 stable-only 0 e3b0c44298fc1c14
 FateLocalView.cs testing-only 27 cf5dec4675a06446 stable-only 0 e3b0c44298fc1c14
 HousingStorage.cs testing-only 125 d04303ddf958bb97 stable-only 0 e3b0c44298fc1c14
-HousingStorageLocal.cs testing-only 141 5e276590151e6fa4 stable-only 0 e3b0c44298fc1c14
+HousingStorageLocal.cs testing-only 141 91aa8dbd5fbd038c stable-only 0 e3b0c44298fc1c14
 HuntBillLocalView.cs testing-only 39 a7b1ede64346a428 stable-only 0 e3b0c44298fc1c14
 ItemOrder.cs testing-only 114 1ee44c2a297ea608 stable-only 0 e3b0c44298fc1c14
-ItemOrderLocal.cs testing-only 100 69d5adf20bd27232 stable-only 0 e3b0c44298fc1c14
+ItemOrderLocal.cs testing-only 100 6a35bbfe4326c66b stable-only 0 e3b0c44298fc1c14
 NativeProduct.cs testing-only 1 5ca464b1dcf21817 stable-only 2 14ddb4490ad11562
 Plugin.cs testing-only 78 94d8d5d6518d2365 stable-only 14 1e33f29a41057f9b
 PluginGcMissions.cs testing-only 1 6435277176507973 stable-only 6 87fb7aea95710c2b

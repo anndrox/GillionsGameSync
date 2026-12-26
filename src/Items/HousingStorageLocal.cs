@@ -134,8 +134,8 @@ internal sealed class HousingStorageLocal : IDisposable {
 }
 
 // The read runs only on the exact December runtimes the GC missions read admits (2026.11.25 with Dalamud 15.0.4.2 /
-// ClientStructs 7.58.1.9524, or 15.0.4.3 / 7.58.1.9564, with their revisions). HousingManager and AgentGrandCompanySupply
-// are in the same ClientStructs assembly, so GC's gate checks the same pair; the packaged test pins what this reads. Not a
+// ClientStructs 7.58.1.9524, 15.0.4.3 / 7.58.1.9564 or 15.0.5.0 / 7.58.1.9653, with their revisions). HousingManager and
+// AgentGrandCompanySupply are in the same ClientStructs assembly, so GC's gate checks the same runtimes; the packaged test pins what this reads. Not a
 // NativeFamily, for the same reason as GC: NativeCompatibility.cs is a core file of every fingerprint set the Site admits.
 internal static class HousingStorageCompatibility {
     internal static bool SupportsRuntime(string? game) => GcMissionsCompatibility.SupportsRuntime(game);
