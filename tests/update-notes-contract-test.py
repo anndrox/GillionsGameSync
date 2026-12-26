@@ -38,6 +38,13 @@ assert 'UpdateNotes.AtLoad(fresh, configuration.LastNotesVersion, RunningVersion
 # A notes fault never stops the plugin.
 assert 'catch (Exception error) when (error is FormatException or InvalidOperationException or IOException)' in load
 
+# A credits fault never stops the plugin (PC and R1 12-26): every JSON fault leaves Credits.Parse as a FormatException,
+# which the draw catch logs.
+model = read('src/Ui/UpdateNotes.cs')
+assert 'catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) {\n            throw new FormatException("credits.json could not be read: " + error.Message, error);' in model
+draw = window.split('private void DrawUpdateNotes() {', 1)[1].split('\n    }\n', 1)[0]
+assert 'updateCredits ??= ReadEmbeddedCredits();' in draw and 'catch (Exception error) when (error is FormatException or InvalidOperationException or IOException)' in draw
+
 # Support's "What's new" opens it on request.
 assert 'if(ImGui.Button("What\'s new")) OpenUpdateNotesOnRequest(); // #1666' in ui
 assert 'internal void AddUpdateNotes(Action drawNotes, bool testing) {' in surfaces and '###GillionsUpdateNotes' in surfaces

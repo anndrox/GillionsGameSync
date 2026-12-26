@@ -21,19 +21,29 @@ var assembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(binary);
 using(var asset=assembly.GetManifestResourceStream("GillionsGameSync.Branding.png") ?? throw new InvalidOperationException("Exact packaged approved icon missing.")) {
     using var destination=File.Create(Path.Combine(output,"branding.png"));asset.CopyTo(destination);
 }
+// #1666: the update window's three link icons, each its own texture, drawn from the packaged PNGs (PP 12-26: the real icons).
+string[] linkIcons=["discord","github","patreon"];
+foreach(var icon in linkIcons) {
+    using var asset=assembly.GetManifestResourceStream("GillionsGameSync.Icons."+icon+".png") ?? throw new InvalidOperationException("Packaged link icon missing: "+icon);
+    using var destination=File.Create(Path.Combine(output,"icon-"+icon+".png"));asset.CopyTo(destination);
+}
 object Proxy(Type type,Func<MethodInfo,object?[],object?> handler) {
     var proxy=DispatchProxy.Create(type,typeof(TextureFixtureProxy));((TextureFixtureProxy)proxy).Handler=handler;return proxy;
 }
 var textureWrapType=Assembly.Load("Dalamud").GetType("Dalamud.Interface.Textures.TextureWraps.IDalamudTextureWrap",true)!;
-var wrap=Proxy(textureWrapType,(m,a)=>m.Name switch { "get_Handle"=>new ImTextureID(2ul),"get_Width" or "get_Height"=>128,"get_Size"=>new Vector2(128),_=>null });
-var shared=Proxy(Assembly.Load("Dalamud").GetType("Dalamud.Interface.Textures.ISharedImmediateTexture",true)!,(m,a)=> {
-    if(m.Name=="TryGetWrap") { a[0]=wrap;a[1]=null;return true; }throw new InvalidOperationException("Unexpected texture fixture call: "+m.Name);
-});
+// Texture 2 is Branding.png; 3, 4 and 5 are the Discord, GitHub and Patreon icons (64 px), as render-public-ui.py reads them.
+object Shared(ulong id,int size) {
+    var wrap=Proxy(textureWrapType,(m,a)=>m.Name switch { "get_Handle"=>new ImTextureID(id),"get_Width" or "get_Height"=>size,"get_Size"=>new Vector2(size),_=>null });
+    return Proxy(Assembly.Load("Dalamud").GetType("Dalamud.Interface.Textures.ISharedImmediateTexture",true)!,(m,a)=> {
+        if(m.Name=="TryGetWrap") { a[0]=wrap;a[1]=null;return true; }throw new InvalidOperationException("Unexpected texture fixture call: "+m.Name);
+    });
+}
+var shared=Shared(2ul,128);
+var iconTextures=linkIcons.Select((icon,i)=>("GillionsGameSync.Icons."+icon+".png",Shared(3ul+(ulong)i,64))).ToDictionary(p=>p.Item1,p=>p.Item2);
 var provider=Proxy(Assembly.Load("Dalamud").GetType("Dalamud.Plugin.Services.ITextureProvider",true)!,(m,a)=> {
     if(m.Name=="GetFromManifestResource"&&Equals(a[1],"GillionsGameSync.Branding.png"))return shared;
     // #1666: the update window's three link icons.
-    if(m.Name=="GetFromManifestResource"&&a[1] is string icon&&icon.StartsWith("GillionsGameSync.Icons.",StringComparison.Ordinal)
-        &&assembly.GetManifestResourceInfo(icon) is not null)return shared;
+    if(m.Name=="GetFromManifestResource"&&a[1] is string icon&&iconTextures.TryGetValue(icon,out var iconTexture))return iconTexture;
     throw new InvalidOperationException("Unexpected texture provider call: "+m.Name);
 });
 Type T(string n)=>assembly.GetType("GillionsGameSync."+n,true)!;
@@ -331,7 +341,7 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
             for(int i=0;i<commands.CmdBuffer.Size;i++) {
                 var cmd=commands.CmdBuffer[i];
                 if(cmd.UserCallback!=null)throw new InvalidOperationException("Custom callbacks cannot be certified by this controlled renderer.");
-                if(cmd.TextureId.Handle is not (1ul or 2ul))throw new InvalidOperationException("Unexpected texture: do not silently omit it.");
+                if(cmd.TextureId.Handle is not (1ul or 2ul or 3ul or 4ul or 5ul))throw new InvalidOperationException("Unexpected texture: do not silently omit it.");
                 for(int index=0;index<cmd.ElemCount;index+=3) {
                     var vertices=new List<float[]>();
                     for(int j=0;j<3;j++) {

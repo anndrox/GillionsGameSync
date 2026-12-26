@@ -35,8 +35,11 @@ Case("an update shows every version after the one last shown, newest first, not 
 Case("the same version again opens nothing", () => {
     Check(UpdateNotes.AtLoad(false, "0.0.130.0", running, testing).Shown.Length == 0, "the same version opened the window");
 });
-Case("a rollback opens nothing", () => {
-    Check(UpdateNotes.AtLoad(false, "0.0.131.0", running, testing).Shown.Length == 0, "a rollback opened the window");
+Case("a rollback opens nothing and keeps the saved version, so updating again shows nothing twice", () => {
+    var (shown, save) = UpdateNotes.AtLoad(false, "0.0.131.0", running, testing);
+    Check(shown.Length == 0, "a rollback opened the window");
+    Check(save == "0.0.131.0", "a rollback lowered the saved version to " + save);
+    Check(UpdateNotes.AtLoad(false, save, new Version(0, 0, 131, 0), testing).Shown.Length == 0, "updating again after a rollback showed 0.0.131.0 twice");
 });
 Case("an update from before the window shows the running version's notes only", () => {
     var shown = UpdateNotes.AtLoad(false, "", running, testing).Shown;
@@ -52,6 +55,11 @@ Case("a development build (0.0.0.0) opens nothing, its next.md included", () => 
     var next = UpdateNotes.Parse("next", "# next\nChannel: Testing\nSummary: S.\n\n## New\n- N.\n", dev);
     var notes = UpdateNotes.Channel([next, v128], "Testing");
     Check(UpdateNotes.AtLoad(false, "", dev, notes).Shown.Length == 0, "a 0.0.0.0 build opened the window");
+    var (shown, save) = UpdateNotes.AtLoad(false, "0.0.129.0", dev, notes);
+    Check(shown.Length == 0 && save == "0.0.129.0", "a 0.0.0.0 run changed the saved version to " + save);
+    Check(UpdateNotes.AtLoad(false, save, new Version(0, 0, 130, 0), testing).Shown.Select(n => n.Label).SequenceEqual(["0.0.130.0"]),
+        "after a 0.0.0.0 run the next real build did not show only its own new notes");
+    Check(UpdateNotes.AtLoad(true, "", dev, notes).Save == "", "a 0.0.0.0 new install saved a version");
 });
 Case("an update with no notes of its own opens nothing and still saves", () => {
     var (shown, save) = UpdateNotes.AtLoad(false, "0.0.130.0", new Version(0, 0, 130, 5), testing);
@@ -118,6 +126,14 @@ Case("credits refuse an address that is not https, and an empty group", () => {
                                        (good.Replace("\"thanks\": \"Thank", "\"thanks\": \"\", \"x\": \"Thank"), "thanks is empty") }) {
         try { Credits.Parse(bad); throw new Exception("accepted credits with " + why); }
         catch (FormatException e) { Check(e.Message.Contains(why, StringComparison.Ordinal), "refused for another reason: " + e.Message); }
+    }
+});
+Case("credits that are broken JSON, miss a field or are empty are refused as a credits fault", () => {
+    string good = File.ReadAllText(Path.Combine(root, "data/credits.json"));
+    foreach (var (bad, why) in new[] { (good[..(good.Length / 2)], "broken JSON"), (good.Replace("\"disclaimer\":", "\"disclaimed\":"), "a missing field"),
+                                       ("", "an empty file"), (good.Replace("\"thanks\": \"Thank", "\"thanks\": 1, \"thanks-text\": \"Thank"), "a number where a text belongs") }) {
+        try { Credits.Parse(bad); throw new Exception("accepted credits with " + why); }
+        catch (FormatException e) { Check(e.Message.StartsWith("credits.json", StringComparison.Ordinal), why + ": " + e.Message); }
     }
 });
 Console.WriteLine($"Update notes tests: {passed}/{passed + failed} passed, {assertions} assertions.");

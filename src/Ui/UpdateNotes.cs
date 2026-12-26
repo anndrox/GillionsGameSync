@@ -103,12 +103,14 @@ public static class UpdateNotes {
     }
 
     // What opens at load. fresh: no saved configuration (a new install). lastSeen: the saved version, "" before #1666.
-    // Returns the notes to show (newest first; none = no window) and the version to save, always the one running.
+    // Returns the notes to show (newest first; none = no window) and the version to save. The saved version never goes
+    // down (R1 and PP 12-26): a rollback or a 0.0.0.0 development run keeps it, so the same notes never show twice.
     public static (ReleaseNote[] Shown, string Save) AtLoad(bool fresh, string lastSeen, Version running, ReleaseNote[] channelNotes) {
-        string save = running.ToString(4);
-        // A development build is 0.0.0.0, and next.md takes that version: it opens nothing.
-        if (fresh || running == new Version(0, 0, 0, 0)) return ([], save);
         bool known = TryVersion(lastSeen, out var seen);
+        bool development = running == new Version(0, 0, 0, 0);
+        string save = development || known && seen > running ? lastSeen : running.ToString(4);
+        // A development build is 0.0.0.0, and next.md takes that version: it opens nothing.
+        if (fresh || development) return ([], save);
         // After the version last shown, up to the running one: the same version again, or a rollback, shows nothing.
         // Before #1666 nothing was saved: show the running version's own notes only.
         var shown = channelNotes.Where(n => n.Version <= running && (known ? n.Version > seen : n.Version == running))
@@ -128,7 +130,15 @@ public sealed record CreditRow(string Name, string Detail, string Url);
 public sealed record CreditGroup(string Title, CreditRow[] Rows);
 public sealed record CreditLink(string Url, string Tooltip);
 public sealed record Credits(CreditGroup[] Groups, string Thanks, string Disclaimer, CreditLink Discord, CreditLink GitHub, CreditLink Support) {
+    // Any fault in the file, broken JSON, a missing field, an empty file or a value of the wrong kind, is a FormatException
+    // naming the file, so the window logs it and the plugin goes on (PC review 12-26).
     public static Credits Parse(string json) {
+        try { return ParseDocument(json); }
+        catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) {
+            throw new FormatException("credits.json could not be read: " + error.Message, error);
+        }
+    }
+    private static Credits ParseDocument(string json) {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
         static string Text(JsonElement e, string name) {
