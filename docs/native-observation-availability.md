@@ -30,11 +30,13 @@ reported as a connection failure.
 After a login the game marks item containers as loaded before their contents have arrived. A container with items is a real
 read. An empty one counts as empty only by the rules in `EmptyContainerReads.cs`; until then it is `NotLoaded`:
 
-- **Saddlebag pages:** the saddlebag window was open for one second with that page loaded, or the page's last items left it
-  while the window was open. This ends when the game unloads the page (it does so within a session) or the character changes.
+- **Saddlebag pages:** the page was loaded and empty for one second without a break, either with the saddlebag window open all
+  that time or since its last items left it while the window was open. This ends when the game unloads the page (it does so
+  within a session), at a loading screen or when the character changes. The kept copy changes only with a read.
   On a game version Game Sync hasn't checked, no empty page counts.
 - **Retainers (pages, selling list, gear, gil):** the game's retainer list says that the part is empty, or the part was seen
-  filled since this retainer was called.
+  filled since this retainer was called. For the pages and crystals, "empty" also needs the retainer's worn gear to be there
+  (a retainer without a class has none), because the list's item count may not include crystals.
 - **The player's bags, armoury, crystals, currencies and gil:** they arrive together with the worn gear, which is never empty.
 
 The armoire, glamour dresser, achievements and titles have a state of their own that is off until the game has answered.

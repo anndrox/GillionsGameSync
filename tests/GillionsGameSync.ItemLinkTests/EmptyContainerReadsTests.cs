@@ -11,7 +11,7 @@ internal static class EmptyContainerReadsTests {
         internal readonly Dictionary<string, DateTime> TimesA = new(StringComparer.Ordinal), TimesB = new(StringComparer.Ordinal);
         internal SaddlebagEmptyReads Watch = new();
         internal ulong Character;
-        internal bool Window;
+        internal bool Window, Loading;
         internal long Now = 1_000_000;
         internal int Requests;
         internal readonly InventoryRow[]?[] Pages = new InventoryRow[]?[4];
@@ -22,12 +22,13 @@ internal static class EmptyContainerReadsTests {
         internal void Run(long milliseconds) {
             for (var end = Now + milliseconds; Now < end;) {
                 Now += 100;
-                if (Watch.Observe(Character, Window, Pages.Select(page => page is null ? ContainerState.NotLoaded : page.Length == 0 ? ContainerState.Empty : ContainerState.Items).ToArray(), Now)) Requests++;
+                if (Watch.Observe(Character, Window, Pages.Select(page => page is null || Loading ? ContainerState.NotLoaded : page.Length == 0 ? ContainerState.Empty : ContainerState.Items).ToArray(), Now)) Requests++;
             }
         }
         internal void Login(ulong character, InventoryRow[]? page) { Character = 0; Window = false; Run(300); Character = character; All(page); Run(300); }
+        private DateTime At => DateTime.UnixEpoch.AddYears(56).AddMilliseconds(Now);
         internal InventoryAssembly Upload() {
-            var at = DateTime.UnixEpoch.AddYears(56).AddMilliseconds(Now);
+            var at = At;
             var reads = InventoryObservationPolicy.RequiredLocations.Select(location => new ContainerRead(location, true, location == "EquippedItems" ? [Row(1, location)] : [])).ToList();
             for (var i = 0; i < 4; i++) {
                 var location = InventoryObservationPolicy.CarriedLocations[i];
@@ -120,6 +121,58 @@ internal static class EmptyContainerReadsTests {
         gone.All([]); gone.Run(5000);
         Check(Is(gone.Upload().CarriedLocations, pages) && gone.KeptA["SaddleBag1"].Items.Count == 1, "items gone while the window was closed: the kept copy stays");
 
+        // A logout before the read: the kept copy is still the old one, and it is right after the next opening.
+        foreach (var takenOut in new[] { false, true }) {
+            var early = new Game();
+            early.Login(A, []);
+            early.All(null); early.Run(200); early.Window = true; early.All(one); early.Run(2000); early.Upload();
+            if (takenOut) { early.All([]); early.Run(1500); } else { early.Login(A, []); early.All(null); early.Run(200); early.Window = true; early.All([]); early.Run(1500); }
+            Check(early.Requests == 1, "an upload is asked for once the pages count as empty");
+            early.Login(A, []); early.Run(8000);
+            sent = early.Upload();
+            Check(Is(sent.CarriedLocations, pages) && Bag(sent) == 4, $"logged out before it (taken out: {takenOut}): the old copy until the next opening");
+            early.All(null); early.Run(200); early.Window = true; early.All([]); early.Run(1500);
+            Check(early.Requests == 2 && Bag(early.Upload()) == 0 && early.KeptA["SaddleBag1"].Items.Count == 0, "the next opening asks again and sends empty");
+        }
+        // The last item taken out and put back, or moved to another page, then a logout before the next read: it doesn't disappear.
+        foreach (var moved in new[] { false, true }) {
+            var item = new Game();
+            item.Login(A, []);
+            item.All(null); item.Run(200); item.Window = true; item.Set(one, [], [], []); item.Run(2000); item.Upload();
+            if (moved) { item.Set([], one, [], []); item.Run(1500); }
+            else { item.Set([], [], [], []); item.Run(1500); item.Set(one, [], [], []); item.Run(300); }
+            item.Login(A, []); item.Run(3000);
+            Check(Bag(item.Upload()) == 1, $"the last item {(moved ? "moved to another page" : "taken out and put back")}, no read before the logout: it is still sent");
+        }
+
+        // The game clears a page while it still says "loaded", and unloads it or shows a loading screen only some frames later.
+        // A read in between sends the kept copy.
+        foreach (var (closed, clearedFor, loading) in new[] { (0, 100, false), (1000, 100, false), (0, 800, false), (0, 800, true), (1000, 0, true), (0, 0, true) }) {
+            var travel = new Game();
+            travel.Login(A, []);
+            travel.All(null); travel.Run(200); travel.Window = true; travel.All(two); travel.Run(2000); travel.Upload();
+            if (closed > 0) { travel.Window = false; travel.Run(closed); }
+            if (clearedFor > 0) { travel.All([]); travel.Run(clearedFor); Check(Bag(travel.Upload()) == 8, "a read while it is empty for less than a second"); }
+            if (loading) { travel.Loading = true; travel.Run(100); travel.All([]); } else travel.All(null);
+            travel.Run(3000); travel.Window = false; travel.Loading = false; travel.All([]); travel.Run(3000);
+            sent = travel.Upload();
+            Check(Is(sent.CarriedLocations, pages) && Bag(sent) == 8 && travel.KeptA["SaddleBag1"].Items.Count == 2,
+                $"loaded and empty for {clearedFor} ms before {(loading ? "a loading screen" : "the unload")}, window closed {closed} ms before: the kept copy stays");
+        }
+        // Empty, one item back for a moment, empty again: the second starts over. A read before the next frame counts nothing.
+        var back = new Game();
+        back.Login(A, []);
+        back.All(null); back.Run(200); back.Window = true; back.All(two); back.Run(2000); back.Upload();
+        back.All([]);
+        Check(Bag(back.Upload()) == 8, "empty for a read, not yet seen by the watch");
+        back.Run(700); back.All(one); back.Run(100); back.All([]); back.Run(700);
+        Check(Bag(back.Upload()) == 8, "empty twice for less than a second");
+        back.Run(400);
+        Check(back.Requests == 1 && Bag(back.Upload()) == 0, "after a full second it counts, and an upload is asked for");
+        // It counts, then an item comes back and the game clears the page: that is a new start.
+        back.All(one); back.Run(300); back.Upload(); back.Window = false; back.Run(5000); back.All([]); back.Run(5000);
+        Check(Bag(back.Upload()) == 4, "items again after it counted: nothing is left of the old proof");
+
         // The window open over a page that isn't loaded, or for less than a second, proves nothing.
         var slow = new Game();
         slow.Login(A, []);
@@ -174,6 +227,9 @@ internal static class EmptyContainerReadsTests {
         Check(retainers.Counts("8", RetainerPart.Bags, true, true), "the same retainer still active: nothing starts over");
         retainers.Bind(null);
         Check(!retainers.Counts("8", RetainerPart.Bags, true, true), "the same retainer called again starts over");
+        Check(RetainerEmptyReads.BagsMayBeFilled(3, true, true) && RetainerEmptyReads.BagsMayBeFilled(3, false, false), "the list counts items: an entirely empty read may not have arrived");
+        Check(RetainerEmptyReads.BagsMayBeFilled(0, true, false), "no item counted but the worn gear isn't there either (only crystals): may not have arrived");
+        Check(!RetainerEmptyReads.BagsMayBeFilled(0, true, true) && !RetainerEmptyReads.BagsMayBeFilled(0, false, false), "no item counted, the gear there or no class yet: empty");
         Console.WriteLine($"Empty container reads PASS: {checks}; synthetic states, no native collection.");
     }
 }

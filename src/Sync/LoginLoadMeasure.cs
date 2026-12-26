@@ -7,7 +7,7 @@ namespace GillionsGameSync;
 // 20 glamour plates, each of AgentFateProgress's three Shared FATE tabs and each saddlebag container carry no character id, so after a
 // character switch they might still hold the previous character's data. Nobody has seen that in the game. Until the owner's
 // two-character check answers it, Game Sync only MEASURES: it holds nothing back, saves nothing differently and shows no hint of its
-// own; plates, Shared FATEs and saddlebags are read and sent as before (the plates and Shared FATEs as in Stable 1.0.31.25). No read,
+// own; plates and Shared FATEs are read and sent as in Stable 1.0.31.25, saddlebags by the rules in EmptyContainerReads.cs. No read,
 // send or store calls this file.
 //
 // PP 12-24 (REVIEW-3): the measure is built from exactly the data the real read would send at that moment, not from a view of its

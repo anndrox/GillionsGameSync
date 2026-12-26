@@ -616,6 +616,10 @@ internal static class NativeInventoryCollector {
     internal static readonly SaddlebagEmptyReads SaddlebagEmpties = new();
     private static readonly RetainerEmptyReads RetainerEmpties = new();
 
+    // The game keeps the last called retainer as the active one after it is sent away. When the list of retainers closes, the next
+    // one is called: it starts over, the same one too.
+    internal static void RetainerListClosed() { lock (RetainerListingCacheLock) RetainerEmpties.Bind(null); }
+
     internal static bool RetainerGearCounts(string retainerId, bool empty, bool hasClass) => RetainerEmpties.Counts(retainerId, RetainerPart.Gear, empty, hasClass);
 
     private static unsafe bool HasItems(InventoryContainer* container) {
@@ -851,8 +855,8 @@ internal static class NativeInventoryCollector {
         var retainerManager = RetainerManager.Instance();
         var active = retainerManager == null ? null : retainerManager->GetActiveRetainer();
         if (active == null || active->RetainerId.ToString() != retainerId) return new([], false, []);
-        // #1781: no item in any page although the game's retainer list counts some: the pages haven't arrived.
-        observed = observed && RetainerEmpties.Counts(retainerId, RetainerPart.Bags, result.Count == 0, active->ItemCount > 0);
+        // #1781: no item at all, although the retainer list counts some or the worn gear isn't there either: not arrived.
+        observed = observed && RetainerEmpties.Counts(retainerId, RetainerPart.Bags, result.Count == 0, BagsMayBeFilled(manager, active));
         var context = new RetainerContext(retainerId, active->NameString ?? "");
         lock (RetainerListingCacheLock) {
             foreach (var itemId in itemIds) RecentRetainerItems[itemId] = (context, now);
@@ -938,11 +942,16 @@ internal static class NativeInventoryCollector {
         return result.ToArray();
     }
 
-    private static unsafe bool RetainerBagsCount(string retainerId, bool empty) {
+    private static unsafe bool BagsMayBeFilled(InventoryManager* manager, RetainerManager.Retainer* active) {
+        var gear = manager->GetInventoryContainer(InventoryType.RetainerEquippedItems);
+        return RetainerEmptyReads.BagsMayBeFilled(active->ItemCount, active->ClassJob != 0, Loaded(gear) && HasItems(gear));
+    }
+
+    private static unsafe bool RetainerBagsCount(InventoryManager* manager, string retainerId, bool empty) {
         var retainers = RetainerManager.Instance();
         var active = retainers == null ? null : retainers->GetActiveRetainer();
         return active != null && active->RetainerId.ToString() == retainerId
-            && RetainerEmpties.Counts(retainerId, RetainerPart.Bags, empty, active->ItemCount > 0);
+            && RetainerEmpties.Counts(retainerId, RetainerPart.Bags, empty, BagsMayBeFilled(manager, active));
     }
 
     private static unsafe RetainerInventorySourceRead ReadCoverageSource(InventoryManager* manager, string source, string? retainerId, DateTime observedAtUtc, params InventoryType[] types) {
@@ -959,7 +968,7 @@ internal static class NativeInventoryCollector {
             return new RetainerInventoryContainerRead(type.ToString(), loaded, used, loaded ? container->Size : 0);
         }).ToArray();
         if (manager != null && (retainerId is null ? source is not ("chocobo_saddlebag" or "premium_saddlebag") && !PlayerItemsArrived(manager)
-                : !RetainerBagsCount(retainerId, containers.All(entry => entry.UsedSlots == 0))))
+                : !RetainerBagsCount(manager, retainerId, containers.All(entry => entry.UsedSlots == 0))))
             containers = [.. containers.Select(entry => entry with { Loaded = false, UsedSlots = 0, MaximumSlots = 0 })];
         return new RetainerInventorySourceRead(source, retainerId, observedAtUtc, containers);
     }
