@@ -34,6 +34,14 @@ if (-not [Uri]::TryCreate($PublicBaseUrl, [UriKind]::Absolute, [ref]$parsedOrigi
 if ($Channel -eq 'testing' -and $PublicBaseUrl -cne 'https://test.gillions.app') {
   throw 'Testing packages must use the established exact HTTPS TEST default.'
 }
+# PP 12-24 (Forgejo #1615 item 14): a Stable package needs every fix of the last Stable and its license files in this source,
+# by contents (tests/stable-carry-test.py; git history cannot prove it after a landing). Windows has python, claude-vm python3.
+if ($Channel -eq 'stable') {
+  $python = @(Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if (-not $python.Count) { throw 'A Stable package checks the last Stable fixes with Python, and no python or python3 was found.' }
+  & $python[0].Source -I -B (Join-Path $root 'tests/stable-carry-test.py')
+  if ($LASTEXITCODE -ne 0) { throw 'This source lacks a fix or a license file of the last Stable (tests/stable-carry-test.py).' }
+}
 $allowedRepositories = @('/anndrox/GillionsGameSync')
 if ($Channel -eq 'testing') { $allowedRepositories += '/anndrox/GillionsGameSync-Testing' }
 $parsedRepository = $null
@@ -100,6 +108,24 @@ $packageFiles = @(
   (Join-Path $output "$internalName.deps.json"),
   (Join-Path $output "$internalName.json")
 )
+# PC credits review 12-24 (PP 12-24): data from others ships with its license. Teamcraft's notice always. The Console Games
+# Wiki points are a file of their own with their license beside it, both or neither, as the source tree has them; a copy
+# left in the build folder by an earlier build is never packed.
+$packageFiles += (Join-Path $output 'THIRD-PARTY-NOTICES.txt')
+$wikiParts = @('hunt-spawn-points-wiki-v1.json', 'HUNT-POINTS-WIKI-LICENSE.txt')
+$wikiSources = @((Join-Path $root 'data/hunt-spawn-points-wiki-v1.json'), (Join-Path $root 'HUNT-POINTS-WIKI-LICENSE.txt'))
+$wikiInSource = @($wikiSources | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count
+if ($wikiInSource -eq 1) { throw 'The wiki spawn points ship only with their license, and the license only with them: the source tree has one of the two.' }
+for ($i = 0; $i -lt 2; $i++) {
+  $built = Join-Path $output $wikiParts[$i]
+  if ($wikiInSource -eq 2) {
+    if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { throw "Missing package file: $built" }
+    if ((Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $wikiSources[$i] -Algorithm SHA256).Hash) { throw "The built $($wikiParts[$i]) differs from the source tree's." }
+    $packageFiles += $built
+  } elseif (Test-Path -LiteralPath $built) {
+    throw "The build folder holds $($wikiParts[$i]), which the source tree does not: clean $output and build again."
+  }
+}
 foreach ($file in $packageFiles) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing package file: $file" }
 }

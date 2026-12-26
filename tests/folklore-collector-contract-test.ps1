@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$collector = Get-Content (Join-Path $root 'DirectGameSnapshotCollector.cs') -Raw
+$collector = Get-Content (Join-Path $root 'src/Sync/DirectGameSnapshotCollector.cs') -Raw
 
 if ($collector -notmatch 'new\("folkloreBookIds",\s*\(\)\s*=>\s*CollectibleCollector\.ReadFolkloreBookIds') {
     throw 'The complete Collectibles payload does not expose folkloreBookIds.'

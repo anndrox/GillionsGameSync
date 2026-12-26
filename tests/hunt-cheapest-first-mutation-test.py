@@ -7,7 +7,7 @@ flagged once when the gate allows its map, replaced by a newer command, cleared)
 needed; kept and left-out lists not swapped).
 
 Copies HuntRouteTests, the sources it links and the data it reads to a temp folder, runs a CONTROL first (H14 and H15
-must pass; the only other failure allowed is the known P2 timing flake), then applies one mutation at a time, builds
+must pass, and no other case may fail: 12-22, the route cases no longer depend on the runner's speed), then applies one mutation at a time, builds
 and runs it there. A mutant counts as caught only when the named case fails with the expected message (the line
 "FAIL <case>: <message>"). A build error, a pass, or a different failure is not a catch. The working tree is never
 modified.
@@ -19,14 +19,13 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
 project = 'GillionsGameSync.HuntRouteTests'
 H14 = 'H14 cheapest from here'
 H15 = 'H15 cheapest from here on the fixture'
 W8 = 'W8 a live sighting the member did not click'
 W9 = 'W9 a website flag dropped in town is held'
 H16 = 'H16 Skip FATE targets'
-# A known base failure, also on 8e7e8b2: a planner time budget on a loaded runner. Nothing else may fail in CONTROL.
-TOLERATED = ('P2 (0.0.128.3) regions no longer go in blocks',)
 mutations = [
     ('the follower ignores the fare from here (0.0.129.5)', 'HuntRoute.cs',
      '!(ClearlyBetter(fresh, kept) || CheaperFromHere(fresh, kept))', '!ClearlyBetter(fresh, kept)',
@@ -89,7 +88,7 @@ mutations = [
 
 def sources():
     text = (root / 'tests' / project / (project + '.csproj')).read_text(encoding='utf-8')
-    names = re.findall(r'Compile Include="(?:\.\./\.\./|\.\.\\\.\.\\)([^"/\\]+\.cs)"', text)
+    names = re.findall(r'Compile Include="\.\./\.\./src/\w+/([^"/\\]+\.cs)"', text)
     assert 'HuntRoute.cs' in names and len(names) >= 5, names
     return names
 
@@ -114,25 +113,27 @@ with tempfile.TemporaryDirectory(prefix='gillions-cheapest-first-mutation-') as 
     tests = base / 'tests' / project
     shutil.copytree(root / 'tests' / project, tests, ignore=shutil.ignore_patterns('bin', 'obj'))
     for name in sources():
-        shutil.copy2(root / name, base / name)
+        (base / at(name)).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / at(name), base / at(name))
     (base / 'data').mkdir()
     shutil.copy2(root / 'data' / 'hunt-spawn-points-v1.json', base / 'data' / 'hunt-spawn-points-v1.json')
+    shutil.copy2(root / 'data' / 'hunt-spawn-points-wiki-v1.json', base / 'data' / 'hunt-spawn-points-wiki-v1.json')  # read with it (PP 12-24)
     shutil.copy2(root / 'GillionsGameSync.csproj', base / 'GillionsGameSync.csproj')  # FindRoot's marker; not built
     fails, passes = run(tests)
-    unexpected = [line for line in fails if not line.startswith(TOLERATED)]
+    unexpected = fails
     if unexpected or not all(any(p.startswith(case) for p in passes) for case in (H14, H15, W8, W9, H16)):
         raise SystemExit(f'CONTROL failed: {unexpected or "H14, H15, W8, W9 or H16 did not pass"}; fix the suite before mutating.')
-    print(f'CONTROL passed ({len(passes)} cases; tolerated: {[line[:40] for line in fails]}).')
+    print(f'CONTROL passed ({len(passes)} cases, none failed).')
     caught = 0
     for label, name, before, after, case, message in mutations:
-        original = (root / name).read_text(encoding='utf-8')
+        original = (root / at(name)).read_text(encoding='utf-8')
         if original.count(before) != 1:
             raise SystemExit(f'Mutation anchor for "{label}" not found exactly once in {name}.')
-        (base / name).write_text(original.replace(before, after), encoding='utf-8')
+        (base / at(name)).write_text(original.replace(before, after), encoding='utf-8')
         try:
             fails, _ = run(tests)
         finally:
-            shutil.copy2(root / name, base / name)
+            shutil.copy2(root / at(name), base / at(name))
         hit = [line for line in fails if line.startswith(case) and (': ' + message) in line]
         if not hit:
             raise SystemExit(f'Missed "{label}": expected "FAIL {case}...: {message}", got {fails!r}.')

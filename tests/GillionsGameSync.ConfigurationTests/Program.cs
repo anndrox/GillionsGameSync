@@ -22,6 +22,10 @@ if (args.Length == 4 && args[3] == "--wire-baseline") {
     await WireContractPackagedTests.RunAsync(pluginAssembly, fixturePath, baseline: true);
     return;
 }
+if (args.Length == 4 && args[3] == "--block-record-restart") {
+    BlockRecordRestartTests.Run(pluginAssembly, Path.Combine(fixturePath, "block-record-restart"));
+    return;
+}
 if (args.Length == 4 && args[3] == "--desynthesis-check") {
     DesynthesisPackagedTests.Run(pluginAssembly);
     return;
@@ -134,6 +138,7 @@ var serialize = typeof(PluginConfigurations).GetMethod("SerializeConfig", Bindin
 var load = typeof(PluginConfigurations).GetMethod("LoadForType")!.MakeGenericMethod(configurationType);
 var configurations = new PluginConfigurations(fixturePath);
 var product = pluginAssembly.GetName().Name!;
+BlockRecordRestartTests.Run(pluginAssembly, Path.Combine(fixturePath, "block-record-restart"));
 var beastmasterView = pluginAssembly.GetType("GillionsGameSync.BeastmasterLocalView");
 var beastmasterReadiness = pluginAssembly.GetType("GillionsGameSync.BeastmasterReadiness");
 Assert(pluginAssembly.GetType("GillionsGameSync.BeastmasterDiagnostic") is null,
@@ -641,15 +646,16 @@ Assert((string)validVendor.GetType().GetProperty("Kind")!.GetValue(validVendor)!
     "Authoritative valid structured sale evidence must retain normal classification.");
 var windowModel = pluginAssembly.GetType("GillionsGameSync.PluginWindowModel", true)!.GetMethod("Create")!;
 var views = new JArray();
+// 12dc61d: Create takes a ninth value, queued (PR 123: a pressed Sync now waits for the running sync).
 foreach (var (name, values) in new (string, object[])[] {
-    ("first_pair", [false, false, true, true, false, false, false, ""]),
-    ("legacy_repair", [false, true, true, true, false, false, false, ""]),
-    ("connected", [true, false, true, true, false, false, false, ""]),
-    ("automatic_off", [true, false, true, false, false, false, false, ""]),
-    ("logged_out", [true, false, false, true, false, false, false, ""]),
-    ("storage_paused", [true, false, true, true, false, true, false, ""]),
-    ("gap_resumed", [true, false, true, true, false, false, true, ""]),
-    ("combined_warnings", [false, true, true, true, false, true, false, "ACCOUNT_DISABLED"]),
+    ("first_pair", [false, false, true, true, false, false, false, "", false]),
+    ("legacy_repair", [false, true, true, true, false, false, false, "", false]),
+    ("connected", [true, false, true, true, false, false, false, "", false]),
+    ("automatic_off", [true, false, true, false, false, false, false, "", false]),
+    ("logged_out", [true, false, false, true, false, false, false, "", false]),
+    ("storage_paused", [true, false, true, true, false, true, false, "", false]),
+    ("gap_resumed", [true, false, true, true, false, false, true, "", false]),
+    ("combined_warnings", [false, true, true, true, false, true, false, "ACCOUNT_DISABLED", false]),
 }) views.Add(new JObject { ["scenario"] = name, ["state"] = JObject.FromObject(windowModel.Invoke(null, values)!) });
 File.WriteAllText(Path.Combine(fixturePath, "ui-view-states.json"), new JObject {
     ["product"] = product, ["renderedInGame"] = false, ["states"] = views,

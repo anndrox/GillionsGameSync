@@ -10,6 +10,6 @@
     <DefineConstants>$(DefineConstants);GILLIONS_GC_MISSIONS_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../GcMissions.cs" Link="GcMissions.cs" />
+    <Compile Include="../../src/Items/GcMissions.cs" Link="GcMissions.cs" />
   </ItemGroup>
 </Project>

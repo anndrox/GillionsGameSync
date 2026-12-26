@@ -53,7 +53,12 @@ try {
   try {
     $names = @($archive.Entries | ForEach-Object FullName | Sort-Object)
     $expectedNames = @('GillionsGameSync.deps.json', 'GillionsGameSync.dll', 'GillionsGameSync.json')
-    Assert-Condition (($names -join '|') -ceq ($expectedNames -join '|')) 'The release ZIP does not contain the expected three-file Dalamud package.'
+    # From 1.0.31.25 (PC credits review 12-24): Teamcraft's notice always, and the wiki points with their license, both or neither.
+    $allowed = if ([version]$assemblyVersion -lt [version]'1.0.31.25') { @(, $expectedNames) } else {
+      @((@($expectedNames + 'THIRD-PARTY-NOTICES.txt') | Sort-Object),
+        (@($expectedNames + 'THIRD-PARTY-NOTICES.txt' + 'hunt-spawn-points-wiki-v1.json' + 'HUNT-POINTS-WIKI-LICENSE.txt') | Sort-Object))
+    }
+    Assert-Condition (@($allowed | Where-Object { ($names -join '|') -ceq ($_ -join '|') }).Count -eq 1) 'The release ZIP does not contain the expected Dalamud package files.'
     $embeddedEntry = $archive.GetEntry('GillionsGameSync.json')
     $reader = [IO.StreamReader]::new($embeddedEntry.Open())
     try { $embedded = $reader.ReadToEnd() | ConvertFrom-Json -AsHashtable }

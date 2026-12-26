@@ -79,7 +79,7 @@ function gh { throw 'The denied publisher invoked GitHub.' }
 $admissionFixture.response = $valid.Clone()
 $admissionFixture.response.admitted = $false
 try {
-  $release = @{ Version = '0.0.103'; GameBuild = $build; ReviewedHead = $approved; NotesFile = (Join-Path $root 'docs/releasing.md') }
+  $release = @{ Version = '0.0.103'; GameBuild = $build; ReviewedHead = $approved }
   & (Join-Path $root 'scripts/publish-testing-github-release.ps1') @release
   throw 'The denied publisher returned success.'
 } catch {

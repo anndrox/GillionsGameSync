@@ -143,8 +143,8 @@ internal static class NativeObservationPolicyTests {
         Check(RetainerListingReadPolicy.ReadRetainerIds(true, ["10023456", "10023457"]).Length == 0, "two retainers at once is not one stable read");
         Check(RetainerListingReadPolicy.ReadRetainerIds(true, [" "]).Length == 0 && RetainerListingReadPolicy.ReadRetainerIds(true, [""]).Length == 0, "a blank id names none");
         var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "DirectGameSnapshotCollector.cs"))) root = root.Parent;
-        var source = File.ReadAllText(Path.Combine(root!.FullName, "DirectGameSnapshotCollector.cs")).Replace("\r\n", "\n");
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "src/Sync/DirectGameSnapshotCollector.cs"))) root = root.Parent;
+        var source = File.ReadAllText(Path.Combine(root!.FullName, "src/Sync/DirectGameSnapshotCollector.cs")).Replace("\r\n", "\n");
         var readAll = source[source.IndexOf("public static unsafe InventoryRead? ReadAllContainers(", StringComparison.Ordinal)..];
         readAll = readAll[..readAll.IndexOf("\n    }\n", StringComparison.Ordinal)];
         Check(readAll.Contains("CaptureLoadedRetainerListings(out var readRetainerIds);", StringComparison.Ordinal)

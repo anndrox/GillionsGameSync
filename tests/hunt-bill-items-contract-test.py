@@ -4,10 +4,10 @@ import json
 import re
 
 root = Path(__file__).resolve().parents[1]
-model = (root / 'HuntBillItemCoverage.cs').read_text()
-native = (root / 'HuntBillLocalView.cs').read_text()
-plugin = (root / 'Plugin.cs').read_text()
-contract = (root / 'PersonalSync.cs').read_text()
+model = (root / 'src/Hunts/HuntBillItemCoverage.cs').read_text()
+native = (root / 'src/Hunts/HuntBillLocalView.cs').read_text()
+plugin = (root / 'src/Core/Plugin.cs').read_text()
+contract = (root / 'src/Sync/PersonalSync.cs').read_text()
 assert '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_PERSONAL_STATE_TESTS\ninternal sealed class HuntBillItemSync' in model
 assert all(s in model for s in ('absent_confirmed', 'present_unresolved', 'unavailable'))
 assert 'slots.Length == size' in model and '!s.Symbolic' in model and 's.Slot == i' in model
@@ -42,7 +42,7 @@ assert 'internal const int RefreshAfterSeconds = 6' in model
 assert 'newest > observedUtc && newest <= now' in model
 assert 'candidateObservedUtc <= observedUtc' in model
 assert 'now - observedUtc >= TimeSpan.FromSeconds(RefreshAfterSeconds)' in model
-assert 'nextReadUtc = now.AddSeconds(3)' in (root/'HuntBills.cs').read_text()
+assert 'nextReadUtc = now.AddSeconds(3)' in (root/'src/Hunts/HuntBills.cs').read_text()
 assert 'var refusal = await ReadPersonalUploadFailureAsync(response, token);' in plugin
 assert 'Hunt coverage timing:' not in plugin and 'Uploaded private' not in plugin
 assert 'huntCoverageSync' not in plugin.split('public sealed partial class PluginConfiguration',1)[1]

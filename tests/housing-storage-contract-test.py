@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-read = lambda name: (root / name).read_text(encoding='utf-8')
+read = lambda name: next((root / 'src').rglob(name), root / name).read_text(encoding='utf-8')
 policy, local, wiring = read('HousingStorage.cs'), read('HousingStorageLocal.cs'), read('PluginHousingStorage.cs')
 housing = {'HousingStorage.cs': policy, 'HousingStorageLocal.cs': local, 'PluginHousingStorage.cs': wiring}
 
@@ -51,7 +51,7 @@ for name, text in housing.items():
     assert not transport.search(code(text)), name + ': no transport, scope, snapshot or Site route'
 for name in ['DirectGameSnapshotCollector.cs', 'PersonalSync.cs', 'SyncTransportPolicy.cs', 'PluginUploadRetries.cs', 'PluginSyncReliability.cs']:
     assert not re.search(r'housing_?storage|HousingRead|HousingContainerRead|"housing', read(name), re.IGNORECASE), name + ': no housing section'
-users = sorted(p.name for p in root.glob('*.cs') if re.search(r'\bHousing(Read|ContainerRead|StorageLocal|StoragePolicy|LogGate)\b', p.read_text(encoding='utf-8')))
+users = sorted(p.name for p in (root / 'src').rglob('*.cs') if re.search(r'\bHousing(Read|ContainerRead|StorageLocal|StoragePolicy|LogGate)\b', p.read_text(encoding='utf-8')))
 assert users == ['HousingStorage.cs', 'HousingStorageLocal.cs', 'Plugin.cs', 'PluginHousingStorage.cs'], 'housing types used only by the housing files and the wiring: ' + str(users)
 
 # 3. Read-only: no game action, request, hook, callback, window event or container change.

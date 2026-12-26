@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
 project = 'GillionsGameSync.SyncReliabilityTests'
 sources = ['SyncReliability.cs', 'SyncJournal.cs', 'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs', 'FeatureIsolation.cs']
 mutations = [
@@ -62,17 +63,18 @@ with tempfile.TemporaryDirectory(prefix='gillions-mutation-') as temp:
     tests = base / 'tests' / project
     shutil.copytree(root / 'tests' / project, tests, ignore=shutil.ignore_patterns('bin', 'obj'))
     for name in sources:
-        shutil.copy2(root / name, base / name)
+        (base / at(name)).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / at(name), base / at(name))
     code, failed, summary = run(tests)
     if code != 0 or failed:
         raise SystemExit(f'Unmutated copy failed ({summary}; {failed}); the mutation check cannot judge.')
     for label, name, before, after, expected in mutations:
-        original = (root / name).read_text(encoding='utf-8')
+        original = (root / at(name)).read_text(encoding='utf-8')
         if original.count(before) != 1:
             raise SystemExit(f'Mutation anchor missing for "{label}" in {name}.')
-        (base / name).write_text(original.replace(before, after), encoding='utf-8', newline='')
+        (base / at(name)).write_text(original.replace(before, after), encoding='utf-8', newline='')
         code, failed, summary = run(tests)
-        (base / name).write_text(original, encoding='utf-8', newline='')
+        (base / at(name)).write_text(original, encoding='utf-8', newline='')
         caught = [case for case in expected if case in failed]
         if code == 0 or not caught:
             raise SystemExit(f'Outage suite missed the mutation "{label}" ({summary}; failed: {failed}).')

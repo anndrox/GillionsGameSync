@@ -8,7 +8,7 @@ root = Path(__file__).resolve().parents[1]
 
 
 def read(name):
-    return (root / name).read_text(encoding='utf-8').replace('\r\n', '\n')
+    return next((root / 'src').rglob(name), root / name).read_text(encoding='utf-8').replace('\r\n', '\n')
 
 
 def between(text, start, end):
@@ -286,7 +286,9 @@ def check(files):
          '                || HuntFocusActive(DateTime.UtcNow);' in glue,
          'the Hunts page, the overlay only once the player opened it, or the site\'s /hunts page (its focus lease)')
     ui = files['PluginPublicUi.cs']
-    need(ui.count('NoteHuntOverlayChoice(') == 2 and 'huntOverlayDrawnUntil=now+1000;' in ui, 'the player opening the overlay is noted; drawing it is seen')
+    # #1668: the Hunts page's overlay buttons are the one place outside the overlay that opens or hides it.
+    need(ui.count('NoteHuntOverlayChoice(') == 1 and 'NoteHuntOverlayChoice(show);' in ui and 'huntOverlayDrawnUntil=now+1000;' in ui,
+         'the player opening the overlay is noted; drawing it is seen')
     reset = between(glue, 'private void ResetHuntRouteFollower() {', '\n    }\n')
     need('huntFlagGate.Reset();' in reset and 'huntOverlayPlayerOpened = false;' in reset and 'huntRouteSiteChosen = null;' in reset,
          'logout, login or another character starts quiet again')
@@ -423,8 +425,8 @@ def check(files):
          'an overlay row with a spawn point is clickable (both builds)')
     need('if (!local && !tabOpen && huntProgress.Display.Rows.Length == 0\n' in glue, 'the overlay builds the spawn data too')
     need('AllowWhenDisabled' not in page + tab + glue and ui.count('AllowWhenDisabled') == 1
-         and 'if(!uiState.Model.CanSync && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))' in ui,
-         'no disabled control shows a live tooltip: the one left says why Sync now is disabled')
+         and 'if(uiState.Model.SyncTooltip(uiState.Paired) is { } syncTip && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) Tooltip(syncTip);' in ui,
+         'no disabled control shows a live tooltip: the one left is Sync now\'s (why it is off, or what a press does while a sync runs)')
     # #1479 (owner 12-21): "Skip FATE targets", off by default, leaves FATE-linked targets out of the route, its counts and Skip.
     need('    public bool SkipHuntFateTargets { get; set; }\n' in plugin, 'Skip FATE targets is a saved setting, off by default')
     need('local ? [.. huntRouteFollower.Skipped] : [], configuration.SkipHuntFateTargets);' in glue, 'the route capture carries the setting')

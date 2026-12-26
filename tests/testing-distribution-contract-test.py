@@ -17,13 +17,16 @@ def hunt_progress_state(text):
     start = text.index(declaration)
     end = text.index('\n}\n', start) + len('\n}\n')
     return text[start:end]
-experience=(r/'PublicExperience.cs').read_bytes().replace(b'\r\n',b'\n').decode('utf-8')
+experience=(r/'src/Ui/PublicExperience.cs').read_bytes().replace(b'\r\n',b'\n').decode('utf-8')
 accepted=subprocess.check_output(['git','show',public+':PublicExperience.cs'],cwd=r).replace(b'\r\n',b'\n').decode('utf-8')
 # Require review for any further change to the LF-normalized class text.
 # Only substitute the frozen baseline after verifying the approved replacement.
 reviewed_hunt_state = hunt_progress_state(experience)
+# #1668 r3 (PC review 12-26, Plugin lane read the class difference c03b60d9 to 026b56b6): the only change is a read-only
+# getter, internal bool Suppressed => suppressed, with its comment; the Hunts page reads it to say the overlay is
+# closed until the next zone. No field, state change or behaviour in the class changes.
 assert sha256(reviewed_hunt_state.encode('utf-8')).hexdigest() == (
-    'c03b60d95ada61e9e4cc6dbda1fdcaeedc070c5b0d945402dee6e0bc5c887303'
+    '026b56b6c85d5a13780d7eb3da111184360f853cd43c0bb96c728860a509c630'
 ), 'HuntProgressState changed; review the exact class and update its pin.'
 experience = experience.replace(reviewed_hunt_state, hunt_progress_state(accepted), 1)
 # The existing bill NPC identifier is carried only in the local display model.
@@ -44,6 +47,30 @@ experience = experience.replace(row_merge, '')
 sync_result_arm="        _ when SyncSectionReport.IsMessage(value) => value,\n"
 assert experience.count(sync_result_arm)==1
 experience=experience.replace(sync_result_arm,'')
+# PP 12-22 (the owner's learned book): a Sync now pressed during another sync is queued with a visible line, and its result
+# says when it finished. Exactly these two arms, each reading only SyncSectionReport's fixed shapes.
+# PC review 12-24 findings 2 and 8 and PC audit 12-24 finding 5 (PP 12-24): the queued line names the loading screen it waits for and
+# changes when the sync starts; the refusals of a sync that never started are shown; the chat command answers with the window's line.
+# Exactly these lines, each a fixed text or SyncNowQueue's fixed lines; reversed to the PP 12-22 arm below.
+queue_arms=("        // PC review 12-24 findings 2 and 8: the queued line names a loading screen it waits for, and changes when the sync starts;\n"
+            "        // a Sync now refused by a loading screen says so.\n"
+            "        SyncNowQueue.WaitingForSync or SyncNowQueue.WaitingForLoadingScreen or SyncNowQueue.StartedLine\n"
+            "            or \"Wait for the loading screen to finish, then sync again.\" => value,\n"
+            "        // PC audit 12-24 finding 5: the other two refusals of a sync that never started are shown too.\n"
+            "        \"A sync is already in progress. Please wait.\" or \"Pair and log into a character before syncing.\" => value,\n")
+assert experience.count(queue_arms)==1
+experience=experience.replace(queue_arms,"        SyncSectionReport.Queued => value,\n")
+chat_line=("    // PC audit 12-24 finding 5: /gillionssync sync answers in chat with the line the window shows, or says it didn't finish.\n"
+           "    internal const string ChatFallback = \"Sync now did not complete. Please try again.\";\n"
+           "    internal static string ChatLine(string value) => ActionMessage(value) is { Length: > 0 } shown ? shown : ChatFallback;\n")
+assert experience.count(chat_line)==1
+experience=experience.replace(chat_line,'')
+sync_now_arms=("        // PP 12-22: a Sync now pressed during another sync is queued, and its result says when it finished.\n"
+               "        SyncSectionReport.Queued => value,\n"
+               "        _ when SyncSectionReport.TryUnstamp(value, out var message)\n"
+               "            && (message is \"Sync completed.\" or \"Your supported data is already current.\" || SyncSectionReport.IsMessage(message)) => value,\n")
+assert experience.count(sync_now_arms)==1
+experience=experience.replace(sync_now_arms,'')
 assert 'SyncSectionReport' not in outside_status(experience)
 # Disconnect may report either confirmed Site revocation or a local-only clear.
 for line in [
@@ -54,7 +81,7 @@ for line in [
     experience = experience.replace(line, '')
 experience = experience.replace('or Disconnected or DisconnectedLocally', 'or "Disconnected. Saved history remains on this PC."')
 assert outside_status(experience) == outside_status(accepted)
-hunt=(r/'HuntBillLocalView.cs').read_text(encoding='utf-8').replace('    internal bool Reading => ReadEnabled;\n','')
+hunt=(r/'src/Hunts/HuntBillLocalView.cs').read_text(encoding='utf-8').replace('    internal bool Reading => ReadEnabled;\n','')
 # Hunt sync hotfix P4 (PP 2026-12-05): the consent floor re-stamps unchanged bills through one pass-through property.
 restamp = '    internal DateTime RestampBelowUtc { get => policy.RestampBelowUtc; set => policy.RestampBelowUtc = value; }\n'
 assert hunt.count(restamp) == 1
@@ -115,33 +142,40 @@ assert without_tab_projection(hunt).replace('NativeCompatibility.SupportsRuntime
 # 0.0.127 (design v9.1 section 3, owner-approved build 2026-12-07): one Gillions window with a page nav replaces Main and
 # Settings, and the Hunt overlay fits its rows (owner ruling B). The window file is rewritten and reviewed whole
 # (Reviewer 1), so it is pinned by its LF-normalized hash instead of the 43a86941 projection; any change needs review.
-windows=(r/'PublicGameSyncUi.cs').read_bytes().replace(b'\r\n',b'\n')
-assert sha256(windows).hexdigest()=='f9ef3013f81a90c3db38520c5851e9dc927898c0ccdce1cb12c24823f80bc189', \
+# #1666 (owner 12-24, Plugin lane read the difference f9ef3013 to 7f53db57): one more Surface window, the update
+# window, added once by AddUpdateNotes with ShowUpdateNotes and CloseUpdateNotes; Dispose removes it with the others.
+windows=(r/'src/Ui/PublicGameSyncUi.cs').read_bytes().replace(b'\r\n',b'\n')
+assert sha256(windows).hexdigest()=='7f53db574a131b3aa581c3984a0a847a2ff172e5a85fb155a8ac4231df4a663b', \
     'PublicGameSyncUi.cs changed; review the window file and update its pin.'
-ui=(r/'PluginPublicUi.cs').read_text(encoding='utf-8')
+ui=(r/'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 # "Window placement and resizing follow Dalamud... shorter windows scroll" is removed by design v9.1 section 3.3.
 for phrase in ['Reconnect Game Sync','You already have a saved pairing.']:
     assert phrase in ui
 assert 'shorter windows scroll' not in ui
-plugin=(r/'Plugin.cs').read_text(encoding='utf-8')
+plugin=(r/'src/Core/Plugin.cs').read_text(encoding='utf-8')
 pair=plugin.split('private async Task PairAsync()',1)[1].split('private ',1)[0]
-assert pair.index('!NativeProduct.RequestOrigin(origin)') < pair.index('configuration.PairingRequired = true;')
+assert pair.index('!NativeProduct.RequestOrigin(origin)') < pair.index('pairingInFlight = true;')
+# PC audit 12-24 finding 2: a working pairing is kept until Gillions accepts the new code (a wrong, used or expired code, or a failed
+# connection, leaves it); only the accepted answer replaces it, and the new generation resets the session context.
+assert 'configuration.PairingRequired = true;' not in pair and 'ResetSessionContext(' not in pair and 'ActiveSession = null' not in pair
+accepted=pair.split('var session = PairedSession.Create(',1)[1]
+assert accepted.index('RequirePermit(permit);') < accepted.index('configuration.ActiveSession = session; configuration.PairingRequired = false;') < accepted.index('RefreshSessionContext();')
 permit=plugin.split('private bool PermitIsCurrent(',1)[1].split('private ',1)[0]
 assert 'NativeProduct.RequestOrigin(permit.Origin)' in permit
 assert 'configuration.PairingRequired, configuration.DeviceId, configuration.DeviceToken, NativeProduct.RequestOrigin)' in plugin
 # Hunt sync hotfix (PP 2026-12-05): Gillions calls use a pooled client that drops stale keep-alive connections;
 # like the Party Finder client it never follows redirects or keeps cookies.
 assert '    private readonly HttpClient http = GillionsHttp.CreateClient();' in plugin
-reliability=(r/'SyncReliability.cs').read_text(encoding='utf-8')
+reliability=(r/'src/Sync/SyncReliability.cs').read_text(encoding='utf-8')
 assert 'AllowAutoRedirect = false, UseCookies = false,' in reliability
 assert 'private readonly HttpClient http = new' not in plugin
 for name in ['Request(string path','SnapshotRequest(string path']:
     body=plugin.split(name,1)[1].split('private ',1)[0]
     assert body.index('NativeProduct.RequestOrigin(permit.Origin)') < body.index('new HttpRequestMessage')
-assert (r/'PartyFinderContributionCore.cs').read_text().find('AllowAutoRedirect = false')>=0
+assert (r/'src/Contributions/PartyFinderContributionCore.cs').read_text().find('AllowAutoRedirect = false')>=0
 # Every device-authenticated send uses the same destination check just before dispatch.
 for name in ['Plugin.cs', 'PluginAppearance.cs', 'PluginDesynthesis.cs', 'PluginHuntSplit.cs', 'PluginWatchedFates.cs', 'DeviceRevocation.cs']:
-    source=(r/name).read_text(encoding='utf-8')
+    source=next((r / 'src').rglob(name), r / name).read_text(encoding='utf-8')
     sends=list(re.finditer(r'\.SendAsync\(request,',source))
     last_send=0
     for send in sends:

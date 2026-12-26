@@ -14,6 +14,9 @@ if ($projectVersion -cne $Version) {
   throw "Project version $projectVersion does not match requested stable version $Version."
 }
 
+# PP 12-26 (#1666): a Stable release needs its own update notes.
+& (Join-Path $PSScriptRoot 'check-stable-notes.ps1') -Version $Version
+
 & (Join-Path $PSScriptRoot 'package.ps1') -Channel stable -Version $Version -PublishedAt $PublishedAt
 if ($LASTEXITCODE -ne 0) { throw 'Stable packaging failed.' }
 

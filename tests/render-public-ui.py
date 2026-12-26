@@ -9,11 +9,16 @@ for path in sorted(args.directory.glob('*.draw.json')):
     data=json.loads(path.read_text())
     atlas=np.frombuffer((args.directory/'font.rgba').read_bytes(),dtype=np.uint8).reshape(data['atlasHeight'],data['atlasWidth'],4)/255
     branding=np.array(Image.open(args.directory/'branding.png').convert('RGBA'),dtype=float)/255
+    # #1666: textures 3, 4 and 5 are the update window's Discord, GitHub and Patreon icons.
+    textures={2:branding}
+    for number,icon in ((3,'discord'),(4,'github'),(5,'patreon')):
+        if (args.directory/f'icon-{icon}.png').exists():
+            textures[number]=np.array(Image.open(args.directory/f'icon-{icon}.png').convert('RGBA'),dtype=float)/255
     canvas=np.empty((data['height'],data['width'],3),dtype=np.float64)
     canvas[:]=[.86,.83,.72] if args.background=='bright' else [.055,.065,.085]
     xmax=ymax=0
     for tri in data['triangles']:
-        tex=branding if tri['texture']==2 else atlas
+        tex=atlas if tri['texture']==1 else textures[tri['texture']]
         tex_height,tex_width=tex.shape[:2]
         verts=np.array(tri['v'],dtype=float);a,b,c=verts[:,:2]
         low=np.maximum(np.floor(verts[:,:2].min(axis=0)),tri['clip'][:2]).astype(int)

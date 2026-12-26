@@ -55,7 +55,7 @@ not used. No AutoRetainer or Submarine Tracker installation is required.
 
 ## Retained schema and identity
 
-Authoritative managed definitions: [SubmarineVoyages.cs](../../SubmarineVoyages.cs).
+Authoritative managed definitions: [SubmarineVoyages.cs](../../src/Retainers/SubmarineVoyages.cs).
 The existing Testing configuration has an additive `SubmarineVoyages` property;
 Stable does not contain this property, collector or policy. No old data migration
 or deletion is performed. [Synthetic retained example](../examples/submarine-retained-v1.json)

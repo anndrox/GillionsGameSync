@@ -3,9 +3,9 @@ from pathlib import Path
 import re
 
 root = Path(__file__).resolve().parents[1]
-native = (root / "SubmarineLocalView.cs").read_text(encoding="utf-8")
-model = (root / "SubmarineVoyages.cs").read_text(encoding="utf-8")
-plugin = (root / "Plugin.cs").read_text(encoding="utf-8")
+native = (root / "src/Retainers/SubmarineLocalView.cs").read_text(encoding="utf-8")
+model = (root / "src/Retainers/SubmarineVoyages.cs").read_text(encoding="utf-8")
+plugin = (root / "src/Core/Plugin.cs").read_text(encoding="utf-8")
 assert native.startswith("#if GILLIONS_TEST_BUILD")
 assert model.startswith("#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_SUBMARINE_TESTS")
 assert "lifecycle.RegisterListener" in native and "lifecycle.UnregisterListener" in native

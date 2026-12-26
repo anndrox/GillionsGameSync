@@ -264,6 +264,9 @@ await Case("T18 no secrets in the journal or the export", async () => {
                 Route = new JournalHousingContainer("Housing ward 12", true, 99999, -1, 3, [], "ward-12") });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingWindow) { Route = new JournalHousingWindow("HousingGoods", "setup") });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingWindow) { Route = new JournalHousingWindow("player@example.com", "Bearer zz9xy8wv7") });
+            // Testing 0.0.129.8 (PP 12-24): the login flags, fixed names only; an unknown name or a repeat is dropped.
+            journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
+                Route = new JournalLoginFlags(["saddlebag1", "plates_start_equal", "player@example.com", "saddlebag1"], ["titles_loaded", "Bearer zz9xy8wv7", "17592186044416"]) });
             // Testing 0.0.129.4 (saddlebags #1349): an accepted inventory send's location names, from the payload bytes.
             var inventoryPayload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new {
                 character = new { contentId = "12345678901234567", name = "Player Name", world = "Gilgamesh" },
@@ -338,6 +341,8 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(text.Contains("\"c\":\"housing\",\"e\":\"window\",\"addon\":\"HousingGoods\",\"when\":\"setup\"}")
             && text.Contains("\"c\":\"housing\",\"e\":\"window\",\"addon\":\"other\",\"when\":\"other\"}"), "housing window lines (free text becomes fixed words)");
         Check(!Regex.IsMatch(text, "ward|plot|Mist|\"world\"|\"room\":[^t]", RegexOptions.IgnoreCase), "housing: no ward, plot, district, world or room number");
+        Check(text.Contains("\"c\":\"sync\",\"e\":\"loginflags\",\"on\":[\"saddlebag1\",\"plates_start_equal\"],\"off\":[\"titles_loaded\"]}"),
+            "login flags: fixed names only, each once");
         Check(text.Contains("\"c\":\"inventory\",\"e\":\"where\",\"items\":[5333],\"grids\":{\"inventory\":\"ok\",\"saddlebag\":\"count\",\"other\":\"other\"},"
             + "\"at\":[{\"sec\":\"inventory\",\"cont\":\"Inventory2\",\"slot\":12,\"tab\":2,\"row\":3,\"col\":4},{\"sec\":\"retainer\",\"cont\":\"other\",\"slot\":3}]}"),
             "item order where line (ids and numbers; free text becomes other)");

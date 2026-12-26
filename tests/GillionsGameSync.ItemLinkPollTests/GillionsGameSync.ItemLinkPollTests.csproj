@@ -10,12 +10,12 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../SyncReliability.cs" Link="SyncReliability.cs" />
-    <Compile Include="../../SyncJournal.cs" Link="SyncJournal.cs" />
-    <Compile Include="../../FeatureIsolation.cs" Link="FeatureIsolation.cs" />
-    <Compile Include="../../HuntSyncOutbox.cs" Link="HuntSyncOutbox.cs" />
-    <Compile Include="../../SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
-    <Compile Include="../../WebsiteCommandPollClock.cs" Link="WebsiteCommandPollClock.cs" />
+    <Compile Include="../../src/Sync/SyncReliability.cs" Link="SyncReliability.cs" />
+    <Compile Include="../../src/Sync/SyncJournal.cs" Link="SyncJournal.cs" />
+    <Compile Include="../../src/Core/FeatureIsolation.cs" Link="FeatureIsolation.cs" />
+    <Compile Include="../../src/Hunts/HuntSyncOutbox.cs" Link="HuntSyncOutbox.cs" />
+    <Compile Include="../../src/Sync/SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
+    <Compile Include="../../src/Sync/WebsiteCommandPollClock.cs" Link="WebsiteCommandPollClock.cs" />
     <Compile Include="obj/generated/*.cs" />
   </ItemGroup>
 </Project>

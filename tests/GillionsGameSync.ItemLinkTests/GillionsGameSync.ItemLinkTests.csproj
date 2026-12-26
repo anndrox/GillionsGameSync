@@ -9,37 +9,41 @@
     <DefineConstants>$(DefineConstants);GILLIONS_POLICY_TESTS;GILLIONS_COLLECTIBLE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\CollectibleReadiness.cs" Link="CollectibleReadiness.cs" />
-    <Compile Include="..\..\CollectibleOwnership.cs" Link="CollectibleOwnership.cs" />
-    <Compile Include="..\..\SyncSectionReport.cs" Link="SyncSectionReport.cs" />
-    <Compile Include="..\..\NativeObservationPolicy.cs" Link="NativeObservationPolicy.cs" />
-    <Compile Include="..\..\InventoryCarriedReadTimes.cs" Link="InventoryCarriedReadTimes.cs" />
-    <Compile Include="..\..\RetainerListingReads.cs" Link="RetainerListingReads.cs" />
-    <Compile Include="..\..\BeastmasterReadiness.cs" Link="BeastmasterReadiness.cs" />
-    <Compile Include="..\..\ItemLinkRequests.cs" Link="ItemLinkRequests.cs" />
-    <Compile Include="..\..\PublicUrlConfiguration.cs" Link="PublicUrlConfiguration.cs" />
-    <Compile Include="..\..\ProgressionSnapshots.cs" Link="ProgressionSnapshots.cs" />
-    <Compile Include="..\..\ArmoireSnapshots.cs" Link="ArmoireSnapshots.cs" />
-    <Compile Include="..\..\GlamourDresserSnapshots.cs" Link="GlamourDresserSnapshots.cs" />
-    <Compile Include="..\..\RetainerVentureSnapshots.cs" Link="RetainerVentureSnapshots.cs" />
-    <Compile Include="..\..\RetainerClientPolicy.cs" Link="RetainerClientPolicy.cs" />
-    <Compile Include="..\..\RetainerPresence.cs" Link="RetainerPresence.cs" />
-    <Compile Include="..\..\PairedClientHydration.cs" Link="PairedClientHydration.cs" />
-    <Compile Include="..\..\SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
-    <Compile Include="..\..\SyncReliability.cs" Link="SyncReliability.cs" />
-    <Compile Include="..\..\SyncJournal.cs" Link="SyncJournal.cs" />
-    <Compile Include="..\..\FeatureIsolation.cs" Link="FeatureIsolation.cs" />
-    <Compile Include="..\..\SyncFailureDiagnostic.cs" Link="SyncFailureDiagnostic.cs" />
-    <Compile Include="..\..\SyncOwnership.cs" Link="SyncOwnership.cs" />
-    <Compile Include="..\..\DurableEvidenceBudget.cs" Link="DurableEvidenceBudget.cs" />
-    <Compile Include="..\..\ObservationMaintenance.cs" Link="ObservationMaintenance.cs" />
-    <Compile Include="..\..\PluginWindowModel.cs" Link="PluginWindowModel.cs" />
-    <Compile Include="..\..\PublicExperience.cs" Link="PublicExperience.cs" />
-    <Compile Include="..\..\PermissionAuthority.cs" Link="PermissionAuthority.cs" />
+    <Compile Include="../../src/Collections/CollectibleReadiness.cs" Link="CollectibleReadiness.cs" />
+    <Compile Include="../../src/Collections/PortraitShrinkGuard.cs" Link="PortraitShrinkGuard.cs" />
+    <Compile Include="../../src/Collections/CollectibleOwnership.cs" Link="CollectibleOwnership.cs" />
+    <Compile Include="../../src/Sync/SyncSectionReport.cs" Link="SyncSectionReport.cs" />
+    <Compile Include="../../src/Sync/LoginLoadMeasure.cs" Link="LoginLoadMeasure.cs" />
+    <Compile Include="../../src/Sync/SectionJournal.cs" Link="SectionJournal.cs" />
+    <Compile Include="../../src/Sync/EventSends.cs" Link="EventSends.cs" />
+    <Compile Include="../../src/Native/NativeObservationPolicy.cs" Link="NativeObservationPolicy.cs" />
+    <Compile Include="../../src/Items/InventoryCarriedReadTimes.cs" Link="InventoryCarriedReadTimes.cs" />
+    <Compile Include="../../src/Retainers/RetainerListingReads.cs" Link="RetainerListingReads.cs" />
+    <Compile Include="../../src/Collections/BeastmasterReadiness.cs" Link="BeastmasterReadiness.cs" />
+    <Compile Include="../../src/Items/ItemLinkRequests.cs" Link="ItemLinkRequests.cs" />
+    <Compile Include="../../src/Core/PublicUrlConfiguration.cs" Link="PublicUrlConfiguration.cs" />
+    <Compile Include="../../src/Collections/ProgressionSnapshots.cs" Link="ProgressionSnapshots.cs" />
+    <Compile Include="../../src/Collections/ArmoireSnapshots.cs" Link="ArmoireSnapshots.cs" />
+    <Compile Include="../../src/Collections/GlamourDresserSnapshots.cs" Link="GlamourDresserSnapshots.cs" />
+    <Compile Include="../../src/Retainers/RetainerVentureSnapshots.cs" Link="RetainerVentureSnapshots.cs" />
+    <Compile Include="../../src/Retainers/RetainerClientPolicy.cs" Link="RetainerClientPolicy.cs" />
+    <Compile Include="../../src/Retainers/RetainerPresence.cs" Link="RetainerPresence.cs" />
+    <Compile Include="../../src/Account/PairedClientHydration.cs" Link="PairedClientHydration.cs" />
+    <Compile Include="../../src/Sync/SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
+    <Compile Include="../../src/Sync/SyncReliability.cs" Link="SyncReliability.cs" />
+    <Compile Include="../../src/Sync/SyncJournal.cs" Link="SyncJournal.cs" />
+    <Compile Include="../../src/Core/FeatureIsolation.cs" Link="FeatureIsolation.cs" />
+    <Compile Include="../../src/Sync/SyncFailureDiagnostic.cs" Link="SyncFailureDiagnostic.cs" />
+    <Compile Include="../../src/Sync/SyncOwnership.cs" Link="SyncOwnership.cs" />
+    <Compile Include="../../src/Sync/DurableEvidenceBudget.cs" Link="DurableEvidenceBudget.cs" />
+    <Compile Include="../../src/Sync/ObservationMaintenance.cs" Link="ObservationMaintenance.cs" />
+    <Compile Include="../../src/Ui/PluginWindowModel.cs" Link="PluginWindowModel.cs" />
+    <Compile Include="../../src/Ui/PublicExperience.cs" Link="PublicExperience.cs" />
+    <Compile Include="../../src/Account/PermissionAuthority.cs" Link="PermissionAuthority.cs" />
   </ItemGroup>
-  <ItemGroup><Compile Include="../../NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Native/NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
   <ItemGroup>
-    <Compile Include="../../OrderedConfigurationWriter.cs" Link="OrderedConfigurationWriter.cs" />
-    <Compile Include="../../NativeRowBudget.cs" Link="NativeRowBudget.cs" />
+    <Compile Include="../../src/Core/OrderedConfigurationWriter.cs" Link="OrderedConfigurationWriter.cs" />
+    <Compile Include="../../src/Native/NativeRowBudget.cs" Link="NativeRowBudget.cs" />
   </ItemGroup>
 </Project>

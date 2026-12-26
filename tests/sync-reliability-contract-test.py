@@ -7,7 +7,7 @@ import re
 
 r = Path(__file__).resolve().parents[1]
 def read(name):
-    return (r / name).read_text(encoding='utf-8').replace('\r\n', '\n')
+    return next((r / 'src').rglob(name), r / name).read_text(encoding='utf-8').replace('\r\n', '\n')
 def body(source, start, end):
     return source.split(start, 1)[1].split(end, 1)[0]
 

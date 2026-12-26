@@ -10,7 +10,7 @@
     <DefineConstants>$(DefineConstants);GILLIONS_ITEMORDER_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../ItemOrder.cs" Link="ItemOrder.cs" />
-    <Compile Include="../../NativeObservationPolicy.cs" Link="NativeObservationPolicy.cs" />
+    <Compile Include="../../src/Items/ItemOrder.cs" Link="ItemOrder.cs" />
+    <Compile Include="../../src/Native/NativeObservationPolicy.cs" Link="NativeObservationPolicy.cs" />
   </ItemGroup>
 </Project>

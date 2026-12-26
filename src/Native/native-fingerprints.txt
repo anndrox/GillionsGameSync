@@ -1,0 +1,13 @@
+# Native fingerprint file sets (A95). Reviewed by Reviewer 1; change only with a parity review.
+# One line per set: a name, then repository-relative files. "core" is part of every family.
+# A family's fingerprint is SHA-256 over its sorted files' LF-normalized SHA-256 hashes. It uses bare file names, so
+# moving a file to another folder does not change it.
+# It changes whenever any listed file or the package pins (packages.lock.json) change.
+# Dalamud API reads (IPlayerState, IObjectTable, IFateTable) stay outside, as in the parity notes.
+core src/Native/NativeCompatibility.cs src/Native/NativeCompatibility.Runtime.cs src/Native/NativeObservationPolicy.cs src/Native/NativeProduct.cs src/Native/NativeRowBudget.cs packages.lock.json
+hunt src/Hunts/HuntBillLocalView.cs src/Hunts/HuntBillItemCoverage.cs src/Hunts/PluginHuntAwareness.cs
+travel src/Travel/TravelContextLocalView.cs
+fate src/Fates/FateLocalView.cs src/Fates/FateObservations.cs
+submarine src/Retainers/SubmarineLocalView.cs
+appearance src/Collections/CharacterAppearanceCollector.cs
+desynthesis src/Items/DesynthesisResultSource.cs

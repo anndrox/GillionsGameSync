@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
 project = 'GillionsGameSync.PersonalStateTests'
 mutations = [
     ('the hold waits on the newest read again (0.0.129.5 order)', 'HuntSplitUpload.cs',
@@ -37,7 +38,7 @@ mutations = [
 
 def sources():
     text = (root / 'tests' / project / (project + '.csproj')).read_text(encoding='utf-8')
-    names = re.findall(r'Compile Include="(?:\.\./\.\./|\.\.\\\.\.\\)([^"/\\]+\.cs)"', text)
+    names = re.findall(r'Compile Include="\.\./\.\./src/\w+/([^"/\\]+\.cs)"', text)
     assert len(names) >= 10 and 'HuntSplitUpload.cs' in names and 'SyncReliability.cs' in names, names
     return names
 
@@ -58,21 +59,22 @@ with tempfile.TemporaryDirectory(prefix='gillions-clock-hold-mutation-') as temp
     shutil.copytree(root / 'tests' / project, tests, ignore=shutil.ignore_patterns('bin', 'obj'))
     names = sources()
     for name in names:
-        shutil.copy2(root / name, base / name)
+        (base / at(name)).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / at(name), base / at(name))
     code, stopped, passed = run(tests)
     if code != 0 or stopped is not None or not passed:
         raise SystemExit(f'CONTROL failed (rc {code}, stopped {stopped!r}); fix the suite before mutating.')
     print('CONTROL passed.')
     caught = 0
     for label, name, before, after, reason in mutations:
-        original = (root / name).read_text(encoding='utf-8')
+        original = (root / at(name)).read_text(encoding='utf-8')
         if original.count(before) != 1:
             raise SystemExit(f'Mutation anchor for "{label}" not found exactly once in {name}.')
-        (base / name).write_text(original.replace(before, after), encoding='utf-8')
+        (base / at(name)).write_text(original.replace(before, after), encoding='utf-8')
         try:
             code, stopped, passed = run(tests)
         finally:
-            shutil.copy2(root / name, base / name)
+            shutil.copy2(root / at(name), base / at(name))
         if code == 0 or passed or stopped is None or not stopped.startswith(reason):
             raise SystemExit(f'Missed "{label}": rc {code}, stopped {stopped!r}, expected a stop on {reason!r}.')
         caught += 1

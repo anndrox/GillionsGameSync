@@ -4,9 +4,9 @@ import json
 import re
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "DashboardLocalView.cs").read_text(encoding="utf-8")
-model = (root / "DashboardFacts.cs").read_text(encoding="utf-8")
-plugin = (root / "Plugin.cs").read_text(encoding="utf-8")
+source = (root / "src/Ui/DashboardLocalView.cs").read_text(encoding="utf-8")
+model = (root / "src/Ui/DashboardFacts.cs").read_text(encoding="utf-8")
+plugin = (root / "src/Core/Plugin.cs").read_text(encoding="utf-8")
 assert source.startswith("#if GILLIONS_TEST_BUILD")
 assert "framework.Update" not in source
 assert not re.search(r"HttpClient|SendAsync|RequestResetTimestamps\(|RequestFavorData\(|RequestData\(|HookFrom|FireCallback|ReceiveEvent|ObjectTable|GetIpcSubscriber|QueueRoulette\(|QueueDuties\(|OpenRouletteDuty\(|\.Refresh\(", source)
@@ -68,7 +68,12 @@ assert "dashboard" not in scopes and "weekly" not in scopes
 assert "not-authorized-by-this-experimental-export" in model and "local-only-no-server-contract" in model
 assert "MaximumBytes = 384 * 1024" in model and "MaximumCharacters = 16" in model
 assert "JsonExtensionData" in model and "UnsupportedMembers" in model
-actual = json.loads((root / "artifacts/verification/dashboard/dashboard-facts-v1.json").read_text())
+fixture = root / "artifacts/verification/dashboard/dashboard-facts-v1.json"
+if not fixture.is_file():  # PP 12-26: a red test names its cause
+    raise SystemExit("dashboard contract: " + str(fixture) + " is missing. scripts/verify.ps1 writes it first with: dotnet run --project "
+                     "tests/GillionsGameSync.DashboardTests/GillionsGameSync.DashboardTests.csproj -c Release -- --fixture "
+                     "artifacts/verification/dashboard/dashboard-facts-v1.json")
+actual = json.loads(fixture.read_text())
 example = json.loads((root / "docs/examples/dashboard-facts-v1.json").read_text())
 assert actual == example
 assert actual["privacy"] == "private-personal-activity"

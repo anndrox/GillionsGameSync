@@ -21,16 +21,29 @@ var assembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(binary);
 using(var asset=assembly.GetManifestResourceStream("GillionsGameSync.Branding.png") ?? throw new InvalidOperationException("Exact packaged approved icon missing.")) {
     using var destination=File.Create(Path.Combine(output,"branding.png"));asset.CopyTo(destination);
 }
+// #1666: the update window's three link icons, each its own texture, drawn from the packaged PNGs (PP 12-26: the real icons).
+string[] linkIcons=["discord","github","patreon"];
+foreach(var icon in linkIcons) {
+    using var asset=assembly.GetManifestResourceStream("GillionsGameSync.Icons."+icon+".png") ?? throw new InvalidOperationException("Packaged link icon missing: "+icon);
+    using var destination=File.Create(Path.Combine(output,"icon-"+icon+".png"));asset.CopyTo(destination);
+}
 object Proxy(Type type,Func<MethodInfo,object?[],object?> handler) {
     var proxy=DispatchProxy.Create(type,typeof(TextureFixtureProxy));((TextureFixtureProxy)proxy).Handler=handler;return proxy;
 }
 var textureWrapType=Assembly.Load("Dalamud").GetType("Dalamud.Interface.Textures.TextureWraps.IDalamudTextureWrap",true)!;
-var wrap=Proxy(textureWrapType,(m,a)=>m.Name switch { "get_Handle"=>new ImTextureID(2ul),"get_Width" or "get_Height"=>128,"get_Size"=>new Vector2(128),_=>null });
-var shared=Proxy(Assembly.Load("Dalamud").GetType("Dalamud.Interface.Textures.ISharedImmediateTexture",true)!,(m,a)=> {
-    if(m.Name=="TryGetWrap") { a[0]=wrap;a[1]=null;return true; }throw new InvalidOperationException("Unexpected texture fixture call: "+m.Name);
-});
+// Texture 2 is Branding.png; 3, 4 and 5 are the Discord, GitHub and Patreon icons (64 px), as render-public-ui.py reads them.
+object Shared(ulong id,int size) {
+    var wrap=Proxy(textureWrapType,(m,a)=>m.Name switch { "get_Handle"=>new ImTextureID(id),"get_Width" or "get_Height"=>size,"get_Size"=>new Vector2(size),_=>null });
+    return Proxy(Assembly.Load("Dalamud").GetType("Dalamud.Interface.Textures.ISharedImmediateTexture",true)!,(m,a)=> {
+        if(m.Name=="TryGetWrap") { a[0]=wrap;a[1]=null;return true; }throw new InvalidOperationException("Unexpected texture fixture call: "+m.Name);
+    });
+}
+var shared=Shared(2ul,128);
+var iconTextures=linkIcons.Select((icon,i)=>("GillionsGameSync.Icons."+icon+".png",Shared(3ul+(ulong)i,64))).ToDictionary(p=>p.Item1,p=>p.Item2);
 var provider=Proxy(Assembly.Load("Dalamud").GetType("Dalamud.Plugin.Services.ITextureProvider",true)!,(m,a)=> {
     if(m.Name=="GetFromManifestResource"&&Equals(a[1],"GillionsGameSync.Branding.png"))return shared;
+    // #1666: the update window's three link icons.
+    if(m.Name=="GetFromManifestResource"&&a[1] is string icon&&iconTextures.TryGetValue(icon,out var iconTexture))return iconTexture;
     throw new InvalidOperationException("Unexpected texture provider call: "+m.Name);
 });
 Type T(string n)=>assembly.GetType("GillionsGameSync."+n,true)!;
@@ -71,6 +84,9 @@ var cases=new[]{
     ("24-hunts-fates-unavailable","DrawMainPublic",true,600f,1f,1),
     ("25-hunts-150","DrawMainPublic",true,600f,1.5f,1),
     ("26-hunts-route","DrawMainPublic",true,600f,1f,1),
+    ("27-hunts-overlay-closed","DrawMainPublic",true,600f,1f,1),
+    ("28-hunts-overlay-off","DrawMainPublic",true,600f,1f,1),
+    ("29-hunts-overlay-closed-narrow","DrawMainPublic",true,520f,1f,1),
     ("30-settings","DrawMainPublic",true,600f,1f,2),
     ("31-settings-150","DrawMainPublic",true,600f,1.5f,2),
     ("32-settings-disconnected","DrawMainPublic",false,600f,1f,2),
@@ -87,6 +103,15 @@ var cases=new[]{
     ("58-overlay-ten-rows","DrawHuntProgress",true,220f,1f,-1),
     ("59-overlay-wide","DrawHuntProgress",true,480f,1f,-1),
     ("60-overlay-125","DrawHuntProgress",true,300f,1.25f,-1),
+    // #1666: the update window after an update over two versions, its Credits page, and at 150 %.
+    ("70-update-notes","DrawUpdateNotes",true,560f,1f,-1),
+    ("71-update-credits","DrawUpdateNotes",true,560f,1f,-1),
+    ("72-update-notes-150","DrawUpdateNotes",true,560f,1.5f,-1),
+    // #1666: the real embedded notes of this build, at the default size and the smallest, at the top and at the end.
+    ("73-update-notes-final","DrawUpdateNotes",true,560f,1f,-1),
+    ("74-update-notes-final-scroll-bottom","DrawUpdateNotes",true,560f,1f,-1),
+    ("75-update-notes-final-min","DrawUpdateNotes",true,560f,1f,-1),
+    ("76-update-notes-final-min-scroll-bottom","DrawUpdateNotes",true,560f,1f,-1),
 };
 if(args.Length==4 && args[3]=="final") {
     string[] selected=["01","03","10","12","17","19","20","21","23","30","40","50","54","58"];
@@ -104,7 +129,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
     void SetNew(string field) { var f=T("Plugin").GetField(field,flags); if(f is not null && f.GetValue(plugin) is null) f.SetValue(plugin,NewField(f.FieldType)); }
     foreach(var f in T("Plugin").GetFields(flags).Where(f=>f.FieldType.IsGenericType&&f.FieldType.GetGenericTypeDefinition().Name.StartsWith("HuntRowHold")))
         f.SetValue(plugin,Activator.CreateInstance(f.FieldType,flags,null,[HoldKey(f.FieldType.GetGenericArguments()[0])],null));
-    foreach(var field in new[]{"sectionOpen","characterNoticesShown","huntRouteClick","permissionAuthority"}) SetNew(field);
+    foreach(var field in new[]{"sectionOpen","characterNoticesShown","huntRouteClick","permissionAuthority","huntClock","siteClock"}) SetNew(field);
     Set("backgroundObservation",Activator.CreateInstance(T("BackgroundObservation"),[(Action<string,Exception>)((_,_)=>{}),null]));
     // TEST route state as its field initializers leave it: no plan, nothing followed or skipped (the bill view).
     foreach(var f in T("Plugin").GetFields(flags).Where(f=>f.Name.StartsWith("huntRoute",StringComparison.Ordinal)&&!f.FieldType.IsValueType&&f.GetValue(plugin) is null)) {
@@ -118,7 +143,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
     Set("publicUi",windows);
     Set("textureProvider",provider);
     var config=Activator.CreateInstance(T("PluginConfiguration"))!;
-    config.GetType().GetProperty("ShowHuntProgress")!.SetValue(config,true);
+    config.GetType().GetProperty("ShowHuntProgress")!.SetValue(config,!name.Contains("overlay-off"));
     if(paired) config.GetType().GetProperty("ActiveSession")!.SetValue(config,New("PairedSession",1,testing?"https://test.gillions.app":"https://gillions.app","synthetic-device","synthetic-generation","synthetic-fingerprint"));
     Set("configuration",config);Set("uiPairingCode","");Set("uiServerAddress",testing?"https://test.gillions.app":"https://gillions.app");
     if(name.Contains("next-different")) {
@@ -153,6 +178,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
         name.Contains("complete")?3:name.Contains("one-left")?2:1,3),i);
     T("HuntProgressState").GetProperty("Display",flags)!.SetValue(model,New("HuntProgressDisplay","Example current area",
         name.Contains("updating")?"Hunt progress updating…":name.Contains("all-complete")?"All Hunt targets in this zone are done.":name.Contains("current-area-empty")?"None of your Hunt targets are in this zone.":"",rows));
+    if(name.Contains("overlay-closed")) T("HuntProgressState").GetField("suppressed",flags)!.SetValue(model,true);
     Set("huntProgress",model);
     var billRows = Array.CreateInstance(T("HuntTabBillRow"), 0);
     var markRows = Array.CreateInstance(T("HuntTabMark"), 0);
@@ -219,7 +245,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
     }
     T("FateLocalView").GetField("hunts", flags)!.SetValue(local, fateSnapshot);
     Set("fateLocal", local);
-    if (testing) {
+    if (T("Plugin").GetField("watchedFatePoll",flags) is not null) {
         var poll = Activator.CreateInstance(T("WatchedFatePoll"), true)!;
         if (fatesFixture && !name.EndsWith("empty") && !name.EndsWith("unavailable")) {
             var snapshot = New("WatchedFateSnapshot", new HashSet<uint> { 1050u }, Array.CreateInstance(T("WatchedFateOccurrence"), 0));
@@ -229,6 +255,29 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
             T("WatchedFatePoll").GetMethod("Complete", flags)!.Invoke(poll, [response, Environment.TickCount64, 0]);
         }
         Set("watchedFatePoll", poll);
+    }
+    if(method=="DrawUpdateNotes") {
+        // #1666: two synthetic versions through the real parser; the window as it opens after an update over both.
+        T("PublicGameSyncUi").GetMethod("AddUpdateNotes",flags)!.Invoke(windows,[(Action)(()=>{}),testing]);
+        var parse=T("UpdateNotes").GetMethod("Parse",BindingFlags.Public|BindingFlags.Static)!;
+        string channel=testing?"Testing":"Stable";
+        object Note(string version,string date,string summary,string body)=>parse.Invoke(null,[version,
+            "# "+version+"\nChannel: "+channel+"\nDate: "+date+"\nSummary: "+summary+"\n\n"+body,new Version(version)])!;
+        var notes=Array.CreateInstance(T("ReleaseNote"),2);
+        notes.SetValue(Note("0.0.130.0","2026-12-27","Settings keeps only your privacy choices, and this window shows what's new after an update.",
+            "## New\n- After an update, this window shows what's new, with the credits.\n## Improved\n- Settings keeps only your privacy choices: Skip FATE targets, Map flags from Gillions, FATE alerts in game and Use Sonar's chat messages, each with a line saying what it asks Gillions or reads.\n## Fixed\n- FATE alert chat lines now always go to Echo.\n"),0);
+        notes.SetValue(Note("0.0.129.9","2026-12-26","A newly learned book, kit or mount reaches gillions.app within seconds.",
+            "## New\n- A newly learned book, Framer's Kit or mount reaches gillions.app about 2 seconds later, instead of waiting its turn.\n"),1);
+        if(name.Contains("-final")) {
+            // This build's own embedded notes, through the plugin's own reader, newest only: the drawing builds as 0.0.0,
+            // which would show none. A Stable build has no Stable notes yet and shows the empty window.
+            var embedded=(Array)T("Plugin").GetMethod("ReadEmbeddedNotes",BindingFlags.NonPublic|BindingFlags.Static)!.Invoke(null,[])!;
+            notes=Array.CreateInstance(T("ReleaseNote"),Math.Min(embedded.Length,1));
+            if(embedded.Length>0)notes.SetValue(embedded.GetValue(0),0);
+        }
+        Set("updateNotesShown",notes);
+        Set("updateNotesBadgeCount",name.Contains("-final")?0:2);
+        Set("updateNotesCreditsTab",name.Contains("-credits"));
     }
     Render(name,plugin,T("Plugin").GetMethod(method,flags)!,width,scale,windows,rows.Length);
 }
@@ -254,12 +303,13 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
         File.WriteAllBytes(Path.Combine(output,"font.rgba"),atlas);
         ImGui.StyleColorsDark();ImGui.GetStyle().ScaleAllSizes(scale);
         bool hunt=draw.Name=="DrawHuntProgress";
-        string surface=hunt?"hunts":draw.Name=="DrawPairingPublic"?"pairing":"main";
+        string surface=hunt?"hunts":draw.Name=="DrawPairingPublic"?"pairing":draw.Name=="DrawUpdateNotes"?"notes":"main";
         var actualWindow=(Window)T("PublicGameSyncUi").GetField(surface,flags)!.GetValue(windows)!;
         var constraints=actualWindow.SizeConstraints!.Value;
         var chosenSize=new Vector2(width*scale,(hunt?180:actualWindow.Size!.Value.Y)*scale);
         if(name.Contains("-hunts-"))chosenSize.Y=(name.EndsWith("empty") ? 460 : 760)*scale;
         chosenSize=Vector2.Max(chosenSize,constraints.MinimumSize*scale);
+        if(name.Contains("-min"))chosenSize=constraints.MinimumSize*scale;
         var progressModel=hunt?T("Plugin").GetField("huntProgress",flags)!.GetValue(plugin):null;
         var displayProperty=T("HuntProgressState").GetProperty("Display",flags)!;
         var originalDisplay=hunt?displayProperty.GetValue(progressModel):null;
@@ -278,6 +328,8 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
                 frame==2?ImGuiCond.Always:actualWindow.SizeCondition);
             bool open=true;
             if(ImGui.Begin(actualWindow.WindowName,ref open,actualWindow.Flags)) {
+                // The update window's body is its only child window: the next Begin after this is that child's.
+                if(name.Contains("update-notes")&&name.Contains("scroll-bottom"))ImGuiP.SetNextWindowScroll(new Vector2(-1,100000));
                 draw.Invoke(plugin,[]);
                 if(name.Contains("scroll-bottom")&&frame>=4)ImGui.SetScrollY(ImGui.GetScrollMaxY());
             }
@@ -304,7 +356,7 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
             for(int i=0;i<commands.CmdBuffer.Size;i++) {
                 var cmd=commands.CmdBuffer[i];
                 if(cmd.UserCallback!=null)throw new InvalidOperationException("Custom callbacks cannot be certified by this controlled renderer.");
-                if(cmd.TextureId.Handle is not (1ul or 2ul))throw new InvalidOperationException("Unexpected texture: do not silently omit it.");
+                if(cmd.TextureId.Handle is not (1ul or 2ul or 3ul or 4ul or 5ul))throw new InvalidOperationException("Unexpected texture: do not silently omit it.");
                 for(int index=0;index<cmd.ElemCount;index+=3) {
                     var vertices=new List<float[]>();
                     for(int j=0;j<3;j++) {

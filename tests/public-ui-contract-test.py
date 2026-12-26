@@ -2,10 +2,10 @@
 from pathlib import Path
 import re
 root=Path(__file__).resolve().parents[1]
-ui=(root/'PluginPublicUi.cs').read_text(encoding='utf-8')
-windows=(root/'PublicGameSyncUi.cs').read_text(encoding='utf-8')
-plugin=(root/'Plugin.cs').read_text(encoding='utf-8')
-hunt=(root/'HuntBillLocalView.cs').read_text(encoding='utf-8')
+ui=(root/'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
+windows=(root/'src/Ui/PublicGameSyncUi.cs').read_text(encoding='utf-8')
+plugin=(root/'src/Core/Plugin.cs').read_text(encoding='utf-8')
+hunt=(root/'src/Hunts/HuntBillLocalView.cs').read_text(encoding='utf-8')
 main=ui.split('private void DrawMainPublic()',1)[1].split('private void DrawPairingPublic()',1)[0]
 draw=ui.split('private void DrawHuntProgress()',1)[1]
 assert 'BeginTabBar' not in main and 'BeginTabItem' not in main
@@ -31,14 +31,40 @@ assert draw.count('QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));') ==
 click=ui.replace('\r\n','\n').split('private void ClickHuntRow(',1)[1].split('\n    }\n',1)[0]
 assert ui.index('private void ClickHuntRow(') < ui.index('private void DrawHuntProgress()')
 assert not re.search(r'MapLink|OpenMap',click) and 'ClickHuntTarget(targetId,mapId,name,fateId);' in click
-assert 'configuration.ShowHuntProgress=show' in ui and 'configuration.LockHuntProgressPosition=locked' in ui
+# #1668 (owner 12-24): Settings holds only what concerns privacy: Skip FATE targets, Map flags, FATE alerts (Off, On, On with
+# sound) and Sonar. The overlay button is on the Hunts page; the overlay's lock icon keeps Lock position; alerts go to Echo.
+settings=ui.replace('\r\n','\n').split('    private void DrawSettingsPage() {',1)[1].split('    // ---- Support page',1)[0]
+assert re.findall(r'ImGui\.Checkbox\(([^,]+),',settings)==['"Skip FATE targets"','MapFlagPolicy.Label','"Use Sonar\'s chat messages"']
+assert settings.count('ImGui.RadioButton(SettingsChoices.AlertLabels[choice], alerts == choice)')==1
+assert '(configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked);' in settings
+assert not re.search(r'ShowHuntProgress|LockHuntProgressPosition|TrackedFateChatTab|ImGui\.Combo|Alert sound|Chat channel|Hunt overlay|Show overlay',settings)
+assert 'Asks Gillions every few seconds for places you picked there, and tells it when one has arrived.' in settings
+assert "Asks Gillions about every 30 seconds which FATEs you watch and which of them are up. The Hunts page asks this too while it's open." in settings
+assert "Reads Sonar's chat messages and can tell Gillions that a hunt target is up, without sending the messages." in settings
+button=ui.replace('\r\n','\n').split('    private void DrawHuntOverlayButton() {',1)[1].split('\n    }\n',1)[0]
+press=ui.replace('\r\n','\n').split('    private void PressHuntOverlayButton(SettingsChoices.Overlay state, string label) {',1)[1].split('\n    }\n',1)[0]
+assert 'SettingsChoices.OverlayState(configuration.ShowHuntProgress, huntProgress.Suppressed)' in button
+assert 'string? line = SettingsChoices.OverlayLine(state);' in button and 'ImGui.TextUnformatted(line);' in button
+assert 'string[] buttons = SettingsChoices.OverlayButtons(state);' in button and 'if (!ImGui.Button(label)) continue;' in button
+assert 'QueueUiAction(() => PressHuntOverlayButton(state, label));' in button
+assert 'internal bool Suppressed => suppressed;' in (root/'src/Ui/PublicExperience.cs').read_text(encoding='utf-8')
+assert 'if (show && state == SettingsChoices.Overlay.Off) {\n            configuration.ShowHuntProgress = true; huntOverlayOpenPending = true; RequestConfigurationSave();' in press
+assert '} else if (show) {\n            huntProgress.Open();' in press
+assert '} else {\n            configuration.ShowHuntProgress = false; RequestConfigurationSave();' in press
+assert 'NoteHuntOverlayChoice(show);' in press
+assert 'if (plugin.huntOverlayOpenPending) { plugin.huntOverlayOpenPending = false; if (show) plugin.huntProgress.Open(); }' in plugin
+assert plugin.index('plugin.huntProgress.Update(show,') < plugin.index('if (plugin.huntOverlayOpenPending)')
+assert 'configuration.LockHuntProgressPosition = !configuration.LockHuntProgressPosition' in plugin
+assert 'if (configuration.TrackedFateChatTab != SettingsChoices.EchoChatTab) {' in plugin
+targets=(root/'src/Hunts/PluginHuntsPage.cs').read_text(encoding='utf-8').replace('\r\n','\n')
+assert 'Section("Targets", summary, tooltip: tip);\n        DrawHuntOverlayButton();\n        if (!known' in targets
 assert not re.search(r'configuration\.(Contribute|Enable.*Contribution|SyncPersonal|ShareHuntRouting|AutomaticallyShowHuntMap)\w*\s*=',ui)
 assert 'PrivacyUrl' in ui and '+"/gillions-sync"' in ui
 assert 'publicUi.ShowPage(GillionsPage.Settings)' in plugin and 'publicUi.ShowPairing()' in ui
 assert 'PublicConnectionPresentation.PairingUrl(uiServerAddress)' in ui and '"Next pairing destination"' in ui
 assert 'Use default pairing destination' in ui and 'DrawActionFeedback(pairing:true)' in ui
 assert 'PublicConnectionPresentation.PairingOrigin(uiServerAddress); uiPairingCode' in plugin
-fate_view=(root/'FateLocalView.cs').read_text()
+fate_view=(root/'src/Fates/FateLocalView.cs').read_text()
 assert 'PRIVATE FATE Testing diagnostics' in fate_view and 'reveal your presence' in fate_view
 assert 'Copy PRIVATE FATE diagnostics' in fate_view
 assert 'private void DrawDiagnostics' not in plugin
@@ -51,14 +77,14 @@ assert 'target.MapId > 0' in progress and 'target.PlaceNameId > 0' in progress
 # 0.0.126 (lost kills): reads also continue while kills are held in memory under an explicit ON decision whose lease
 # has lapsed (HuntBills.cs HoldAdmitted); nothing is read without retention, that decision, or the progress view.
 assert 'ReadEnabled => policy.RetentionEnabled || policy.HoldAdmitted || ProgressRequested' in hunt
-page=(root/'PluginHuntsPage.cs').read_text(encoding='utf-8').replace('\r\n','\n')
+page=(root/'src/Hunts/PluginHuntsPage.cs').read_text(encoding='utf-8').replace('\r\n','\n')
 hunts_tab = page.split('private void DrawHuntsPage() {', 1)[1].split('\n    }\n', 1)[0]
 assert 'fateLocal.RequestHunts();' in hunts_tab and 'RequestWatchedFateMarkers();' in hunts_tab
 assert 'Volatile.Write(ref huntTabRequestedUntil, Environment.TickCount64 + 1000)' in hunts_tab
 assert re.search(r'huntLocal\.ProgressRequested = configuration\.ShowHuntProgress\s*\|\| Environment\.TickCount64 < Volatile\.Read\(ref huntTabRequestedUntil\)', plugin)
 assert 'CoveragePayload(string key, DateTime now) => policy.RetentionEnabled' in hunt
 assert plugin.count('fateLocal.Tick(now)')==1 and plugin.count('plugin.TickFateSender(at)')==1
-permission=(root/'PluginPermissions.cs').read_text()
+permission=(root/'src/Account/PluginPermissions.cs').read_text()
 apply=permission.split('private bool ApplyPermissions(',1)[1].split('private void ReconcilePermissions(',1)[0]
 assert apply.index('ReconcilePermissions(force: true)') < apply.index('permissionAuthority.Apply(')
 assert apply.count('ReconcilePermissions(force: true)') == 2
@@ -69,5 +95,5 @@ assert 'FATE_POLICY_OFF' not in ui and 'PublicHealth.FateState(' in ui
 assert 'ImGui.TextUnformatted("Data provided by"); ImGui.SameLine();' in ui
 assert 'if(ImGui.SmallButton("xivpf.com")) Util.OpenLink("https://xivpf.com")' in ui
 assert 'ImGui.Button("Data provided by xivpf.com")' not in ui
-assert 'commands.AddHandler("/gillionsfates",new CommandInfo((_,_)=>Show())' in (root/'FateLocalView.cs').read_text()
+assert 'commands.AddHandler("/gillionsfates",new CommandInfo((_,_)=>Show())' in (root/'src/Fates/FateLocalView.cs').read_text()
 print('Public UI/source boundaries PASS: local presentation, one existing reader/lifecycle, safe support, no hidden policy expansion or game writes.')

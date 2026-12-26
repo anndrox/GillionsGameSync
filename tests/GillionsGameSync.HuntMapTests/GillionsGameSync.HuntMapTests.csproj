@@ -7,9 +7,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DefineConstants>$(DefineConstants);GILLIONS_HUNT_MAP_TESTS</DefineConstants>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../../MapFlagRequests.cs" Link="MapFlagRequests.cs" /></ItemGroup>
-  <ItemGroup><Compile Include="../../HuntMapRequests.cs" Link="HuntMapRequests.cs" /><Compile Include="../../HuntFocus.cs" Link="HuntFocus.cs" /><Compile Include="../../WebsiteCommandPollClock.cs" Link="WebsiteCommandPollClock.cs" /><Compile Include="../../WebsiteCommandTrace.cs" Link="WebsiteCommandTrace.cs" /><Compile Include="../../WebsiteResponseClock.cs" Link="WebsiteResponseClock.cs" /></ItemGroup>
-  <ItemGroup><Compile Include="../../NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
-  <ItemGroup><Compile Include="../../HuntMonsterName.cs" Link="HuntMonsterName.cs" /></ItemGroup>
-  <ItemGroup><Compile Include="../../HuntAwareness.cs" Link="HuntAwareness.cs" /><Compile Include="../../WatchedFates.cs" Link="WatchedFates.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Travel/MapFlagRequests.cs" Link="MapFlagRequests.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Hunts/HuntMapRequests.cs" Link="HuntMapRequests.cs" /><Compile Include="../../src/Hunts/HuntFocus.cs" Link="HuntFocus.cs" /><Compile Include="../../src/Sync/WebsiteCommandPollClock.cs" Link="WebsiteCommandPollClock.cs" /><Compile Include="../../src/Sync/WebsiteCommandTrace.cs" Link="WebsiteCommandTrace.cs" /><Compile Include="../../src/Sync/WebsiteResponseClock.cs" Link="WebsiteResponseClock.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Native/NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Hunts/HuntMonsterName.cs" Link="HuntMonsterName.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Hunts/HuntAwareness.cs" Link="HuntAwareness.cs" /><Compile Include="../../src/Fates/WatchedFates.cs" Link="WatchedFates.cs" /></ItemGroup>
 </Project>

@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 r = Path(__file__).resolve().parents[1]
-def read(name): return (r / name).read_text(encoding='utf-8').replace('\r\n', '\n')
+def read(name): return next((r / 'src').rglob(name), r / name).read_text(encoding='utf-8').replace('\r\n', '\n')
 plugin, retries, gc, report, collector = read('Plugin.cs'), read('PluginUploadRetries.cs'), read('PluginGcMissions.cs'), read('SyncSectionReport.cs'), read('DirectGameSnapshotCollector.cs')
 local, policy = read('GcMissionsLocal.cs'), read('GcMissions.cs')
 

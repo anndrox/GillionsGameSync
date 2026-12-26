@@ -10,6 +10,6 @@
     <DefineConstants>$(DefineConstants);GILLIONS_HOUSING_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../HousingStorage.cs" Link="HousingStorage.cs" />
+    <Compile Include="../../src/Items/HousingStorage.cs" Link="HousingStorage.cs" />
   </ItemGroup>
 </Project>

@@ -4,9 +4,9 @@ import re
 import json
 
 root = Path(__file__).resolve().parents[1]
-hunt = (root / "HuntBillLocalView.cs").read_text(encoding="utf-8")
-sub = (root / "SubmarineLocalView.cs").read_text(encoding="utf-8")
-plugin = (root / "Plugin.cs").read_text(encoding="utf-8")
+hunt = (root / "src/Hunts/HuntBillLocalView.cs").read_text(encoding="utf-8")
+sub = (root / "src/Retainers/SubmarineLocalView.cs").read_text(encoding="utf-8")
+plugin = (root / "src/Core/Plugin.cs").read_text(encoding="utf-8")
 assert sub.startswith("#if GILLIONS_TEST_BUILD")
 assert '#if GILLIONS_TEST_BUILD\n    private void Draw()' in hunt
 for text in (hunt, sub):
@@ -67,7 +67,7 @@ assert "cancellation.CancelAfter(TimeSpan.FromSeconds(coverage ? 12 : 30))" in p
 disposition = plugin.split("var disposition = PersonalSyncPolicy.Disposition",1)[1].split("RequestConfigurationSave();",1)[0]
 assert "featureToken.IsCancellationRequested" in disposition and "permit.Cancellation.IsCancellationRequested" in disposition
 assert "token.IsCancellationRequested" not in disposition
-assert "characterAssociation =" in (root / "HuntBills.cs").read_text()
+assert "characterAssociation =" in (root / "src/Hunts/HuntBills.cs").read_text()
 assert "IsSubmarineExplorationUnlocked" in sub and "IsSubmarineExplorationExplored" in sub
 assert sub.index("planning->AddonId == args.Addon.Id") < sub.index("HousingManager.IsSubmarineExplorationUnlocked")
 assert "huntLocal.Dispose();" in plugin
@@ -85,21 +85,31 @@ assert '!force && !savePolicy.ShouldSave(now, ignoreBackoff:' in plugin
 # PP 12-14 (#1349): unload saves any pending change, timestamp-only checkpoints included.
 unload = plugin.split('Unload drains the latest checkpoint', 1)[1].split('disposed = true;', 1)[0]
 assert 'FlushConfigurationSave(force: savePolicy.ShouldSaveAtUnload(), urgent: true)' in unload
-assert 'public bool ShouldSaveAtUnload() => durable || freshness;' in (root / "ObservationMaintenance.cs").read_text(encoding="utf-8")
+assert 'public bool ShouldSaveAtUnload() => durable || freshness;' in (root / "src/Sync/ObservationMaintenance.cs").read_text(encoding="utf-8")
 assert plugin.count('configurationWriter.Enqueue(() => snapshot.Save(pluginInterface))') == 1
 assert plugin.index('var terminal = PersonalSyncPolicy.TerminalStatus') < plugin.index('var receipt = await PersonalSyncPolicy.ReadReceiptAsync')
 assert 'PersonalSyncPolicy.Owner(configuration.ActiveSession.Generation, HuntBillRetentionPolicy.CharacterKey(activeRetainerCharacterContentId))' in plugin
 assert 'transportCharacter == contentId' in sub and 'new SubmarineVoyageRetention { LocalRetentionEnabled = true }' in sub
-model = (root / "SubmarineVoyages.cs").read_text()
+model = (root / "src/Retainers/SubmarineVoyages.cs").read_text()
 community = model.split("internal string PrepareExport()", 1)[1]
 assert "LocalWorkshopKey" not in community and "workshopScope" not in community
 assert "submarine-personal-v1" in model and "positive-observations-only" in model
 assert "MaximumSnapshotBytes = 4096" in model
+# The verify step that writes each fixture (the submarine file is written beside retained-fixture.json).
+WRITERS = {
+    "personal-state/hunt-bills-v1.json": ("PersonalState", "personal-state/hunt-bills-v1.json"),
+    "submarine-policy/submarine-personal-v1.json": ("Submarine", "submarine-policy/retained-fixture.json"),
+}
 for example, fixture, array in [
     ("hunt-bills-v1.json", "personal-state/hunt-bills-v1.json", "bills"),
     ("submarine-personal-v1.json", "submarine-policy/submarine-personal-v1.json", "slots"),
 ]:
     document = json.loads((root / "docs/examples" / example).read_text())
+    if not (root / "artifacts/verification" / fixture).is_file():  # PP 12-26: a red test names its cause
+        maker = WRITERS[fixture]
+        raise SystemExit("personal-state contract: artifacts/verification/" + fixture + " is missing. scripts/verify.ps1 writes it first "
+                         "with: dotnet run --project tests/GillionsGameSync." + maker[0] + "Tests/GillionsGameSync." + maker[0]
+                         + "Tests.csproj -c Release -- --fixture artifacts/verification/" + maker[1])
     actual = json.loads((root / "artifacts/verification" / fixture).read_text())
     assert set(document) == set(actual), example
     assert set(document[array][0]) == set(actual[array][0]), example

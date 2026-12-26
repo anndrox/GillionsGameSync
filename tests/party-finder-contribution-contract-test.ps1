@@ -2,11 +2,11 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$adapter = [IO.File]::ReadAllText((Join-Path $root 'PartyFinderContribution.cs'))
-$core = [IO.File]::ReadAllText((Join-Path $root 'PartyFinderContributionCore.cs'))
-$intake = [IO.File]::ReadAllText((Join-Path $root 'GillionsPartyFinderContributor.cs'))
-$plugin = [IO.File]::ReadAllText((Join-Path $root 'Plugin.cs'))
-$publicUi = [IO.File]::ReadAllText((Join-Path $root 'PluginPublicUi.cs'))
+$adapter = [IO.File]::ReadAllText((Join-Path $root 'src/Contributions/PartyFinderContribution.cs'))
+$core = [IO.File]::ReadAllText((Join-Path $root 'src/Contributions/PartyFinderContributionCore.cs'))
+$intake = [IO.File]::ReadAllText((Join-Path $root 'src/Contributions/GillionsPartyFinderContributor.cs'))
+$plugin = [IO.File]::ReadAllText((Join-Path $root 'src/Core/Plugin.cs'))
+$publicUi = [IO.File]::ReadAllText((Join-Path $root 'src/Ui/PluginPublicUi.cs'))
 $project = [IO.File]::ReadAllText((Join-Path $root 'GillionsGameSync.csproj'))
 $behavior = [IO.File]::ReadAllText((Join-Path $root 'tests/GillionsGameSync.PartyFinderTests/Program.cs'))
 

@@ -8,14 +8,19 @@ PermissionAuthorityTests.Run();
 await Testing99PerformanceTests.Run();
 SyncFailureDiagnosticTests.Run();
 CollectibleReadinessTests.Run();
+PortraitShrinkGuardTests.Run();
 CollectibleOwnershipTests.Run();
 GlamourDresserSnapshotTests.Run();
 SyncSectionReportTests.Run();
 NativeObservationPolicyTests.Run();
 RetainerUploadPolicyTests.Run();
 InventoryUploadScheduleTests.Run();
+UnlockSendTests.Run();
+PcReview123Tests.Run();
 TravelRefusalBackoffTests.Run();
 CharacterRefusalBackoffTests.Run();
+LoginLoadMeasureTests.Run();
+LoginLoadReadModelTests.Run();
 
 static void Assert(bool condition, string message) {
     if (!condition) throw new InvalidOperationException(message);

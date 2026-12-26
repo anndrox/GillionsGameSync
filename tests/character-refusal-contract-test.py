@@ -2,7 +2,7 @@
 from pathlib import Path
 
 r = Path(__file__).resolve().parents[1]
-plugin = (r / 'Plugin.cs').read_text(encoding='utf-8').replace('\r\n', '\n')
+plugin = (r / 'src/Core/Plugin.cs').read_text(encoding='utf-8').replace('\r\n', '\n')
 tick = plugin.split('private void UpdateOwnedState()', 1)[1].split('private void QueueRetainerUpload(', 1)[0]
 gate = tick.index('if (syncInFlight || characterRefusals.Waiting(now)) return;')
 # Local capture runs before the gate; every ordinary upload dispatch comes after it.
@@ -27,7 +27,7 @@ assert presence.count('log.Information(') == 2 and 'RetainerPresencePolicy.LostL
 print('Character refusal back-off wiring PASS: captures before the gate, uploads after it; presence never clears it; current-permit refusals only.')
 
 # The Connected row reports the last presence Gillions accepted, not just a stored pairing.
-ui = (Path(__file__).resolve().parents[1] / 'PluginPublicUi.cs').read_text(encoding='utf-8')
+ui = (Path(__file__).resolve().parents[1] / 'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 health = ui.split('private void PublishPublicHealth(DateTime now)', 1)[1].split('string character=', 1)[0]
 assert 'PublicHealth.Contact(activeOwnedState is not null && clientState.IsLoggedIn, lastPresenceSuccessUtc, now, SitePresenceInterval' in health
 assert 'lastPresenceSuccessUtc = DateTime.UtcNow;' in presence.split('} catch (Exception error) {', 1)[0]

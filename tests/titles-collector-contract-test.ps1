@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$collector = Get-Content (Join-Path $root 'DirectGameSnapshotCollector.cs') -Raw
-$readiness = Get-Content (Join-Path $root 'CollectibleReadiness.cs') -Raw
+$collector = Get-Content (Join-Path $root 'src/Sync/DirectGameSnapshotCollector.cs') -Raw
+$readiness = Get-Content (Join-Path $root 'src/Collections/CollectibleReadiness.cs') -Raw
 
 if ($collector -notmatch '(?s)#if GILLIONS_TEST_BUILD \|\| GILLIONS_PUBLIC_BUILD\s*\r?\n(?:(?!#endif).)*new\("titleIds",\s*\(\)\s*=>\s*CollectibleOwnership\.WithinLimit\(CollectibleCollector\.ReadTitles\(dataManager, unlockState, budget\)\)\),\s*\r?\n#endif') {
     throw 'The complete Collectibles payload must expose titleIds, in both builds (Stable 1.0.31.23), within the Site limit.'
@@ -20,7 +20,7 @@ if ($readiness -match '"titleIds"[^\r\n]*ClearedWhenOmitted|ClearedWhenOmitted[^
     throw 'Titles must never withhold the whole Collections send.'
 }
 
-$report = Get-Content (Join-Path $root 'SyncSectionReport.cs') -Raw
+$report = Get-Content (Join-Path $root 'src/Sync/SyncSectionReport.cs') -Raw
 if ($report -notmatch 'internal const string TitlesStep = "Open Character > Profile > Acquired Titles once, then sync\.";' -or
     $report -notmatch 'if \(titles\) sentences\.Add\(TitlesStep\);' -or
     $report -notmatch 'list\.Key == "titleIds" && list\.Source == "TitleList"') {

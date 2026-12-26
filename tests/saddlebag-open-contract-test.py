@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-read = lambda name: (root / name).read_text(encoding='utf-8')
+read = lambda name: next((root / 'src').rglob(name), root / name).read_text(encoding='utf-8')
 partial, plugin = read('PluginSaddlebagOpen.cs'), read('Plugin.cs')
 
 
