@@ -71,6 +71,9 @@ var cases=new[]{
     ("24-hunts-fates-unavailable","DrawMainPublic",true,600f,1f,1),
     ("25-hunts-150","DrawMainPublic",true,600f,1.5f,1),
     ("26-hunts-route","DrawMainPublic",true,600f,1f,1),
+    ("27-hunts-overlay-closed","DrawMainPublic",true,600f,1f,1),
+    ("28-hunts-overlay-off","DrawMainPublic",true,600f,1f,1),
+    ("29-hunts-overlay-closed-narrow","DrawMainPublic",true,520f,1f,1),
     ("30-settings","DrawMainPublic",true,600f,1f,2),
     ("31-settings-150","DrawMainPublic",true,600f,1.5f,2),
     ("32-settings-disconnected","DrawMainPublic",false,600f,1f,2),
@@ -104,7 +107,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
     void SetNew(string field) { var f=T("Plugin").GetField(field,flags); if(f is not null && f.GetValue(plugin) is null) f.SetValue(plugin,NewField(f.FieldType)); }
     foreach(var f in T("Plugin").GetFields(flags).Where(f=>f.FieldType.IsGenericType&&f.FieldType.GetGenericTypeDefinition().Name.StartsWith("HuntRowHold")))
         f.SetValue(plugin,Activator.CreateInstance(f.FieldType,flags,null,[HoldKey(f.FieldType.GetGenericArguments()[0])],null));
-    foreach(var field in new[]{"sectionOpen","characterNoticesShown","huntRouteClick","permissionAuthority"}) SetNew(field);
+    foreach(var field in new[]{"sectionOpen","characterNoticesShown","huntRouteClick","permissionAuthority","huntClock","siteClock"}) SetNew(field);
     Set("backgroundObservation",Activator.CreateInstance(T("BackgroundObservation"),[(Action<string,Exception>)((_,_)=>{}),null]));
     // TEST route state as its field initializers leave it: no plan, nothing followed or skipped (the bill view).
     foreach(var f in T("Plugin").GetFields(flags).Where(f=>f.Name.StartsWith("huntRoute",StringComparison.Ordinal)&&!f.FieldType.IsValueType&&f.GetValue(plugin) is null)) {
@@ -118,7 +121,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
     Set("publicUi",windows);
     Set("textureProvider",provider);
     var config=Activator.CreateInstance(T("PluginConfiguration"))!;
-    config.GetType().GetProperty("ShowHuntProgress")!.SetValue(config,true);
+    config.GetType().GetProperty("ShowHuntProgress")!.SetValue(config,!name.Contains("overlay-off"));
     if(paired) config.GetType().GetProperty("ActiveSession")!.SetValue(config,New("PairedSession",1,testing?"https://test.gillions.app":"https://gillions.app","synthetic-device","synthetic-generation","synthetic-fingerprint"));
     Set("configuration",config);Set("uiPairingCode","");Set("uiServerAddress",testing?"https://test.gillions.app":"https://gillions.app");
     if(name.Contains("next-different")) {
@@ -153,6 +156,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
         name.Contains("complete")?3:name.Contains("one-left")?2:1,3),i);
     T("HuntProgressState").GetProperty("Display",flags)!.SetValue(model,New("HuntProgressDisplay","Example current area",
         name.Contains("updating")?"Hunt progress updating…":name.Contains("all-complete")?"All Hunt targets in this zone are done.":name.Contains("current-area-empty")?"None of your Hunt targets are in this zone.":"",rows));
+    if(name.Contains("overlay-closed")) T("HuntProgressState").GetField("suppressed",flags)!.SetValue(model,true);
     Set("huntProgress",model);
     var billRows = Array.CreateInstance(T("HuntTabBillRow"), 0);
     var markRows = Array.CreateInstance(T("HuntTabMark"), 0);
@@ -219,7 +223,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
     }
     T("FateLocalView").GetField("hunts", flags)!.SetValue(local, fateSnapshot);
     Set("fateLocal", local);
-    if (testing) {
+    if (T("Plugin").GetField("watchedFatePoll",flags) is not null) {
         var poll = Activator.CreateInstance(T("WatchedFatePoll"), true)!;
         if (fatesFixture && !name.EndsWith("empty") && !name.EndsWith("unavailable")) {
             var snapshot = New("WatchedFateSnapshot", new HashSet<uint> { 1050u }, Array.CreateInstance(T("WatchedFateOccurrence"), 0));

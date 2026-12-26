@@ -22,8 +22,11 @@ accepted=subprocess.check_output(['git','show',public+':PublicExperience.cs'],cw
 # Require review for any further change to the LF-normalized class text.
 # Only substitute the frozen baseline after verifying the approved replacement.
 reviewed_hunt_state = hunt_progress_state(experience)
+# #1668 r3 (PC review 12-26, Plugin lane read the class difference c03b60d9 to 026b56b6): the only change is a read-only
+# getter, internal bool Suppressed => suppressed, with its comment; the Hunts page reads it to say the overlay is
+# closed until the next zone. No field, state change or behaviour in the class changes.
 assert sha256(reviewed_hunt_state.encode('utf-8')).hexdigest() == (
-    'c03b60d95ada61e9e4cc6dbda1fdcaeedc070c5b0d945402dee6e0bc5c887303'
+    '026b56b6c85d5a13780d7eb3da111184360f853cd43c0bb96c728860a509c630'
 ), 'HuntProgressState changed; review the exact class and update its pin.'
 experience = experience.replace(reviewed_hunt_state, hunt_progress_state(accepted), 1)
 # The existing bill NPC identifier is carried only in the local display model.

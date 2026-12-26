@@ -143,6 +143,7 @@ GillionsGameSync.SectionJournal+<>c	static fields: <>c,Func`2 (PP 12-22 section 
 GillionsGameSync.SectionJournalThinning	static fields: TimeSpan (the 2, 10 and 30 minute thinning windows; PP 12-22 section journal)
 GillionsGameSync.SelfCheckFacts	static fields: Regex
 GillionsGameSync.SelfCheckFacts+<>c	static fields: <>c,Func`2
+GillionsGameSync.SettingsChoices	static fields: String[] (the three FATE alert labels; #1668)
 GillionsGameSync.SharedFateCollector	static fields: String,List`1,LoginPartKey[],UInt64,Int32,Boolean (PP 12-24, REVIEW-3: the login load measure's empty copy of the Shared FATE zones, its keys and last result; no Dalamud service or game memory)
 GillionsGameSync.SharedFateCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.SheetRowCache`1	static fields: Object,ObservedSheetRows`1
