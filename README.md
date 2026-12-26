@@ -78,7 +78,7 @@ The details are in the [privacy notes](docs/privacy.md).
 
 Type `/gillionssync` to open the window, or `/gillionssync sync` to send your changes right away.
 
-- **Hunts:** a list of your open bill targets, in the order of a suggested route. Click a target to mark it on your map. A small overlay can stay on screen while you hunt; turn it on in **Settings**.
+- **Hunts:** a list of your open bill targets, in the order of a suggested route. Click a target to mark it on your map. A small overlay can stay on screen while you hunt; turn it on with **Show overlay** on the Hunts page.
 - **Hunt maps:** if you turn this on at gillions.app, your map opens with a flag for the next target. It's off at the start.
 - **FATE alerts:** pick the FATEs you want to watch on gillions.app. When one is up, you get a chat line, a notification and a sound. You can turn the alert or just the sound off in **Settings**.
 - **Links from the site:** press a button on gillions.app to get an item link in your chat or a flag on your map. Party Finder links work too, once you turn them on. All of these have a switch on your Game Sync page.

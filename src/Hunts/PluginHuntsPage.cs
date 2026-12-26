@@ -94,6 +94,7 @@ public sealed partial class Plugin {
         }
 #endif
         Section("Targets", summary, tooltip: tip);
+        DrawHuntOverlayButton();
         if (!known || open.Length == 0 && done.Length == 0 && fateLeftOut.Length == 0) { DimLine(NoBillsLine); return; }
 
         var live = new List<HuntPageRow>();

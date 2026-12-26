@@ -343,6 +343,11 @@ public sealed partial class Plugin : IDalamudPlugin {
         configuration = pluginInterface.GetPluginConfig() as PluginConfiguration ?? new PluginConfiguration();
         var pairingUpgraded = configuration.UpgradeDevicePairing();
         if (configuration.CredentialStorageChanged || pairingUpgraded) RequestConfigurationSave();
+        // #1668 (owner 12-24): Settings no longer offers a chat channel; a saved other channel moves to Echo once.
+        if (configuration.TrackedFateChatTab != SettingsChoices.EchoChatTab) {
+            configuration.TrackedFateChatTab = SettingsChoices.EchoChatTab;
+            RequestConfigurationSave();
+        }
         if (configuration.ApplyPairingDestinationForVersion(PluginVersion, IsTesting,
             pluginInterface.Reason is PluginLoadReason.Installer or PluginLoadReason.Update)) RequestConfigurationSave();
         partyFinderContributor = PartyFinderContributorFactory.Create(partyFinderGui, partyFinderHttp, log,
@@ -2445,6 +2450,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (freshRows && plugin.HuntRouteGold && plugin.HuntRouteFollowedStop() is { } stop) followedKey = RowFor(stop.TargetId, stop.MapId);
 #endif
             plugin.huntProgress.Update(show, territory, sample, tick, targetNpcNameId, siteMarkKey, followedKey);
+            if (plugin.huntOverlayOpenPending) { plugin.huntOverlayOpenPending = false; if (show) plugin.huntProgress.Open(); } // #1668
         });
         if (!uiRefreshPolicy.ShouldRefresh(settingsVisible, now)) return;
         uiState = new PluginUiSnapshot(

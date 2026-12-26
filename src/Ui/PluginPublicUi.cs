@@ -637,28 +637,29 @@ public sealed partial class Plugin {
         ImGui.Unindent(ImGui.GetFrameHeight()+ImGui.GetStyle().ItemInnerSpacing.X);
     }
 
-    private void DrawSettingsPage() {
-        SettingsGroup("Hunt overlay");
-        bool show=configuration.ShowHuntProgress, locked=configuration.LockHuntProgressPosition;
-        if(ImGui.Checkbox("Show Hunt overlay",ref show)) QueueUiAction(()=> {
-            configuration.ShowHuntProgress=show; RequestConfigurationSave();
+    // #1668 (owner 12-24): the overlay's only control outside the overlay, at the right edge under "Targets". Hide turns the
+    // setting off; Show turns it on and opens it once the overlay has taken the new setting (turning the setting on resets an
+    // earlier open), or, with the setting on and the overlay closed by its X, opens it now.
+    private void DrawHuntOverlayButton() {
+        bool on = configuration.ShowHuntProgress, visible = on && huntProgress.Visible;
+        string label = SettingsChoices.OverlayButton(on, visible);
+        float width = ImGui.CalcTextSize(label).X + ImGui.GetStyle().FramePadding.X * 2;
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, ImGui.GetContentRegionAvail().X - width));
+        if (!ImGui.Button(label)) return;
+        QueueUiAction(() => {
+            if (visible) { configuration.ShowHuntProgress = false; RequestConfigurationSave(); }
+            else if (!on) { configuration.ShowHuntProgress = true; huntOverlayOpenPending = true; RequestConfigurationSave(); }
+            else huntProgress.Open();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-            NoteHuntOverlayChoice(show); // 0.0.129.6: an overlay the player turned on counts as a hunts page
+            NoteHuntOverlayChoice(!visible); // 0.0.129.6: an overlay the player opened counts as a hunts page
 #endif
         });
-        if(show) {
-            ImGui.SameLine();
-            if(ImGui.SmallButton("Show overlay now")) QueueUiAction(()=> {
-                huntProgress.Open();
-#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-                NoteHuntOverlayChoice(true);
-#endif
-            });
-            if(ImGui.IsItemHovered()) Tooltip("Show the Hunt overlay again after closing it.");
-        }
-        SettingsHelp("Closing it hides it until you change zone.");
-        if(ImGui.Checkbox("Lock position",ref locked)) QueueUiAction(()=> { configuration.LockHuntProgressPosition=locked; RequestConfigurationSave(); });
-        SettingsHelp("Keeps the overlay in place.");
+    }
+    private bool huntOverlayOpenPending; // Show pressed with the setting off: open once the overlay has taken it. Framework thread.
+
+    // #1668 (owner 12-24): only what concerns the player's privacy. The overlay button moved to the Hunts page, the overlay's
+    // own lock icon keeps Lock position, sound is part of the FATE alert choice and alerts always go to Echo.
+    private void DrawSettingsPage() {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         SettingsGroup("Hunt route");
         var skipFate = configuration.SkipHuntFateTargets;
@@ -674,7 +675,7 @@ public sealed partial class Plugin {
         var mapFlags = configuration.EnableMapFlagRequests;
         if (ImGui.Checkbox(MapFlagPolicy.Label, ref mapFlags))
             QueueUiAction(() => { configuration.EnableMapFlagRequests = mapFlags; RequestConfigurationSave(); });
-        SettingsHelp("Marks places you choose on Gillions.");
+        SettingsHelp("Asks Gillions every few seconds for places you picked there, and tells it when one has arrived.");
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         DrawAlertSettings();
@@ -682,31 +683,30 @@ public sealed partial class Plugin {
     }
 
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-    // The same keys and rules as DrawHuntAwarenessSettings (PluginHuntAwareness.cs, kept unchanged so the hunt native
-    // fingerprint does not move): sound and channel stay disabled while FATE alerts is off.
+    // The same keys as DrawHuntAwarenessSettings (PluginHuntAwareness.cs, kept unchanged so the hunt native fingerprint does
+    // not move), shown as one choice: Off, On, On with sound (SettingsChoices.FateAlerts).
     private void DrawAlertSettings() {
-        var alerts = configuration.TrackedFateAlerts;
-        var sound = configuration.TrackedFateAlertSound;
-        var tab = Math.Clamp(configuration.TrackedFateChatTab, 0, 2);
+        int alerts = SettingsChoices.FateAlerts(configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound);
         var sonar = configuration.UseSonarChatMessages;
         SettingsGroup("Alerts");
-        if (ImGui.Checkbox("FATE alerts in game", ref alerts)) QueueUiAction(() => { configuration.TrackedFateAlerts = alerts; RequestConfigurationSave(); });
-        SettingsHelp("Chat line and notification for watched FATEs.");
-        ImGui.BeginDisabled(!alerts);
+        ImGui.TextUnformatted("FATE alerts in game");
         ImGui.Indent(ImGui.GetFrameHeight());
-        if (ImGui.Checkbox("Alert sound", ref sound)) QueueUiAction(() => { configuration.TrackedFateAlertSound = sound; RequestConfigurationSave(); });
-        SettingsHelp("Plays with the chat alert.");
-        ImGui.SetNextItemWidth(ImGui.GetFontSize() * 9);
-        if (ImGui.Combo("Chat channel", ref tab, "Echo\0System messages\0Notices\0"))
-            QueueUiAction(() => { configuration.TrackedFateChatTab = tab; RequestConfigurationSave(); });
+        for (int choice = 0; choice < SettingsChoices.AlertLabels.Length; choice++) {
+            if (choice > 0) ImGui.SameLine();
+            int picked = choice;
+            if (ImGui.RadioButton(SettingsChoices.AlertLabels[choice], alerts == choice) && alerts != choice) QueueUiAction(() => {
+                (configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked);
+                RequestConfigurationSave();
+            });
+        }
         ImGui.Unindent(ImGui.GetFrameHeight());
-        ImGui.EndDisabled();
+        SettingsHelp("Asks Gillions about every 30 seconds which FATEs you watch and which of them are up. The Hunts page asks this too while it's open.");
         if (ImGui.Checkbox("Use Sonar's chat messages", ref sonar)) QueueUiAction(() => {
             configuration.UseSonarChatMessages = sonar;
             if (!sonar) { huntSonar = null; sonarFates.Clear(); currentHuntAvailability = HuntAvailability.Unknown; }
             RequestConfigurationSave();
         });
-        SettingsHelp("Sonar reports for Hunt and FATE sightings.");
+        SettingsHelp("Reads Sonar's chat messages and can tell Gillions that a hunt target is up, without sending the messages.");
     }
 #endif
 

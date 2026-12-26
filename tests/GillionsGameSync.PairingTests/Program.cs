@@ -170,5 +170,39 @@ await Case("a 403 from a proxy page while pairing keeps the working pairing", as
     Kept(p, "proxy 403");
     Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "", "a proxy 403 while pairing changed automatic sync");
 });
+// #1668 (owner 12-24): Settings holds only what concerns privacy. FATE alerts is one choice of three over the two saved
+// answers, and the Hunts page's overlay button names what it will do to the overlay as it is now.
+await Case("FATE alerts: the choice read from the two saved answers", () => {
+    Check(SettingsChoices.FateAlerts(false, false) == SettingsChoices.AlertsOff, "alerts off, sound off is not Off");
+    Check(SettingsChoices.FateAlerts(false, true) == SettingsChoices.AlertsOff, "alerts off with the saved sound on is not Off");
+    Check(SettingsChoices.FateAlerts(true, false) == SettingsChoices.AlertsOn, "alerts on, sound off is not On");
+    Check(SettingsChoices.FateAlerts(true, true) == SettingsChoices.AlertsWithSound, "alerts on, sound on is not On with sound");
+    return Task.CompletedTask;
+});
+await Case("FATE alerts: each choice saved as the two answers, and read back as itself", () => {
+    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOff) == (false, false), "Off does not save alerts and sound off");
+    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOn) == (true, false), "On does not save alerts on, sound off");
+    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsWithSound) == (true, true), "On with sound does not save both on");
+    Check(SettingsChoices.FateAlerts(7) == (false, false) && SettingsChoices.FateAlerts(-1) == (false, false), "an unknown choice does not save Off");
+    for (int choice = 0; choice < 3; choice++) {
+        var (alerts, sound) = SettingsChoices.FateAlerts(choice);
+        Check(SettingsChoices.FateAlerts(alerts, sound) == choice, "choice " + choice + " does not read back as itself");
+    }
+    return Task.CompletedTask;
+});
+await Case("FATE alerts: the three labels in the order of the choices", () => {
+    Check(SettingsChoices.AlertLabels.SequenceEqual(["Off", "On", "On with sound"]), "the labels are not Off, On, On with sound");
+    Check(SettingsChoices.AlertLabels[SettingsChoices.AlertsOff] == "Off" && SettingsChoices.AlertLabels[SettingsChoices.AlertsOn] == "On"
+        && SettingsChoices.AlertLabels[SettingsChoices.AlertsWithSound] == "On with sound", "a label does not match its choice");
+    Check(SettingsChoices.EchoChatTab == 0, "Echo is not chat tab 0");
+    return Task.CompletedTask;
+});
+await Case("Hunts page: the overlay button names what it will do", () => {
+    Check(SettingsChoices.OverlayButton(settingOn: true, visible: true) == "Hide overlay", "a visible overlay does not offer Hide overlay");
+    Check(SettingsChoices.OverlayButton(settingOn: true, visible: false) == "Show overlay", "an overlay closed by its X does not offer Show overlay");
+    Check(SettingsChoices.OverlayButton(settingOn: false, visible: false) == "Show overlay", "the setting off does not offer Show overlay");
+    Check(SettingsChoices.OverlayButton(settingOn: false, visible: true) == "Show overlay", "the setting off offers Hide overlay");
+    return Task.CompletedTask;
+});
 Console.WriteLine($"Pairing joined tests: {passed}/{passed + failed} passed, {assertions} assertions. Synthetic, not live network evidence.");
 if (failed > 0) Environment.Exit(1);

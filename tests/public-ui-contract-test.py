@@ -31,7 +31,29 @@ assert draw.count('QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));') ==
 click=ui.replace('\r\n','\n').split('private void ClickHuntRow(',1)[1].split('\n    }\n',1)[0]
 assert ui.index('private void ClickHuntRow(') < ui.index('private void DrawHuntProgress()')
 assert not re.search(r'MapLink|OpenMap',click) and 'ClickHuntTarget(targetId,mapId,name,fateId);' in click
-assert 'configuration.ShowHuntProgress=show' in ui and 'configuration.LockHuntProgressPosition=locked' in ui
+# #1668 (owner 12-24): Settings holds only what concerns privacy: Skip FATE targets, Map flags, FATE alerts (Off, On, On with
+# sound) and Sonar. The overlay button is on the Hunts page; the overlay's lock icon keeps Lock position; alerts go to Echo.
+settings=ui.replace('\r\n','\n').split('    private void DrawSettingsPage() {',1)[1].split('    // ---- Support page',1)[0]
+assert re.findall(r'ImGui\.Checkbox\(([^,]+),',settings)==['"Skip FATE targets"','MapFlagPolicy.Label','"Use Sonar\'s chat messages"']
+assert settings.count('ImGui.RadioButton(SettingsChoices.AlertLabels[choice], alerts == choice)')==1
+assert '(configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked);' in settings
+assert not re.search(r'ShowHuntProgress|LockHuntProgressPosition|TrackedFateChatTab|ImGui\.Combo|Alert sound|Chat channel|Hunt overlay|Show overlay',settings)
+assert 'Asks Gillions every few seconds for places you picked there, and tells it when one has arrived.' in settings
+assert "Asks Gillions about every 30 seconds which FATEs you watch and which of them are up. The Hunts page asks this too while it's open." in settings
+assert "Reads Sonar's chat messages and can tell Gillions that a hunt target is up, without sending the messages." in settings
+button=ui.replace('\r\n','\n').split('    private void DrawHuntOverlayButton() {',1)[1].split('\n    }\n',1)[0]
+assert 'SettingsChoices.OverlayButton(on, visible)' in button
+assert 'visible = on && huntProgress.Visible' in button
+assert 'if (visible) { configuration.ShowHuntProgress = false; RequestConfigurationSave(); }' in button
+assert 'else if (!on) { configuration.ShowHuntProgress = true; huntOverlayOpenPending = true; RequestConfigurationSave(); }' in button
+assert 'else huntProgress.Open();' in button
+assert 'NoteHuntOverlayChoice(!visible);' in button
+assert 'if (plugin.huntOverlayOpenPending) { plugin.huntOverlayOpenPending = false; if (show) plugin.huntProgress.Open(); }' in plugin
+assert plugin.index('plugin.huntProgress.Update(show,') < plugin.index('if (plugin.huntOverlayOpenPending)')
+assert 'configuration.LockHuntProgressPosition = !configuration.LockHuntProgressPosition' in plugin
+assert 'if (configuration.TrackedFateChatTab != SettingsChoices.EchoChatTab) {' in plugin
+targets=(root/'src/Hunts/PluginHuntsPage.cs').read_text(encoding='utf-8').replace('\r\n','\n')
+assert 'Section("Targets", summary, tooltip: tip);\n        DrawHuntOverlayButton();\n        if (!known' in targets
 assert not re.search(r'configuration\.(Contribute|Enable.*Contribution|SyncPersonal|ShareHuntRouting|AutomaticallyShowHuntMap)\w*\s*=',ui)
 assert 'PrivacyUrl' in ui and '+"/gillions-sync"' in ui
 assert 'publicUi.ShowPage(GillionsPage.Settings)' in plugin and 'publicUi.ShowPairing()' in ui

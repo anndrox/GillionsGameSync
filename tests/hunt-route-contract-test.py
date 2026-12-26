@@ -286,7 +286,9 @@ def check(files):
          '                || HuntFocusActive(DateTime.UtcNow);' in glue,
          'the Hunts page, the overlay only once the player opened it, or the site\'s /hunts page (its focus lease)')
     ui = files['PluginPublicUi.cs']
-    need(ui.count('NoteHuntOverlayChoice(') == 2 and 'huntOverlayDrawnUntil=now+1000;' in ui, 'the player opening the overlay is noted; drawing it is seen')
+    # #1668: the Hunts page's Show/Hide overlay button is the one place outside the overlay that opens or hides it.
+    need(ui.count('NoteHuntOverlayChoice(') == 1 and 'NoteHuntOverlayChoice(!visible);' in ui and 'huntOverlayDrawnUntil=now+1000;' in ui,
+         'the player opening the overlay is noted; drawing it is seen')
     reset = between(glue, 'private void ResetHuntRouteFollower() {', '\n    }\n')
     need('huntFlagGate.Reset();' in reset and 'huntOverlayPlayerOpened = false;' in reset and 'huntRouteSiteChosen = null;' in reset,
          'logout, login or another character starts quiet again')

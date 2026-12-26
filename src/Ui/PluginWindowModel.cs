@@ -14,6 +14,25 @@ public sealed class PluginUiRefreshPolicy {
     public void Reset() => nextRefresh = DateTime.MinValue;
 }
 
+// #1668 (owner 12-24): Settings holds only what concerns the player's privacy. FATE alerts is one choice of three over the
+// two saved answers (off = Off; on without sound = On; both on = On with sound), and the Hunts page's overlay button says
+// what it will do to the overlay as it is now: the overlay's X hides it until the next zone without changing the setting.
+public static class SettingsChoices {
+    public const int AlertsOff = 0, AlertsOn = 1, AlertsWithSound = 2;
+    public static readonly string[] AlertLabels = ["Off", "On", "On with sound"];
+    public static int FateAlerts(bool alerts, bool sound) => !alerts ? AlertsOff : sound ? AlertsWithSound : AlertsOn;
+    public static (bool Alerts, bool Sound) FateAlerts(int choice) => choice switch {
+        AlertsOff => (false, false),
+        AlertsOn => (true, false),
+        AlertsWithSound => (true, true),
+        _ => (false, false),
+    };
+    // Every FATE alert goes to Echo: the chat channel choice left Settings, and a saved other channel moves to Echo at start.
+    public const int EchoChatTab = 0;
+    public const string ShowOverlay = "Show overlay", HideOverlay = "Hide overlay";
+    public static string OverlayButton(bool settingOn, bool visible) => settingOn && visible ? HideOverlay : ShowOverlay;
+}
+
 public sealed record PluginWindowModel(string Connection, string Status, string? Warning, bool CanSync) {
     // PC review 12-24 finding 1: a sync in flight no longer turns Sync now off (pressing it then queues it); a press already
     // queued does. Busy and Queued pick the button's tooltip.
