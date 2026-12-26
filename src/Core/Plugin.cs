@@ -817,6 +817,16 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.frameworkTickContentId = plugin.CurrentContentId();
                 plugin.RefreshSessionContext();
             })) return;
+            // #1781: whether an empty saddlebag page counts as empty (SaddlebagEmptyReads). Every frame, before any read of this frame.
+            // Only on a checked game version (Appearance covers the item containers); elsewhere no empty page counts and the kept copy stays.
+            Observe("saddlebag pages", now, static (plugin, at) => {
+                if (!NativeCompatibility.SupportsRuntime(NativeFamily.Appearance, plugin.GameBuildVersion)) return;
+                Span<ContainerState> pages = stackalloc ContainerState[InventoryObservationPolicy.CarriedLocations.Length];
+                NativeInventoryCollector.ReadSaddlebagStates(pages);
+                if (NativeInventoryCollector.SaddlebagEmpties.Observe(plugin.frameworkTickContentId ?? 0, plugin.SaddlebagOnScreen(), pages, Environment.TickCount64)
+                    && plugin.configuration.AutomaticSync && plugin.HasPairedSession)
+                    plugin.inventoryUploads.Changed(at, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));
+            });
             // Testing 0.0.129.8, diagnostics only (PP 12-24 ruling): the login load measure, for the owner's two-character check. It
             // holds nothing back: plates, Shared FATEs and saddlebags are read and sent as in Stable 1.0.31.25, and nothing here is
             // read by a read, a send or a store. It reads game memory and the saddlebag window only where both the Appearance and the
@@ -2315,8 +2325,13 @@ public sealed partial class Plugin : IDalamudPlugin {
     // changed it; withheld resources are recorded with their availability.
     private GameSnapshot[] CollectScopes(OwnedCharacterState state, string[] scopes, bool background, List<string> withheld, NativeRowBudget budget) {
         state.InventoryContainers ??= new(StringComparer.Ordinal);
-        var stamp = CarriedStamp(state.InventoryContainers);
         state.InventoryContainerReadTimes ??= new(StringComparer.Ordinal);
+        if (!state.KeptSaddlebagEmptiesProven) {
+            KeptSaddlebagPolicy.DropUnprovenEmpties(state.InventoryContainers, state.InventoryContainerReadTimes);
+            state.KeptSaddlebagEmptiesProven = true;
+            RequestConfigurationSave();
+        }
+        var stamp = CarriedStamp(state.InventoryContainers);
         var readStamp = ReadTimeStamp(state.InventoryContainerReadTimes);
         var withheldBefore = withheld.Count;
         var snapshots = DirectGameSnapshotCollector.Collect(pluginInterface, clientState, objects, dataManager, unlockState,
@@ -3491,6 +3506,12 @@ public sealed partial class Plugin : IDalamudPlugin {
     internal static string NativeCollectionSummary(string scope, int ticks, double totalMilliseconds, double maxMilliseconds) =>
         string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"Native collection [{scope}]: {ticks} {(ticks == 1 ? "tick" : "ticks")}, {totalMilliseconds:N2} ms total, max {maxMilliseconds:N2} ms on framework thread.");
+
+    // Through Dalamud's own window wrapper.
+    private bool SaddlebagOnScreen() {
+        var window = saddlebagWindowGui.GetAddonByName(SaddlebagWindow, 1);
+        return !window.IsNull && window.IsVisible;
+    }
 
     private unsafe bool SaddlebagWindowShown() {
         var addon = (FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase*)saddlebagWindowGui.GetAddonByName(SaddlebagWindow, 1).Address;

@@ -25,6 +25,20 @@ says which resources were not ready and were kept unchanged on Gillions. A local
 precondition — a sync already running, no character, a loading screen — is never
 reported as a connection failure.
 
+## Loaded is not arrived (#1781)
+
+After a login the game marks item containers as loaded before their contents have arrived. A container with items is a real
+read. An empty one counts as empty only by the rules in `EmptyContainerReads.cs`; until then it is `NotLoaded`:
+
+- **Saddlebag pages:** the saddlebag window was open for one second with that page loaded, or the page's last items left it
+  while the window was open. This ends when the game unloads the page (it does so within a session) or the character changes.
+  On a game version Game Sync hasn't checked, no empty page counts.
+- **Retainers (pages, selling list, gear, gil):** the game's retainer list says that the part is empty, or the part was seen
+  filled since this retainer was called.
+- **The player's bags, armoury, crystals, currencies and gil:** they arrive together with the worn gear, which is never empty.
+
+The armoire, glamour dresser, achievements and titles have a state of their own that is off until the game has answered.
+
 ## Per resource
 
 ### inventory
@@ -39,7 +53,8 @@ reported as a connection failure.
 - **Saddlebags** (`SaddleBag1/2`, `PremiumSaddleBag1/2`) load only after the player opens them in a session.
   - A loaded read is remembered per owned character (pairing generation + content id, at most 64 rows per container).
   - While a saddlebag is unloaded, its last loaded contents are carried with `source: "native_client_state_last_observed"`, instead of letting the Site delete them.
-  - A saddlebag that was loaded and empty is a real empty observation.
+  - An empty saddlebag page is a real empty observation only by the rule above; otherwise the kept copy is carried.
+  - Empty copies kept before that rule are dropped once per character.
   - A saddlebag never seen for this character is left out, as before.
 - **Additive fields** (older Sites ignore them):
   - `observedLocations`

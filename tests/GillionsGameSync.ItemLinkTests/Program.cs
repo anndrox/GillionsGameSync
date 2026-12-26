@@ -13,6 +13,7 @@ CollectibleOwnershipTests.Run();
 GlamourDresserSnapshotTests.Run();
 SyncSectionReportTests.Run();
 NativeObservationPolicyTests.Run();
+EmptyContainerReadsTests.Run();
 RetainerUploadPolicyTests.Run();
 InventoryUploadScheduleTests.Run();
 UnlockSendTests.Run();

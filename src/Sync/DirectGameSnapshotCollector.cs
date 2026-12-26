@@ -266,6 +266,8 @@ internal static class RetainerVentureNativeCollector {
                 equipped.Add(new RetainerVentureGearItem(index, item.ItemId,
                     (item.Flags & InventoryItem.ItemFlags.HighQuality) != 0));
             }
+            // #1781: a retainer with a class but no gear at all: the gear hasn't arrived, unless it was seen worn before.
+            if (!NativeInventoryCollector.RetainerGearCounts(active->RetainerId.ToString(), equipped.Count == 0, active->ClassJob != 0)) return null;
             return new RetainerVentureGearRead(active->RetainerId.ToString(), observedAtUtc, equipped.ToArray());
         } catch {
             return null;
@@ -583,7 +585,7 @@ internal static class NativeInventoryCollector {
     private static RetainerBagRead? lastBags;
     internal static void InvalidateRetainerBags() => nextBagCapture = DateTime.MinValue;
     internal static void ClearTransientState() {
-        lock (RetainerListingCacheLock) { RecentRetainerItems.Clear(); RetainerListingCache.Clear(); ActiveRetainer.Clear(); }
+        lock (RetainerListingCacheLock) { RecentRetainerItems.Clear(); RetainerListingCache.Clear(); ActiveRetainer.Clear(); RetainerEmpties.Bind(null); }
         lastBags = null;
         nextRetainerContextProbe = nextBagCapture = DateTime.MinValue;
     }
@@ -601,12 +603,49 @@ internal static class NativeInventoryCollector {
         var id = activeRetainer == null || activeRetainer->RetainerId == 0 ? null : activeRetainer->RetainerId.ToString();
         lock (RetainerListingCacheLock) {
             ActiveRetainer.Observe(id, now);
-            return ActiveRetainer.IsStable(id, now) ? id : null;
+            var stable = ActiveRetainer.IsStable(id, now) ? id : null;
+            RetainerEmpties.Bind(stable);
+            return stable;
         }
     }
 
     private static unsafe bool Loaded(InventoryContainer* container) =>
         container != null && container->IsLoaded && container->Items != null && container->Size > 0;
+
+    // #1781: "loaded" is set before the contents arrive (EmptyContainerReads.cs has the rules for an empty container).
+    internal static readonly SaddlebagEmptyReads SaddlebagEmpties = new();
+    private static readonly RetainerEmptyReads RetainerEmpties = new();
+
+    internal static bool RetainerGearCounts(string retainerId, bool empty, bool hasClass) => RetainerEmpties.Counts(retainerId, RetainerPart.Gear, empty, hasClass);
+
+    private static unsafe bool HasItems(InventoryContainer* container) {
+        for (var index = 0; index < container->Size; index++) {
+            var item = container->Items[index];
+            if (item.ItemId != 0 && item.Quantity > 0 && !item.IsSymbolic) return true;
+        }
+        return false;
+    }
+
+    // The saddlebag pages' states now, in the order of InventoryObservationPolicy.CarriedLocations. Every frame: no allocation.
+    internal static unsafe void ReadSaddlebagStates(Span<ContainerState> states) {
+        var manager = InventoryManager.Instance();
+        for (var index = 0; index < states.Length; index++) {
+            var container = manager == null || index >= CarriedContainers.Length ? null : manager->GetInventoryContainer(CarriedContainers[index]);
+            states[index] = !Loaded(container) ? ContainerState.NotLoaded : HasItems(container) ? ContainerState.Items : ContainerState.Empty;
+        }
+    }
+
+    // The game sends the bags, armoury, crystals, currencies and worn gear together at login. A character always wears a weapon
+    // or tool, so worn gear without any item means that the player's items haven't arrived.
+    private static unsafe bool PlayerItemsArrived(InventoryManager* manager) {
+        var worn = manager->GetInventoryContainer(InventoryType.EquippedItems);
+        return Loaded(worn) && HasItems(worn);
+    }
+
+    private static unsafe ulong PlayerContentId() {
+        var player = PlayerState.Instance();
+        return player != null && player->IsLoaded ? player->ContentId : 0;
+    }
 
     // PP 12-24 (PC finding 1, REVIEW-3 S2): the login load measure's key of a carried container (NativeLoginLoads.SaddlebagLocations),
     // by ReadAllContainers' rules (LoginLoadKeys.BagKey): not loaded, loaded and empty, or the rows the read takes. Every frame: no
@@ -647,7 +686,7 @@ internal static class NativeInventoryCollector {
     // a 0 baseline would turn the real balance into a phantom ledger income.
     public static unsafe long? ReadGil() {
         var manager = InventoryManager.Instance();
-        return manager == null ? null : CurrencyObservationPolicy.Gil(Loaded(manager->GetInventoryContainer(InventoryType.Currency)), manager->GetGil());
+        return manager == null ? null : CurrencyObservationPolicy.Gil(Loaded(manager->GetInventoryContainer(InventoryType.Currency)) && PlayerItemsArrived(manager), manager->GetGil());
     }
 
     public static unsafe RetainerBalanceRead? ReadActiveRetainerGil() {
@@ -659,7 +698,9 @@ internal static class NativeInventoryCollector {
         // The balance also stays resident after a switch, so it belongs only to a stably active retainer.
         if (!Loaded(manager->GetInventoryContainer(InventoryType.RetainerGil))
             || StableActiveRetainerId(DateTime.UtcNow) != activeRetainer->RetainerId.ToString()) return null;
-        return new RetainerBalanceRead(activeRetainer->RetainerId.ToString(), activeRetainer->NameString ?? "", activeRetainer->Town.ToString(), manager->GetRetainerGil());
+        var gil = manager->GetRetainerGil();
+        if (!RetainerEmpties.Counts(activeRetainer->RetainerId.ToString(), RetainerPart.Gil, gil == 0, activeRetainer->Gil > 0)) return null;
+        return new RetainerBalanceRead(activeRetainer->RetainerId.ToString(), activeRetainer->NameString ?? "", activeRetainer->Town.ToString(), gil);
     }
 
     public static unsafe bool HasActiveRetainer() {
@@ -726,7 +767,7 @@ internal static class NativeInventoryCollector {
     public static unsafe InventoryRead? ReadAllContainers(IDataManager dataManager, IDictionary<string, InventoryContainerObservation> carried, NativeRowBudget budget,
         IDictionary<string, DateTime> readTimes) {
         var manager = InventoryManager.Instance();
-        if (manager == null) return null;
+        if (manager == null || !PlayerItemsArrived(manager)) return null;
         var reads = new List<ContainerRead>(PlayerContainers.Length);
         // Testing 0.0.129.5 (#1321): the raw slot of each row read now, by the row object (two equal stacks are two rows).
         var rowSlots = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
@@ -747,6 +788,8 @@ internal static class NativeInventoryCollector {
             });
             reads.Add(new(location, true, rows));
         }
+        // #1781: an empty saddlebag page counts only once the saddlebag was open with that page loaded.
+        reads = SaddlebagEmpties.Apply(reads, PlayerContentId());
         var now = DateTime.UtcNow;
         var assembled = InventoryObservationPolicy.Assemble(reads, carried, now);
         if (assembled is null) return null;
@@ -772,7 +815,7 @@ internal static class NativeInventoryCollector {
         var manager = InventoryManager.Instance();
         if (manager == null) return null;
         var container = manager->GetInventoryContainer(InventoryType.EquippedItems);
-        if (!Loaded(container)) return null;
+        if (!Loaded(container) || !HasItems(container)) return null;
         return Enumerable.Range(0, container->Size).Select(index => {
             var item = container->Items[index];
             return (object)new { slot = $"Equipped {index + 1}", itemId = item.ItemId, quantity = item.Quantity, isHq = (item.Flags & InventoryItem.ItemFlags.HighQuality) != 0 };
@@ -808,6 +851,8 @@ internal static class NativeInventoryCollector {
         var retainerManager = RetainerManager.Instance();
         var active = retainerManager == null ? null : retainerManager->GetActiveRetainer();
         if (active == null || active->RetainerId.ToString() != retainerId) return new([], false, []);
+        // #1781: no item in any page although the game's retainer list counts some: the pages haven't arrived.
+        observed = observed && RetainerEmpties.Counts(retainerId, RetainerPart.Bags, result.Count == 0, active->ItemCount > 0);
         var context = new RetainerContext(retainerId, active->NameString ?? "");
         lock (RetainerListingCacheLock) {
             foreach (var itemId in itemIds) RecentRetainerItems[itemId] = (context, now);
@@ -846,6 +891,7 @@ internal static class NativeInventoryCollector {
                 listing.Slot,
                 "native_loaded_retainer_listing_state"));
         }
+        if (!RetainerEmpties.Counts(retainerId.ToString(), RetainerPart.Listings, result.Count == 0, activeRetainer->MarketItemCount > 0)) return new RetainerListingRead([], false, []);
         return new RetainerListingRead(result.ToArray(), true, [retainerId.ToString()]);
     }
 
@@ -855,7 +901,7 @@ internal static class NativeInventoryCollector {
         var manager = InventoryManager.Instance();
         if (manager == null) return null;
         var container = manager->GetInventoryContainer(InventoryType.Currency);
-        if (!Loaded(container)) return CurrencyObservationPolicy.Rows(false, []);
+        if (!Loaded(container) || !PlayerItemsArrived(manager)) return CurrencyObservationPolicy.Rows(false, []);
         var result = new List<CurrencyRow>();
         for (var index = 0; index < container->Size; index++) {
             var item = container->Items[index];
@@ -892,6 +938,13 @@ internal static class NativeInventoryCollector {
         return result.ToArray();
     }
 
+    private static unsafe bool RetainerBagsCount(string retainerId, bool empty) {
+        var retainers = RetainerManager.Instance();
+        var active = retainers == null ? null : retainers->GetActiveRetainer();
+        return active != null && active->RetainerId.ToString() == retainerId
+            && RetainerEmpties.Counts(retainerId, RetainerPart.Bags, empty, active->ItemCount > 0);
+    }
+
     private static unsafe RetainerInventorySourceRead ReadCoverageSource(InventoryManager* manager, string source, string? retainerId, DateTime observedAtUtc, params InventoryType[] types) {
         var containers = types.Select(type => {
             var container = manager == null ? null : manager->GetInventoryContainer(type);
@@ -901,8 +954,13 @@ internal static class NativeInventoryCollector {
                 var item = container->Items[index];
                 if (item.ItemId > 0 && item.Quantity > 0 && !item.IsSymbolic) used++;
             }
+            // #1781: an empty saddlebag page by the same rule as in ReadAllContainers.
+            if (loaded && used == 0 && Array.IndexOf(CarriedContainers, type) >= 0 && !SaddlebagEmpties.EmptyCounts(PlayerContentId(), type.ToString())) loaded = false;
             return new RetainerInventoryContainerRead(type.ToString(), loaded, used, loaded ? container->Size : 0);
         }).ToArray();
+        if (manager != null && (retainerId is null ? source is not ("chocobo_saddlebag" or "premium_saddlebag") && !PlayerItemsArrived(manager)
+                : !RetainerBagsCount(retainerId, containers.All(entry => entry.UsedSlots == 0))))
+            containers = [.. containers.Select(entry => entry with { Loaded = false, UsedSlots = 0, MaximumSlots = 0 })];
         return new RetainerInventorySourceRead(source, retainerId, observedAtUtc, containers);
     }
 }

@@ -22,6 +22,8 @@ internal static class NativeObservationPackagedTests {
         Check(legacyStore is not null && legacyStore.Count == 0, "older configuration loads with an empty saddlebag store");
         var legacyTimes = (IDictionary?)ownedType.GetProperty("InventoryContainerReadTimes")!.GetValue(legacyOwned);
         Check(legacyTimes is not null && legacyTimes.Count == 0, "older configuration loads with no saddlebag read times");
+        var proven = ownedType.GetProperty("KeptSaddlebagEmptiesProven")!;
+        Check(proven.GetValue(legacyOwned) is false, "older configuration: its empty saddlebag copies are still to be dropped (#1781)");
 
         var configuration = Activator.CreateInstance(configurationType)!;
         var owned = Activator.CreateInstance(ownedType)!;
@@ -49,6 +51,7 @@ internal static class NativeObservationPackagedTests {
         var readAt = observedAt.AddMinutes(30);
         var readTimes = (IDictionary)ownedType.GetProperty("InventoryContainerReadTimes")!.GetValue(owned)!;
         readTimes["SaddleBag1"] = readAt;
+        proven.SetValue(owned, true);
         var checkpoint = configurationType.GetMethod("Checkpoint", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(configuration, null)!;
         readTimes["SaddleBag1"] = readAt.AddMinutes(1);
         configurationType.GetMethod("Save")!.Invoke(checkpoint, [savedViaPlugin]);
@@ -59,6 +62,7 @@ internal static class NativeObservationPackagedTests {
         Check(((IDictionary)reloadedTimes)["SaddleBag1"] is DateTime savedRead
             && (savedRead.Kind == DateTimeKind.Local ? savedRead.ToUniversalTime() : savedRead) == readAt,
             "the read time in the saved checkpoint survives a restart (and a later in-memory change is not in that checkpoint)");
+        Check(proven.GetValue(reloadedOwned) is true, "dropped once: the mark goes through the checkpoint and a restart (#1781)");
         var carriedAt = plugin.GetType("GillionsGameSync.CarriedReadTimePolicy", true)!.GetMethod("CarriedAt", BindingFlags.Static | BindingFlags.NonPublic)!;
         var sent = (IDictionary)carriedAt.Invoke(null, [new[] { "SaddleBag1" }, reloadedStore, reloadedTimes, readAt.AddHours(20)])!;
         Check(sent.Count == 1 && sent["SaddleBag1"] is DateTime sentAt && sentAt.Kind == DateTimeKind.Utc && sentAt == readAt,

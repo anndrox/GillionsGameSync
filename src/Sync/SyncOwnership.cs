@@ -62,6 +62,8 @@ public sealed partial class OwnedCharacterState {
     public Dictionary<string, InventoryContainerObservation> InventoryContainers { get; set; } = new(StringComparer.Ordinal);
     // 0.0.129.5 (relic tracker #1349): when each carried container was last read (UTC); see CarriedReadTimePolicy.
     public Dictionary<string, DateTime> InventoryContainerReadTimes { get; set; } = new(StringComparer.Ordinal);
+    // #1781: the empty copies kept before that fix have been dropped (KeptSaddlebagPolicy).
+    public bool KeptSaddlebagEmptiesProven { get; set; }
 #if GILLIONS_TEST_BUILD
     // Portrait lists never shrink (PP 12-22): the portrait lists Gillions last accepted for this character, by game version.
     // Replaced whole after each accepted send, never changed in place, so a checkpoint may share it.
