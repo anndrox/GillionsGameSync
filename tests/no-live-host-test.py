@@ -32,10 +32,10 @@ ALLOWED = ('git', 'dotnet', 'pwsh')
 SHIMMED = ('ssh', 'scp', 'sftp', 'docker', 'gh', 'curl', 'wget')
 SELF = os.path.abspath(__file__)
 MIN_LIVE = 4
-# Tests outside tests/live whose non-zero exit is expected; neither is run by verify.ps1.
+# Tests outside tests/live whose non-zero exit is expected; it is not run by verify.ps1. (PP 12-26: public-ui-polish-test.py,
+# a one-time presentation audit against 8ebbab69 that no longer held, is retired; it is in Git history before this commit.)
 EXIT_EXCEPTIONS = {
     'render-public-ui.py': 'a rendering tool, not a test: it needs a draw-data folder argument and numpy',
-    'public-ui-polish-test.py': 'a historical presentation diff audit against 8ebbab69 that no longer holds',
 }
 
 # Runs one test file under the audit hook: python -X utf8 -c BOOT <log> <test file>.

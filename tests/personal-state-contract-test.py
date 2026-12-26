@@ -95,11 +95,21 @@ community = model.split("internal string PrepareExport()", 1)[1]
 assert "LocalWorkshopKey" not in community and "workshopScope" not in community
 assert "submarine-personal-v1" in model and "positive-observations-only" in model
 assert "MaximumSnapshotBytes = 4096" in model
+# The verify step that writes each fixture (the submarine file is written beside retained-fixture.json).
+WRITERS = {
+    "personal-state/hunt-bills-v1.json": ("PersonalState", "personal-state/hunt-bills-v1.json"),
+    "submarine-policy/submarine-personal-v1.json": ("Submarine", "submarine-policy/retained-fixture.json"),
+}
 for example, fixture, array in [
     ("hunt-bills-v1.json", "personal-state/hunt-bills-v1.json", "bills"),
     ("submarine-personal-v1.json", "submarine-policy/submarine-personal-v1.json", "slots"),
 ]:
     document = json.loads((root / "docs/examples" / example).read_text())
+    if not (root / "artifacts/verification" / fixture).is_file():  # PP 12-26: a red test names its cause
+        maker = WRITERS[fixture]
+        raise SystemExit("personal-state contract: artifacts/verification/" + fixture + " is missing. scripts/verify.ps1 writes it first "
+                         "with: dotnet run --project tests/GillionsGameSync." + maker[0] + "Tests/GillionsGameSync." + maker[0]
+                         + "Tests.csproj -c Release -- --fixture artifacts/verification/" + maker[1])
     actual = json.loads((root / "artifacts/verification" / fixture).read_text())
     assert set(document) == set(actual), example
     assert set(document[array][0]) == set(actual[array][0]), example

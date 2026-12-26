@@ -139,11 +139,26 @@ contract_mutations = [
 ]
 
 
+def unwrapped(text):
+    """PP 12-26: pwsh's error view wraps a thrown message at the console width (narrower on Linux than in CI) and puts a
+    '     | ' gutter and colour codes on each wrapped line. Join it back to the message itself, so a mutation is judged by
+    what the contract said, never by where pwsh broke the line."""
+    text = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', text)
+    text = re.sub(r'\n\s*\|[ \t]?', ' ', text)
+    return re.sub(r'\s+', ' ', text)
+
+
 def contract(folder):
     result = subprocess.run(['pwsh', '-NoProfile', '-File', str(folder / 'tests' / 'release-b-contract-test.ps1')],
                             capture_output=True, text=True, encoding='utf-8', errors='replace')
     return result.returncode, result.stdout + result.stderr
 
+
+# The unwrapping joins a wrapped message and still keeps a missing one missing.
+wrapped = ('\x1b[31;1mException: x.ps1:176\x1b[0m\nLine |\n 176 | throw\n     | \x1b[31;1mSendRetainerPresenceAsync runs on a worker and must not read\x1b[0m\n'
+           '     | \x1b[31;1mHuntFocusEligible( (capture it on the frame).\x1b[0m\n')
+assert unwrapped('must not read HuntFocusEligible(') in unwrapped(wrapped), 'the unwrapping lost a wrapped message'
+assert unwrapped('must not read AwarenessWorld(') not in unwrapped(wrapped), 'the unwrapping found a message that is not there'
 
 with tempfile.TemporaryDirectory(prefix='gillions-contract-mutation-') as temp:
     base = Path(temp)
@@ -161,7 +176,7 @@ with tempfile.TemporaryDirectory(prefix='gillions-contract-mutation-') as temp:
         (base / at(name)).write_text(original.replace(before, after), encoding='utf-8', newline='')
         code, output = contract(base)
         (base / at(name)).write_text(original, encoding='utf-8', newline='')
-        if code == 0 or expected not in output:
+        if code == 0 or unwrapped(expected) not in unwrapped(output):
             raise SystemExit(f'Release B contract missed the mutation "{label}":\n' + output[-1500:])
         print(f'Mutation caught: {label} -> contract "{expected}"')
 print('Feature isolation mutation check PASS: every breaker and budget mutation in design v2, the D1/D2 wiring, and the 0.0.121 hold, stagger and presence wiring, is caught.')
