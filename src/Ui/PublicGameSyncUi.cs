@@ -36,8 +36,8 @@ internal sealed class PublicGameSyncUi : IDisposable {
         string badge=testing ? " [TESTING]" : "";
         string idSuffix=testing ? "Test" : "";
         huntsId="###GillionsHuntProgress"+idSuffix;
-        main=new("Gillions Game Sync"+badge+"###GillionsGameSync"+idSuffix,drawMain,new(600,460),new(520,340));
-        pairing=new("Welcome to Gillions"+badge+"###GillionsPairing"+idSuffix,drawPairing,new(460,520),new(400,300));
+        main=new("Gillions Game Sync"+badge+"###GillionsGameSync"+idSuffix,drawMain,new(600,460),new(520,340),OpensAt.CenterFirstTime);
+        pairing=new("Welcome to Gillions"+badge+"###GillionsPairing"+idSuffix,drawPairing,new(460,520),new(400,300),OpensAt.CenterFirstTime);
         // Minimum: the title bar and one row (17 px font: 24 + 23 + padding).
         hunts=new("Hunts"+huntsId,drawHunts,new(300,180),new(220,60));
         // Keep the player's chosen width through content changes and reopenings.
@@ -79,16 +79,20 @@ internal sealed class PublicGameSyncUi : IDisposable {
     internal void AddUpdateNotes(Action drawNotes, bool testing) {
         if(notes is not null) return;
         notes=new("What's new in Gillions Game Sync"+(testing ? " [TESTING]" : "")+"###GillionsUpdateNotes"+(testing ? "Test" : ""),
-            drawNotes,new(560,620),new(440,400));
+            drawNotes,new(560,620),new(440,400),OpensAt.CenterEveryTime);
         windows.AddWindow(notes);
     }
     internal void ShowUpdateNotes() { if(notes is not null) notes.IsOpen=true; }
     internal void CloseUpdateNotes() { if(notes is not null) notes.IsOpen=false; }
     public void Dispose()=>windows.RemoveAllWindows();
+    // Where a window opens. LastPlace: where the player left it (Dalamud's own behavior).
+    private enum OpensAt { LastPlace, CenterFirstTime, CenterEveryTime }
     private sealed class Surface : Window {
         private readonly Action draw;
-        internal Surface(string name,Action draw,Vector2 size,Vector2 minimum) : base(name) {
-            this.draw=draw;
+        private readonly OpensAt opensAt;
+        private bool placing, placed;
+        internal Surface(string name,Action draw,Vector2 size,Vector2 minimum,OpensAt opensAt=OpensAt.LastPlace) : base(name) {
+            this.draw=draw; this.opensAt=opensAt;
             // Constraints also repair a previously saved pathological width.
             // Standard scrolling keeps actions reachable in a shortened window;
             // FirstUseEver never fights the player's later size or placement.
@@ -98,6 +102,27 @@ internal sealed class PublicGameSyncUi : IDisposable {
             };
             AllowPinning=false; AllowClickthrough=false;
         }
-        public override void Draw()=>draw();
+        // Dalamud calls OnOpen once per opening, right before PreDraw. ImGuiCond.Appearing would also fire when the game's
+        // interface comes back after a cutscene, and would take a window the player has moved back to the center.
+        public override void OnOpen()=>placing=opensAt!=OpensAt.LastPlace;
+        // The center of the game's main screen, which starts at Pos and not at 0,0 on a second monitor. The pivot centers the
+        // size the window really gets: scaled, and the player's own when one is saved. FirstUseEver leaves a saved place alone.
+        public override void PreDraw() {
+            if(!placing) return;
+            placing=false; placed=opensAt==OpensAt.CenterEveryTime;
+            var screen=ImGui.GetMainViewport();
+            ImGui.SetNextWindowPos(screen.Pos+screen.Size/2,
+                opensAt==OpensAt.CenterEveryTime ? ImGuiCond.Always : ImGuiCond.FirstUseEver,new Vector2(0.5f,0.5f));
+        }
+        public override void Draw() {
+            if(placed) {
+                placed=false;
+                // A window larger than the screen keeps its title bar in view.
+                var place=ImGui.GetWindowPos();
+                var visible=Vector2.Max(place,ImGui.GetMainViewport().Pos);
+                if(visible!=place) ImGui.SetWindowPos(visible);
+            }
+            draw();
+        }
     }
 }

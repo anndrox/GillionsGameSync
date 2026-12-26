@@ -144,8 +144,10 @@ assert without_tab_projection(hunt).replace('NativeCompatibility.SupportsRuntime
 # (Reviewer 1), so it is pinned by its LF-normalized hash instead of the 43a86941 projection; any change needs review.
 # #1666 (owner 12-24, Plugin lane read the difference f9ef3013 to 7f53db57): one more Surface window, the update
 # window, added once by AddUpdateNotes with ShowUpdateNotes and CloseUpdateNotes; Dispose removes it with the others.
+# #1666, after 0.0.129.8 (7f53db57 to 62693929): the update window opens in the center of the game screen every time, the main
+# and the welcome window only without a saved place; the Hunt overlay is unchanged (tests/GillionsGameSync.WindowPlacementTests).
 windows=(r/'src/Ui/PublicGameSyncUi.cs').read_bytes().replace(b'\r\n',b'\n')
-assert sha256(windows).hexdigest()=='7f53db574a131b3aa581c3984a0a847a2ff172e5a85fb155a8ac4231df4a663b', \
+assert sha256(windows).hexdigest()=='62693929fc33afd090263ae36ea1222df1407d4a2644d6fe4613272bb7cd1233', \
     'PublicGameSyncUi.cs changed; review the window file and update its pin.'
 ui=(r/'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 # "Window placement and resizing follow Dalamud... shorter windows scroll" is removed by design v9.1 section 3.3.

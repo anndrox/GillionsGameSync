@@ -94,7 +94,7 @@ internal static class ItemOrderLocal {
 }
 
 // The exact runtimes of the GC missions read (see GcMissionsCompatibility): the item order layout above was checked
-// against ClientStructs 7.58.1.9524 and 7.58.1.9564. Not a NativeFamily: NativeCompatibility.cs is a core file of every
+// against ClientStructs 7.58.1.9524, 7.58.1.9564 and 7.58.1.9653. Not a NativeFamily: NativeCompatibility.cs is a core file of every
 // fingerprint set the Site admits.
 internal static class ItemOrderCompatibility {
     internal static bool SupportsRuntime(string? game) => GcMissionsCompatibility.SupportsRuntime(game);

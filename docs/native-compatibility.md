@@ -24,6 +24,36 @@ Dalamud shipping ClientStructs rebuilt for each patch.
 The table is native safety only. Player consent, Site authority, Site source
 admission and capability negotiation stay where they were and are still required.
 
+## Dalamud 15.0.5.0 on 2026.11.25 qualification
+
+The [Dalamud 15.0.5.0 promotion](https://github.com/goatcorp/dalamud-distrib/commit/ab5a79e4759de309924415f2c11ebb7a3f870793)
+landed at 2026-12-25 14:11:36 UTC with no game patch. Its root archive hashes to
+`180F92091CE4860DB43F8033E3A33C614D6BF57BD1CB6A9F8D1DE1B5EE6A114B` (SHA-256), the same bytes as Dalamud's own release download.
+The runtime is `2026.11.25.0000.0000` (unchanged; ClientStructs `ida/data.yml`),
+Dalamud `15.0.5.0+c8eef8d3a1ce7a854cec9182040ca6125fdbc69f` (API 15),
+ClientStructs `7.58.1.9653+1f97c64bc2a89ffae4b64cb3eb19551c1b2a708e`,
+Lumina `7.7.0` and Lumina.Excel `7.5.1`. Until this entry, players on it saw every family as
+"Game version not supported yet", because the tuple is matched exactly.
+
+- **Layout report:** `--native-layout-report` on that archive gives the same fingerprint as December for all
+  eight families, and the full 404-line report equals the one of 15.0.4.3 apart from its version header.
+- **[ClientStructs comparison](https://github.com/aers/FFXIVClientStructs/compare/8de5337fa4288a68ff049247619d52a4c92fbaaa...1f97c64bc2a89ffae4b64cb3eb19551c1b2a708e)**
+  (89 commits, 51 files). Of the sources the plugin reads, two changed:
+  - `InventoryContainer`: two added `/// <remarks>` comments. No member or offset changed.
+  - `CharacterBase`: added and renamed animation fields and methods. The object and model type checks that Appearance
+    calls are unchanged.
+  - The std containers free memory through their own memory space. The plugin never frees or changes a game container.
+  - The rest covers graphics, layout, sound and file handles, new addons, ida data and CI files.
+- **[Dalamud comparison](https://github.com/goatcorp/Dalamud/compare/ccac3bfac84ca2538148ede23ff390c1bf1197e9...c8eef8d3a1ce7a854cec9182040ca6125fdbc69f)**
+  (98 commits): the new native overlay service, plugin installer changelogs, settings fixes, the version and the
+  submodules. The FATE and appearance wrappers are unchanged. The addon and agent lifecycle services only allocate their
+  tables zeroed.
+
+`LateDecemberDalamudUpdate` is listed for exactly the December families (Hunt, FATE, Travel, Submarine,
+Appearance, Desynthesis and Beastmaster); Dashboard stays September-only. `GcMissionsCompatibility`, which the housing
+storage and item order reads share, admits the three December tuples and no mix of them. CI pins this archive and
+rechecks the 15.0.4.2 and 15.0.4.3 release archives, since both stay listed. Physical acceptance on 15.0.5.0 is pending.
+
 ## Dalamud 15.0.4.3 on 2026.11.25 qualification
 
 The [Dalamud 15.0.4.3 promotion](https://github.com/goatcorp/dalamud-distrib/commit/def51a4c46309bc091803ca4b83df5154387699c)

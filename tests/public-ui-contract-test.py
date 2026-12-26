@@ -17,13 +17,21 @@ assert 'AlwaysAutoResize' not in windows
 assert 'drawHunts,new(300,180),new(220,60)' in windows
 assert 'drawMain,new(600,460),new(520,340)' in windows
 assert 'drawSettings' not in windows
-assert 'drawPairing,new(460,520),new(400,300)' in windows
+assert 'drawPairing,new(460,520),new(400,300),OpensAt.CenterFirstTime);' in windows
 assert 'MinimumSize=minimum' in windows and 'Size=size;' in windows
 assert 'Reconnect requests new authorization; saved history is not erased.' in ui
 assert 'NoSavedSettings' not in windows and 'NoResize' not in windows and 'NoScrollbar' not in windows
 assert 'hunts.Flags = locked() ? hunts.Flags | ImGuiWindowFlags.NoMove' in windows
 assert 'huntWindow.Observe(requestedOpen,hunts.IsOpen' in windows
-assert not re.search(r'SetNextWindowPos|SetWindowFocus|SetNextWindowFocus|SetKeyboardFocus',windows+ui)
+assert not re.search(r'SetWindowFocus|SetNextWindowFocus|SetKeyboardFocus',windows+ui)
+# #1666: a place is set only as a window opens: the update window every time, the main and the welcome window
+# without a saved place.
+assert 'SetNextWindowPos' not in ui and 'SetWindowPos' not in ui
+assert windows.count('SetNextWindowPos')==1 and windows.count('SetWindowPos')==1
+opening=windows.replace('\r\n','\n').split('public override void PreDraw() {\n',1)[1]
+assert opening.lstrip().startswith('if(!placing) return;\n            placing=false;')
+assert 'opensAt==OpensAt.CenterEveryTime ? ImGuiCond.Always : ImGuiCond.FirstUseEver,new Vector2(0.5f,0.5f)' in opening
+assert windows.count(',OpensAt.CenterFirstTime);')==2 and windows.count(',OpensAt.CenterEveryTime);')==1
 assert not re.search(r'MapLink|OpenMap|SyncAsync|GetExcelSheet|PlayerState|ContentId|ReadLocal|Request\(',draw)
 # 0.0.127 (design v9.1 section 7), the new boundary, recorded deliberately: an overlay row click opens the map, but only
 # through QueueUiAction (ClickHuntRow, defined before the overlay draw), never from the draw itself.
