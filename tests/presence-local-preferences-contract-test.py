@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 
 r = Path(__file__).resolve().parents[1]
-plugin = '\n'.join((r / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in ['Plugin.cs', 'PluginPermissions.cs'])
+plugin = '\n'.join(next((r / 'src').rglob(name), r / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in ['Plugin.cs', 'PluginPermissions.cs'])
 local = plugin.split('private PresenceLocalPreferences? LocalPreferences() {', 1)[1].split('#else', 1)[0]
 # Only Gillions permission origins receive them, on the one presence factory.
 assert 'SitePermissionOrigin ? LocalPreferences() : null,' in plugin

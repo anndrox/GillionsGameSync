@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parents[1]
 base = '8ebbab6988751abe17420705f8186d9ba88a9811'
 def previous(path):
     return subprocess.check_output(['git', 'show', f'{base}:{path}'], cwd=root).decode()
-ui = (root / 'PluginPublicUi.cs').read_text(encoding='utf-8')
+ui = (root / 'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 old = previous('PluginPublicUi.cs')
 assert ui.split('private void DrawBranding', 1)[0] == old.split('private void DrawBranding', 1)[0]
 assert ui.split('private void DrawHuntProgress()', 1)[1] == old.split('private void DrawHuntProgress()', 1)[1]
@@ -23,7 +23,7 @@ for marker in ['QueueUiAction', 'RequestConfigurationSave', 'SyncAsync()',
 for path in ['PublicGameSyncUi.cs', 'PublicExperience.cs',
              'Plugin.cs', 'PluginPermissions.cs', 'HuntFocus.cs', 'HuntMapRequests.cs',
              'GillionsGameSync.csproj']:
-    assert (root / path).read_text(encoding='utf-8') == previous(path), path
+    assert next((root / 'src').rglob(path), root / path).read_text(encoding='utf-8') == previous(path), path
 assert 'DrawPairingBranding()' in ui and 'DrawBranding(32)' in ui and 'DrawBranding(20)' in ui
 assert 'Connected to Gillions' in ui and 'DrawFeatureHealth(h,sharedUnavailable)' in ui
 assert 'band.Y,band.Y' in ui and 'GillionsGameSync.Branding.png' in ui

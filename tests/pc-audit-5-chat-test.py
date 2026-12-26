@@ -24,7 +24,7 @@ def check(files):
 
 
 def main():
-    files = {'Plugin.cs': (ROOT / 'Plugin.cs').read_text(encoding='utf-8').replace('\r\n', '\n')}
+    files = {'Plugin.cs': (ROOT / 'src/Core/Plugin.cs').read_text(encoding='utf-8').replace('\r\n', '\n')}
     failed = check(files)
     if failed:
         raise SystemExit('PC audit 5 chat FAILED: ' + '; '.join(failed))

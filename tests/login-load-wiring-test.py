@@ -136,7 +136,7 @@ def check(files):
                 continue
             rest = rest.replace(region, '', 1)
         stray += [name for word in MEASURE if word in rest]
-    for path in sorted(ROOT.glob('*.cs')):
+    for path in sorted((ROOT / 'src').rglob('*.cs')):
         if path.name not in files and any(word in path.read_text(encoding='utf-8') for word in MEASURE):
             stray.append(path.name)
     need(not stray, f'M1 only the measure\'s own places name it (stray: {sorted(set(stray))})')
@@ -182,7 +182,7 @@ def check(files):
 
 
 def main():
-    files = {name: (ROOT / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in NAMES + (MODEL,)}
+    files = {name: next((ROOT / 'src').rglob(name), ROOT / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in NAMES + (MODEL,)}
     failed = check(files)
     if failed:
         raise SystemExit('Login load wiring FAILED: ' + '; '.join(failed))

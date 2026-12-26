@@ -21,8 +21,8 @@ def method(source, anchor):
     return source[start:end] + '\n'
 
 
-plugin = (root / 'Plugin.cs').read_text(encoding='utf-8')
-reliability = (root / 'PluginSyncReliability.cs').read_text(encoding='utf-8')
+plugin = (root / 'src/Core/Plugin.cs').read_text(encoding='utf-8')
+reliability = (root / 'src/Sync/PluginSyncReliability.cs').read_text(encoding='utf-8')
 methods = [method(plugin, anchor) for anchor in [
     '    private async Task PollItemLinkRequestsAsync() {',
     '    private void BackoffItemLinkPoll(TimeSpan delay) {',
@@ -38,7 +38,7 @@ using System.Text.Json; using System.Threading; using System.Threading.Tasks;
 namespace GillionsGameSync;
 public sealed partial class Plugin {
 ''' + ''.join(methods) + '}\n', encoding='utf-8')
-links = (root / 'ItemLinkRequests.cs').read_text(encoding='utf-8')
+links = (root / 'src/Items/ItemLinkRequests.cs').read_text(encoding='utf-8')
 (generated / 'ItemLinkTypes.cs').write_text(
     'using System; using System.Text.Json.Serialization;\nnamespace GillionsGameSync;\n'
     + links[links.index('internal sealed record ItemLinkPollResponse('):links.index('internal static class ItemLinkPollPolicy')],

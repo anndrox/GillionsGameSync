@@ -11,25 +11,25 @@
     <DefineConstants>$(DefineConstants);GILLIONS_PERSONAL_STATE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\HuntBills.cs" Link="HuntBills.cs" />
-    <Compile Include="..\..\HuntBillItemCoverage.cs" Link="HuntBillItemCoverage.cs" />
-    <Compile Include="..\..\PersonalObservationPolicy.cs" Link="PersonalObservationPolicy.cs" />
-    <Compile Include="..\..\NativeCompatibility.cs" Link="NativeCompatibility.cs" />
-    <Compile Include="..\..\PersonalSync.cs" Link="PersonalSync.cs" />
+    <Compile Include="../../src/Hunts/HuntBills.cs" Link="HuntBills.cs" />
+    <Compile Include="../../src/Hunts/HuntBillItemCoverage.cs" Link="HuntBillItemCoverage.cs" />
+    <Compile Include="../../src/Sync/PersonalObservationPolicy.cs" Link="PersonalObservationPolicy.cs" />
+    <Compile Include="../../src/Native/NativeCompatibility.cs" Link="NativeCompatibility.cs" />
+    <Compile Include="../../src/Sync/PersonalSync.cs" Link="PersonalSync.cs" />
     <Reference Include="Lumina" HintPath="$(DalamudLibPath)/Lumina.dll" />
     <Reference Include="Lumina.Excel" HintPath="$(DalamudLibPath)/Lumina.Excel.dll" />
     <Reference Include="FFXIVClientStructs" HintPath="$(DalamudLibPath)/FFXIVClientStructs.dll" />
     <Reference Include="Iced" HintPath="$(DalamudLibPath)/Iced.dll" />
   </ItemGroup>
-  <ItemGroup><Compile Include="../../NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
-  <ItemGroup><Compile Include="../../HuntMonsterName.cs" Link="HuntMonsterName.cs" /></ItemGroup>
-  <ItemGroup><Compile Include="../../HuntSplitUpload.cs" Link="HuntSplitUpload.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Native/NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Hunts/HuntMonsterName.cs" Link="HuntMonsterName.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Hunts/HuntSplitUpload.cs" Link="HuntSplitUpload.cs" /></ItemGroup>
   <!-- 0.0.129.6: the real ClockSkew for the Hunt clock hold (HuntClockHoldTests) and its dependencies. -->
   <ItemGroup>
-    <Compile Include="../../SyncReliability.cs" Link="SyncReliability.cs" />
-    <Compile Include="../../SyncJournal.cs" Link="SyncJournal.cs" />
-    <Compile Include="../../SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
-    <Compile Include="../../FeatureIsolation.cs" Link="FeatureIsolation.cs" />
-    <Compile Include="../../HuntSyncOutbox.cs" Link="HuntSyncOutbox.cs" />
+    <Compile Include="../../src/Sync/SyncReliability.cs" Link="SyncReliability.cs" />
+    <Compile Include="../../src/Sync/SyncJournal.cs" Link="SyncJournal.cs" />
+    <Compile Include="../../src/Sync/SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
+    <Compile Include="../../src/Core/FeatureIsolation.cs" Link="FeatureIsolation.cs" />
+    <Compile Include="../../src/Hunts/HuntSyncOutbox.cs" Link="HuntSyncOutbox.cs" />
   </ItemGroup>
 </Project>

@@ -200,7 +200,7 @@ def check(files):
 
 
 def main():
-    files = {name: (ROOT / name).read_text(encoding='utf-8') for name in NAMES}
+    files = {name: next((ROOT / 'src').rglob(name), ROOT / name).read_text(encoding='utf-8') for name in NAMES}
     files = {name: (text if name.startswith('data/') or name.endswith('.txt') else text.replace('\r\n', '\n')) for name, text in files.items()}
     failed = check(files)
     if failed:

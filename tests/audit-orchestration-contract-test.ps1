@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$plugin = Get-Content -LiteralPath (Join-Path $root 'Plugin.cs') -Raw
+$plugin = Get-Content -LiteralPath (Join-Path $root 'src/Core/Plugin.cs') -Raw
 $runtime = $plugin.Substring(0, $plugin.IndexOf('[Newtonsoft.Json.JsonConverter'))
-$collector = Get-Content -LiteralPath (Join-Path $root 'DirectGameSnapshotCollector.cs') -Raw
-$retainers = Get-Content -LiteralPath (Join-Path $root 'RetainerVentureSnapshots.cs') -Raw
+$collector = Get-Content -LiteralPath (Join-Path $root 'src/Sync/DirectGameSnapshotCollector.cs') -Raw
+$retainers = Get-Content -LiteralPath (Join-Path $root 'src/Retainers/RetainerVentureSnapshots.cs') -Raw
 function Require([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 Require (-not [regex]::IsMatch($runtime, 'configuration\.(PendingGilLedgerEvents|PendingRetainerSales|PendingRetainerGilReceipts|PendingRetainerGilDeposits|RetainerVentureStates|RetainerGilBalances|LastPayloadHashes|LastInventoryComponentHashes)\b')) 'Runtime must never project or retire the inert legacy queues/maps.'
 Require (-not $runtime.Contains('configuration.ServerUrl.TrimEnd')) 'Requests must use the captured bound origin, never the editable next-pair address.'

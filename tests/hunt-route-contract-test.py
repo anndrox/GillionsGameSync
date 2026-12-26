@@ -8,7 +8,7 @@ root = Path(__file__).resolve().parents[1]
 
 
 def read(name):
-    return (root / name).read_text(encoding='utf-8').replace('\r\n', '\n')
+    return next((root / 'src').rglob(name), root / name).read_text(encoding='utf-8').replace('\r\n', '\n')
 
 
 def between(text, start, end):

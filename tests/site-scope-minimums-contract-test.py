@@ -8,13 +8,13 @@ assert sorted(table) == ['gameVersion', 'schemaVersion', 'scopes'] and table['sc
 game = table['gameVersion']
 assert re.fullmatch(r'\d{4}\.\d{2}\.\d{2}\.\d{4}\.\d{4}', game)
 
-authority = (r / 'PermissionAuthority.cs').read_text(encoding='utf-8')
+authority = (r / 'src/Account/PermissionAuthority.cs').read_text(encoding='utf-8')
 keys = re.findall(r'"(\w+)"', authority.split('internal static readonly string[] Keys = [', 1)[1].split('];', 1)[0])
 # Desynthesis and map flags start in Testing and have no deployed scope minimum in this historical table yet.
 assert len(keys) == 10 and sorted(table['scopes']) == sorted(set(keys) - {'desynthesisResults', 'mapFlags'} | {'fate'}), sorted(table['scopes'])
 
 # Which native families qualify this game build (NativeCompatibility.cs is the authority).
-native = (r / 'NativeCompatibility.cs').read_text(encoding='utf-8')
+native = (r / 'src/Native/NativeCompatibility.cs').read_text(encoding='utf-8')
 builds = dict(re.findall(r'NativeBuild (\w+) = new\("([\d.]+)"', native))
 qualified = set()
 for families, names in re.findall(r'((?:NativeFamily\.\w+(?: or )?)+) => \[([\w, ]*)\]', native):

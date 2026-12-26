@@ -4,9 +4,9 @@ import json
 import re
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "DashboardLocalView.cs").read_text(encoding="utf-8")
-model = (root / "DashboardFacts.cs").read_text(encoding="utf-8")
-plugin = (root / "Plugin.cs").read_text(encoding="utf-8")
+source = (root / "src/Ui/DashboardLocalView.cs").read_text(encoding="utf-8")
+model = (root / "src/Ui/DashboardFacts.cs").read_text(encoding="utf-8")
+plugin = (root / "src/Core/Plugin.cs").read_text(encoding="utf-8")
 assert source.startswith("#if GILLIONS_TEST_BUILD")
 assert "framework.Update" not in source
 assert not re.search(r"HttpClient|SendAsync|RequestResetTimestamps\(|RequestFavorData\(|RequestData\(|HookFrom|FireCallback|ReceiveEvent|ObjectTable|GetIpcSubscriber|QueueRoulette\(|QueueDuties\(|OpenRouletteDuty\(|\.Refresh\(", source)

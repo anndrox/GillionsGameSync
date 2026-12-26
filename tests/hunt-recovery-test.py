@@ -22,7 +22,7 @@ def method(source, anchor):
     return source[start:end] + '\n'
 
 
-source = (root / 'Plugin.cs').read_text(encoding='utf-8')
+source = (root / 'src/Core/Plugin.cs').read_text(encoding='utf-8')
 methods = [method(source, anchor) for anchor in [
     '    private async Task SendRetainerPresenceAsync(',
     '    private void ClearRetainerServerAcceptance()',
@@ -41,7 +41,7 @@ start = source.index('    private bool PersonalEnabled(')
 end = source.index('    private void SetPersonalSync(', start)
 methods.append(source[start:end])
 # Hunt sync hotfix: the real hunt retry schedule, not a stub.
-reliability = (root / 'PluginSyncReliability.cs').read_text(encoding='utf-8')
+reliability = (root / 'src/Sync/PluginSyncReliability.cs').read_text(encoding='utf-8')
 # 0.0.126.1 A (PP 12-07): the journal's queued-line gate, an expression-bodied property.
 start = reliability.index('    private bool HuntJournalEnabled => ')
 methods.append(reliability[start:reliability.index(';\n', start) + 2])
@@ -61,11 +61,11 @@ namespace GillionsGameSync;
 public sealed partial class Plugin {
 ''' + '\n'.join(methods) + '\n}\n', encoding='utf-8')
 
-source = (root / 'SyncOwnership.cs').read_text(encoding='utf-8')
+source = (root / 'src/Sync/SyncOwnership.cs').read_text(encoding='utf-8')
 (generated / 'Lifetime.cs').write_text(
     source[:source.index('public sealed partial class OwnedCharacterState')]
     + source[source.index('public enum SyncRequestMode'):], encoding='utf-8')
-source = (root / 'SyncTransportPolicy.cs').read_text(encoding='utf-8')
+source = (root / 'src/Sync/SyncTransportPolicy.cs').read_text(encoding='utf-8')
 (generated / 'ResponseReader.cs').write_text('''using System; using System.Collections.Generic; using System.IO; using System.Net.Http; using System.Text;
 using System.Text.Json; using System.Text.RegularExpressions; using System.Threading; using System.Threading.Tasks;
 namespace GillionsGameSync;
@@ -75,7 +75,7 @@ public static class SyncResponsePolicy {
 ''' + source[source.index('    public static Task<string> ReadAsync('):source.index('    public static bool IsSnapshotReceipt(')]
     + source[source.index('    public static async Task EnsureSuccessfulAsync('):source.index('    private static bool PositiveId(')] + '}\n'
     + source[source.index('public static class SiteRefusalPolicy'):source.index('public static class SyncErrorPolicy')], encoding='utf-8')
-source = (root / 'RetainerPresence.cs').read_text(encoding='utf-8')
+source = (root / 'src/Retainers/RetainerPresence.cs').read_text(encoding='utf-8')
 (generated / 'PresenceResponse.cs').write_text(
     'using System; using System.Text.Json;\nnamespace GillionsGameSync;\n'
     + source[source.index('public static class RetainerPresenceResponsePolicy'):], encoding='utf-8')

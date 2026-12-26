@@ -37,7 +37,7 @@ def block(source, start_text, end_text):
     return source[start:end]
 
 
-plugin = (root / 'Plugin.cs').read_text(encoding='utf-8').replace('\r\n', '\n')
+plugin = (root / 'src/Core/Plugin.cs').read_text(encoding='utf-8').replace('\r\n', '\n')
 pair = method(plugin, '    private async Task PairAsync() {')
 helpers = [line(plugin, 'private static bool IsAccountAccessBlocked(string code) =>'),
            line(plugin, 'private static string OperationFailureMessage(Exception error) =>')]
@@ -55,10 +55,10 @@ public sealed partial class Plugin {
     + '    // The block-clearing branch of an accepted sync.\n    internal void Accepted(int submitted) {\n' + accepted + '    }\n}\n', encoding='utf-8')
 
 # Testing 0.0.129.8's window model asks SyncNowQueue whether Sync now can be pressed: the real line, when it does.
-model = (root / 'PluginWindowModel.cs').read_text(encoding='utf-8')
+model = (root / 'src/Ui/PluginWindowModel.cs').read_text(encoding='utf-8')
 queue = generated / 'SyncNowQueue.cs'
 if 'SyncNowQueue.CanPress(' in model:
-    sends = (root / 'EventSends.cs').read_text(encoding='utf-8').replace('\r\n', '\n')
+    sends = (root / 'src/Sync/EventSends.cs').read_text(encoding='utf-8').replace('\r\n', '\n')
     queue.write_text('namespace GillionsGameSync;\ninternal static class SyncNowQueue {\n'
                      + line(sends, 'internal static bool CanPress(bool paired, bool loggedIn, bool queued) =>') + '}\n', encoding='utf-8')
 elif queue.exists():

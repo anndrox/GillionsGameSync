@@ -109,9 +109,9 @@ def check(files):
 
 
 def main():
-    files = {name: (ROOT / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in NAMES}
+    files = {name: next((ROOT / 'src').rglob(name), ROOT / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in NAMES}
     files['others'] = '\n'.join(path.read_text(encoding='utf-8').replace('\r\n', '\n')
-                                 for path in sorted(ROOT.glob('*.cs')) if path.name not in NAMES)
+                                 for path in sorted((ROOT / 'src').rglob('*.cs')) if path.name not in NAMES)
     failed = check(files)
     if failed:
         raise SystemExit('Portrait never-shrink wiring FAILED: ' + '; '.join(failed))

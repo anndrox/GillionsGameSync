@@ -12,6 +12,7 @@ its own form. WAIVED lines are left out with the reason: those starting with a p
 one commit added to that file; RENAMED maps a release path to where this source keeps it.
 """
 import json
+import pathlib
 import subprocess
 import sys
 
@@ -31,8 +32,17 @@ WAIVED = {
 RENAMED = {'tests/hunt-sighting-mutation-test.py': 'tests/hunt-cheapest-first-mutation-test.py'}
 
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
 def git(*args):
     return subprocess.run(['git', *args], capture_output=True, check=True).stdout.decode('utf-8')
+
+
+def place(path):
+    """Where this source keeps a release file. A release from before the move to src/ has its sources at the top."""
+    found = [] if '/' in path else sorted((ROOT / 'src').glob('*/' + path))
+    return found[0].relative_to(ROOT).as_posix() if len(found) == 1 else path
 
 
 def main():
@@ -40,11 +50,14 @@ def main():
         raise SystemExit('usage: make-stable-carry.py <tag> <base> <release head> <output>')
     tag, base, head, output = sys.argv[1:]
     files, waived = {}, {}
-    for path in git('diff', '--name-only', base, head).split():
+    for row in git('diff', '--name-status', '-M', base, head).splitlines():
+        # A file that moved but kept its name is compared with its old place, so only its new lines count as added.
+        was, path = row.split('\t')[1], row.split('\t')[-1]
+        was = was if was.rsplit('/', 1)[-1] == path.rsplit('/', 1)[-1] else path
         if path in RELEASE_FILES or path.startswith(RELEASE_PREFIXES):
             continue
         added = []
-        for line in git('diff', '-U0', base, head, '--', path).splitlines():
+        for line in git('diff', '-U0', '-M', base, head, '--', was, path).splitlines():
             if line.startswith('+') and not line.startswith('+++'):
                 text = line[1:]
                 if text.strip() and text not in added:
@@ -63,7 +76,7 @@ def main():
             waived[path] = {'reason': reason, 'lines': len(skip)}
             added = [t for t in added if t not in skip]
         if added:
-            files[RENAMED.get(path, path)] = added
+            files[place(RENAMED.get(path, path))] = added
     document = {
         'release': tag, 'base': git('rev-parse', base).strip(), 'releaseHead': git('rev-parse', head).strip(),
         'meaning': 'Every line this Stable added outside its release files. tests/stable-carry-test.py fails a source that lacks one.',

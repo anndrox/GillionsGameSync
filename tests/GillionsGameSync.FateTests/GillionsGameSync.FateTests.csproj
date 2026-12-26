@@ -8,16 +8,16 @@
     <DefineConstants>$(DefineConstants);GILLIONS_FATE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../FateObservations.cs" Link="FateObservations.cs" />
-    <Compile Include="../../NativeCompatibility.cs" Link="NativeCompatibility.cs" />
-    <Compile Include="../../FateTransport.cs" Link="FateTransport.cs" />
-    <Compile Include="../../FateDiscovery.cs" Link="FateDiscovery.cs" />
-    <Compile Include="../../FateIdleDiscovery.cs" Link="FateIdleDiscovery.cs" />
-    <Compile Include="../../FateSenderState.cs" Link="FateSenderState.cs" />
-    <Compile Include="../../SyncReliability.cs" Link="SyncReliability.cs" />
-    <Compile Include="../../SyncJournal.cs" Link="SyncJournal.cs" />
-    <Compile Include="../../FeatureIsolation.cs" Link="FeatureIsolation.cs" />
-    <Compile Include="../../SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
+    <Compile Include="../../src/Fates/FateObservations.cs" Link="FateObservations.cs" />
+    <Compile Include="../../src/Native/NativeCompatibility.cs" Link="NativeCompatibility.cs" />
+    <Compile Include="../../src/Fates/FateTransport.cs" Link="FateTransport.cs" />
+    <Compile Include="../../src/Fates/FateDiscovery.cs" Link="FateDiscovery.cs" />
+    <Compile Include="../../src/Fates/FateIdleDiscovery.cs" Link="FateIdleDiscovery.cs" />
+    <Compile Include="../../src/Fates/FateSenderState.cs" Link="FateSenderState.cs" />
+    <Compile Include="../../src/Sync/SyncReliability.cs" Link="SyncReliability.cs" />
+    <Compile Include="../../src/Sync/SyncJournal.cs" Link="SyncJournal.cs" />
+    <Compile Include="../../src/Core/FeatureIsolation.cs" Link="FeatureIsolation.cs" />
+    <Compile Include="../../src/Sync/SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
   </ItemGroup>
-  <ItemGroup><Compile Include="../../NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Native/NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
 </Project>

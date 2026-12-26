@@ -1,8 +1,8 @@
 $ErrorActionPreference = "Stop"
 
 $pluginRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
-$pluginSource = Get-Content -LiteralPath (Join-Path $pluginRoot "Plugin.cs") -Raw
-$collectorSource = Get-Content -LiteralPath (Join-Path $pluginRoot "DirectGameSnapshotCollector.cs") -Raw
+$pluginSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Core/Plugin.cs") -Raw
+$collectorSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Sync/DirectGameSnapshotCollector.cs") -Raw
 
 function Assert-Contains([string]$Text, [string]$Needle, [string]$Message) {
   if ($Text.IndexOf($Needle, [StringComparison]::Ordinal) -lt 0) { throw $Message }
@@ -66,7 +66,7 @@ Assert-NotContains $presenceBody "nextAutomaticSyncUtc" "Presence must not reset
 Assert-NotContains $presenceBody "RequestConfigurationSave" "Unchanged presence acceptance must not save configuration."
 Assert-Contains $pluginSource "nextRetainerUploadUtc" "Retainer uploads must have an independent due deadline."
 
-$publicUi = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginPublicUi.cs") -Raw
+$publicUi = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Ui/PluginPublicUi.cs") -Raw
 Assert-Contains $publicUi "Copy support summary" "Public support must use the safe summary, not raw recorded logs."
 Assert-NotContains $publicUi "Copy diagnostic report" "Normal UI must not export raw gameplay diagnostics."
 Assert-Contains $pluginSource "if (!IsDiagnosticRecording) return;" "Public diagnostics must remain idle by default."

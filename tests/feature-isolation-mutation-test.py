@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
 project = 'GillionsGameSync.FeatureIsolationTests'
 sources = ['FeatureIsolation.cs', 'BackgroundObservation.cs', 'PreJit.cs', 'SyncReliability.cs', 'SyncJournal.cs',
            'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs']
@@ -81,17 +82,18 @@ with tempfile.TemporaryDirectory(prefix='gillions-isolation-mutation-') as temp:
     tests = base / 'tests' / project
     shutil.copytree(root / 'tests' / project, tests, ignore=shutil.ignore_patterns('bin', 'obj'))
     for name in sources:
-        shutil.copy2(root / name, base / name)
+        (base / at(name)).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / at(name), base / at(name))
     code, failed, summary = run(tests)
     if code != 0 or failed:
         raise SystemExit(f'Unmutated copy failed ({summary}; {failed}); the mutation check cannot judge.')
     for label, name, before, after, expected in mutations:
-        original = (root / name).read_text(encoding='utf-8')
+        original = (root / at(name)).read_text(encoding='utf-8')
         if original.count(before) != 1:
             raise SystemExit(f'Mutation anchor missing for "{label}" in {name}.')
-        (base / name).write_text(original.replace(before, after), encoding='utf-8', newline='')
+        (base / at(name)).write_text(original.replace(before, after), encoding='utf-8', newline='')
         code, failed, summary = run(tests)
-        (base / name).write_text(original, encoding='utf-8', newline='')
+        (base / at(name)).write_text(original, encoding='utf-8', newline='')
         caught = [case for case in expected if case in failed]
         if code == 0 or not caught:
             raise SystemExit(f'Feature isolation suite missed the mutation "{label}" ({summary}; failed: {failed}).')
@@ -147,19 +149,18 @@ with tempfile.TemporaryDirectory(prefix='gillions-contract-mutation-') as temp:
     base = Path(temp)
     (base / 'tests').mkdir()
     shutil.copy2(root / 'tests' / 'release-b-contract-test.ps1', base / 'tests' / 'release-b-contract-test.ps1')
-    for source in root.glob('*.cs'):
-        shutil.copy2(source, base / source.name)
+    shutil.copytree(root / 'src', base / 'src')
     shutil.copytree(root / 'docs', base / 'docs')
     code, output = contract(base)
     if code != 0 or 'Release B contract test passed.' not in output:
         raise SystemExit('Unmutated contract copy failed; the mutation check cannot judge:\n' + output[-2000:])
     for label, name, before, after, expected in contract_mutations:
-        original = (root / name).read_text(encoding='utf-8')
+        original = (root / at(name)).read_text(encoding='utf-8')
         if original.count(before) != 1:
             raise SystemExit(f'Mutation anchor missing for "{label}" in {name}.')
-        (base / name).write_text(original.replace(before, after), encoding='utf-8', newline='')
+        (base / at(name)).write_text(original.replace(before, after), encoding='utf-8', newline='')
         code, output = contract(base)
-        (base / name).write_text(original, encoding='utf-8', newline='')
+        (base / at(name)).write_text(original, encoding='utf-8', newline='')
         if code == 0 or expected not in output:
             raise SystemExit(f'Release B contract missed the mutation "{label}":\n' + output[-1500:])
         print(f'Mutation caught: {label} -> contract "{expected}"')

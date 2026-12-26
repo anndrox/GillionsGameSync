@@ -1,8 +1,8 @@
 """Testing map actions are bounded presentation, not gameplay automation."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-p=(root/'Plugin.cs').read_text(encoding='utf-8')
-m=(root/'HuntMapRequests.cs').read_text(encoding='utf-8')
+p=(root/'src/Core/Plugin.cs').read_text(encoding='utf-8')
+m=(root/'src/Hunts/HuntMapRequests.cs').read_text(encoding='utf-8')
 assert m.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_HUNT_MAP_TESTS')
 assert 'public bool AutomaticallyShowHuntMap { get; set; }' in p
 loop=p.split('private void PollWebsiteRequests(DateTime now)',1)[1].split('private bool HuntMapPermitted',1)[0]
@@ -39,7 +39,7 @@ assert 'RequestConfigurationSave' not in hunt and 'claimToken' not in hunt.split
 assert 'Revision is opaque' in m and 'new authorized request ID' in m
 print('Hunt map Testing/source/consent/transport/lifecycle/API boundaries PASS')
 
-focus=(root/'HuntFocus.cs').read_text(encoding='utf-8')
+focus=(root/'src/Hunts/HuntFocus.cs').read_text(encoding='utf-8')
 assert focus.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_HUNT_MAP_TESTS')
 assert 'time - now > TimeSpan.FromSeconds(30)' in focus and 'expiresAtUtc > now' in focus
 assert 'separatelyPermitted && Supported' in focus and 'HuntMapPolicy.Exact(focus' in focus
@@ -54,15 +54,15 @@ assert 'if (presenceInFlight || personalInFlight || huntInFlight || now < nextHu
 tick=p.split('private void TickHuntFocus',1)[1].split('private void ClearTravelPending',1)[0]
 assert 'SendCurrentRetainerPresence' in tick and 'Capture' not in tick and 'travelLocal' not in tick
 assert 'huntFocus.Clear(); nextHuntFocusPresenceUtc = DateTime.MinValue;' in p
-public_ui=(root/'PluginPublicUi.cs').read_text(encoding='utf-8')
+public_ui=(root/'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 assert 'private void DrawHuntProgress()' in public_ui and 'Native' not in public_ui.split('private void DrawHuntProgress()',1)[1]
 assert 'huntFocusActiveDiagnostic = HuntFocusActive(now)' in p # Existing managed focus signal remains, not a public privacy mirror.
 assert 'HuntMapTransport.Deadline(deadline.Token, CancellationToken.None)' in p
 assert 'SyncResponsePolicy.ReadBoundedAsync(response.Content, 131_072, responseCancellation)' in p
 print('Hunt V2/focus source/priority/independent permission/ephemeral privacy/compatibility boundaries PASS')
 
-clock=(root/'WebsiteCommandPollClock.cs').read_text(encoding='utf-8')
-trace=(root/'WebsiteCommandTrace.cs').read_text(encoding='utf-8')
+clock=(root/'src/Sync/WebsiteCommandPollClock.cs').read_text(encoding='utf-8')
+trace=(root/'src/Sync/WebsiteCommandTrace.cs').read_text(encoding='utf-8')
 assert 'focused ? 1 : 5' in clock and 'focused && !retry' in clock
 assert 'Stopwatch.GetElapsedTime' in trace and 'CultureInfo.InvariantCulture' in trace
 assert 'PollDispatched' in hunt and 'Hunt command timing' in hunt
@@ -70,7 +70,7 @@ for forbidden in ['Capture', 'RequestConfigurationSave', 'HttpClient', 'File.', 
     assert forbidden not in clock+trace,forbidden
 assert 'if (diagnostics.Count > 40)' in p # unchanged retention cap
 print('Command-only independent deadline/finite focus/backoff/numeric local timing boundaries PASS')
-issuer=(root/'WebsiteResponseClock.cs').read_text(encoding='utf-8')
+issuer=(root/'src/Sync/WebsiteResponseClock.cs').read_text(encoding='utf-8')
 assert 'TimeSpan.FromSeconds(30)' in issuer and 'AddSeconds(1).Add(headerRoundTrip)' in issuer
 assert 'Stopwatch.GetElapsedTime' in issuer and 'ServerCertificate' not in issuer
 assert 'response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority) == permit.Origin' in p
@@ -82,7 +82,7 @@ assert 'if (!commandClock.Unexpired(request.ExpiresAtUtc)) return false;' in p
 assert 'request => ConsumeItemLinkRequestAsync(permit, request\n#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n                    , commandClock' in p
 print('Exact-origin bounded issuer timeline/parser/consume/presentation/monotonic focus boundaries PASS')
 
-awareness=(root/'PluginHuntAwareness.cs').read_text(encoding='utf-8')
+awareness=(root/'src/Hunts/PluginHuntAwareness.cs').read_text(encoding='utf-8')
 assert awareness.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n')  # both builds since Stable 1.0.31.23
 assert 'var exact = BeginAwareHunt(r, commandClock)' in hunt and 'exact is not null ? OpenExactHuntFlag(r, exact)' in hunt
 assert 'HuntMapPolicy.Consumed(' in hunt and 'if (action is not null && parsed is null) return;' in hunt
@@ -94,7 +94,7 @@ assert 'watchedFatePoll.WatchedIds(stamp)' in awareness and 'watchedFates.UnionW
 assert 'siteWatches.Select(id => DescribeWatchedFate(id, territory, map))' in awareness
 assert 'fateAlerts.ObserveLocal(' in awareness and 'fateAlerts.ObserveSite(' in awareness
 assert awareness.count('watchedFateNotifications.AddNotification') == 1
-assert 'PrintTrackedFateAlert' not in (root/'PluginWatchedFates.cs').read_text(encoding='utf-8')
+assert 'PrintTrackedFateAlert' not in (root/'src/Fates/PluginWatchedFates.cs').read_text(encoding='utf-8')
 assert 'watchedFateNotifications.AddNotification' in awareness
 assert 'else if (fate.Location is { } point' in awareness and 'point.MapX, point.MapY' in awareness
 assert 'Silent = true' in awareness and 'if (configuration.TrackedFateAlertSound) UIGlobals.PlayChatSoundEffect(1);' in awareness
@@ -104,14 +104,14 @@ for forbidden in ['HttpClient', 'SendAsync', 'SendChat', 'GetIpc', 'unsafe', 'Wr
     assert forbidden not in awareness, forbidden
 print('Testing awareness wiring PASS: current claimed Hunt, local exact flags and tracked alerts, quiet opt-in Sonar, no observation transport.')
 
-map_flag=(root/'MapFlagRequests.cs').read_text(encoding='utf-8')
-map_plugin=(root/'PluginMapFlags.cs').read_text(encoding='utf-8')
+map_flag=(root/'src/Travel/MapFlagRequests.cs').read_text(encoding='utf-8')
+map_plugin=(root/'src/Travel/PluginMapFlags.cs').read_text(encoding='utf-8')
 # Map flags ship in Testing and Stable (1.0.31.17+); only the separate Testing identity differs.
 assert map_flag.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_HUNT_MAP_TESTS\n')
 assert map_plugin.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n')
-authority_src=(root/'PermissionAuthority.cs').read_text(encoding='utf-8')
+authority_src=(root/'src/Account/PermissionAuthority.cs').read_text(encoding='utf-8')
 assert authority_src.count('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        , "mapFlags"\n#endif') == 2
-public_ui_src=(root/'PluginPublicUi.cs').read_text(encoding='utf-8')
+public_ui_src=(root/'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 # 0.0.127 (design v9.1 section 3.3): the setting is in the Settings page's Map group, labelled "Map flags from Gillions".
 assert '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        SettingsGroup("Map");' in public_ui_src
 assert 'MapFlagPolicy.PollBody(PluginVersion, itemLinksAllowed, pfAllowed, mapFlagsAllowed)' in p
@@ -126,6 +126,6 @@ assert 'chatGui.Print($"{r.Label} marked on your map.", "Gillions");' in map_plu
 assert 'MobHuntTarget' not in map_plugin and 'Telepo' not in map_plugin and 'unsafe' not in map_plugin
 assert 'attempts.TryBegin(request.RequestId)' in map_flag and 'lock (gate)' in m
 assert 'EnableMapFlagRequests { get; set; } = true' in p
-permissions=(root/'PluginPermissions.cs').read_text()
+permissions=(root/'src/Account/PluginPermissions.cs').read_text()
 assert '|| MapFlagsEnabled' in permissions and 'requestLifetime.InvalidateItemLinks()' in permissions
 print('Testing and Stable map flags use the existing website lane, shared attempt memory, pre-consume catalog gate and public framework map API.')

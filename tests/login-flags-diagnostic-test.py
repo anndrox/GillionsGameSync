@@ -136,7 +136,7 @@ def check(files):
 
 
 def main():
-    files = {name: (ROOT / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in NAMES}
+    files = {name: next((ROOT / 'src').rglob(name), ROOT / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in NAMES}
     failed = check(files)
     if failed:
         raise SystemExit('Login flags diagnostic FAILED: ' + '; '.join(failed))

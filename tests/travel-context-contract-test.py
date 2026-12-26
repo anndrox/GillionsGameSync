@@ -2,9 +2,9 @@
 from pathlib import Path
 import re
 root=Path(__file__).resolve().parents[1]
-source=(root/'TravelContextLocalView.cs').read_text(encoding='utf-8')
-model=(root/'TravelContext.cs').read_text(encoding='utf-8')
-plugin=(root/'Plugin.cs').read_text(encoding='utf-8')
+source=(root/'src/Travel/TravelContextLocalView.cs').read_text(encoding='utf-8')
+model=(root/'src/Travel/TravelContext.cs').read_text(encoding='utf-8')
+plugin=(root/'src/Core/Plugin.cs').read_text(encoding='utf-8')
 assert source.startswith('#if GILLIONS_TEST_BUILD')
 assert model.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_TRAVEL_TESTS')
 assert not re.search(r'SendAsync|HttpClient|UpdateAetheryteList\(|GetTeleportCost\(|Teleport\(|TeleportTo|FireCallback|ReceiveEvent|GetIpc|\.Refresh\(',source)
@@ -18,7 +18,7 @@ assert 'value.IsSharedHouse || value.IsApartment' in source and 'value.Ward != 0
 assert 'map.Value.TerritoryType.RowId != territory' in source and 'MapUtil.WorldToMap' in source
 assert 'data.GetExcelSheet' not in source.split('private void Draw()',1)[1]
 assert 'TravelPolicy.Round(coordinates.X)' in source and 'Actual final charged cost UNSUPPORTED' in source
-transport=(root/'TravelSync.cs').read_text(encoding='utf-8')
+transport=(root/'src/Travel/TravelSync.cs').read_text(encoding='utf-8')
 assert transport.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_TRAVEL_TESTS')
 assert 'TravelObservation? latest;' in model and 'List<TravelObservation>' not in model
 clear=model.split('internal void Clear()',1)[1].split('internal void Invalidate',1)[0]
@@ -28,8 +28,8 @@ assert 'Math.Min(5,destinations.Length)' in source and 'label.Length>80' in sour
 assert 'PlaceName.Value.Name.ExtractText()' in source
 assert 'public bool ShareHuntRoutingLocation { get; set; }' in plugin
 assert 'plugin.travelLocal.Tick(at)' in plugin and 'travelLocal.Dispose()' in plugin
-assert 'plugin.travelLocal.SetEnabled(plugin.TravelEnabled)' in (root/'PluginPermissions.cs').read_text()
-ui=(root/'PluginPublicUi.cs').read_text(encoding='utf-8')
+assert 'plugin.travelLocal.SetEnabled(plugin.TravelEnabled)' in (root/'src/Account/PluginPermissions.cs').read_text()
+ui=(root/'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 assert 'configuration.ShareHuntRoutingLocation=' not in ui
 assert 'travelLocal.Invalidated += ClearTravelPending' in plugin
 reset = plugin.split('private void ResetSessionContext()', 1)[1].split('private void RefreshSessionContext()', 1)[0]
@@ -42,10 +42,10 @@ assert 'status is not (200 or 201)' in send and 'ReadPersonalUploadFailureAsync'
 assert 'local.CurrentWorld.RowId' in source and 'CurrentWorldId = currentWorldId' in source
 assert 'RequestConfigurationSave' not in send and 'RecordDiagnostic(' not in send
 assert 'Save' not in transport and 'List<TravelPrepared>' not in transport and 'CancelAfter' in transport
-assert 'AllowAutoRedirect = false' in (root/'PartyFinderContributionCore.cs').read_text(encoding='utf-8')
+assert 'AllowAutoRedirect = false' in (root/'src/Contributions/PartyFinderContributionCore.cs').read_text(encoding='utf-8')
 config=plugin.split('public sealed partial class PluginConfiguration',1)[1]
 assert not re.search(r'public .*Travel(Observation|Context|Destination)',config)
-assert 'travel_context' not in (root/'PersonalSync.cs').read_text(encoding='utf-8')
-assert re.search(r'Resources = \["hunt_bills", "submarine_personal"\]',(root/'PersonalSync.cs').read_text(encoding='utf-8'))
+assert 'travel_context' not in (root/'src/Sync/PersonalSync.cs').read_text(encoding='utf-8')
+assert re.search(r'Resources = \["hunt_bills", "submarine_personal"\]',(root/'src/Sync/PersonalSync.cs').read_text(encoding='utf-8'))
 assert not re.search(r'WriteAllText|SavePluginConfig|\bFile\.|\blogger\b|\blog\.',source+model+transport)
 print('Travel source boundaries PASS: separate gated HTTPS transport; no persisted travel/history/game requests/radar/private housing; other resources unchanged.')

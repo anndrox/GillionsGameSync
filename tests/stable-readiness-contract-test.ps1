@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $project = Get-Content -LiteralPath (Join-Path $root 'GillionsGameSync.csproj') -Raw
-$plugin = Get-Content -LiteralPath (Join-Path $root 'Plugin.cs') -Raw
-$policy = Get-Content -LiteralPath (Join-Path $root 'RetainerClientPolicy.cs') -Raw
+$plugin = Get-Content -LiteralPath (Join-Path $root 'src/Core/Plugin.cs') -Raw
+$policy = Get-Content -LiteralPath (Join-Path $root 'src/Retainers/RetainerClientPolicy.cs') -Raw
 
 if ($project -notmatch '<Version>1\.0\.31\.25</Version>') {
     throw 'The Stable project version is not 1.0.31.25.'

@@ -17,7 +17,7 @@ def hunt_progress_state(text):
     start = text.index(declaration)
     end = text.index('\n}\n', start) + len('\n}\n')
     return text[start:end]
-experience=(r/'PublicExperience.cs').read_bytes().replace(b'\r\n',b'\n').decode('utf-8')
+experience=(r/'src/Ui/PublicExperience.cs').read_bytes().replace(b'\r\n',b'\n').decode('utf-8')
 accepted=subprocess.check_output(['git','show',public+':PublicExperience.cs'],cwd=r).replace(b'\r\n',b'\n').decode('utf-8')
 # Require review for any further change to the LF-normalized class text.
 # Only substitute the frozen baseline after verifying the approved replacement.
@@ -78,7 +78,7 @@ for line in [
     experience = experience.replace(line, '')
 experience = experience.replace('or Disconnected or DisconnectedLocally', 'or "Disconnected. Saved history remains on this PC."')
 assert outside_status(experience) == outside_status(accepted)
-hunt=(r/'HuntBillLocalView.cs').read_text(encoding='utf-8').replace('    internal bool Reading => ReadEnabled;\n','')
+hunt=(r/'src/Hunts/HuntBillLocalView.cs').read_text(encoding='utf-8').replace('    internal bool Reading => ReadEnabled;\n','')
 # Hunt sync hotfix P4 (PP 2026-12-05): the consent floor re-stamps unchanged bills through one pass-through property.
 restamp = '    internal DateTime RestampBelowUtc { get => policy.RestampBelowUtc; set => policy.RestampBelowUtc = value; }\n'
 assert hunt.count(restamp) == 1
@@ -139,15 +139,15 @@ assert without_tab_projection(hunt).replace('NativeCompatibility.SupportsRuntime
 # 0.0.127 (design v9.1 section 3, owner-approved build 2026-12-07): one Gillions window with a page nav replaces Main and
 # Settings, and the Hunt overlay fits its rows (owner ruling B). The window file is rewritten and reviewed whole
 # (Reviewer 1), so it is pinned by its LF-normalized hash instead of the 43a86941 projection; any change needs review.
-windows=(r/'PublicGameSyncUi.cs').read_bytes().replace(b'\r\n',b'\n')
+windows=(r/'src/Ui/PublicGameSyncUi.cs').read_bytes().replace(b'\r\n',b'\n')
 assert sha256(windows).hexdigest()=='f9ef3013f81a90c3db38520c5851e9dc927898c0ccdce1cb12c24823f80bc189', \
     'PublicGameSyncUi.cs changed; review the window file and update its pin.'
-ui=(r/'PluginPublicUi.cs').read_text(encoding='utf-8')
+ui=(r/'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 # "Window placement and resizing follow Dalamud... shorter windows scroll" is removed by design v9.1 section 3.3.
 for phrase in ['Reconnect Game Sync','You already have a saved pairing.']:
     assert phrase in ui
 assert 'shorter windows scroll' not in ui
-plugin=(r/'Plugin.cs').read_text(encoding='utf-8')
+plugin=(r/'src/Core/Plugin.cs').read_text(encoding='utf-8')
 pair=plugin.split('private async Task PairAsync()',1)[1].split('private ',1)[0]
 assert pair.index('!NativeProduct.RequestOrigin(origin)') < pair.index('pairingInFlight = true;')
 # PC audit 12-24 finding 2: a working pairing is kept until Gillions accepts the new code (a wrong, used or expired code, or a failed
@@ -161,16 +161,16 @@ assert 'configuration.PairingRequired, configuration.DeviceId, configuration.Dev
 # Hunt sync hotfix (PP 2026-12-05): Gillions calls use a pooled client that drops stale keep-alive connections;
 # like the Party Finder client it never follows redirects or keeps cookies.
 assert '    private readonly HttpClient http = GillionsHttp.CreateClient();' in plugin
-reliability=(r/'SyncReliability.cs').read_text(encoding='utf-8')
+reliability=(r/'src/Sync/SyncReliability.cs').read_text(encoding='utf-8')
 assert 'AllowAutoRedirect = false, UseCookies = false,' in reliability
 assert 'private readonly HttpClient http = new' not in plugin
 for name in ['Request(string path','SnapshotRequest(string path']:
     body=plugin.split(name,1)[1].split('private ',1)[0]
     assert body.index('NativeProduct.RequestOrigin(permit.Origin)') < body.index('new HttpRequestMessage')
-assert (r/'PartyFinderContributionCore.cs').read_text().find('AllowAutoRedirect = false')>=0
+assert (r/'src/Contributions/PartyFinderContributionCore.cs').read_text().find('AllowAutoRedirect = false')>=0
 # Every device-authenticated send uses the same destination check just before dispatch.
 for name in ['Plugin.cs', 'PluginAppearance.cs', 'PluginDesynthesis.cs', 'PluginHuntSplit.cs', 'PluginWatchedFates.cs', 'DeviceRevocation.cs']:
-    source=(r/name).read_text(encoding='utf-8')
+    source=next((r / 'src').rglob(name), r / name).read_text(encoding='utf-8')
     sends=list(re.finditer(r'\.SendAsync\(request,',source))
     last_send=0
     for send in sends:

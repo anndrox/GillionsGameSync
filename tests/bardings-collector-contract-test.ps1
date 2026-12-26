@@ -1,5 +1,5 @@
 param(
-  [string]$CollectorPath = (Join-Path $PSScriptRoot "..\DirectGameSnapshotCollector.cs")
+  [string]$CollectorPath = (Join-Path $PSScriptRoot "..\src\Sync\DirectGameSnapshotCollector.cs")
 )
 
 $ErrorActionPreference = "Stop"

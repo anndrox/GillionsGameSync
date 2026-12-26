@@ -754,7 +754,7 @@
    "free software license, such as the GNU General Public License,",
    "to permit their use in free software."
   ],
-  "HuntRoute.cs": [
+  "src/Hunts/HuntRoute.cs": [
    "// The community spawn points shipped with the plugin (scripts/make-hunt-spawn-points.py, from the Site's pinned copy). Points are",
    "// map coordinates. Stable 1.0.31.25 / Testing 0.0.129.8 (PC credits review 12-24, PP 12-24): two files, each licensed on its own.",
    "// Teamcraft's points are built into the DLL (data/hunt-spawn-points-v1.json); the Console Games Wiki tables are a file of their",
@@ -798,7 +798,7 @@
    "        state = \"used\";",
    "        return new(targets, fates);"
   ],
-  "Plugin.cs": [
+  "src/Core/Plugin.cs": [
    "    // PC audit 12-24 finding 3: the link poll waits out a refusal from Gillions (WebsitePollRefusal) until Sync now or a returning connection.",
    "    private bool itemLinkRefusalPause;",
    "                // PC audit 12-24 finding 2: a working pairing is kept until Gillions accepts the new code; a wrong or used code, or a",
@@ -827,7 +827,7 @@
    "    // older plugin, so automatic sync is never turned on without a record.",
    "    public bool SyncBlockedAutomaticWasOn { get; set; }"
   ],
-  "PluginHuntRoute.cs": [
+  "src/Hunts/PluginHuntRoute.cs": [
    "            if (stream is not null && stream.Length is > 0 and <= HuntSpawnFile.MaximumFileBytes) {",
    "        // The wiki points: a file of their own beside the DLL (licensed apart); missing or damaged, every other point is used.",
    "        var main = spawns is null ? \"refused\" : \"read\";",
@@ -835,19 +835,19 @@
    "        spawns = HuntSpawnFile.Join(spawns, wiki, out var joined);",
    "        log.Information(\"Hunt spawn points: built-in file {Main}; wiki file {Read}, {Joined}.\", main, read, joined);"
   ],
-  "PluginPublicUi.cs": [
+  "src/Ui/PluginPublicUi.cs": [
    "                    _ when full.StartsWith(\"Your Gillions trial has ended\",StringComparison.Ordinal) => new(\"Your Gillions trial has ended. Check your account on Gillions. \"+PluginWindowModel.ActiveAgainPressSync,full,2,\"Open Gillions\",null,UiOrigin),",
    "                    _ when full.StartsWith(\"This Gillions account is disabled\",StringComparison.Ordinal) => new(\"This Gillions account is disabled. Check it on Gillions. \"+PluginWindowModel.ActiveAgainPressSync,full,2,\"Open Gillions\",null,UiOrigin),",
    "                    // PC audit 12-24 finding 1: automatic sync off, with the way to turn it on.",
    "                    PluginWindowModel.AutomaticOff => new(\"Automatic sync is off.\",full,1,\"Turn on automatic sync\",() => QueueUiAction(() => { configuration.AutomaticSync = true; RequestConfigurationSave(); }),null),"
   ],
-  "PluginSyncReliability.cs": [
+  "src/Sync/PluginSyncReliability.cs": [
    "        // PC audit 12-24 finding 3: a refused link poll is one cheap request; Sync now and a returning connection ask again, and a",
    "        // refusal that still holds pauses it again.",
    "        else if (itemLinkRefusalPause) { BackoffItemLinkPoll(TimeSpan.Zero); skipped.Add(SyncCategory.ItemLink); }",
    "        itemLinkRefusalPause = false;"
   ],
-  "PluginWindowModel.cs": [
+  "src/Ui/PluginWindowModel.cs": [
    "    // PC review 12-24 (r2): what to do once the account is active again (the block ends with an accepted sync). Gillions has no",
    "    // paid plans (PP 12-24): the words never sound like paying.",
    "    public const string ActiveAgainPressSync = \"Account active again? Press Sync now.\";",
@@ -861,7 +861,7 @@
    "        // finding 2); the switch is gone, so the window says so and offers to turn it on.",
    "        if (paired && !automatic && string.IsNullOrEmpty(blockedCode)) warnings.Add(AutomaticOff);"
   ],
-  "SyncTransportPolicy.cs": [
+  "src/Sync/SyncTransportPolicy.cs": [
    "// PC audit 12-24 finding 3: the website link poll (item links, Party Finder links, map flags) pauses only when Gillions itself",
    "// refused it: 15 minutes for an endpoint it doesn't offer (404, 405, 501), 5 for a refused device (401, 403). The same status from a",
    "// proxy, captive portal or login page is no answer from Gillions; it is a connection failure, shown and retried like one.",
@@ -1435,12 +1435,12 @@
    "    <NuGetAudit>false</NuGetAudit>",
    "  </PropertyGroup>",
    "  <ItemGroup>",
-   "    <Compile Include=\"../../SyncReliability.cs\" Link=\"SyncReliability.cs\" />",
-   "    <Compile Include=\"../../SyncJournal.cs\" Link=\"SyncJournal.cs\" />",
-   "    <Compile Include=\"../../FeatureIsolation.cs\" Link=\"FeatureIsolation.cs\" />",
-   "    <Compile Include=\"../../HuntSyncOutbox.cs\" Link=\"HuntSyncOutbox.cs\" />",
-   "    <Compile Include=\"../../SyncTransportPolicy.cs\" Link=\"SyncTransportPolicy.cs\" />",
-   "    <Compile Include=\"../../PluginWindowModel.cs\" Link=\"PluginWindowModel.cs\" />",
+   "    <Compile Include=\"../../src/Sync/SyncReliability.cs\" Link=\"SyncReliability.cs\" />",
+   "    <Compile Include=\"../../src/Sync/SyncJournal.cs\" Link=\"SyncJournal.cs\" />",
+   "    <Compile Include=\"../../src/Core/FeatureIsolation.cs\" Link=\"FeatureIsolation.cs\" />",
+   "    <Compile Include=\"../../src/Hunts/HuntSyncOutbox.cs\" Link=\"HuntSyncOutbox.cs\" />",
+   "    <Compile Include=\"../../src/Sync/SyncTransportPolicy.cs\" Link=\"SyncTransportPolicy.cs\" />",
+   "    <Compile Include=\"../../src/Ui/PluginWindowModel.cs\" Link=\"PluginWindowModel.cs\" />",
    "    <Compile Include=\"obj/generated/*.cs\" />",
    "  </ItemGroup>",
    "</Project>"
@@ -1839,7 +1839,7 @@
    "         'J7 the plugin reads the wiki file from its own folder and joins it, never in place of the built-in file')",
    "    return failed",
    "def main():",
-   "    files = {name: (ROOT / name).read_text(encoding='utf-8') for name in NAMES}",
+   "    files = {name: next((ROOT / 'src').rglob(name), ROOT / name).read_text(encoding='utf-8') for name in NAMES}",
    "    files = {name: (text if name.startswith('data/') or name.endswith('.txt') else text.replace('\\r\\n', '\\n')) for name, text in files.items()}",
    "    failed = check(files)",
    "    if failed:",
@@ -2288,7 +2288,7 @@
    "    start = source.rindex('\\n', 0, source.index(start_text)) + 1",
    "    end = source.index(end_text, start)",
    "    return source[start:end]",
-   "plugin = (root / 'Plugin.cs').read_text(encoding='utf-8').replace('\\r\\n', '\\n')",
+   "plugin = (root / 'src/Core/Plugin.cs').read_text(encoding='utf-8').replace('\\r\\n', '\\n')",
    "pair = method(plugin, '    private async Task PairAsync() {')",
    "helpers = [line(plugin, 'private static bool IsAccountAccessBlocked(string code) =>'),",
    "           line(plugin, 'private static string OperationFailureMessage(Exception error) =>')]",
@@ -2305,10 +2305,10 @@
    "    + '    // The account-block branch of the sync failure path.\\n    internal void Rejected(Exception error) {\\n' + blocked + '                }\\n    }\\n'",
    "    + '    // The block-clearing branch of an accepted sync.\\n    internal void Accepted(int submitted) {\\n' + accepted + '    }\\n}\\n', encoding='utf-8')",
    "# Testing 0.0.129.8's window model asks SyncNowQueue whether Sync now can be pressed: the real line, when it does.",
-   "model = (root / 'PluginWindowModel.cs').read_text(encoding='utf-8')",
+   "model = (root / 'src/Ui/PluginWindowModel.cs').read_text(encoding='utf-8')",
    "queue = generated / 'SyncNowQueue.cs'",
    "if 'SyncNowQueue.CanPress(' in model:",
-   "    sends = (root / 'EventSends.cs').read_text(encoding='utf-8').replace('\\r\\n', '\\n')",
+   "    sends = (root / 'src/Sync/EventSends.cs').read_text(encoding='utf-8').replace('\\r\\n', '\\n')",
    "    queue.write_text('namespace GillionsGameSync;\\ninternal static class SyncNowQueue {\\n'",
    "                     + line(sends, 'internal static bool CanPress(bool paired, bool loggedIn, bool queued) =>') + '}\\n', encoding='utf-8')",
    "elif queue.exists():",
@@ -2411,7 +2411,7 @@
    "         'A6 Gil and retainer sale records from chat also stop with it off, and the window\\'s line says so')",
    "    return failed",
    "def main():",
-   "    files = {name: (ROOT / name).read_text(encoding='utf-8').replace('\\r\\n', '\\n') for name in NAMES}",
+   "    files = {name: next((ROOT / 'src').rglob(name), ROOT / name).read_text(encoding='utf-8').replace('\\r\\n', '\\n') for name in NAMES}",
    "    failed = check(files)",
    "    if failed:",
    "        raise SystemExit('PC audit 1 wiring FAILED: ' + '; '.join(failed))",

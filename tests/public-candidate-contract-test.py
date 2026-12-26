@@ -15,7 +15,7 @@ cs=(r/'GillionsGameSync.csproj').read_text()
 assert '<Version>1.0.31.25</Version>' in cs and 'GILLIONS_PUBLIC_BUILD' in cs
 assert 'https://xivpf.com/contribute/multiple' not in cs
 for p in ['FateTransport.cs','FateDiscovery.cs','PersonalSync.cs','TravelSync.cs','MarketContributionCore.cs','PartyFinderLinkRequests.cs']:
- text=(r/p).read_text()
+ text=next((r / 'src').rglob(p), r / p).read_text()
  previous=subprocess.check_output(['git','show',runtime_base+':'+p],cwd=r).decode().replace('\r\n','\n')
  # These three wire fixes have focused behavior tests. Keep the rest frozen.
  contract_changes={
@@ -36,12 +36,12 @@ for p in ['FateTransport.cs','FateDiscovery.cs','PersonalSync.cs','TravelSync.cs
  assert 'NativeProduct.Name' in text,p
  assert '"GillionsGameSyncTest"' not in text,p
 # 0.0.129.4 (W17): an appearance snapshot names the compiled product; Stable 1.0.31.23 sent the Testing name.
-appearance=(r/'CharacterAppearance.cs').read_text()
+appearance=(r/'src/Collections/CharacterAppearance.cs').read_text()
 assert 'public string CollectorProduct => NativeProduct.Name;' in appearance and '"GillionsGameSyncTest"' not in appearance
 for p in ['BeastmasterLocalView.cs','DashboardLocalView.cs']:
- assert (r/p).read_text().startswith('#if GILLIONS_TEST_BUILD\n'),p
+ assert next((r / 'src').rglob(p), r / p).read_text().startswith('#if GILLIONS_TEST_BUILD\n'),p
 for p in ['FateLocalView.cs','TravelContextLocalView.cs','SubmarineLocalView.cs']:
- text=(r/p).read_text()
+ text=next((r / 'src').rglob(p), r / p).read_text()
  assert '#if GILLIONS_TEST_BUILD\n    private void Draw' in text or '#if GILLIONS_TEST_BUILD\n    internal string Diagnostic' in text or '#if GILLIONS_TEST_BUILD\n    private void Change' in text,p
 assert subprocess.check_output(['git','show',base+':assets/GillionsGameSync-icon-v4.png'],cwd=r)==(r/'assets/GillionsGameSync-icon-v4.png').read_bytes()
 print('Public source checks PASS: historical ledger/icon and accepted transport unchanged; explicit channel identity; diagnostic renderers excluded. UI corrections validated separately, not live acceptance.')

@@ -3,10 +3,10 @@ from pathlib import Path
 import re
 
 root = Path(__file__).resolve().parents[1]
-native = (root / 'FateLocalView.cs').read_text(encoding='utf-8')
-model = (root / 'FateObservations.cs').read_text(encoding='utf-8')
-transport = (root / 'FateTransport.cs').read_text(encoding='utf-8')
-plugin = (root / 'Plugin.cs').read_text(encoding='utf-8')
+native = (root / 'src/Fates/FateLocalView.cs').read_text(encoding='utf-8')
+model = (root / 'src/Fates/FateObservations.cs').read_text(encoding='utf-8')
+transport = (root / 'src/Fates/FateTransport.cs').read_text(encoding='utf-8')
+plugin = (root / 'src/Core/Plugin.cs').read_text(encoding='utf-8')
 assert native.startswith('#if GILLIONS_TEST_BUILD')
 assert model.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_FATE_TESTS')
 assert transport.startswith('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD || GILLIONS_FATE_TESTS')
@@ -44,8 +44,8 @@ assert not re.search(r'public .*Fate(Observation|Prepared|Admission)',config)
 assert set(re.findall(r'public bool (\w*Fate\w*)',config)) == {'TrackedFateAlerts', 'TrackedFateAlertSound', 'SkipHuntFateTargets'}
 assert not re.search(r'SendAsync|new HttpClient',native)
 assert not re.search(r'new FateAdmission|FateTransportPolicy.Request',native)
-sender = (root / 'FateSenderState.cs').read_text(encoding='utf-8')
-discovery = (root / 'FateDiscovery.cs').read_text(encoding='utf-8')
+sender = (root / 'src/Fates/FateSenderState.cs').read_text(encoding='utf-8')
+discovery = (root / 'src/Fates/FateDiscovery.cs').read_text(encoding='utf-8')
 assert 'plugin.TickFateSender(at)' in plugin and 'fateSender.Dispose()' in plugin
 assert 'SyncRequestMode.Manual' in plugin.split('private void TickFateSender',1)[1].split('private MarketContributionSession',1)[0]
 assert 'personalHttp.SendAsync' in plugin.split('private async Task<HttpResponseMessage> DispatchFateAsync',1)[1].split('private async Task DiscoverFateAsync',1)[0]

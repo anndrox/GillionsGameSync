@@ -8,9 +8,9 @@
     <DefineConstants>$(DefineConstants);GILLIONS_SUBMARINE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\SubmarineVoyages.cs" Link="SubmarineVoyages.cs" />
-    <Compile Include="..\..\PersonalObservationPolicy.cs" Link="PersonalObservationPolicy.cs" />
-    <Compile Include="..\..\NativeCompatibility.cs" Link="NativeCompatibility.cs" />
+    <Compile Include="../../src/Retainers/SubmarineVoyages.cs" Link="SubmarineVoyages.cs" />
+    <Compile Include="../../src/Sync/PersonalObservationPolicy.cs" Link="PersonalObservationPolicy.cs" />
+    <Compile Include="../../src/Native/NativeCompatibility.cs" Link="NativeCompatibility.cs" />
   </ItemGroup>
-  <ItemGroup><Compile Include="../../NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Native/NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
 </Project>

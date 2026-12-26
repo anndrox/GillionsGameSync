@@ -8,9 +8,9 @@
     <DefineConstants>$(DefineConstants);GILLIONS_PF_LINK_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\PartyFinderContributionCore.cs" Link="PartyFinderContributionCore.cs" />
-    <Compile Include="..\..\GillionsPartyFinderContributor.cs" Link="GillionsPartyFinderContributor.cs" />
-    <Compile Include="..\..\PartyFinderLinkRequests.cs" Link="PartyFinderLinkRequests.cs" />
+    <Compile Include="../../src/Contributions/PartyFinderContributionCore.cs" Link="PartyFinderContributionCore.cs" />
+    <Compile Include="../../src/Contributions/GillionsPartyFinderContributor.cs" Link="GillionsPartyFinderContributor.cs" />
+    <Compile Include="../../src/Contributions/PartyFinderLinkRequests.cs" Link="PartyFinderLinkRequests.cs" />
   </ItemGroup>
-  <ItemGroup><Compile Include="../../NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Native/NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>
 </Project>

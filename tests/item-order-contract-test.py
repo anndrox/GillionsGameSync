@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-read = lambda name: (root / name).read_text(encoding='utf-8')
+read = lambda name: next((root / 'src').rglob(name), root / name).read_text(encoding='utf-8')
 policy, local, wiring = read('ItemOrder.cs'), read('ItemOrderLocal.cs'), read('PluginItemOrder.cs')
 
 
@@ -47,7 +47,7 @@ collector, plugin = read('DirectGameSnapshotCollector.cs'), read('Plugin.cs')
 assert in_testing_block(collector, 'inventoryPayload = ItemOrderPolicy.With(inventoryPayload, inventory.RowSlots, ItemOrderLocal.Maps(order), orderRetainerId);'), 'collector: the payload block is Testing only'
 assert in_testing_block(collector, 'var order = ItemOrderLocal.Read(dataManager, orderRetainerId);'), 'collector: the read is Testing only'
 assert in_testing_block(plugin, 'ItemOrderWhere(arguments.TrimStart()[6..].Trim());'), 'Plugin.cs: the where command is Testing only'
-users = sorted(p.name for p in root.glob('*.cs') if re.search(r'\bItemOrder(Policy|Local|Map|Section|Compatibility)\b', p.read_text(encoding='utf-8')))
+users = sorted(p.name for p in (root / 'src').rglob('*.cs') if re.search(r'\bItemOrder(Policy|Local|Map|Section|Compatibility)\b', p.read_text(encoding='utf-8')))
 assert users == ['DirectGameSnapshotCollector.cs', 'ItemOrder.cs', 'ItemOrderLocal.cs', 'PluginItemOrder.cs'], 'item order types used only by its files and the collector: ' + str(users)
 
 # 2. Read-only.

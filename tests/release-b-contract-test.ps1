@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 # Release B (12-06): the installer's Open button, one native-collection summary line per scope, and game-scoped drop-test docs.
 
 $pluginRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
-$pluginSource = Get-Content -LiteralPath (Join-Path $pluginRoot "Plugin.cs") -Raw
+$pluginSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Core/Plugin.cs") -Raw
 
 function Assert-Contains([string]$Text, [string]$Needle, [string]$Message) {
   if ($Text.IndexOf($Needle, [StringComparison]::Ordinal) -lt 0) { throw $Message }
@@ -49,7 +49,7 @@ foreach ($doc in $docs) {
 }
 
 # Points 6 and 9: the registry names every Observe("...") and backgroundObservation.Run("...") literal, both ways.
-$isolationSource = Get-Content -LiteralPath (Join-Path $pluginRoot "FeatureIsolation.cs") -Raw
+$isolationSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Core/FeatureIsolation.cs") -Raw
 $registryBlock = $isolationSource.Substring($isolationSource.IndexOf("internal static readonly ComponentSpec[] All = [", [StringComparison]::Ordinal))
 $registryBlock = $registryBlock.Substring(0, $registryBlock.IndexOf("];", [StringComparison]::Ordinal))
 $registry = @{}
@@ -61,7 +61,7 @@ foreach ($match in [regex]::Matches($registryBlock, '(?:Core|Feature)\("([^"]+)"
 }
 if ($registry.Count -lt 50) { throw "The registry parse found only $($registry.Count) names." }
 $used = @{}
-foreach ($file in Get-ChildItem -LiteralPath $pluginRoot -Filter *.cs) {
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $pluginRoot "src") -Recurse -Filter *.cs) {
   # Whole-line comments describe the calls; only code counts.
   $text = [regex]::Replace((Get-Content -LiteralPath $file.FullName -Raw), '(?m)^\s*//.*$', '')
   foreach ($match in [regex]::Matches($text, '(?:\bObserve|backgroundObservation\.Run)\("([^"]+)"')) {
@@ -77,8 +77,8 @@ $consent = @("sharing permissions", "market permission", "travel permission", "P
   "Hunt awareness reset", "Hunt observation reset", "travel reset", "Hunt map reset", "FATE reset", "Hunt coverage reset", "presence")
 foreach ($name in $consent) { if ($registry[$name] -ne "Core") { throw "Consent or reset component '$name' must be core." } }
 foreach ($name in @("framework update", "status display")) { if ($registry[$name] -ne "Container") { throw "'$name' must be a container." } }
-$permissionsSource = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginPermissions.cs") -Raw
-$isolationPartial = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginFeatureIsolation.cs") -Raw
+$permissionsSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Account/PluginPermissions.cs") -Raw
+$isolationPartial = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Core/PluginFeatureIsolation.cs") -Raw
 $privateCore = 'Observe("private permission changes", now, static (plugin, _) => plugin.ApplyPrivatePermissionChanges());'
 Assert-Count $pluginSource $privateCore 1 "Private permission changes must run as their own core component."
 if ($pluginSource.IndexOf($privateCore, [StringComparison]::Ordinal) -gt $pluginSource.IndexOf('backgroundObservation.Run("private uploads"', [StringComparison]::Ordinal)) {
@@ -89,19 +89,19 @@ Assert-Contains $pluginSource "if (!plugin.AppearanceAuthorized(at) && plugin.ap
 Assert-Contains $permissionsSource "if (!plugin.TravelEnabled) plugin.ClearTravelPending();" "Travel permission off must drop the pending sample while travel upload is paused."
 Assert-Contains $pluginSource "|| PrivateLanePaused(resource)) continue;" "A refused private lane must stay paused in the dispatch loop."
 Assert-Contains $pluginSource 'if (!PrivateLanePaused("hunt_bills")) TickHuntCoverage(now, prompt);' "A refused Hunt lane must not send coverage."
-$huntSplitSource = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginHuntSplit.cs") -Raw
+$huntSplitSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Hunts/PluginHuntSplit.cs") -Raw
 Assert-Contains $huntSplitSource '|| PrivateLanePaused("hunt_bills")) return false;' "A refused Hunt lane must not send Testing hunt splits."
 Assert-Contains $pluginSource '!Isolation.IsPaused("private uploads"))' "Sync now must not resume paused private uploads."
 
 # Counting lives in Run, never in Report (permission keys and upload names also reach Report).
-$observation = Get-Content -LiteralPath (Join-Path $pluginRoot "BackgroundObservation.cs") -Raw
+$observation = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Sync/BackgroundObservation.cs") -Raw
 $report = $observation.Substring($observation.IndexOf("internal void Report(", [StringComparison]::Ordinal))
 if ($report -match 'Isolation') { throw "Report must never count toward a pause." }
 Assert-Contains $pluginSource 'backgroundObservation.Run("Hunt observation", this, now, static (plugin, at) => plugin.TickHuntObservation(at), false);' "Hunt observation must run through the gate."
-$reliabilitySource = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginSyncReliability.cs") -Raw
+$reliabilitySource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Sync/PluginSyncReliability.cs") -Raw
 Assert-Count $reliabilitySource "Isolation.Refused(category, (error as GillionsHttpException)?.ServerCode);" 1 "Build refusals are counted once in SyncFailed (Hunt and Submarine)."
 # Reviewer D1: every row of Refused's mapping has a production call site. Travel and FATE don't reach SyncFailed.
-$huntSplitAll = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginHuntSplit.cs") -Raw
+$huntSplitAll = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Hunts/PluginHuntSplit.cs") -Raw
 $productionSource = $pluginSource + $reliabilitySource + $huntSplitAll
 if ($productionSource -notmatch 'SyncFailed\([^;]*SyncCategory\.Hunt') { throw "Hunt refusals must reach SyncFailed." }
 if ($productionSource -notmatch 'SyncFailed\([^;]*SyncCategory\.Submarine') { throw "Submarine refusals must reach SyncFailed." }
@@ -178,15 +178,15 @@ foreach ($frameOnly in @("HuntFocusEligible(", "AwarenessWorld(", "clientState."
 Assert-Contains $pluginSource 'Isolation.Charge("presence", Stopwatch.GetTimestamp() - started);' "Presence's frame-side dispatch must be charged to the Presence row (Reviewer item 3a)."
 # Item 3 (b): the presence document a worker reads holds no live mutable collection. Its arrays are fresh ([]) or
 # RetainerCapabilities.Client, and its fingerprints NativeFingerprints.ByFamily; nothing in the plugin writes into those.
-$allSource = (Get-ChildItem -LiteralPath $pluginRoot -Filter *.cs | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
+$allSource = (Get-ChildItem -LiteralPath (Join-Path $pluginRoot "src") -Recurse -Filter *.cs | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
 if ($allSource -match 'RetainerCapabilities\.Client\s*\[|NativeFingerprints\.ByFamily\s*\[|\.Capabilities\s*\[[^\]]*\]\s*=|\.AppliedPlans\s*\[[^\]]*\]\s*=') { throw "Nothing may write into the presence document's shared arrays or dictionary." }
-$presenceDoc = Get-Content -LiteralPath (Join-Path $pluginRoot "RetainerPresence.cs") -Raw
+$presenceDoc = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Retainers/RetainerPresence.cs") -Raw
 if ($presenceDoc -match '(?s)record RetainerPresenceDocument\(.*?\);' -and $Matches[0] -match '\b(List|Dictionary|HashSet|Queue|Stack)<') { throw "RetainerPresenceDocument must hold no mutable collection type." }
 if ($pluginSource -notmatch 'presence = presence with \{ NativeFingerprints = NativeFingerprints\.ByFamily \};') { throw "The only change to the presence document is the generated fingerprint map." }
 # Item 4, Reviewer D1 (12-06): presence never starts before stagger frame 3. Every SendCurrentRetainerPresence call is made
 # by a component on frame 3: inside its own Observe/Run line, or inside a method whose every caller is one. The one other
 # caller allowed is Sync now (user-driven), which runs the "private uploads" tick and is held to that component's frame.
-$staggerSource = Get-Content -LiteralPath (Join-Path $pluginRoot "FeatureIsolation.cs") -Raw
+$staggerSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Core/FeatureIsolation.cs") -Raw
 function Get-StaggerFrame([string]$Name) {
   if ($staggerSource -match ('\["' + [regex]::Escape($Name) + '"\] = (\d+)')) { return [int]$Matches[1] }
   return 1
@@ -231,7 +231,7 @@ for ($i = 0; $i -lt $sourceLines.Length; $i++) {
 }
 if ($presenceCallers -lt 6) { throw "Expected at least 6 SendCurrentRetainerPresence call sites; found $presenceCallers." }
 # Item 2: the refused-upload line is written where each response is read and in SyncFailed, through one gate.
-$retriesSource = Get-Content -LiteralPath (Join-Path $pluginRoot "PluginUploadRetries.cs") -Raw
+$retriesSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Sync/PluginUploadRetries.cs") -Raw
 Assert-Contains $pluginSource 'if (refusalLines.Allow(failure, Environment.TickCount64) is { } line) log.Information("{Line}", line);' "Personal uploads must write the refused-upload line."
 Assert-Contains $retriesSource 'if (refusalLines.Allow(error, Environment.TickCount64) is { } line) log.Information("{Line}", line);' "Snapshot uploads must write the refused-upload line."
 Assert-Contains $reliabilitySource 'refusalLines.Allow(refused, now) is { } line' "SyncFailed must write the refused-upload line for the other categories."
@@ -239,8 +239,8 @@ if ($allSource -match 'JournalAdd\([^;]*SiteText') { throw "The Site's text must
 # Item 1: every Hunt upload lane notes the bills it leaves out (coverage, legacy personal, split).
 Assert-Count ($pluginSource + $huntSplitAll) "NoteSkippedHuntBills(" 3 "Each Hunt upload lane must note skipped bills."
 # Item 1: the filter's version is the stamp's version (same expression, same assembly); the packaged test pins it to the User-Agent.
-$billsSource = Get-Content -LiteralPath (Join-Path $pluginRoot "HuntBills.cs") -Raw
-$localView = Get-Content -LiteralPath (Join-Path $pluginRoot "HuntBillLocalView.cs") -Raw
+$billsSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Hunts/HuntBills.cs") -Raw
+$localView = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Hunts/HuntBillLocalView.cs") -Raw
 Assert-Contains $localView 'private readonly string collectorVersion = typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "unavailable";' "The Hunt bill stamp changed; recheck RunningCollectorVersion."
 Assert-Contains $billsSource 'internal static readonly string RunningCollectorVersion = typeof(HuntBillRetentionPolicy).Assembly.GetName().Version?.ToString() ?? "unavailable";' "The upload filter must use the stamp's version expression."
 

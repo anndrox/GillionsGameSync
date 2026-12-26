@@ -25,11 +25,11 @@ var unrecognised = AppearancePolicy.FromDrawSlot(10, 20, new(100, 1, 2), false);
 Check(unrecognised.ItemId == 10 && unrecognised.GlamourItemId == 0
     && unrecognised.Stain0Id == 1 && unrecognised.Stain1Id == 2, "unmatched rendered model keeps both rendered dyes");
 var root=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../"));
-var collector=File.ReadAllText(Path.Combine(root,"CharacterAppearanceCollector.cs"));
+var collector=File.ReadAllText(Path.Combine(root,"src/Collections/CharacterAppearanceCollector.cs"));
 Check(collector.Contains("objects.LocalPlayer")&&!collector.Contains("foreach(var actor"),"local player only");
 foreach(var forbidden in new[]{"SetVisor(","LoadEquipment(","SetGlasses(","MirageManager","GetGameObjectAddress"})Check(!collector.Contains(forbidden),"no forbidden surface "+forbidden);
 foreach(var state in new[]{"BetweenAreas","BetweenAreas51","LoggingOut","Transformed","RolePlaying","Disguised","IsGPosing"})Check(collector.Contains(state),"withhold "+state);
-var integration=File.ReadAllText(Path.Combine(root,"PluginAppearance.cs"));Check(integration.StartsWith("#if GILLIONS_TEST_BUILD"),"Testing only");Check(integration.IndexOf("!AppearanceAuthorized(now)",StringComparison.Ordinal)<integration.IndexOf("appearanceCollector.Read(",StringComparison.Ordinal),"zero appearance reads without opt-in/grant");
+var integration=File.ReadAllText(Path.Combine(root,"src/Collections/PluginAppearance.cs"));Check(integration.StartsWith("#if GILLIONS_TEST_BUILD"),"Testing only");Check(integration.IndexOf("!AppearanceAuthorized(now)",StringComparison.Ordinal)<integration.IndexOf("appearanceCollector.Read(",StringComparison.Ordinal),"zero appearance reads without opt-in/grant");
 Check(collector.Contains("human->EquipmentModels") && collector.Contains("DrawData.DrawObject")
     && !collector.Contains("draw->EquipmentModelIds"), "dyes from rendered equipment");
 Check(collector.Contains("item->Stains") && collector.Contains("drawn is not { } model"), "inventory dyes for a missing rendered model");

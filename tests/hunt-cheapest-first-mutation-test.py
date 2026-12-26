@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
 project = 'GillionsGameSync.HuntRouteTests'
 H14 = 'H14 cheapest from here'
 H15 = 'H15 cheapest from here on the fixture'
@@ -87,7 +88,7 @@ mutations = [
 
 def sources():
     text = (root / 'tests' / project / (project + '.csproj')).read_text(encoding='utf-8')
-    names = re.findall(r'Compile Include="(?:\.\./\.\./|\.\.\\\.\.\\)([^"/\\]+\.cs)"', text)
+    names = re.findall(r'Compile Include="\.\./\.\./src/\w+/([^"/\\]+\.cs)"', text)
     assert 'HuntRoute.cs' in names and len(names) >= 5, names
     return names
 
@@ -112,7 +113,8 @@ with tempfile.TemporaryDirectory(prefix='gillions-cheapest-first-mutation-') as 
     tests = base / 'tests' / project
     shutil.copytree(root / 'tests' / project, tests, ignore=shutil.ignore_patterns('bin', 'obj'))
     for name in sources():
-        shutil.copy2(root / name, base / name)
+        (base / at(name)).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / at(name), base / at(name))
     (base / 'data').mkdir()
     shutil.copy2(root / 'data' / 'hunt-spawn-points-v1.json', base / 'data' / 'hunt-spawn-points-v1.json')
     shutil.copy2(root / 'data' / 'hunt-spawn-points-wiki-v1.json', base / 'data' / 'hunt-spawn-points-wiki-v1.json')  # read with it (PP 12-24)
@@ -124,14 +126,14 @@ with tempfile.TemporaryDirectory(prefix='gillions-cheapest-first-mutation-') as 
     print(f'CONTROL passed ({len(passes)} cases, none failed).')
     caught = 0
     for label, name, before, after, case, message in mutations:
-        original = (root / name).read_text(encoding='utf-8')
+        original = (root / at(name)).read_text(encoding='utf-8')
         if original.count(before) != 1:
             raise SystemExit(f'Mutation anchor for "{label}" not found exactly once in {name}.')
-        (base / name).write_text(original.replace(before, after), encoding='utf-8')
+        (base / at(name)).write_text(original.replace(before, after), encoding='utf-8')
         try:
             fails, _ = run(tests)
         finally:
-            shutil.copy2(root / name, base / name)
+            shutil.copy2(root / at(name), base / at(name))
         hit = [line for line in fails if line.startswith(case) and (': ' + message) in line]
         if not hit:
             raise SystemExit(f'Missed "{label}": expected "FAIL {case}...: {message}", got {fails!r}.')

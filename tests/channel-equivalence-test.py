@@ -75,7 +75,8 @@ def preprocess(text, symbols, name):
 
 
 def sources():
-    return sorted(p for p in root.glob('*.cs'))
+    # The project compiles src/ and any .cs file at the top.
+    return sorted([*root.glob('*.cs'), *(root / 'src').rglob('*.cs')], key=lambda p: p.name)
 
 
 def channel_diff(text, name):
@@ -103,14 +104,19 @@ def summary():
 
 def base_check(base):
     """The Testing build's preprocessed source is unchanged from base, apart from whole-line comments."""
-    changed = subprocess.check_output(['git', 'diff', '--name-only', base, '--', '*.cs'], cwd=root, text=True).split()
-    changed = [name for name in changed if '/' not in name]  # tests/ sources are not in the plugin build
-    bad = []
-    for name in changed:
-        old = subprocess.run(['git', 'show', f'{base}:{name}'], cwd=root, capture_output=True)
-        old_text = old.stdout.decode('utf-8-sig') if old.returncode == 0 else ''
-        new_path = root / name
-        new_text = new_path.read_text(encoding='utf-8-sig') if new_path.exists() else ''
+    # Pair files by bare name: before the move to src/ they were at the top. tests/ sources are not in the plugin build.
+    listed = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', base], cwd=root, text=True).splitlines()
+    before = {name.rsplit('/', 1)[-1]: name for name in listed if name.endswith('.cs') and ('/' not in name or name.startswith('src/'))}
+    after = {path.name: path for path in sources()}
+    if not before or not after:
+        sys.exit(f'No plugin sources found in {base if not before else "this checkout"}: nothing compared.')
+    changed, bad = [], []
+    for name in sorted(before.keys() | after.keys()):
+        old_text = subprocess.check_output(['git', 'show', f'{base}:{before[name]}'], cwd=root).decode('utf-8-sig') if name in before else ''
+        new_text = after[name].read_text(encoding='utf-8-sig') if name in after else ''
+        if name in before and name in after and old_text.replace('\r\n', '\n') == new_text:
+            continue
+        changed.append(name)
         strip = lambda lines: [l for l in lines if l.strip() and not l.strip().startswith('//')]
         if strip(preprocess(old_text, TESTING, name)) != strip(preprocess(new_text, TESTING, name)):
             bad.append(name)
