@@ -7,7 +7,7 @@ using Dalamud.Utility;
 
 namespace GillionsGameSync;
 
-// #1666 (owner 12-24, look approved "Yes, I love the look."): the update window. It opens by itself once after an update
+// #1666: the update window. It opens by itself once after an update
 // (UpdateNotes.AtLoad) and from Support's "What's new". Text comes from the embedded notes files and data/credits.json;
 // links open only on a click. Nothing is sent or read from the game here.
 public sealed partial class Plugin {
