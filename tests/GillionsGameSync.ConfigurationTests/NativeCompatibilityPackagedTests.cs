@@ -149,6 +149,12 @@ internal static class NativeCompatibilityPackagedTests {
         [("Travel", "7.58.1.9564")] = TravelLayout, [("Fate", "7.58.1.9564")] = FateLayout,
         [("Appearance", "7.58.1.9564")] = "555794b7a8157af9", [("Desynthesis", "7.58.1.9564")] = "e25c169d60f8290b",
         [("Beastmaster", "7.58.1.9564")] = "7984e5ebc96f48c5", [("Dashboard", "7.58.1.9564")] = "72e3d331203627af",
+        // Dalamud 15.0.5.0 on the same game (ClientStructs 7.58.1.9653), measured on the 2026-12-25 release archive:
+        // every family equals December. Dashboard is recorded for comparison only.
+        [("Hunt", "7.58.1.9653")] = HuntLayout, [("Submarine", "7.58.1.9653")] = SubmarineLayout,
+        [("Travel", "7.58.1.9653")] = TravelLayout, [("Fate", "7.58.1.9653")] = FateLayout,
+        [("Appearance", "7.58.1.9653")] = "555794b7a8157af9", [("Desynthesis", "7.58.1.9653")] = "e25c169d60f8290b",
+        [("Beastmaster", "7.58.1.9653")] = "7984e5ebc96f48c5", [("Dashboard", "7.58.1.9653")] = "72e3d331203627af",
     };
 
     internal static void Run(Assembly plugin,string libraries) {
@@ -188,25 +194,30 @@ internal static class NativeCompatibilityPackagedTests {
             .GetCustomAttribute<FieldOffsetAttribute>()?.Value==at,t.Name+"."+f+" offset");
         var hunt=N("UI.MobHunt");Check(hunt.StructLayoutAttribute!.Size==0x1f0,"MobHunt size");
         Check(Builds("Desynthesis").Select(b=>P(b,"GameBuild")+"/"+P(b,"ClientStructsVersion"))
-            .SequenceEqual(["2026.11.03.0000.0000/7.57.0.9480","2026.11.25.0000.0000/7.58.1.9524","2026.11.25.0000.0000/7.58.1.9564"]), "Desynthesis lists only November and the two December runtimes");
+            .SequenceEqual(["2026.11.03.0000.0000/7.57.0.9480","2026.11.25.0000.0000/7.58.1.9524","2026.11.25.0000.0000/7.58.1.9564","2026.11.25.0000.0000/7.58.1.9653"]), "Desynthesis lists only November and the three December runtimes");
         // Testing 0.0.128.0 (PP 12-09): the GC missions read is not a NativeFamily (that would move every fingerprint
-        // set the Site admits). Its own gate admits only the two exact December tuples (Dalamud 15.0.4.2 and 15.0.4.3), and
+        // set the Site admits). Its own gate admits only the three exact December tuples (Dalamud 15.0.4.2, 15.0.4.3 and
+        // 15.0.5.0), and
         // the layout it reads is pinned here.
         if (plugin.GetType("GillionsGameSync.GcMissionsCompatibility") is { } gcGate) {
             var matches=gcGate.GetMethod("Matches",flags)!;
             bool Gc(string? g,string d,string dr,string c,string cr)=>(bool)matches.Invoke(null,[g,d,dr,c,cr])!;
             const string G="2026.11.25.0000.0000",D="15.0.4.2",DR="2a7b31cb7bd09fc1c9ac87b5052043c1539b2f41",C="7.58.1.9524",CR="7a01d7b1af981801f11367ee0c7e939bb9d9dc1a";
             const string D3="15.0.4.3",DR3="ccac3bfac84ca2538148ede23ff390c1bf1197e9",C3="7.58.1.9564",CR3="8de5337fa4288a68ff049247619d52a4c92fbaaa";
+            const string D5="15.0.5.0",DR5="c8eef8d3a1ce7a854cec9182040ca6125fdbc69f",C5="7.58.1.9653",CR5="1f97c64bc2a89ffae4b64cb3eb19551c1b2a708e";
             Check(Gc(G,D,DR,C,CR),"GC missions gate admits the December tuple");
             Check(Gc(G,D3,DR3,C3,CR3),"GC missions gate admits the Dalamud 15.0.4.3 December tuple");
+            Check(Gc(G,D5,DR5,C5,CR5),"GC missions gate admits the Dalamud 15.0.5.0 December tuple");
             Check(!Gc(null,D,DR,C,CR)&&!Gc("2026.11.03.0000.0000",D,DR,C,CR)&&!Gc(G,"15.0.4.1",DR,C,CR)&&!Gc(G,D,"other",C,CR)
                 &&!Gc(G,D,DR,"7.57.0.9480",CR)&&!Gc(G,D,DR,C,"other"),"GC missions gate blocks every other tuple");
             // No mixing: each Dalamud release only with its own ClientStructs, both with their revisions.
             Check(!Gc(G,D3,DR3,C,CR)&&!Gc(G,D,DR,C3,CR3)&&!Gc(G,D3,DR,C3,CR3)&&!Gc(G,D3,DR3,C3,CR)&&!Gc(G,D3,"other",C3,CR3)
                 &&!Gc(G,D3,DR3,C3,"other")&&!Gc(null,D3,DR3,C3,CR3)&&!Gc("2026.11.03.0000.0000",D3,DR3,C3,CR3),"GC missions gate blocks mixed December tuples");
+            Check(!Gc(G,D5,DR5,C,CR)&&!Gc(G,D5,DR5,C3,CR3)&&!Gc(G,D,DR,C5,CR5)&&!Gc(G,D3,DR3,C5,CR5)&&!Gc(G,D5,DR3,C5,CR5)&&!Gc(G,D5,DR5,C5,CR3)
+                &&!Gc(G,D5,"other",C5,CR5)&&!Gc(G,D5,DR5,C5,"other")&&!Gc(null,D5,DR5,C5,CR5)&&!Gc("2026.11.03.0000.0000",D5,DR5,C5,CR5),"GC missions gate blocks mixed Dalamud 15.0.5.0 tuples");
             Check((bool)gcGate.GetMethod("SupportsRuntime",flags)!.Invoke(null,[P(runtime!,"GameBuild")])! == Gc(P(runtime!,"GameBuild"),P(runtime!,"DalamudVersion"),P(runtime!,"DalamudRevision"),P(runtime!,"ClientStructsVersion"),P(runtime!,"ClientStructsRevision")),"GC missions gate follows the loaded runtime");
         }
-        if (installed is "7.58.1.9524" or "7.58.1.9564") {
+        if (installed is "7.58.1.9524" or "7.58.1.9564" or "7.58.1.9653") {
             // The GC missions block as read: 8 supply rows at 0x40 and 3 provisioning rows at 0x580, 0xA8 bytes each.
             Type A(string name)=>native.GetType("FFXIVClientStructs.FFXIV.Client.UI.Agent."+name,true)!;
             Offset(A("AgentGrandCompanySupply"),"SupplyProvisioningData",0x60);
@@ -214,7 +225,7 @@ internal static class NativeCompatibilityPackagedTests {
             Offset(A("SupplyProvisioningItem"),"ItemId",0x0);Offset(A("SupplyProvisioningItem"),"NumRequested",0x1a);
             Check(A("SupplyProvisioningItem").StructLayoutAttribute!.Size==0xa8,"SupplyProvisioningItem size");
         }
-        if (installed is "7.57.0.9480" or "7.58.1.9524" or "7.58.1.9564") {
+        if (installed is "7.57.0.9480" or "7.58.1.9524" or "7.58.1.9564" or "7.58.1.9653") {
             Type Ui(string name)=>native.GetType("FFXIVClientStructs.FFXIV."+name,true)!;
             Offset(Ui("Component.GUI.AtkUnitBase"),"Flags198",0x198);
             Check(Convert.ToByte(Enum.Parse(Ui("Component.GUI.AtkUnitBaseVisibilityState"),"Show"))==2,

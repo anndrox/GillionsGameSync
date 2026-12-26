@@ -1,5 +1,11 @@
 # Gillions Game Sync
 
+## Stable 1.0.31.26 (prepared)
+
+Dalamud 15.0.5.0 support, so Hunts, FATEs, Travel, Submarines and the other reads of the game work again after its update of December 25. It is Stable 1.0.31.25 plus the new version values and their checks; nothing else changes.
+
+See the [candidate notes](releases/v1.0.31.26.md).
+
 ## Stable 1.0.31.25 (prepared)
 
 Automatic sync that was stuck off can be turned back on, and once an account is active again the window says to press Sync now; automatic sync comes back on with the first accepted sync only if it was on before the block. A wrong pairing code no longer disconnects you. Links and map flags from gillions.app pause only for a refusal from Gillions itself. The hunt spawn points ship with their license notices and credits: Teamcraft's built in, Console Games Wiki's in a file of their own beside the plugin, with 25 targets in Central Shroud and East Shroud now from the wiki.
