@@ -80,4 +80,10 @@ assert "tests/GillionsGameSync.UpdateNotesTests/GillionsGameSync.UpdateNotesTest
 assert "tests/update-notes-contract-test.py" in verify
 assert "tests/GillionsGameSync.WindowPlacementTests/GillionsGameSync.WindowPlacementTests.csproj" in verify
 assert "tests/window-placement-mutation-test.py" in verify
+# GitHub's check names the Dalamud folder in DALAMUD_HOME: every test project that uses Dalamud must read it there.
+projects = {p.name: p.read_text(encoding='utf-8') for p in (root / 'tests').glob('*/*.csproj')}
+using = {name for name, text in projects.items() if 'DalamudLibPath' in text}
+assert 'GillionsGameSync.PublicUiTests.csproj' in using and len(using) >= 6, using
+deaf = sorted(name for name in using if ">$(DALAMUD_HOME)</DalamudLibPath>" not in projects[name])
+assert not deaf, 'these test projects do not read DALAMUD_HOME: ' + ', '.join(deaf)
 print('Update window contract PASS: embedded notes, credits and icons; opens once after an update, never on a new install; links on a click only; nothing sent or read.')
