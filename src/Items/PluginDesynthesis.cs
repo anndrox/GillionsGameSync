@@ -67,6 +67,7 @@ public sealed partial class Plugin {
     private void TickDesynthesis() {
         if (!AuthorizeDesynthesisCapture() || !DesynthesisAllowed || !desynthesisSupported || desynthesisFlight is { IsCancellationRequested: false }) return;
         var clock = Environment.TickCount64;
+        desynthesisQueue.Offer(clock);
         if (clock < nextDesynthesisSend || desynthesisQueue.Prepare() is not { } batch || !desynthesisRetry.Ready(clock, batch.Nonce)) return;
         var permit = CapturePermit(SyncRequestMode.Personal);
         if (!DesynthesisAllowed || !desynthesisSupported || !ReferenceEquals(batch, desynthesisQueue.Prepare())) return;
@@ -96,17 +97,23 @@ public sealed partial class Plugin {
             });
             using var response = await pending!;
             if (await ReadPersonalUploadFailureAsync(response, token) is { } refusal) throw refusal;
-            if (!await PersonalSyncPolicy.ReadReceiptAsync((int)response.StatusCode, () => SyncResponsePolicy.ReadAsync(response.Content, token)))
+            var receipt = "";
+            if (!await PersonalSyncPolicy.ReadReceiptAsync((int)response.StatusCode, async () => receipt = await SyncResponsePolicy.ReadAsync(response.Content, token)))
                 throw new InvalidOperationException("Invalid desynthesis receipt.");
+            var leftOut = DesynthesisResults.LeftOut(receipt);
             await framework.RunOnFrameworkThread(() => {
                 if (feature.IsCancellationRequested || !PermitIsCurrent(permit) || !DesynthesisAllowed) return;
+                desynthesisQueue.KeepLeftOut(batch, leftOut, Environment.TickCount64);
                 desynthesisQueue.Acknowledge(batch);
                 desynthesisRetry.Clear();
             });
         } catch (Exception error) {
             if (!disposed) await framework.RunOnFrameworkThread(() => {
-                if (!feature.IsCancellationRequested && PermitIsCurrent(permit) && DesynthesisAllowed)
-                    desynthesisRetry.Failed(Environment.TickCount64, batch.Nonce, error);
+                if (feature.IsCancellationRequested || !PermitIsCurrent(permit) || !DesynthesisAllowed) return;
+                if (error is GillionsHttpException { Status: 400, SiteAnswer: true, ServerCode: DesynthesisResults.Unusable }) {
+                    desynthesisQueue.Refused(batch, Environment.TickCount64);
+                    desynthesisRetry.Clear();
+                } else desynthesisRetry.Failed(Environment.TickCount64, batch.Nonce, error);
             });
         } finally {
             if (!disposed) await framework.RunOnFrameworkThread(() => {

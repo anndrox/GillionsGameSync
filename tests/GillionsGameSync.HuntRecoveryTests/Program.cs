@@ -647,5 +647,46 @@ await Case("a wait after a lost connection ends when contact comes back",async()
     p.PresenceError=new HttpRequestException("synthetic");await p.Presence("");p.Lapse();p.PresenceError=null;await p.Presence(Desynthesis());await p.DesynthTick();
     Check(p.Handler.Calls==2&&p.DesynthWaiting==0,"the results still waited");
 });
+// Forgejo #1615: one result Gillions can't take must not hold up the others. 90xx are items it doesn't know.
+string Receipt(object? skipped=null)=>skipped is null?JsonSerializer.Serialize(new{ok=true,snapshotId=Guid.NewGuid(),unchanged=false,receivedAt=DateTime.UtcNow})
+    :JsonSerializer.Serialize(new{ok=true,snapshotId=Guid.NewGuid(),unchanged=false,receivedAt=DateTime.UtcNow,skipped});
+(string Id,uint Item)[] Rows(string body)=>JsonNode.Parse(body)!["payload"]!["observations"]!.AsArray().Select(row=>(row!["eventId"]!.GetValue<string>(),row["sourceItemId"]!.GetValue<uint>())).ToArray();
+bool Unknown(uint item)=>item is >=9000 and <9100;
+var stored=new List<uint>();
+(int,string) RefusesAll(string body) {var rows=Rows(body);if(rows.Any(row=>Unknown(row.Item)))return(400,"{\"ok\":false,\"code\":\"INVALID_DESYNTHESIS_RESULTS\",\"error\":\"synthetic\"}");stored.AddRange(rows.Select(row=>row.Item));return(201,Receipt());}
+(int,string) LeavesOut(string body) {var rows=Rows(body);stored.AddRange(rows.Where(row=>!Unknown(row.Item)).Select(row=>row.Item));return(201,Receipt(rows.Where(row=>Unknown(row.Item)).Select(row=>new{eventId=row.Id,reason="UNKNOWN_ITEM"}).ToArray()));}
+await Case("one unknown item in 200 results: the others go out, and it is set aside",async()=>{
+    using var p=await Desynthing();stored.Clear();p.Handler.Answer=RefusesAll;for(uint i=5002;i<=5200;i++)Check(p.Desynth(i==5130?9001u:i),"not taken");
+    for(var i=0;i<40&&p.DesynthWaiting>0;i++)await p.DesynthTick();
+    Check(stored.SequenceEqual(Enumerable.Range(5001,200).Where(item=>item!=5130).Select(item=>(uint)item))&&p.DesynthAside==1,"the others did not all go out once, in order");
+    Check(p.Handler.Calls<=24,"too many requests: "+p.Handler.Calls); // two for each of the 8 halvings, then full batches again
+    Check(p.DesynthAsideWait is >590_000 and <=600_000,"the first wait is not 10 minutes");
+    var calls=p.Handler.Calls;await p.DesynthTick();Check(p.Handler.Calls==calls,"the result set aside went out before its time");
+    Check(p.Desynth(5201),"not taken");await p.DesynthTick();Check(stored[^1]==5201&&p.DesynthWaiting==0,"a newer result waited");
+});
+await Case("a success names left-out results: they are set aside and offered again, later each time",async()=>{
+    using var p=await Desynthing();stored.Clear();p.Handler.Answer=LeavesOut;Check(p.Desynth(9001)&&p.Desynth(5003)&&p.Desynth(9002),"not taken");await p.DesynthTick();
+    Check(p.Handler.Calls==1&&stored.SequenceEqual([5001u,5003u])&&p.DesynthWaiting==0&&p.DesynthAside==2,"the left-out results were dropped, or held up the rest");
+    var ids=Rows(p.Handler.Bodies[0]).Where(row=>Unknown(row.Item)).ToArray();
+    foreach(var minutes in new[]{20,40,80}) {p.DesynthAsideDue();await p.DesynthTick();
+        Check(Rows(p.Handler.Bodies[^1]).SequenceEqual(ids)&&p.DesynthAside==2&&p.DesynthAsideWait>(minutes*60-10)*1000L&&p.DesynthAsideWait<=minutes*60_000L,"not the same results again, or not "+minutes+" minutes");}
+    p.DesynthAsideDue();p.Handler.Answer=_=>(201,Receipt());await p.DesynthTick();Check(p.DesynthAside==0&&p.DesynthWaiting==0&&p.Handler.Calls==5,"not done once Gillions knows the items");
+});
+await Case("an answer with an odd list of left-out results is still a success",async()=>{
+    foreach(var odd in new object[]{"text",7,new object[]{1,"x",new{reason="UNKNOWN_ITEM"},new{eventId=5},new{eventId="someoneelse12345"}}}) {
+        using var p=await Desynthing();p.Handler.Answer=_=>(200,Receipt(odd));await p.DesynthTick();Check(p.DesynthWaiting==0&&p.DesynthAside==0&&p.Handler.Calls==1,"not accepted");}
+});
+await Case("another refusal of the upload neither splits the batch nor sets anything aside",async()=>{
+    foreach(var body in new[]{"{\"ok\":false,\"code\":\"INVALID_NONCE\",\"error\":\"synthetic\"}","<html>INVALID_DESYNTHESIS_RESULTS</html>"}) {
+        using var p=await Desynthing();p.Desynth(5002);p.Handler.Answer=_=>(400,body);await p.DesynthTick();p.DesynthRetryNow();await p.DesynthTick();
+        Check(p.DesynthWaiting==2&&p.DesynthAside==0&&p.Handler.Calls==2&&Rows(p.Handler.Bodies[1]).Length==2,"split or set aside");}
+});
+await Case("results set aside end with a logout or a new choice, and count in the 500 kept",async()=>{
+    foreach(var end in new Func<Plugin,Task>[]{p=>{p.Logout();return Task.CompletedTask;},p=>p.Presence(Desynthesis(false))}) {
+        using var p=await Desynthing();p.Handler.Answer=LeavesOut;p.Desynth(9001);await p.DesynthTick();Check(p.DesynthAside==1,"not set aside");await end(p);await p.DesynthTick();Check(p.DesynthAside==0,"kept");}
+    using var full=await Desynthing();full.Handler.Answer=LeavesOut;full.Desynth(9001);full.Desynth(9002);await full.DesynthTick();
+    for(uint i=0;i<499;i++)full.Desynth(6000+i);Check(full.DesynthWaiting==499&&full.DesynthAside==1,"the oldest result set aside did not go first");
+    full.Desynth(6600);full.Desynth(6601);Check(full.DesynthWaiting==500&&full.DesynthAside==0,"more than 500 kept");
+});
 Console.WriteLine(JsonSerializer.Serialize(new {fixtureOnly=true,sourceVariant="maintained-source",passed,failed,assertions,results},new JsonSerializerOptions{WriteIndented=true}));
 return failed==0?0:1;

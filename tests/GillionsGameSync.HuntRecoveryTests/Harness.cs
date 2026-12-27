@@ -14,12 +14,14 @@ internal sealed class FakeHandler : HttpMessageHandler {
     internal string RejectionBody = "synthetic terminal";
     internal Exception? Throw;
     internal TimeSpan? RetryAfter;
+    internal Func<string,(int Status,string Json)>? Answer; // reads the request; otherwise Status and the usual text answer
     internal readonly List<string> Bodies=[];
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token) {
         token.ThrowIfCancellationRequested();Calls++;
         if(Throw is {} thrown) throw thrown;
         Bodies.Add(await request.Content!.ReadAsStringAsync(token));
         BeforeResponse?.Invoke();BeforeResponse=null;
+        if(Answer?.Invoke(Bodies[^1]) is {} own) return new((HttpStatusCode)own.Status){RequestMessage=request,Content=new StringContent(own.Json)};
         var response=new HttpResponseMessage((HttpStatusCode)Status) { RequestMessage=request,Content=new StringContent(Status is >=200 and <=299
             ? JsonSerializer.Serialize(new {ok=true,snapshotId=Guid.NewGuid(),unchanged=false,receivedAt=DateTime.UtcNow}) : RejectionBody) };
         if(Status is not (>=200 and <=299)&&RetryAfter is {} after)response.Headers.RetryAfter=new System.Net.Http.Headers.RetryConditionHeaderValue(after);
@@ -104,6 +106,11 @@ public sealed partial class Plugin : IDisposable {
     private readonly FixturePlayer playerState=new();
     private SyncRequestPermit CapturePermit(SyncRequestMode mode)=>Permit();
     internal bool Desynth(uint item)=>AuthorizeDesynthesisCapture()&&desynthesisQueue.Capture(item,null,DateTime.UtcNow,[new(2,1)]);
+    // The clock can't be moved in a test, so the time of the results set aside is.
+    internal int DesynthAside=>((System.Collections.ICollection)DesynthField("aside").GetValue(desynthesisQueue)!).Count;
+    internal long DesynthAsideWait=>(long)DesynthField("asideUntil").GetValue(desynthesisQueue)!-Environment.TickCount64;
+    internal void DesynthAsideDue()=>DesynthField("asideUntil").SetValue(desynthesisQueue,0L);
+    private static System.Reflection.FieldInfo DesynthField(string name)=>typeof(DesynthesisQueue).GetField(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
     internal int DesynthWaiting=>((System.Collections.ICollection)typeof(DesynthesisQueue).GetField("pending",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(desynthesisQueue)!).Count;
     internal async Task DesynthTick() {
         nextDesynthesisSend=0;TickDesynthesis();
