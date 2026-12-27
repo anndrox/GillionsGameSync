@@ -46,6 +46,8 @@ GillionsGameSync.GcMissionsDayRows	static fields: GcMissionsDayRows (Testing 0.0
 GillionsGameSync.GcMissionsDay+<>c	static fields: <>c,Func`2 (Testing 0.0.129.1: cached lambdas; no file, service or game read)
 GillionsGameSync.GcMissionsLocal	static fields: String[],AddonEvent[],TimeSpan (Testing 0.0.128.0: addon names, lifecycle events, the after-close delay)
 GillionsGameSync.GcMissionsPolicy+<>c	static fields: <>c,Func`2 (Testing 0.0.128.0: cached lambdas)
+GillionsGameSync.GilBurst+<>c	static fields: <>c and lambda caches (#1615: the log filter by message id; reads no service or game memory)
+GillionsGameSync.GilLedgerCause+<>c	static fields: <>c and lambda caches (#1615: the all-zero check of a log message; reads no service or game memory)
 GillionsGameSync.GilLedgerPolicy	static fields: Regex,HashSet`1
 GillionsGameSync.GilLedgerPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.GillionsEndpoints+<>c	static fields: <>c,Func`2
