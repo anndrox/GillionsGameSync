@@ -107,7 +107,30 @@ internal static class PersonalUploadAndPairingPackagedTests {
         var label = location.GetMethod("Label", methods)!;
         var refusal = location.GetMethod("Refusal", methods)!;
         Check((string)refusal.Invoke(null, [rejected])! == "Location: not accepted by the site (game version)"
-            && (string)refusal.Invoke(null, [other])! == "", "only a confirmed build rejection reports a version problem");
+            && (string)refusal.Invoke(null, [other])! == "Location: not accepted by the site", "only a confirmed build rejection reports a version problem");
+
+        // #1806: the location line says why, in the plugin's own words, and only a refusal for its time passes by itself.
+        var passing = location.GetMethod("Passing", methods)!;
+        const string Ahead = """{"code":"INVALID_TRAVEL_CONTEXT","error":"Future/invalid travel observations are not current."}""";
+        foreach (var (status, body, words, passes) in new (int, string, string, bool)[] {
+            (400, Ahead, "Location: not accepted, your PC's clock is ahead", true),
+            (409, """{"code":"TRAVEL_EXPIRED","error":"Travel context expired; prepare a new nonce with a fresh observation."}""", "Location: reached the site too late, trying again", true),
+            (400, """{"code":"INVALID_TRAVEL_CONTEXT","error":"Travel metadata is unsupported."}""", "Location: not accepted by the site (game version)", false),
+            (409, """{"code":"TRAVEL_CLIENT_UNSUPPORTED","error":"private words"}""", "Location: not accepted by the site (game version)", false),
+            (400, """{"code":"INVALID_TRAVEL_CONTEXT","error":"private words"}""", "Location: not accepted by the site", false),
+            (400, """{"code":"INVALID_HUNT_COVERAGE","error":"Future/invalid travel observations are not current."}""", "Location: not accepted by the site", false),
+            (409, """{"code":"TRAVEL_NOT_NEWER","error":"Travel replacement must be newer."}""", "Location: not accepted by the site", false),
+            (403, """{"code":"ACCOUNT_DISABLED","error":"private words"}""", "Location: not accepted by the site", false),
+            (429, """{"code":"RATE_LIMITED","error":"private words"}""", "", false),
+            (503, """{"code":"TRAVEL_CAPACITY","error":"private words"}""", "", false),
+            (400, "<html><body>a proxy's page</body></html>", "", false),
+        }) {
+            var answer = await Receive((HttpStatusCode)status, body);
+            var got = ((string)refusal.Invoke(null, [answer])!, (bool)passing.Invoke(null, [answer])!);
+            Check(got == (words, passes), $"HTTP {status} {body}: the location line is {got}, expected {(words, passes)}");
+        }
+        var offline = new HttpRequestException("private words");
+        Check((string)refusal.Invoke(null, [offline])! == "" && !(bool)passing.Invoke(null, [offline])!, "no contact is no refusal");
         Check((string)label.Invoke(null, [false, "Location: sent"])! == "Location: sharing off"
             && (string)label.Invoke(null, [true, "Location: sent"])! == "Location: sent"
             && (string)label.Invoke(null, [null, "Location: sent"])! == "", "sharing off wins over stale receipts and unknown is not labelled off");

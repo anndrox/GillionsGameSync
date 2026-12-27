@@ -1010,6 +1010,9 @@ public sealed partial class Plugin {
             HuntRowText(hit,row.Name,isSkipped ? "skipped" : $"{row.Current}/{row.Required}",18*s,0,gold,row.Complete || isSkipped);
             if(hit.Clicked && overlayHold.Click(row.Key,now)) {
                 uint target=row.TargetId, map=row.MapId, fateId=row.FateId; string name=row.Name;
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+                QueueUiAction(()=>NoteHuntOverlayChoice(true)); // #1668: a click makes an overlay that opened by itself the player's
+#endif
                 QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));
             }
             if(hit.Hovered && HoverDelay(ImGui.GetID("##hover")))

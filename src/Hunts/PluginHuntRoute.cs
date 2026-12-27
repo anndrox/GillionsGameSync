@@ -59,7 +59,8 @@ public sealed partial class Plugin {
     private bool huntRouteSiteChoice;     // a Site pin, skip or defer after the first presence, until the plan applies it
     private string? huntRouteSiteChosen;  // the target that Site choice made current: flagged as from the site's page
     private long huntOverlayDrawnUntil;   // the Hunt overlay drawn in the last second
-    private bool huntOverlayPlayerOpened; // the player pressed Show overlay on the Hunts page since load or login (#1668)
+    // Since load or login the player pressed Show overlay, opened the Hunts page or clicked a target on the overlay (#1668).
+    private bool huntOverlayPlayerOpened;
 
     // A hunts page open: the Game Sync Hunts page or the player-opened Hunt overlay, drawn in the last second, or the site's
     // /hunts page visible (its active_hunt_focus_v1 lease: renewed every 12 s only while the page is visible, released when
@@ -72,7 +73,8 @@ public sealed partial class Plugin {
         }
     }
 
-    // The Hunts page's overlay buttons (#1668): Show overlay opens it, Hide overlay or Turn off turns it off. Framework thread (QueueUiAction).
+    // The Hunts page's overlay buttons (#1668): Show overlay opens it, Hide overlay or Turn off turns it off. The page itself
+    // and a click on the overlay count as opening it. Framework thread (QueueUiAction, TickHuntRoute).
     private void NoteHuntOverlayChoice(bool opened) => huntOverlayPlayerOpened = opened;
 
     // 0.0.129.6: a website hunt_map the member did not click is shown only where the follower's own flag would be.
@@ -117,9 +119,10 @@ public sealed partial class Plugin {
     private void TickHuntRoute(DateTime now) {
         long tick = Environment.TickCount64;
         huntFlagGate.Map(HuntRouteBetweenAreas || !clientState.IsLoggedIn ? 0 : clientState.MapId); // a zone change
+        bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);
+        if (tabOpen) NoteHuntOverlayChoice(true); // the overlay that opened by itself is the player's from here on
         if (HuntsPageOpen) huntFlagGate.Act(); // a hunts page opened
         TickHuntHeldWebsiteFlag();
-        bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);
         bool local = HuntRouteActive;
         if (!local) huntRouteClick.Reset(); // leaving the routing flow
         TickHuntRouteContact(HuntRouteReporting); // the report's hand-back; the game's own following does not wait on it

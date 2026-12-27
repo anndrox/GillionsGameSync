@@ -3111,7 +3111,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (!PermitIsCurrent(permit) || featureToken.IsCancellationRequested || !ReferenceEquals(travelSync.Pending, prepared)) return;
                 if (error is NullReferenceException) backgroundObservation.Report("travel upload", error);
                 travelRetries.Failed(Environment.TickCount64, revision, error,
-                    retryableRefusal: error is GillionsHttpException { Status: 400, ServerCode: "INVALID_PERSONAL_BODY" });
+                    retryableRefusal: LocationUploadPresentation.Passing(error)
+                        || error is GillionsHttpException { Status: 400, ServerCode: "INVALID_PERSONAL_BODY" });
                 // Release B point 6 (Reviewer D1): "this build can't send it" 3 times pauses travel upload.
                 Isolation.Refused(SyncCategory.Travel, (error as GillionsHttpException)?.ServerCode);
                 lastTravelUploadStatus = LocationUploadPresentation.Refusal(error);
