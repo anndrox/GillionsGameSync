@@ -85,6 +85,8 @@ internal sealed class MarketContributor : IDisposable {
     internal bool Enabled { get { lock (gate) return enabled; } }
     internal string Status { get { lock (gate) return status; } }
     internal int PendingCount { get { lock (gate) return pending.Count; } }
+    // For the window only: Gillions said that it has no such address.
+    internal bool EndpointStopped { get { lock (gate) return endpointStopped; } }
     internal Task WhenIdleAsync() { lock (gate) return active; }
     internal void SetEnabled(bool value) {
         CancellationTokenSource? stop;
@@ -115,7 +117,7 @@ internal sealed class MarketContributor : IDisposable {
     // Called under gate. Refresh only transition status, not later upload outcomes.
     private void UpdateReadinessStatus(bool transitioned) {
         if (!enabled) status = "Off; ordinary sync unchanged.";
-        else if (endpointStopped) status = "Market endpoint unavailable/redirected; stopped for this load. Site must establish the contract.";
+        else if (endpointStopped) status = "Gillions has no Market address for this plugin; stopped until the plugin is reloaded.";
         else if (session is null || session.Cancellation.IsCancellationRequested)
             status = "On; waiting for compatible paired intake/current-world context. No market uploads.";
         else if (deniedAuthorization == session.AuthorizationKey)
@@ -191,11 +193,16 @@ internal sealed class MarketContributor : IDisposable {
                     recent[row.Fingerprint] = utcNow();
                 }
                 outcome = "Gillions accepted a partial market observation; not a complete market snapshot.";
-            } else if ((int)response.StatusCode is >= 300 and < 400 || response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) {
+                return;
+            }
+            // Only these two need their content; reading it must not cost any other answer its own meaning.
+            var refusal = response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed
+                ? await ReadBounded(response.Content, deadline.Token) : [];
+            if (ContributionAnswer.UnknownAddress(response.StatusCode, refusal)) {
                 lock (gate) if (session is null || session.AuthorizationKey == captured.AuthorizationKey) { endpointStopped = true; pending.Clear(); }
-                outcome = "Market endpoint unavailable/redirected; stopped for this load. No alternate receiver.";
+                outcome = "Gillions has no Market address for this plugin; stopped until the plugin is reloaded. No alternate receiver.";
             } else {
-                retry = response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout;
+                retry = ContributionAnswer.Temporary(response.StatusCode, refusal);
                 delay = Math.Max(delay, response.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0);
                 if (response.Headers.RetryAfter?.Date is { } at) delay = Math.Max(delay, (at.UtcDateTime - utcNow()).TotalSeconds);
                 outcome = retry ? "Market intake temporarily unavailable; bounded transient retry." : "Market observation rejected; not retrying unchanged invalid data.";

@@ -105,11 +105,13 @@ public sealed partial class Plugin {
             market=PublicHealth.ContributionState(SitePermissionOrigin,loggedIn,fresh,Decision("marketContribution"),
                 permissionAuthority.Allows("marketContribution",configuration.ContributeObservedMarketData,clock),
                 marketAcceptedGeneration.Length>0 && marketAcceptedGeneration==configuration.ActiveSession?.Generation,
-                // The transport is frozen; its persisted Site denial is the observable stop.
-                configuration.GillionsMarketBlockedGeneration.Length>0 && configuration.GillionsMarketBlockedGeneration==ContributionAuthority("marketContribution"));
+                // A refusal of this pairing is kept in the configuration.
+                configuration.GillionsMarketBlockedGeneration.Length>0 && configuration.GillionsMarketBlockedGeneration==ContributionAuthority("marketContribution"),
+                marketContributor.EndpointStopped);
+            var contributor=partyFinderContributor as GillionsPartyFinderContributor;
             partyFinder=PublicHealth.ContributionState(SitePermissionOrigin,loggedIn,fresh,Decision("partyFinderContribution"),
                 permissionAuthority.Allows("partyFinderContribution",configuration.EnableGillionsPartyFinderContributions,clock),
-                true,partyFinderContributor is GillionsPartyFinderContributor { Stopped: true });
+                true,contributor?.Stopped==true,contributor?.EndpointStopped==true);
         }
 #else
         if (HasPairedSession) partyFinder=configuration.EnablePartyFinderContributions ? "Ready" : "Off";
@@ -318,6 +320,7 @@ public sealed partial class Plugin {
         "Off" => ("Off",3),
         "Off on Gillions" => ("Off on Gillions",3),
         "Not available on Gillions" => ("Not on Gillions",3),
+        PublicHealth.StoppedUntilReload => ("Stopped",2),
         "Waiting for supported context" => ("Waiting",3),
         "Update required" => ("Update needed",2),
         PublicHealth.UnsupportedGame => (PublicHealth.UnsupportedGame,1),

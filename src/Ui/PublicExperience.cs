@@ -12,7 +12,7 @@ internal sealed record PublicHealth(string Connection, string Character, string 
     private static string SafeStatus(string s) => s is "Connected" or "Not connected" or "Connecting" or "Authorization expired or revoked"
         or "Account unavailable" or "Ready" or "Off on Gillions" or "Waiting for supported context" or "Temporarily unavailable" or "Gillions unavailable" or "Update required"
         or "Off" or "Not available on Gillions" or "Game version not supported yet" or CharacterNotLinked or OtherCharacter or ReconnectRequired or Refused
-        or PausedLoggedOut || IsNotInTouch(s) ? s : "Temporarily unavailable";
+        or PausedLoggedOut or StoppedUntilReload || IsNotInTouch(s) ? s : "Temporarily unavailable";
     internal const string PausedLoggedOut = "Paused: not logged in";
     private static readonly Regex NotInTouchShape = new(@"\ANot in touch with Gillions(?: since [0-9]{2}:[0-9]{2})?, retrying\z", RegexOptions.CultureInvariant);
     internal static bool IsNotInTouch(string s) => NotInTouchShape.IsMatch(s);
@@ -49,15 +49,18 @@ internal sealed record PublicHealth(string Connection, string Character, string 
         : reason is "DEVICE_INVALID" or "DEVICE_REVOKED" or "TOKEN_INVALID" ? "Authorization expired or revoked"
         : reason == "FATE_POLICY_REQUIRED" && policyEnabled == false ? "Off on Gillions"
         : granted == true && authorized ? (contextReady ? "Ready" : "Waiting for supported context") : "Temporarily unavailable";
+    // Gillions answered that it has no such address. Only a reload of the plugin tries again.
+    internal const string StoppedUntilReload = "Stopped: Gillions didn't know this address. Reload the plugin to try again.";
     // Market and Party Finder contribution. A decision to stay Off is never an error.
     // decision: the Site permission state ("explicit", "legacy" or "invalid").
     internal static string ContributionState(bool siteOrigin, bool loggedIn, bool leaseFresh, string decision, bool allowed,
-        bool accepted, bool stopped) =>
+        bool accepted, bool stopped, bool unknownAddress = false) =>
         !siteOrigin ? "Not available on Gillions"
         : !loggedIn ? "Waiting for supported context"
         : !leaseFresh ? "Temporarily unavailable"
         : decision == "invalid" ? "Not available on Gillions"
         : !allowed ? (decision == "explicit" ? "Off on Gillions" : "Off")
+        : unknownAddress ? StoppedUntilReload
         : stopped || !accepted ? "Not available on Gillions" : "Ready";
     internal static string HuntState(bool qualified, bool reading, bool fresh) =>
         !qualified ? UnsupportedGame : !reading ? "Off" : fresh ? "Ready" : "Waiting for supported context";

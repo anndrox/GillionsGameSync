@@ -154,11 +154,22 @@ reloadDenied.RefreshSession(Session(Accept, blocked: true)); Check(!reloadDenied
 
 using var absent = new MarketContributor(_ => {}, () => now);
 int absentCalls = 0;
-absent.RefreshSession(Session((_, _) => { absentCalls++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)); }));
+absent.RefreshSession(Session((_, _) => { absentCalls++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{\"ok\":false,\"error\":\"Unknown game-sync endpoint.\"}") }); }));
 absent.Observe(Observation()); now = now.AddSeconds(3); absent.Tick(now); await absent.WhenIdleAsync();
 absent.Observe(Observation()); now = now.AddSeconds(10); absent.Tick(now); await absent.WhenIdleAsync(); Check(absentCalls == 1, "Missing endpoint retried uncontrollably.");
 absent.RefreshSession(Session(Accept)); absent.SetEnabled(false); absent.SetEnabled(true);
-Check(absent.Status.Contains("stopped for this load") && !absent.Observe(Observation()), "Refresh/toggle falsely reported stopped endpoint ready.");
+Check(absent.EndpointStopped && absent.Status.Contains("stopped until the plugin is reloaded") && !absent.Observe(Observation()), "Refresh/toggle falsely reported stopped endpoint ready.");
+
+// A failing server, and an answer that did not come from Gillions: the same observation goes out again.
+foreach (var (status, content) in new (int, string)[] { (408, ""), (500, ""), (502, ""), (503, ""), (504, ""), (520, "<html>"), (302, ""), (307, "<html>login</html>"),
+    (404, "<html>not found</html>"), (404, ""), (404, "[]"), (404, "{\"ok\":true}"), (404, new string('x', 9000)), (405, "<html>") }) {
+    using var elsewhere = new MarketContributor(_ => {}, () => now); var bodies = new List<byte[]>();
+    elsewhere.RefreshSession(Session((body, _) => { bodies.Add(body); return Task.FromResult(bodies.Count > 1 ? Receipt(body) : new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(content) }); }));
+    elsewhere.Observe(Observation()); now = now.AddSeconds(3); elsewhere.Tick(now); await elsewhere.WhenIdleAsync();
+    Check(bodies.Count == 1 && elsewhere.PendingCount == 1 && !elsewhere.EndpointStopped, $"HTTP {status} dropped the observation or stopped sharing.");
+    now = now.AddSeconds(11); elsewhere.Tick(now); await elsewhere.WhenIdleAsync();
+    Check(bodies.Count == 2 && bodies[0].SequenceEqual(bodies[1]) && elsewhere.PendingCount == 0 && elsewhere.Status.Contains("accepted"), $"HTTP {status} was not retried unchanged.");
+}
 
 using var bounded = new MarketContributor(_ => {}, () => now); bounded.RefreshSession(Session(Accept));
 for (int i = 0; i < 64; i++) Check(bounded.Observe(Observation()), "Queue full before bound.");

@@ -121,11 +121,13 @@ internal static class GillionsPartyFinderTests {
             h.Source.Emit(); await h.Flush();
             Check(h.Contributor.PendingCount == 0 && h.Reports.Any(s => s.Contains("accepted 1")), "A current count above 6000 was treated as invalid.");
         }
-        foreach (var failure in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.Redirect, HttpStatusCode.NotFound }) {
+        foreach (var failure in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound }) {
             using var h = new Harness { Enabled = true };
             h.Handler = (_, _) => Task.FromResult(Error(failure, "PARTY_FINDER_PERMISSION_REQUIRED"));
             h.Source.Emit(); await h.Flush(); h.Source.Emit(2); await h.Flush(60);
-            Check(h.Requests.Count == 1 && h.Contributor.PendingCount == 0, "Permanent permission/redirect failure did not stop.");
+            Check(h.Requests.Count == 1 && h.Contributor.PendingCount == 0, "A refused pairing or an address Gillions does not know did not stop.");
+            Check(h.Contributor.EndpointStopped == (failure == HttpStatusCode.NotFound) && h.Contributor.Stopped != h.Contributor.EndpointStopped,
+                "The window cannot tell a refused pairing from an unknown address.");
             h.Key = "epoch-and-character-b"; h.Source.Emit(3); await h.Flush(); Check(h.Requests.Count == 1, "Runtime epoch or character reset a stop.");
             h.Key = null; await h.Flush(); h.Key = "login-c"; h.Source.Emit(4); await h.Flush(); Check(h.Requests.Count == 1, "Logout/login reset a stop.");
             h.Enabled = false; h.Contributor.SetEnabled(false); h.Key = null; await h.Flush();
@@ -174,6 +176,35 @@ internal static class GillionsPartyFinderTests {
             h.Source.Emit(2); h.Now = h.Now.AddSeconds(10); h.Contributor.Tick(h.Now); await started.Task;
             h.Lifetime.Cancel(); h.Key = null; h.Contributor.Tick(h.Now); await h.Contributor.WhenIdleAsync();
             Check(h.Reports.Count == 0 && h.Contributor.PendingCount == 0, "Cancelled session reported or retried success.");
+        }
+        // A failing server, and an answer that did not come from Gillions: the same listings go out again.
+        foreach (var (status, content) in new (int, string?)[] { (408, null), (500, null), (502, null), (503, null), (504, null), (520, "<html>"),
+            (302, ""), (307, "<html>login</html>"), (404, "<html>not found</html>"), (404, ""), (404, "[]"), (404, "{\"ok\":true}"), (404, new string('x', 40000)), (405, "<html>") }) {
+            using var h = new Harness { Enabled = true };
+            h.Handler = (body, _) => Task.FromResult(h.Requests.Count > 1 ? Ack(body)
+                : content is null ? Error((HttpStatusCode)status, "INTAKE_UNAVAILABLE") : new((HttpStatusCode)status) { Content = new StringContent(content) });
+            h.Source.Emit(); await h.Flush(); var first = h.Requests.Single();
+            Check(h.Contributor.PendingCount == 1 && !h.Contributor.Stopped && !h.Contributor.EndpointStopped, $"HTTP {status} dropped the listings or stopped sharing.");
+            await h.Flush(10); Check(h.Requests.Count == 1, $"HTTP {status} was retried without a wait.");
+            await h.Flush(2); Check(h.Requests.Count == 2 && h.Requests[1].SequenceEqual(first) && h.Contributor.PendingCount == 0, $"HTTP {status} was not retried unchanged.");
+        }
+        using (var h = new Harness { Enabled = true }) {
+            // A refresh every 5 s: the upload leaves 30 s after the first listing, then every 10 s or later.
+            for (uint i = 0; i < 24; i++) { h.Source.Emit(i % 3 + 1); await h.Flush(5); }
+            Check(h.Requests.Count >= 4 && (h.RequestTimes[0] - new DateTime(2026, 9, 30, 12, 0, 0, DateTimeKind.Utc)).TotalSeconds == 30, "Frequent refreshes hold sending back.");
+            Check(h.RequestTimes.Zip(h.RequestTimes.Skip(1), (a, b) => (b - a).TotalSeconds).All(gap => gap >= 10), "Uploads left closer together than 10 s.");
+        }
+        using (var h = new Harness { Enabled = true }) {
+            // The first listing after a quiet time waits for its own burst, not for the time of an older one.
+            h.Source.Emit(); await h.Flush(); h.Now = h.Now.AddMinutes(4);
+            h.Source.Emit(2); h.Now = h.Now.AddSeconds(4); h.Source.Emit(3); await h.Flush(9); Check(h.Requests.Count == 1, "A new burst was not collected.");
+            await h.Flush(1); Check(h.Requests.Count == 2 && Ids(h.Requests[1]).SequenceEqual([2u, 3u]), "A new burst did not go out together after 10 s.");
+        }
+        using (var h = new Harness { Enabled = true }) {
+            h.Handler = (_, _) => Task.FromResult(Error(HttpStatusCode.TooManyRequests, "RATE_LIMITED", 120));
+            h.Source.Emit(seconds: 3600); await h.Flush();
+            for (uint i = 0; i < 23; i++) { h.Source.Emit(i % 3 + 1, 3600); await h.Flush(5); }
+            Check(h.Requests.Count == 1, "The cap shortened the wait Gillions asked for.");
         }
         foreach (var code in new[] { HttpStatusCode.BadRequest, HttpStatusCode.MethodNotAllowed, HttpStatusCode.UnsupportedMediaType }) {
             using var h = new Harness { Enabled = true };
