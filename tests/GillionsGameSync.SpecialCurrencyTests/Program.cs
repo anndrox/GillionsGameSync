@@ -24,6 +24,8 @@ Check(both.SentIds.SequenceEqual([25199u, 25200u, 26807u, 21072u]), "the ids sen
 var half = Build([E(25199, 0), E(25200, 0)], [E(26807, 700, 1500)]);
 Check(half.State == "read" && Row(half, 25199) == "0:native_currency_manager" && Row(half, 26807) == "700:native_currency_manager", "both lists there: no scrips at all is a real 0");
 SpecialCurrencyEntry[] scrip = [E(25199, 10)], other = [E(26807, 5, 1500)];
+uint[] limitIds = [25199, 26807, 21073, 33913];
+var limits = new List<uint>();
 foreach (var (scrips, others, reason, name) in new (SpecialCurrencyEntry[], SpecialCurrencyEntry[], string, string)[] {
     ([], [], "missing", "no entries"), ([], other, "missing", "no scrip list"), (scrip, [], "missing", "no second list"),
     ([E(9999999, 5)], other, "missing", "only unknown ids in a list"), ([E(25199, 0)], [E(26807, 0)], "empty", "only zeros"),
@@ -31,7 +33,10 @@ foreach (var (scrips, others, reason, name) in new (SpecialCurrencyEntry[], Spec
     (scrip, [E(21073, -1)], "limit", "a negative amount"), (scrip, [E(33913, (long)int.MaxValue + 1, 0)], "limit", "an amount too large to be one") }) {
     var none = Build(scrips, others);
     Check(none.State == "not_read" && none.Reason == reason && none.Rows.SequenceEqual(wallet) && none.SentIds.Length == 0, "not read, and today's rows alone: " + name);
+    if (none.LimitId != 0) limits.Add(none.LimitId);
 }
+
+Check(limits.SequenceEqual(limitIds) && both.LimitId == 0, "a limit names the item, nothing else does");
 
 var edge = Build([E(25200, 4000)], [E(28063, 70000, 65000, true), E(21072, 9, 0), E(0, 3), E(21173, 80000, 10)]);
 Check(edge.State == "read" && Row(edge, 25200) == "4000:native_currency_manager", "an amount at its limit is sent");

@@ -975,6 +975,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at, SyncRequestMode.Hydration));
             return;
         }
+#if GILLIONS_TEST_BUILD
+        // Forgejo #1847: the login's quiet time ends with automatic sync off as well; until then Sync now leaves the scrips out.
+        if (!configuration.AutomaticSync) eventSends.InWorld(now);
+#endif
         if (!configuration.AutomaticSync) return;
         if (!presenceInFlight && now >= nextRetainerPresenceUtc)
             Observe("presence", now, static (plugin, at) => plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at));

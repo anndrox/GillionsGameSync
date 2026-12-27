@@ -16,6 +16,7 @@ public sealed partial class Plugin {
             var read = SpecialCurrencyLocal.Read(dataManager, currencies, !eventSends.Quiet(DateTime.UtcNow));
             if (read.State != SpecialCurrencyPolicy.Read) {
                 chatGui.Print($"Scrips and other currencies: not read ({read.Reason}).", "Gillions");
+                if (read.LimitId != 0) SpecialCurrencyLine($"Amount above its limit, item {read.LimitId}", [read.LimitId]);
                 return;
             }
             var zero = read.ZeroIds.ToHashSet();

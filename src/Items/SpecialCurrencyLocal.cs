@@ -11,7 +11,8 @@ namespace GillionsGameSync;
 // Forgejo #1847: reads the game's own currency lists (CurrencyManager). Read-only: field and list reads on the framework
 // thread; no game function that takes an item is called and nothing is changed. Runs only on the exact runtimes the GC
 // missions read admits; on any other runtime the lists are not touched, the currencies sent are the ones of the Currency
-// container as before, and the upload says that the others were not read. Outside the native fingerprint sets: the rows go up through ordinary sync, which TEST admits by exact client version.
+// container as before, and the upload says that the others were not read. Outside the native fingerprint sets: the rows go up
+// through ordinary sync, which TEST admits by exact client version.
 internal static class SpecialCurrencyLocal {
     // The game's item category "Currency".
     internal const uint CurrencyCategory = 100;
@@ -26,21 +27,22 @@ internal static class SpecialCurrencyLocal {
             var manager = CurrencyManager.Instance();
             if (manager == null) return SpecialCurrencyPolicy.Unread(currencies, "none");
             // Every list's count is checked before any entry is read, so a shifted layout never walks a wrong-sized list.
+            // An empty list is not walked: one the game has not set up yet has no first entry to start from.
             if (manager->SpecialItemBucket.LongCount is < 0 or > SpecialCurrencyPolicy.MaxEntries
                 || manager->ItemBucket.LongCount is < 0 or > SpecialCurrencyPolicy.MaxEntries
                 || manager->ContentItemBucket.LongCount is < 0 or > SpecialCurrencyPolicy.MaxEntries) return SpecialCurrencyPolicy.Unread(currencies, "count");
             var scrips = new List<SpecialCurrencyEntry>();
             var others = new List<SpecialCurrencyEntry>();
             var area = new List<SpecialCurrencyEntry>();
-            foreach (ref readonly var pair in manager->SpecialItemBucket) {
+            if (manager->SpecialItemBucket.LongCount > 0) foreach (ref readonly var pair in manager->SpecialItemBucket) {
                 if (scrips.Count >= SpecialCurrencyPolicy.MaxEntries) return SpecialCurrencyPolicy.Unread(currencies, "count");
                 scrips.Add(new(pair.Item1, pair.Item2.Count, pair.Item2.MaxCount, false));
             }
-            foreach (ref readonly var pair in manager->ItemBucket) {
+            if (manager->ItemBucket.LongCount > 0) foreach (ref readonly var pair in manager->ItemBucket) {
                 if (others.Count >= SpecialCurrencyPolicy.MaxEntries) return SpecialCurrencyPolicy.Unread(currencies, "count");
                 others.Add(new(pair.Item1, pair.Item2.Count, pair.Item2.MaxCount, pair.Item2.IsUnlimited));
             }
-            foreach (ref readonly var pair in manager->ContentItemBucket) {
+            if (manager->ContentItemBucket.LongCount > 0) foreach (ref readonly var pair in manager->ContentItemBucket) {
                 if (area.Count >= SpecialCurrencyPolicy.MaxEntries) return SpecialCurrencyPolicy.Unread(currencies, "count");
                 area.Add(new(pair.Item1, pair.Item2.Count, pair.Item2.MaxCount, pair.Item2.IsUnlimited));
             }
