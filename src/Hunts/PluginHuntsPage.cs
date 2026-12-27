@@ -77,9 +77,9 @@ public sealed partial class Plugin {
             .Select(group => group.First()).Where(row => !open.Any(other => other.TargetId != 0 && other.TargetId == row.TargetId && other.MapId == row.MapId)).ToArray() : [];
         HuntTabBillRow[] fateLeftOut = [];
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        // #1479: "Skip FATE targets" leaves FATE-linked targets out of both lists and the count; one dim line names them.
+        // #1479: "Skip FATE targets" leaves targets that only appear in a FATE out of both lists and the count; one dim line names them.
         // After "done", so a target done on one bill and still open (FATE-linked) on another is not listed as done.
-        (open, fateLeftOut) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);
+        (open, fateLeftOut) = HuntFateSkip.Split(open, row => row.TargetId, row => row.FateId, configuration.SkipHuntFateTargets);
 #endif
         int left = open.GroupBy(row => (row.TargetId, row.MapId, row.TargetId == 0 ? row.Target.Key : "")).Count();
         bool routeView = false, following = false;

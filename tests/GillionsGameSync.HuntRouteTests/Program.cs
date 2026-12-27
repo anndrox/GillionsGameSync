@@ -1063,14 +1063,22 @@ Case("H15 cheapest from here on the fixture: a target kept from its own zone is 
     Check(plan.Legs[0].Stop.Key == stop.Key, "a pinned dear target stays first: " + change);
 });
 
-Case("H16 Skip FATE targets (#1479, owner 12-21): off leaves nothing out; on leaves out only FATE-linked targets", () => {
-    (string Key, uint Fate)[] rows = [("a", 0), ("b", 543), ("c", 0), ("d", 238)];
-    var off = HuntFateSkip.Split(rows, row => row.Fate, false);
-    Check(off.Kept.Select(row => row.Key).SequenceEqual(["a", "b", "c", "d"]) && off.LeftOut.Length == 0, "off: nothing left out");
-    var on = HuntFateSkip.Split(rows, row => row.Fate, true);
-    Check(on.Kept.Select(row => row.Key).SequenceEqual(["a", "c"]), "on: each ordinary target is kept, in order");
-    Check(on.LeftOut.Select(row => row.Key).SequenceEqual(["b", "d"]), "on: each FATE-linked target is left out, in order");
-    Check(!HuntFateSkip.LeftOut(true, 0) && HuntFateSkip.LeftOut(true, 1) && !HuntFateSkip.LeftOut(false, 1), "LeftOut needs the setting and a FATE link");
+Case("H16 Skip FATE targets (#1479): off leaves nothing out; on leaves out only the listed targets with their own FATE", () => {
+    (string Key, uint Target, uint Fate)[] rows = [("a", 14, 0), ("b", 14, 543), ("c", 1, 0), ("d", 119, 238), ("not known", 159, 436), ("new", 999, 543), ("other FATE", 14, 544)];
+    var off = HuntFateSkip.Split(rows, row => row.Target, row => row.Fate, false);
+    Check(off.Kept.Length == rows.Length && off.LeftOut.Length == 0, "off: nothing left out");
+    var on = HuntFateSkip.Split(rows, row => row.Target, row => row.Fate, true);
+    Check(on.Kept.Select(row => row.Key).SequenceEqual(["a", "c", "not known", "new", "other FATE"]), "on: every target not proven is kept, in order");
+    Check(on.LeftOut.Select(row => row.Key).SequenceEqual(["b", "d"]), "on: each listed target is left out, in order");
+    var list = HuntFateSkip.FateOnly;
+    Check(list.Count == 95 && !list.ContainsKey(159) && !list.ContainsKey(0), "the shipped list: 95 targets, without the one not known");
+    Check(list.Values.Distinct().Count() == 95, "each listed target has a FATE of its own");
+    IReadOnlyDictionary<uint, uint> Read(string text) => HuntFateSkip.Parse(System.Text.Encoding.UTF8.GetBytes(text));
+    Check(Read("""{"schemaVersion":1,"fateOnly":{"5":137},"notKnown":{}}""").Count == 1, "a sound list is read");
+    foreach (var bad in (string[])["", "[]", """{"schemaVersion":2,"fateOnly":{"5":137},"notKnown":{}}""", """{"schemaVersion":1,"fateOnly":{"5":137}}""",
+        """{"schemaVersion":1,"fateOnly":{"5":137,"6":0},"notKnown":{}}""", """{"schemaVersion":1,"fateOnly":{"5":137,"x":1},"notKnown":{}}""",
+        """{"schemaVersion":1,"fateOnly":{"5":137},"notKnown":{"5":137}}"""])
+        Check(Read(bad).Count == 0, "a damaged list leaves nothing out: " + bad);
 });
 
 Case("P12 a Hunt row click, by (TargetId, MapId): a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3; 0.0.127)", () => {

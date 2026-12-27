@@ -380,6 +380,7 @@ def check(files):
     need('HuntRouteSharing != false' in flowing and '!contact.Lost' in flowing and '!huntRouteHandBack.AwaitingAck' in flowing and 'acked == huntRouteRevision' in flowing, 'flowing means the Site holds the newest plan')
     # The spawn file ships in both builds (Stable 1.0.31.23, PP 12-12).
     need('<EmbeddedResource Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />' in project, 'the spawn file ships in both builds')
+    need('<EmbeddedResource Include="data/hunt-fate-only-v1.json" LogicalName="GillionsGameSync.HuntFateOnly.json" />' in project, 'the list of FATE-only targets ships in both builds')
     # The journal's route lines hold numbers and a reason word only.
     journal = files['SyncJournal.cs']
     target = between(journal, 'if (e.Route is JournalRouteTarget chosen) {', '\n        }\n')
@@ -433,13 +434,13 @@ def check(files):
     need(".Append(capture.SkipFate ? 'F' : 'f').Append('|')" in between(glue, 'private string HuntRouteSignature(', 'private RouteChange HuntRouteTrigger('),
          'turning the setting on or off re-plans (it is in the signature)')
     input_from = between(glue, 'private HuntRouteInput HuntRouteInputFrom(', 'RoutePoint? start = null;')
-    need('var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.FateId, capture.SkipFate).Kept;\n'
+    need('var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.TargetId, row => row.FateId, capture.SkipFate).Kept;\n'
          '        foreach (var group in routable.GroupBy(row => (row.TargetId, row.MapId))) {' in input_from,
          'FATE-linked targets are no stops, so Skip and the counts never see them')
     plan_fn = between(glue, 'private HuntRouteResult PlanHuntRoute(', 'private void ApplyHuntRoute(')
     need(plan_fn.index('HuntRouteInputFrom(geography, capture)') < plan_fn.index('capture.Skipped'), 'the FATE skip comes before Skip')
     targets = between(page, 'private void DrawHuntTargets(', 'Section("Targets", summary, tooltip: tip);')
-    need('(open, fateLeftOut) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);\n#endif\n'
+    need('(open, fateLeftOut) = HuntFateSkip.Split(open, row => row.TargetId, row => row.FateId, configuration.SkipHuntFateTargets);\n#endif\n'
          '        int left = open.GroupBy(' in targets, 'the page count and lists leave FATE-linked targets out')
     need(targets.count('HuntFateSkip.Split(') == 1 and targets.index('var done = known ?') < targets.index('HuntFateSkip.Split('), 'done rows are found before the FATE split, once')
     need('if (!known || open.Length == 0 && done.Length == 0 && fateLeftOut.Length == 0) { DimLine(NoBillsLine); return; }' in page,
@@ -543,18 +544,19 @@ mutants = {
     'disabled ignored': ('PluginHuntRouteReport.cs', 'code == "HUNT_ROUTE_DISABLED"', 'code == "NEVER"'),
     'always slow location': ('Plugin.cs', 'if (now < travelRouteNextUtc && HuntRouteReportsFlowing) due = false;', 'if (now < travelRouteNextUtc) due = false;'),
     'setting back': ('PluginHuntRoute.cs', 'private (string Short, string Full)? HuntRouteNotice() {', 'private (string Short, string Full)? HuntRouteNotice() { ImGui.Combo("Route planner", ref planner, "");'),
-    'resource Testing-only again (Stable 1.0.31.23)': ('GillionsGameSync.csproj', '<EmbeddedResource Include="data/hunt', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt'),
+    'resource Testing-only again (Stable 1.0.31.23)': ('GillionsGameSync.csproj', '<EmbeddedResource Include="data/hunt-spawn', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt-spawn'),
     'network in the glue': ('PluginHuntRoute.cs', 'private void ResetHuntRouteFollower() {', 'private void ResetHuntRouteFollower() { _ = personalHttp;'),
     'second send': ('PluginHuntRouteReport.cs', 'private void LeaveHuntRouteFlow() {', 'private void LeaveHuntRouteFlow() { _ = personalHttp.SendAsync(null!);'),
+    'the FATE-only list does not ship (#1479)': ('GillionsGameSync.csproj', '    <EmbeddedResource Include="data/hunt-fate-only-v1.json" LogicalName="GillionsGameSync.HuntFateOnly.json" />\n', ''),
     'FATE skip on by default (#1479)': ('Plugin.cs', '    public bool SkipHuntFateTargets { get; set; }\n', '    public bool SkipHuntFateTargets { get; set; } = true;\n'),
     'route capture drops the FATE setting (#1479)': ('PluginHuntRoute.cs', 'local ? [.. huntRouteFollower.Skipped] : [], configuration.SkipHuntFateTargets);', 'local ? [.. huntRouteFollower.Skipped] : []);'),
     'FATE setting not in the signature (#1479)': ('PluginHuntRoute.cs', ".Append(capture.SkipFate ? 'F' : 'f').Append('|')", ''),
-    'route ignores the FATE setting (#1479)': ('PluginHuntRoute.cs', 'row => row.FateId, capture.SkipFate).Kept;', 'row => row.FateId, false).Kept;'),
+    'route ignores the FATE setting (#1479)': ('PluginHuntRoute.cs', 'row => row.TargetId, row => row.FateId, capture.SkipFate).Kept;', 'row => row.TargetId, row => row.FateId, false).Kept;'),
     'route plans every open row again (#1479)': ('PluginHuntRoute.cs', 'foreach (var group in routable.GroupBy(', 'foreach (var group in capture.Rows.Where(row => !row.Target.Complete).GroupBy('),
-    'page counts FATE targets (#1479)': ('PluginHuntsPage.cs', '        (open, fateLeftOut) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);\n', ''),
+    'page counts FATE targets (#1479)': ('PluginHuntsPage.cs', '        (open, fateLeftOut) = HuntFateSkip.Split(open, row => row.TargetId, row => row.FateId, configuration.SkipHuntFateTargets);\n', ''),
     'page split before done (#1479)': ('PluginHuntsPage.cs',
         '        var open = known ? bills.Rows.Where(row => !row.Target.Complete).ToArray() : [];\n',
-        '        var open = known ? bills.Rows.Where(row => !row.Target.Complete).ToArray() : [];\n        (open, _) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);\n'),
+        '        var open = known ? bills.Rows.Where(row => !row.Target.Complete).ToArray() : [];\n        (open, _) = HuntFateSkip.Split(open, row => row.TargetId, row => row.FateId, configuration.SkipHuntFateTargets);\n'),
     'only-FATE list says no bills (#1479)': ('PluginHuntsPage.cs', ' && done.Length == 0 && fateLeftOut.Length == 0) {', ' && done.Length == 0) {'),
     'left-out line gone (#1479)': ('PluginHuntsPage.cs', 'HuntDimRow("Left out, FATE targets: "', 'DimLine("Left out, FATE targets: "'),
     'checkbox does not save (#1479)': ('PluginPublicUi.cs', '            configuration.SkipHuntFateTargets = skipFate;\n            huntRoutePendingTrigger = RouteChange.Bill; // #1479: the routable targets changed, as a bill change does\n            RequestConfigurationSave();',

@@ -556,18 +556,53 @@ internal static class HuntRoutePlanner {
 
 }
 
-// #1479 (owner 12-21, PP ruling 12-21): "Skip FATE targets", off by default. With it on, a bill target the game links to
-// a hunt FATE (MobHuntTarget.FATE, the row's FateId) is left out of the route, its counts and its Skip. Checked 12-21 for
-// all 96 FATE-linked targets: none has an ordinary spawn on its bill's map in the pinned public monster data (the spawn
-// file's 36 point sets for them are positions recorded in that same FATE), so the FATE link alone decides.
+// #1479: "Skip FATE targets", off by default. With it on, a bill target that only appears in its hunt FATE is left out of the
+// route, its counts and its Skip. The game links a target to a FATE (MobHuntTarget.FATE, the row's FateId) but has no list of
+// ordinary spawns, so the link alone does not prove it: data/hunt-fate-only-v1.json names the targets that public sources
+// place only in their FATE, each with that FATE. A target not on that list (not known, new, or linked to another FATE since)
+// is never left out, and without a readable list nothing is. The website uses the same file.
 internal static class HuntFateSkip {
-    internal static bool LeftOut(bool setting, uint fateId) => setting && fateId != 0;
+    internal const string ResourceName = "GillionsGameSync.HuntFateOnly.json";
+    internal const int MaximumFileBytes = 64 * 1024;
+    private static readonly Lazy<IReadOnlyDictionary<uint, uint>> Shipped = new(ReadShipped);
+    internal static IReadOnlyDictionary<uint, uint> FateOnly => Shipped.Value;
 
-    internal static (T[] Kept, T[] LeftOut) Split<T>(IEnumerable<T> rows, Func<T, uint> fateId, bool setting) {
+    internal static bool LeftOut(bool setting, uint targetId, uint fateId) =>
+        setting && fateId != 0 && FateOnly.TryGetValue(targetId, out var fate) && fate == fateId;
+
+    internal static (T[] Kept, T[] LeftOut) Split<T>(IEnumerable<T> rows, Func<T, uint> targetId, Func<T, uint> fateId, bool setting) {
         var kept = new List<T>();
         var left = new List<T>();
-        foreach (var row in rows) (LeftOut(setting, fateId(row)) ? left : kept).Add(row);
+        foreach (var row in rows) (LeftOut(setting, targetId(row), fateId(row)) ? left : kept).Add(row);
         return ([.. kept], [.. left]);
+    }
+
+    private static IReadOnlyDictionary<uint, uint> ReadShipped() {
+        using var stream = typeof(HuntFateSkip).Assembly.GetManifestResourceStream(ResourceName);
+        if (stream is null || stream.Length is <= 0 or > MaximumFileBytes) return new Dictionary<uint, uint>();
+        var bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        return Parse(bytes);
+    }
+
+    // Strict: any shape error refuses the whole list, and nothing is left out then.
+    internal static IReadOnlyDictionary<uint, uint> Parse(ReadOnlyMemory<byte> bytes) {
+        var none = new Dictionary<uint, uint>();
+        try {
+            using var document = JsonDocument.Parse(bytes);
+            var root = document.RootElement;
+            if (root.GetProperty("schemaVersion").GetInt32() != 1) return none;
+            var list = new Dictionary<uint, uint>();
+            foreach (var property in root.GetProperty("fateOnly").EnumerateObject()) {
+                if (!uint.TryParse(property.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var target) || target == 0
+                    || !property.Value.TryGetUInt32(out var fate) || fate == 0 || !list.TryAdd(target, fate)) return none;
+            }
+            foreach (var property in root.GetProperty("notKnown").EnumerateObject())
+                if (!uint.TryParse(property.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var target) || list.ContainsKey(target)) return none;
+            return list;
+        } catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) {
+            return none;
+        }
     }
 }
 

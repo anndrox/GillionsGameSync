@@ -499,6 +499,7 @@ public sealed partial class Plugin {
                 spawns = HuntSpawnFile.Parse(bytes);
             }
         }
+        log.Information("Hunt targets known to appear only in a FATE: {Count}.", HuntFateSkip.FateOnly.Count);
         // The wiki points: a file of their own beside the DLL (licensed apart); missing or damaged, every other point is used.
         var main = spawns is null ? "refused" : "read";
         var wiki = HuntSpawnFile.ReadWiki(pluginInterface.AssemblyLocation.DirectoryName, out var read);
@@ -513,8 +514,8 @@ public sealed partial class Plugin {
         var maps = dataManager.GetExcelSheet<Map>();
         var regionNames = new Dictionary<uint, string>();
         var stops = new List<RouteStop>();
-        // #1479: with "Skip FATE targets" on, a FATE-linked target is no stop at all, so the plan, its counts and Skip leave it out.
-        var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.FateId, capture.SkipFate).Kept;
+        // #1479: with "Skip FATE targets" on, a target that only appears in its FATE is no stop at all, so the plan, its counts and Skip leave it out.
+        var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.TargetId, row => row.FateId, capture.SkipFate).Kept;
         foreach (var group in routable.GroupBy(row => (row.TargetId, row.MapId))) {
             var row = group.OrderBy(row => row.Target.Key, StringComparer.Ordinal).First();
             uint territory = 0;

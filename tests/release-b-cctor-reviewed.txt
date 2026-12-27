@@ -68,6 +68,7 @@ GillionsGameSync.HuntBillItemSync+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntBillLocalView+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntBillRetentionPolicy	0.0.121: RunningCollectorVersion, from its own assembly name (AssemblyName.Version); no Dalamud service or game memory
 GillionsGameSync.HuntBillRetentionPolicy+<>c	static fields: <>c,Func`1,Func`2
+GillionsGameSync.HuntFateSkip	static fields: Lazy`1 (#1479: the shipped list of FATE-only targets, read from the DLL on first use; no Dalamud service or game memory)
 GillionsGameSync.HuntKillLedger+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntMapPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.HuntMonsterName+<>c	static fields: <>c,SpanAction`2
