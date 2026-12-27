@@ -1,0 +1,115 @@
+{
+ "release": "v1.0.31.26",
+ "base": "e2085a6755975bace0ff24d26160c2ad290bb193",
+ "releaseHead": "0ed25e867237f0be42928a0e6b7178ac790b1c25",
+ "meaning": "Every line this Stable added outside its release files. tests/stable-carry-test.py fails a source that lacks one.",
+ "licenseFiles": [
+  "THIRD-PARTY-NOTICES.txt",
+  "HUNT-POINTS-WIKI-LICENSE.txt"
+ ],
+ "files": {
+  ".github/workflows/verify.yml": [
+   "      - name: Install qualified Dalamud 15.0.5.0 (2026.11.25) references",
+   "          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/goatcorp/dalamud-distrib/ab5a79e4759de309924415f2c11ebb7a3f870793/latest.zip' -OutFile $archive",
+   "          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -cne '180F92091CE4860DB43F8033E3A33C614D6BF57BD1CB6A9F8D1DE1B5EE6A114B') {",
+   "            @{ Name = '15.0.4.2'; Uri = 'https://raw.githubusercontent.com/goatcorp/dalamud-distrib/a30a47dbb11dbab750bacf8d9a647801d1b9efad/latest.zip'; Hash = '2EAD3C5917276763CD872C9B8594C66B2E1AAE1A7181E6D35AAFF3E0111AEF08' },",
+   "            @{ Name = '15.0.4.3'; Uri = 'https://raw.githubusercontent.com/goatcorp/dalamud-distrib/def51a4c46309bc091803ca4b83df5154387699c/latest.zip'; Hash = 'E91CA4FC52599221DD754F54C9C965B17CA8329479047B7DA75F44082CDCEA96' }"
+  ],
+  "src/Items/GcMissionsLocal.cs": [
+   "// The read runs only on the exact December runtimes (2026.11.25 with Dalamud 15.0.4.2 / ClientStructs 7.58.1.9524,",
+   "// 15.0.4.3 / 7.58.1.9564 or 15.0.5.0 / 7.58.1.9653, with their revisions), whose layout the packaged test pins (block at",
+   "// 0x60, rows at 0x40 and 0x580, 0xA8 each; unchanged between the three). It is not a",
+   "    internal static NativeBuild[] Qualified => [NativeCompatibility.December, NativeCompatibility.DecemberDalamudUpdate, NativeCompatibility.LateDecemberDalamudUpdate];"
+  ],
+  "src/Native/NativeCompatibility.cs": [
+   "    // Dalamud 15.0.5.0, promoted on 2026-12-25 for the same 2026.11.25 game, ships ClientStructs 7.58.1.9653.",
+   "    // Every family layout equals December's (docs/native-compatibility.md).",
+   "    internal static readonly NativeBuild LateDecemberDalamudUpdate = December with {",
+   "        DalamudVersion = \"15.0.5.0\", DalamudRevision = \"c8eef8d3a1ce7a854cec9182040ca6125fdbc69f\",",
+   "        ClientStructsVersion = \"7.58.1.9653\", ClientStructsRevision = \"1f97c64bc2a89ffae4b64cb3eb19551c1b2a708e\",",
+   "    };",
+   "        NativeFamily.Hunt or NativeFamily.Fate => [September, November, NovemberDalamudUpdate, December, DecemberDalamudUpdate, LateDecemberDalamudUpdate],",
+   "        NativeFamily.Appearance => [September, November, December, DecemberDalamudUpdate, LateDecemberDalamudUpdate],",
+   "        NativeFamily.Travel => [September, November, NovemberDalamudUpdate, December, DecemberDalamudUpdate, LateDecemberDalamudUpdate],",
+   "        NativeFamily.Submarine => [September, November, December, DecemberDalamudUpdate, LateDecemberDalamudUpdate],",
+   "        NativeFamily.Beastmaster => [September, November, December, DecemberDalamudUpdate, LateDecemberDalamudUpdate],",
+   "        NativeFamily.Desynthesis => [November, December, DecemberDalamudUpdate, LateDecemberDalamudUpdate],"
+  ],
+  "docs/native-compatibility.md": [
+   "## Dalamud 15.0.5.0 on 2026.11.25 qualification",
+   "The [Dalamud 15.0.5.0 promotion](https://github.com/goatcorp/dalamud-distrib/commit/ab5a79e4759de309924415f2c11ebb7a3f870793)",
+   "landed at 2026-12-25 14:11:36 UTC with no game patch. Its root archive hashes to",
+   "`180F92091CE4860DB43F8033E3A33C614D6BF57BD1CB6A9F8D1DE1B5EE6A114B` (SHA-256), the same bytes as Dalamud's own release download.",
+   "The runtime is `2026.11.25.0000.0000` (unchanged; ClientStructs `ida/data.yml`),",
+   "Dalamud `15.0.5.0+c8eef8d3a1ce7a854cec9182040ca6125fdbc69f` (API 15),",
+   "ClientStructs `7.58.1.9653+1f97c64bc2a89ffae4b64cb3eb19551c1b2a708e`,",
+   "Lumina `7.7.0` and Lumina.Excel `7.5.1`. Until this entry, players on it saw every family as",
+   "\"Game version not supported yet\", because the tuple is matched exactly.",
+   "- **Layout report:** `--native-layout-report` on that archive gives the same fingerprint as December for all",
+   "  eight families, and the full 404-line report equals the one of 15.0.4.3 apart from its version header.",
+   "- **[ClientStructs comparison](https://github.com/aers/FFXIVClientStructs/compare/8de5337fa4288a68ff049247619d52a4c92fbaaa...1f97c64bc2a89ffae4b64cb3eb19551c1b2a708e)**",
+   "  (89 commits, 51 files). Of the sources the plugin reads, two changed:",
+   "  - `InventoryContainer`: two added `/// <remarks>` comments. No member or offset changed.",
+   "  - `CharacterBase`: added and renamed animation fields and methods. The object and model type checks that Appearance",
+   "    calls are unchanged.",
+   "  - The std containers free memory through their own memory space. The plugin never frees or changes a game container.",
+   "  - The rest covers graphics, layout, sound and file handles, new addons, ida data and CI files.",
+   "- **[Dalamud comparison](https://github.com/goatcorp/Dalamud/compare/ccac3bfac84ca2538148ede23ff390c1bf1197e9...c8eef8d3a1ce7a854cec9182040ca6125fdbc69f)**",
+   "  (98 commits): the new native overlay service, plugin installer changelogs, settings fixes, the version and the",
+   "  submodules. The FATE and appearance wrappers are unchanged. The addon and agent lifecycle services only allocate their",
+   "  tables zeroed.",
+   "`LateDecemberDalamudUpdate` is listed for exactly the December families (Hunt, FATE, Travel, Submarine,",
+   "rechecks the 15.0.4.2 and 15.0.4.3 release archives, since both stay listed. Physical acceptance on 15.0.5.0 is pending."
+  ],
+  "tests/GillionsGameSync.ConfigurationTests/NativeCompatibilityPackagedTests.cs": [
+   "        // Dalamud 15.0.5.0 on the same game (ClientStructs 7.58.1.9653), measured on the 2026-12-25 release archive:",
+   "        // every family equals December. Dashboard is recorded for comparison only.",
+   "        [(\"Hunt\", \"7.58.1.9653\")] = HuntLayout, [(\"Submarine\", \"7.58.1.9653\")] = SubmarineLayout,",
+   "        [(\"Travel\", \"7.58.1.9653\")] = TravelLayout, [(\"Fate\", \"7.58.1.9653\")] = FateLayout,",
+   "        [(\"Appearance\", \"7.58.1.9653\")] = \"555794b7a8157af9\", [(\"Desynthesis\", \"7.58.1.9653\")] = \"e25c169d60f8290b\",",
+   "        [(\"Beastmaster\", \"7.58.1.9653\")] = \"7984e5ebc96f48c5\", [(\"Dashboard\", \"7.58.1.9653\")] = \"72e3d331203627af\",",
+   "            .SequenceEqual([\"2026.11.03.0000.0000/7.57.0.9480\",\"2026.11.25.0000.0000/7.58.1.9524\",\"2026.11.25.0000.0000/7.58.1.9564\",\"2026.11.25.0000.0000/7.58.1.9653\"]), \"Desynthesis lists only November and the three December runtimes\");",
+   "        // set the Site admits). Its own gate admits only the three exact December tuples (Dalamud 15.0.4.2, 15.0.4.3 and",
+   "        // 15.0.5.0), and",
+   "            const string D5=\"15.0.5.0\",DR5=\"c8eef8d3a1ce7a854cec9182040ca6125fdbc69f\",C5=\"7.58.1.9653\",CR5=\"1f97c64bc2a89ffae4b64cb3eb19551c1b2a708e\";",
+   "            Check(Gc(G,D5,DR5,C5,CR5),\"GC missions gate admits the Dalamud 15.0.5.0 December tuple\");",
+   "            Check(!Gc(G,D5,DR5,C,CR)&&!Gc(G,D5,DR5,C3,CR3)&&!Gc(G,D,DR,C5,CR5)&&!Gc(G,D3,DR3,C5,CR5)&&!Gc(G,D5,DR3,C5,CR5)&&!Gc(G,D5,DR5,C5,CR3)",
+   "                &&!Gc(G,D5,\"other\",C5,CR5)&&!Gc(G,D5,DR5,C5,\"other\")&&!Gc(null,D5,DR5,C5,CR5)&&!Gc(\"2026.11.03.0000.0000\",D5,DR5,C5,CR5),\"GC missions gate blocks mixed Dalamud 15.0.5.0 tuples\");",
+   "        if (installed is \"7.58.1.9524\" or \"7.58.1.9564\" or \"7.58.1.9653\") {",
+   "        if (installed is \"7.57.0.9480\" or \"7.58.1.9524\" or \"7.58.1.9564\" or \"7.58.1.9653\") {"
+  ],
+  "tests/GillionsGameSync.ConfigurationTests/Program.cs": [
+   "    Assert(installedNativeVersion is \"7.56.2.9136\" or \"7.57.0.9378\" or \"7.57.0.9414\" or \"7.57.0.9480\" or \"7.58.1.9524\" or \"7.58.1.9564\" or \"7.58.1.9653\",\"Uninspected SDK fixture requires reassessment.\");",
+   "            && NativeSupports(family,\"2026.11.25.0000.0000\") == (installedNativeVersion is \"7.58.1.9524\" or \"7.58.1.9564\" or \"7.58.1.9653\"),"
+  ],
+  "tests/GillionsGameSync.PersonalStateTests/Program.cs": [
+   "foreach (var build in new[] { NativeCompatibility.September, NativeCompatibility.November, NativeCompatibility.NovemberDalamudUpdate, NativeCompatibility.December, NativeCompatibility.DecemberDalamudUpdate, NativeCompatibility.LateDecemberDalamudUpdate })",
+   "        && NativeAdmits(family, \"2026.11.25.0000.0000\", \"7.58.1.9524\") && NativeAdmits(family, \"2026.11.25.0000.0000\", \"7.58.1.9564\")",
+   "        && NativeAdmits(family, \"2026.11.25.0000.0000\", \"7.58.1.9653\"), \"Qualified private build rejected.\");",
+   "// Dalamud 15.0.4.3 (2026-12-12) and 15.0.5.0 (2026-12-25) qualify exactly the December families, and each December Dalamud",
+   "// only with its own ClientStructs.",
+   "var decemberRuntimes = new[] { NativeCompatibility.December, NativeCompatibility.DecemberDalamudUpdate, NativeCompatibility.LateDecemberDalamudUpdate };",
+   "Check(NativeCompatibility.LateDecemberDalamudUpdate == new NativeBuild(\"2026.11.25.0000.0000\", \"15.0.5.0\", \"c8eef8d3a1ce7a854cec9182040ca6125fdbc69f\",",
+   "    \"7.58.1.9653\", \"1f97c64bc2a89ffae4b64cb3eb19551c1b2a708e\", \"7.7.0\", \"7.5.1\"), \"Dalamud 15.0.5.0 is not the released runtime.\");",
+   "foreach (var family in Enum.GetValues<NativeFamily>())",
+   "    foreach (var build in decemberRuntimes) {",
+   "        Check(NativeCompatibility.SupportsExact(family, build) == NativeCompatibility.SupportsExact(family, NativeCompatibility.December),",
+   "            $\"Dalamud {build.DalamudVersion} qualification differs from December for {family}\");",
+   "        foreach (var other in decemberRuntimes.Where(other => other != build))",
+   "            Check(!NativeCompatibility.SupportsExact(family, build with {",
+   "                ClientStructsVersion = other.ClientStructsVersion, ClientStructsRevision = other.ClientStructsRevision }),",
+   "                $\"Mixed December runtime admitted for {family}: Dalamud {build.DalamudVersion}, ClientStructs {other.ClientStructsVersion}\");",
+   "    }"
+  ]
+ },
+ "waived": {
+  "GillionsGameSync.csproj": {
+   "reason": "each channel keeps its own version number",
+   "lines": 1
+  },
+  "docs/native-compatibility.md": {
+   "reason": "the same sentence, longer: it now says who else uses GcMissionsCompatibility",
+   "lines": 2
+  }
+ }
+}

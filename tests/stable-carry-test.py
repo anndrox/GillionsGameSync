@@ -88,6 +88,12 @@ def self_test():
         case('a pinned file removed', lambda b: (b / rel).unlink(), f'{rel} missing')
         case('THIRD-PARTY-NOTICES.txt removed', lambda b: (b / 'THIRD-PARTY-NOTICES.txt').unlink(), 'license file THIRD-PARTY-NOTICES.txt missing')
         case('HUNT-POINTS-WIKI-LICENSE.txt emptied', lambda b: (b / 'HUNT-POINTS-WIKI-LICENSE.txt').write_bytes(b''), 'license file HUNT-POINTS-WIKI-LICENSE.txt missing or empty')
+        for later in docs[1:]:
+            path, wanted = next((r, w) for r, w in later['files'].items() if r.endswith('.cs'))
+            def drop_later(b):
+                text = (b / path).read_bytes().decode('utf-8').replace('\r\n', '\n').split('\n')
+                (b / path).write_bytes('\n'.join(t for t in text if t != wanted[0]).encode('utf-8'))
+            case(f"one line of {later['release']} removed", drop_later, f"{later['release']}: {path} lacks 1 of")
         case('no carry list', lambda b: shutil.rmtree(b / 'data' / 'stable-carry'), 'no data/stable-carry')
     return all(results), len(results)
 
