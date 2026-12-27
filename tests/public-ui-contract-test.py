@@ -44,7 +44,7 @@ assert not re.search(r'MapLink|OpenMap',click) and 'ClickHuntTarget(targetId,map
 settings=ui.replace('\r\n','\n').split('    private void DrawSettingsPage() {',1)[1].split('    // ---- Support page',1)[0]
 assert re.findall(r'ImGui\.Checkbox\(([^,]+),',settings)==['"Skip FATE targets"','MapFlagPolicy.Label','"Use Sonar\'s chat messages"']
 assert settings.count('ImGui.RadioButton(SettingsChoices.AlertLabels[choice], alerts == choice)')==1
-assert '(configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked);' in settings
+assert '(configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked, configuration.TrackedFateAlertSound);' in settings
 assert not re.search(r'ShowHuntProgress|LockHuntProgressPosition|TrackedFateChatTab|ImGui\.Combo|Alert sound|Chat channel|Hunt overlay|Show overlay',settings)
 assert 'Asks Gillions every few seconds for places you picked there, and tells it when one has arrived.' in settings
 assert "Asks Gillions about every 30 seconds which FATEs you watch and which of them are up. The Hunts page asks this too while it's open." in settings

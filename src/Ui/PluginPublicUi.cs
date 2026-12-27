@@ -376,6 +376,9 @@ public sealed partial class Plugin {
         else ImGui.Dummy(new Vector2(coin,coin));
         ink.AddText(start+new Vector2(coin+6*s,0),Colour(UiGold),"Gillions");
         ink.AddText(start+new Vector2(coin+6*s,ImGui.GetTextLineHeight()),DimColour,PluginVersion);
+        // The two lines of text are taller than the coin: the rule keeps clear of the version at every scale.
+        ImGui.SetCursorScreenPos(start);
+        ImGui.Dummy(new Vector2(coin,Math.Max(coin,2*ImGui.GetTextLineHeight())+3*s));
         var rule=ImGui.GetCursorScreenPos();
         float width=ImGui.GetContentRegionAvail().X;
         ink.AddLine(rule,rule+new Vector2(width,0),Colour(UiGoldLine),Math.Max(1,s));
@@ -720,7 +723,7 @@ public sealed partial class Plugin {
             if (choice > 0) ImGui.SameLine();
             int picked = choice;
             if (ImGui.RadioButton(SettingsChoices.AlertLabels[choice], alerts == choice) && alerts != choice) QueueUiAction(() => {
-                (configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked);
+                (configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked, configuration.TrackedFateAlertSound);
                 RequestConfigurationSave();
             });
         }

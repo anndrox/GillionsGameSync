@@ -22,11 +22,11 @@ public static class SettingsChoices {
     public const int AlertsOff = 0, AlertsOn = 1, AlertsWithSound = 2;
     public static readonly string[] AlertLabels = ["Off", "On", "On with sound"];
     public static int FateAlerts(bool alerts, bool sound) => !alerts ? AlertsOff : sound ? AlertsWithSound : AlertsOn;
-    public static (bool Alerts, bool Sound) FateAlerts(int choice) => choice switch {
-        AlertsOff => (false, false),
+    // sound: the saved answer. Off leaves it as it is, for the day the alerts are switched on again.
+    public static (bool Alerts, bool Sound) FateAlerts(int choice, bool sound) => choice switch {
         AlertsOn => (true, false),
         AlertsWithSound => (true, true),
-        _ => (false, false),
+        _ => (false, sound),
     };
     // Every FATE alert goes to Echo: the chat channel choice left Settings, and a saved other channel moves to Echo at start.
     public const int EchoChatTab = 0;

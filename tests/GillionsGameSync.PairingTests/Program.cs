@@ -180,12 +180,12 @@ await Case("FATE alerts: the choice read from the two saved answers", () => {
     return Task.CompletedTask;
 });
 await Case("FATE alerts: each choice saved as the two answers, and read back as itself", () => {
-    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOff) == (false, false), "Off does not save alerts and sound off");
-    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOn) == (true, false), "On does not save alerts on, sound off");
-    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsWithSound) == (true, true), "On with sound does not save both on");
-    Check(SettingsChoices.FateAlerts(7) == (false, false) && SettingsChoices.FateAlerts(-1) == (false, false), "an unknown choice does not save Off");
+    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOff, true) == (false, true) && SettingsChoices.FateAlerts(SettingsChoices.AlertsOff, false) == (false, false), "Off changes the saved sound");
+    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOn, true) == (true, false), "On does not save alerts on, sound off");
+    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsWithSound, false) == (true, true), "On with sound does not save both on");
+    Check(SettingsChoices.FateAlerts(7, true) == (false, true) && SettingsChoices.FateAlerts(-1, false) == (false, false), "an unknown choice does not save Off");
     for (int choice = 0; choice < 3; choice++) {
-        var (alerts, sound) = SettingsChoices.FateAlerts(choice);
+        var (alerts, sound) = SettingsChoices.FateAlerts(choice, true);
         Check(SettingsChoices.FateAlerts(alerts, sound) == choice, "choice " + choice + " does not read back as itself");
     }
     return Task.CompletedTask;

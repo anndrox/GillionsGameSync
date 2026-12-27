@@ -43,7 +43,15 @@ assert 'catch (Exception error) when (error is FormatException or InvalidOperati
 model = read('src/Ui/UpdateNotes.cs')
 assert 'catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) {\n            throw new FormatException("credits.json could not be read: " + error.Message, error);' in model
 draw = window.split('private void DrawUpdateNotes() {', 1)[1].split('\n    }\n', 1)[0]
-assert 'updateCredits ??= ReadEmbeddedCredits();' in draw and 'catch (Exception error) when (error is FormatException or InvalidOperationException or IOException)' in draw
+assert 'DrawUpdateNotesContent(CreditsOnce());' in draw and 'catch (Exception error) when (error is FormatException or InvalidOperationException or IOException)' in draw
+
+# Credits that cannot be read never hide the notes: read once, logged once, and only the links and the Credits tab go without.
+once = window.split('private Credits? CreditsOnce() {', 1)[1].split('\n    }\n', 1)[0]
+assert once.index('if (updateCreditsRead) return updateCredits;') < once.index('updateCreditsRead = true;') < once.index('try { updateCredits = ReadEmbeddedCredits(); }')
+assert 'catch (Exception error) when (error is FormatException or InvalidOperationException or IOException)' in once
+assert window.count('ReadEmbeddedCredits()') == 2 and 'credits is null ? [] :' in window
+assert ('if (updateNotesCreditsTab && credits is null) DimLine("The credits could not be read.");\n'
+        '            else if (updateNotesCreditsTab) DrawUpdateCredits(credits!);\n            else DrawUpdateChangelog();') in window
 
 # Support's "What's new" opens it on request.
 assert 'if(ImGui.Button("What\'s new")) OpenUpdateNotesOnRequest(); // #1666' in ui
