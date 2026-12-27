@@ -10,8 +10,9 @@ internal sealed class PairHandler : HttpMessageHandler {
     internal string Body = "";
     internal Exception? Throw;
     internal int Requests;
+    internal Action? Arrives;
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
-        Requests++;
+        Requests++; Arrives?.Invoke();
         if (Throw is not null) throw Throw;
         return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(Body, Encoding.UTF8, "application/json") });
     }
@@ -51,7 +52,12 @@ public sealed partial class Plugin : IDisposable {
     internal readonly PairHandler Handler = new();
     private readonly HttpClient http;
     private bool disposed, pairingInFlight, pairingRepair;
-    private object? disconnectAttempt;
+    // A login, a logout or another character ends every attempt that is under way.
+    internal bool CharacterChanged;
+    internal bool itemLinkRefusalPause;
+    internal TimeSpan? LinkWait;
+    private void BackoffItemLinkPoll(TimeSpan delay) => LinkWait = delay;
+    internal object? disconnectAttempt;
     internal string pairingFailureMessage = "", settingsMessage = "", publicConnectionFailure = "";
     private ulong activeRetainerCharacterContentId = 1;
     private int presenceFailureCount;
@@ -65,7 +71,7 @@ public sealed partial class Plugin : IDisposable {
     private void RequestConfigurationSave() => Saves++;
     private void RefreshSessionContext() => Refreshes++;
     private void ObserveConnectionFailure(Exception error) => ConnectionFailures++;
-    private bool PermitIsCurrent(SyncRequestPermit permit) => !disposed;
+    private bool PermitIsCurrent(SyncRequestPermit permit) => !disposed && !CharacterChanged;
     private void RequirePermit(SyncRequestPermit permit) { if (!PermitIsCurrent(permit)) throw new OperationCanceledException(); }
     private HttpRequestMessage Request(string path, SyncRequestPermit permit, object body) => new(HttpMethod.Post, permit.Origin + path) { Content = new StringContent("{}") };
     private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, SyncRequestPermit permit) => http.SendAsync(request, permit.Cancellation);

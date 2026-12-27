@@ -76,7 +76,7 @@ internal static class PublicConnectionPresentation {
     internal static string ChatLine(string value) => ActionMessage(value) is { Length: > 0 } shown ? shown : ChatFallback;
     internal static string ActionMessage(string value, bool pairing = false) => value switch {
         "Connected. Gillions will load your selected character." or "Sync completed." or "Your supported data is already current."
-            or Disconnected or DisconnectedLocally or "Your Gillions trial has ended." or "This Gillions account is disabled."
+            or Disconnected or DisconnectedLocally or PluginWindowModel.PairingInterrupted or "Your Gillions trial has ended." or "This Gillions account is disabled."
             or "The connection or sync settings changed. Try again when ready." => value,
         "Gillions could not complete the request. Pending records were kept; please try again." => pairing
             ? "Pairing did not complete. Check the destination and connection, then create a fresh one-time code there and try again."

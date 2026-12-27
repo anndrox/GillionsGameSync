@@ -4,6 +4,7 @@ using GillionsGameSync;
 using System.Text.Json;
 
 PublicExperienceTests.Run();
+GilLedgerCauseTests.Run();
 PermissionAuthorityTests.Run();
 await Testing99PerformanceTests.Run();
 SyncFailureDiagnosticTests.Run();
@@ -187,6 +188,12 @@ Assert(ventureState.Retainers[0].Stats.ItemLevel == 650
     && ventureState.Retainers[0].Venture.Assignment?.BeginAt is { Provenance: "retained_historical" },
     "cached values must survive without a fresh observation timestamp or native provenance");
 Assert(!RetainerVentureSnapshotPolicy.RetireCachedStats(ventureState), "retirement must be idempotent");
+RetainerVentureRosterRead Again(int seconds, ushort venture, uint complete) => new(ventureNow.AddSeconds(seconds), true, [
+    new("200", "Ready", 0, 0, 22, readyCompleteUnix, 2000), new("100", "Active", 18, 90, venture, complete, 1000) ]);
+RetainerVentureSnapshotPolicy.MergeRoster(ventureState, Again(90, 11, activeCompleteUnix), ventureNow.AddSeconds(90));
+Assert(ventureState.Retainers[0].Venture.Assignment?.BeginAt is not null, "a start time must stay while its venture runs");
+RetainerVentureSnapshotPolicy.MergeRoster(ventureState, Again(91, 11, activeCompleteUnix + 3600), ventureNow.AddSeconds(91));
+Assert(ventureState.Retainers[0].Venture.Assignment is { VentureId: 11, BeginAt: null }, "an old start time must not stay beside a new end time");
 Assert(RetainerVentureSnapshotPolicy.MergeInventorySources(ventureState, [
     new("character_inventory", null, ventureNow, [new("Inventory1", true, 2, 35), new("Inventory2", false, 0, 0)]),
     new("retainer_inventory", "100", ventureNow, [new("RetainerPage1", true, 1, 25)]),

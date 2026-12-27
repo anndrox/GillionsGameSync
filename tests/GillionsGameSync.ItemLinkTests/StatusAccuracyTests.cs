@@ -22,6 +22,7 @@ internal static class StatusAccuracyTests {
         foreach (var code in new[] { "DEVICE_REVOKED", "TOKEN_INVALID" })
             Check(PublicHealth.FateState(true, true, code, false, true, false, true) == "Authorization expired or revoked", "device refusal " + code);
 
+        Check(PublicConnectionPresentation.ActionMessage(PluginWindowModel.PairingInterrupted) == PluginWindowModel.PairingInterrupted, "an interrupted pairing is not shown");
         // Contribution rows (Market, Party Finder).
         string Contribution(bool site = true, bool loggedIn = true, bool fresh = true, string decision = "explicit", bool allowed = true, bool accepted = true, bool stopped = false, bool unknown = false)
             => PublicHealth.ContributionState(site, loggedIn, fresh, decision, allowed, accepted, stopped, unknown);

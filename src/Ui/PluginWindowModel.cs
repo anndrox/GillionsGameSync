@@ -53,6 +53,7 @@ public sealed record PluginWindowModel(string Connection, string Status, string?
     // paid plans (PP 12-24): the words never sound like paying.
     public const string ActiveAgainPressSync = "Account active again? Press Sync now.";
     // docs/privacy.md: with it off, recurring collection is off, so Gil changes and venture results aren't recorded; the line says so.
+    public const string PairingInterrupted = "Pairing was interrupted. Create a new code and try again.";
     public const string AutomaticOff = "Automatic sync is off, so Gil changes and venture results aren't recorded. You can still sync manually, or turn it back on.";
     public static PluginWindowModel Create(bool paired, bool needsPairing, bool loggedIn, bool automatic, bool busy, bool storagePaused, bool hadGap, string blockedCode,
         bool queued = false) {

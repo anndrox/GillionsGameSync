@@ -195,6 +195,8 @@ public sealed partial class Plugin : IDalamudPlugin {
     private DateTime pendingRetainerBalanceSinceUtc = DateTime.MinValue;
     private readonly List<RetainerWithdrawalObservation> recentRetainerWithdrawals = [];
     private bool gilLedgerDirty;
+    // The balances seen since the last ledger row, so that two actions in one burst keep a cause each.
+    private readonly GilBurst gilBurst = new();
     private readonly List<GilLedgerLogEvidence> recentGilLedgerLogs = [];
     private readonly List<GilLedgerChatEvidence> recentGilLedgerChat = [];
     private readonly Dictionary<string, DateTime> emittedRetainerChatEvidence = new(StringComparer.Ordinal);
@@ -531,6 +533,9 @@ public sealed partial class Plugin : IDalamudPlugin {
                 configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false;
                 RefreshSessionContext(); pairedClientHydration.PairingSucceeded();
                 presenceFailureCount = 0; nextRetainerPresenceUtc = DateTime.MinValue;
+                // Links and map flags that the old pairing was refused start again at once.
+                if (itemLinkRefusalPause) BackoffItemLinkPoll(TimeSpan.Zero);
+                itemLinkRefusalPause = false;
                 RequestConfigurationSave(); settingsMessage = "Connected. Gillions will load your selected character.";
                 pairingRepair = false;
                 publicConnectionFailure = "";
@@ -538,7 +543,12 @@ public sealed partial class Plugin : IDalamudPlugin {
         } catch (Exception error) {
             if (!disposed) await framework.RunOnFrameworkThread(() => {
                 // A refused local input or overlapping attempt never reached Gillions.
-                if (disposed || disconnectAttempt is not null || permit is null && pairingInFlight || permit is not null && !PermitIsCurrent(permit)) return;
+                if (disposed || disconnectAttempt is not null || permit is null && pairingInFlight) return;
+                // A login, a logout or another character ended this attempt. The code may be used up, and a pairing from before stays.
+                if (permit is not null && !PermitIsCurrent(permit)) {
+                    pairingFailureMessage = settingsMessage = PluginWindowModel.PairingInterrupted;
+                    return;
+                }
                 pairingFailureMessage = PublicUrlConfiguration.PairingFailure(error, permit?.Origin);
                 settingsMessage = OperationFailureMessage(error);
                 if (permit is not null) ObserveConnectionFailure(error);
@@ -1146,6 +1156,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         // balance once the game has finished its short update burst so a single
         // action becomes one ledger row rather than slot-level noise.
         gilLedgerDirty = true;
+        gilBurst.Note(lastObservedGil, NativeInventoryCollector.ReadGil(), DateTime.UtcNow);
         nextGilLedgerFlushUtc = DateTime.UtcNow.AddMilliseconds(750);
         if (configuration.AutomaticSync && !string.IsNullOrWhiteSpace(configuration.DeviceToken))
             inventoryUploads.Changed(DateTime.UtcNow, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));
@@ -1672,6 +1683,11 @@ public sealed partial class Plugin : IDalamudPlugin {
         Guid.NewGuid().ToString("N"), DateTime.UtcNow, gilDelta, kind, confidence, itemId, itemQuantity, retainerId, retainerName, logMessageId, logIntegerParameters,
         objects.LocalPlayer?.Name.TextValue ?? "", objects.LocalPlayer?.HomeWorld.Value.Name.ToString() ?? "");
 
+    // Null: the burst stays one row.
+    private GilLedgerEvent[]? SeparateGilChanges(long before) => gilBurst.Separate(before, recentGilLedgerLogs)?.Select(part =>
+        CreateGilLedgerEvent(part.Change, part.Cause.Kind, part.Cause.Confidence, part.Cause.ItemId, part.Cause.ItemQuantity, null, null,
+            part.Log.LogMessageId, part.Log.IntegerParameters) with { OccurredAtUtc = part.AtUtc }).ToArray();
+
     private void CaptureGilLedgerChange() {
         if (!clientState.IsLoggedIn) {
             lastObservedGil = null;
@@ -1681,6 +1697,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             pendingRetainerBalanceSinceUtc = DateTime.MinValue;
             recentRetainerWithdrawals.Clear();
             gilLedgerDirty = false;
+            gilBurst.Clear(DateTime.UtcNow);
             return;
         }
 
@@ -1714,6 +1731,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         // vendor-sale reports reproduced in 0.0.17/0.0.18 are one example).
         // Poll the already-resident native balance so the ledger does not
         // depend on an unrelated inventory notification.
+        gilBurst.Note(lastObservedGil, currentGil, DateTime.UtcNow);
         if (currentGil.Value != lastObservedGil.Value && !gilLedgerDirty) {
             gilLedgerDirty = true;
             nextGilLedgerFlushUtc = DateTime.UtcNow.AddMilliseconds(750);
@@ -1722,7 +1740,17 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (!gilLedgerDirty || DateTime.UtcNow < nextGilLedgerFlushUtc) return;
         gilLedgerDirty = false;
         var delta = currentGil.Value - lastObservedGil.Value;
+        var separate = SeparateGilChanges(lastObservedGil.Value);
         lastObservedGil = currentGil;
+        gilBurst.Clear(DateTime.UtcNow);
+        if (separate is not null) {
+            CurrentState.PendingGilLedgerEvents ??= [];
+            CurrentState.PendingGilLedgerEvents.AddRange(separate);
+            RequestConfigurationSave();
+            QueueGilLedgerUpload();
+            foreach (var entry in separate) RecordDiagnostic($"Gil ledger: {entry.GilDelta:+#,##0;-#,##0} gil; {entry.Confidence}/{entry.Kind}; one of {separate.Length} changes in a burst.");
+            return;
+        }
         if (delta == 0) return;
         var recent = recentGilLedgerLogs.LastOrDefault(entry => entry.ObservedAtUtc >= DateTime.UtcNow.AddSeconds(-3));
         var recentChatSale = recentGilLedgerChat.LastOrDefault(entry => entry.ObservedAtUtc >= DateTime.UtcNow.AddSeconds(-3));
@@ -1748,7 +1776,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             RecordDiagnostic($"Pending retainer Gil receipt: +{delta:#,##0} gil; awaiting a matching retainer balance withdrawal.");
             return;
         }
-        var classification = ClassifyGilLedgerEvent(delta, recent, recentChatSale);
+        var classification = GilLedgerCause.Classify(delta, recent, recentChatSale);
         CurrentState.PendingGilLedgerEvents.Add(CreateGilLedgerEvent(
             delta, classification.Kind, classification.Confidence, classification.ItemId, classification.ItemQuantity,
             classification.RetainerId, classification.RetainerName, recent?.LogMessageId, recent?.IntegerParameters ?? []));
@@ -1878,48 +1906,6 @@ public sealed partial class Plugin : IDalamudPlugin {
         CurrentState.PendingGilLedgerEvents.Add(entry);
     }
 
-    private static GilLedgerClassification ClassifyGilLedgerEvent(long gilDelta, GilLedgerLogEvidence? evidence, GilLedgerChatEvidence? chatSale) {
-        // These contracts were verified through the beta build with a merchant
-        // purchase and sale. Keep the amount comparison so an unrelated log
-        // sharing the same ID cannot be promoted solely by its timing.
-        if (evidence?.IntegerParameters is { Length: >= 1 } values) {
-            if (evidence.LogMessageId == 1605 && gilDelta > 0 && gilDelta == values[0])
-                return new GilLedgerClassification("quest_or_leve_reward", "confirmed", null, null);
-            if (evidence.LogMessageId == 952 && gilDelta > 0)
-                return new GilLedgerClassification("quest_or_leve_reward", "confirmed", null, null);
-            if ((evidence.LogMessageId == 1603 || evidence.LogMessageId == 1606 || evidence.LogMessageId == 1607) && gilDelta > 0)
-                return new GilLedgerClassification("quest_or_leve_reward", "inferred", null, null);
-            // Allied society reputation progress and allied-society quest-unlock
-            // messages occur with the resulting quest reward. They prove the broad
-            // activity but do not include the exact Gil amount, so retain inferred
-            // confidence rather than claiming the amount came from the message.
-            if ((evidence.LogMessageId == 3231 || evidence.LogMessageId == 10452) && gilDelta > 0)
-                return new GilLedgerClassification("quest_or_leve_reward", "inferred", null, null);
-            if ((evidence.LogMessageId == 533 || evidence.LogMessageId == 732 || evidence.LogMessageId == 733) && gilDelta < 0 && values.Length == 3 && values.All(value => value == 0))
-                return new GilLedgerClassification("teleport", "confirmed", null, null);
-            if (evidence.LogMessageId == 1385 && gilDelta < 0)
-                return new GilLedgerClassification("repair", "confirmed", null, null);
-            if (values.Length < 2) return new GilLedgerClassification("unclassified", "inferred", null, null);
-            var normalizedItemId = NormalizeLedgerItemId(values[0]);
-            var itemId = normalizedItemId > 0 ? normalizedItemId : (int?)null;
-            var quantity = values[1] is > 0 and <= 9999 ? values[1] : (int?)null;
-            if (evidence.LogMessageId == 734 && itemId is not null && quantity is not null && gilDelta < 0)
-                return new GilLedgerClassification("market_purchase", "confirmed", itemId, quantity);
-            if (values.Length >= 3) {
-                var amount = values[2];
-                if (evidence.LogMessageId == 1687 && amount > 0 && itemId is not null && quantity is not null && gilDelta == -amount)
-                    return new GilLedgerClassification("vendor_purchase", "confirmed", itemId, quantity);
-                if (evidence.LogMessageId == 1688 && amount > 0 && itemId is not null && quantity is not null && gilDelta == amount)
-                    return new GilLedgerClassification("vendor_sale", "confirmed", itemId, quantity);
-            }
-        }
-        if (evidence?.LogMessageId == 736 && gilDelta > 0)
-            return new GilLedgerClassification("retainer_gil_receipt", "inferred", null, null);
-        if (chatSale is not null && gilDelta == chatSale.Amount)
-            return new GilLedgerClassification(chatSale.IsRetainerSale ? "retainer_sale" : "vendor_sale", "confirmed", chatSale.ItemId, chatSale.ItemQuantity, chatSale.RetainerId, chatSale.RetainerName);
-        return new GilLedgerClassification("unclassified", "inferred", null, null);
-    }
-
     private bool FlushRetainerChatEvidence() {
         var changed = false;
         var cutoff = DateTime.UtcNow.AddSeconds(-1.5);
@@ -1944,11 +1930,6 @@ public sealed partial class Plugin : IDalamudPlugin {
     private static readonly Regex VendorSaleChatRegex = new(
         @"^You sell (?<quantity>[0-9,]+|a|an) .+? for (?<amount>[0-9,]+) gil\.?$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    // Log-message item parameters encode high-quality items by adding one
-    // million. Ledger links must use the base catalog ID; quality is not a
-    // separate item page.
-    private static int NormalizeLedgerItemId(int itemId) => itemId is >= 1_000_000 and < 2_000_000 ? itemId - 1_000_000 : itemId;
 
     private string NextAutomaticScope() {
         var scopes = SyncScopes;
@@ -2429,10 +2410,12 @@ public sealed partial class Plugin : IDalamudPlugin {
     private bool BetweenAreas() => marketConditions[ConditionFlag.BetweenAreas] || marketConditions[ConditionFlag.BetweenAreas51];
 
     // Framework thread only. The Advanced tab and support summary lines, in sync order, for the logged-in character.
-    private string[] SectionStatusLines(DateTime now) =>
-        ReferenceEquals(activeOwnedState, sectionStatusOwner)
-            ? SyncSectionReport.Resources.Where(sectionStatuses.ContainsKey).Select(resource => SyncSectionReport.StatusLine(sectionStatuses[resource], now)).ToArray()
-            : [];
+    private string[] SectionStatusLines(DateTime now) => [
+        .. ReferenceEquals(activeOwnedState, sectionStatusOwner)
+            ? SyncSectionReport.Resources.Where(sectionStatuses.ContainsKey).Select(resource => SyncSectionReport.StatusLine(sectionStatuses[resource], now))
+            : [],
+        .. configuration.SubmarineVoyages is { } submarines && SubmarineVoyageRetentionPolicy.HistoryFull(submarines) ? [SubmarineVoyageRetentionPolicy.HistoryFullLine] : Array.Empty<string>(),
+    ];
 
     // Best effort, after the sync has finished: only a Site that advertised sync_status_v1 receives the section report.
     private async Task SendSectionStatusAsync(SyncRequestPermit permit, string characterName, string characterWorld, IReadOnlyList<SyncSectionStatus> statuses) {
@@ -2566,7 +2549,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         lock (diagnosticsLock) diagnostics.Clear();
         uiState = PluginUiSnapshot.Empty;
         uiRefreshPolicy.Reset();
-        gilLedgerDirty = false; inventoryUploads.Reset(); eventSends.Restart(); settingsMessage = syncNowQueue.Drop(settingsMessage); nextGilLedgerUploadUtc = DateTime.MaxValue;
+        gilLedgerDirty = false; gilBurst.Clear(DateTime.UtcNow); inventoryUploads.Reset(); eventSends.Restart(); settingsMessage = syncNowQueue.Drop(settingsMessage); nextGilLedgerUploadUtc = DateTime.MaxValue;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         nextGcMissionsUploadUtc = DateTime.MaxValue;
 #endif
@@ -3425,6 +3408,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             var balance = DirectGameSnapshotCollector.ReadActiveRetainerGil();
             lastObservedRetainerId = balance?.RetainerId; lastObservedRetainerGil = balance?.Gil;
             gilLedgerDirty = false;
+            gilBurst.Clear(DateTime.UtcNow);
             return;
         }
         var checkpoint = new DurableEvidenceCheckpoint(state);
@@ -3782,16 +3766,3 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
 public sealed record EnrollmentResponse(bool ok, string device_id, string token);
 public sealed record GameSnapshot(string ResourceType, object Payload, string[]? AcknowledgedEventIds = null);
 internal sealed record RetainerWithdrawalObservation(DateTime ObservedAtUtc, long Amount, string RetainerId, string RetainerName);
-internal sealed record GilLedgerLogEvidence(DateTime ObservedAtUtc, uint LogMessageId, int[] IntegerParameters);
-internal sealed class GilLedgerChatEvidence {
-    public GilLedgerChatEvidence(DateTime observedAtUtc, int? itemId, int itemQuantity, long amount, string? retainerId, string? retainerName) { EvidenceId = Guid.NewGuid().ToString("N"); ObservedAtUtc = observedAtUtc; ItemId = itemId; ItemQuantity = itemQuantity; Amount = amount; RetainerId = retainerId; RetainerName = retainerName; }
-    public string EvidenceId { get; }
-    public DateTime ObservedAtUtc { get; }
-    public int? ItemId { get; }
-    public int ItemQuantity { get; }
-    public long Amount { get; }
-    public string? RetainerId { get; }
-    public string? RetainerName { get; }
-    public bool IsRetainerSale => !string.IsNullOrWhiteSpace(RetainerId);
-}
-internal sealed record GilLedgerClassification(string Kind, string Confidence, int? ItemId, int? ItemQuantity, string? RetainerId = null, string? RetainerName = null);

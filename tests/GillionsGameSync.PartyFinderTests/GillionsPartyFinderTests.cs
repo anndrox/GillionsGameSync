@@ -203,7 +203,7 @@ internal static class GillionsPartyFinderTests {
         using (var h = new Harness { Enabled = true }) {
             h.Handler = (_, _) => Task.FromResult(Error(HttpStatusCode.TooManyRequests, "RATE_LIMITED", 120));
             h.Source.Emit(seconds: 3600); await h.Flush();
-            for (uint i = 0; i < 23; i++) { h.Source.Emit(i % 3 + 1, 3600); await h.Flush(5); }
+            for (uint i = 0; i < 24; i++) { h.Source.Emit(i % 3 + 1, 3600); await h.Flush(5); }
             Check(h.Requests.Count == 1, "The cap shortened the wait Gillions asked for.");
         }
         foreach (var code in new[] { HttpStatusCode.BadRequest, HttpStatusCode.MethodNotAllowed, HttpStatusCode.UnsupportedMediaType }) {

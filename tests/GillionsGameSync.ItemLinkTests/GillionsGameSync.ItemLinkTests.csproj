@@ -17,6 +17,7 @@
     <Compile Include="../../src/Sync/SectionJournal.cs" Link="SectionJournal.cs" />
     <Compile Include="../../src/Sync/EventSends.cs" Link="EventSends.cs" />
     <Compile Include="../../src/Native/NativeObservationPolicy.cs" Link="NativeObservationPolicy.cs" />
+    <Compile Include="../../src/Items/GilLedgerCause.cs" Link="GilLedgerCause.cs" />
     <Compile Include="../../src/Items/InventoryCarriedReadTimes.cs" Link="InventoryCarriedReadTimes.cs" />
     <Compile Include="../../src/Items/EmptyContainerReads.cs" Link="EmptyContainerReads.cs" />
     <Compile Include="../../src/Retainers/RetainerListingReads.cs" Link="RetainerListingReads.cs" />

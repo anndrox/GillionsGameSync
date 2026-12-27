@@ -89,7 +89,7 @@ print('P5 PASS: unlink, Hunts off, consent revoked and grant change clear the ou
 presence = body(plugin, 'private async Task SendRetainerPresenceAsync(', 'private void ClearRetainerServerAcceptance()')
 catch = presence.split('} catch (Exception error) {', 1)[1]
 assert 'var transportBlip = TransportRetryPolicy.IsNetwork(error);' in catch
-assert 'if (!transportBlip) { permissionAuthority.Invalidate(); ReconcilePermissions(force: true); }' in catch
+assert 'if (!transportBlip) { permissionAuthority.Invalidate(TransportRetryPolicy.ServerError(error)); ReconcilePermissions(force: true); }' in catch
 assert 'if (!transportBlip) ClearRetainerServerAcceptance();' in catch
 current = body(plugin, 'private void SendCurrentRetainerPresence(', 'private void OnFrameworkUpdate(')
 assert 'if (!permissionAuthority.Fresh(Environment.TickCount64)) ClearRetainerServerAcceptance();' in current
