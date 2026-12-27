@@ -44,6 +44,9 @@ assert not re.search(r'MapLink|OpenMap',click) and 'ClickHuntTarget(targetId,map
 settings=ui.replace('\r\n','\n').split('    private void DrawSettingsPage() {',1)[1].split('    // ---- Support page',1)[0]
 assert re.findall(r'ImGui\.Checkbox\(([^,]+),',settings)==['"Skip FATE targets"','MapFlagPolicy.Label','"Use Sonar\'s chat messages"']
 assert settings.count('ImGui.RadioButton(SettingsChoices.AlertLabels[choice], alerts == choice)')==1
+# The menu's gold rule is drawn below both lines of text beside the coin, so it never crosses the version.
+nav=ui.replace('\r\n','\n').split('float coin=28*s;',1)[1].split('NavItem(GillionsPage.Hunts,active);',1)[0]
+assert 'ImGui.SetCursorScreenPos(start);\n        ImGui.Dummy(new Vector2(coin,Math.Max(coin,2*ImGui.GetTextLineHeight())+3*s));\n        var rule=ImGui.GetCursorScreenPos();' in nav
 assert '(configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked, configuration.TrackedFateAlertSound);' in settings
 assert not re.search(r'ShowHuntProgress|LockHuntProgressPosition|TrackedFateChatTab|ImGui\.Combo|Alert sound|Chat channel|Hunt overlay|Show overlay',settings)
 assert 'Asks Gillions every few seconds for places you picked there, and tells it when one has arrived.' in settings
