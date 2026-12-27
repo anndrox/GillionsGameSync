@@ -1,0 +1,188 @@
+// The game's and Dalamud's side as plain values, and the plugin's other parts reduced to what the real Hunt path reads.
+// The path itself (generated/PluginPaths.cs and PluginHuntRouteReport.cs) is the plugin's own code.
+using System.Collections;
+using System.Net;
+using System.Numerics;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.Text.SeStringHandling.Payloads;
+using Lumina.Excel.Sheets;
+
+namespace Dalamud.Game.ClientState.Conditions {
+    internal enum ConditionFlag { BetweenAreas, BetweenAreas51, LoggingOut, ReadyingVisitOtherWorld, WaitingToVisitOtherWorld, InFlight }
+}
+
+namespace Dalamud.Game.Text.SeStringHandling.Payloads {
+    // Dalamud's own conversions for a map with no offset; 100 is the size factor of the maps used here.
+    internal sealed class MapLinkPayload(uint territory, uint map, int rawX, int rawY) {
+        internal MapLinkPayload(uint territory, uint map, float x, float y) : this(territory, map, Raw(x), Raw(y)) { }
+        internal uint Territory => territory;
+        internal uint MapRow => map;
+        internal int RawX => rawX;
+        internal int RawY => rawY;
+        internal float XCoord => Shown(rawX);
+        internal float YCoord => Shown(rawY);
+        private static int Raw(float shown) => (int)((((shown - 1f) / 41f * 2048f) - 1024f) * 1000f);
+        private static float Shown(int raw) => (41f * ((raw / 1000f + 1024f) / 2048f)) + 1f;
+    }
+}
+
+namespace Dalamud.Utility {
+    internal static class MapUtil {
+        internal static float ConvertWorldCoordXZToMapCoord(float value, uint scale, int offset) => 0.02f * offset + 2048f / scale + 0.02f * value + 1f;
+        internal static Vector2 WorldToMap(Vector2 world, Map map) =>
+            new(ConvertWorldCoordXZToMapCoord(world.X, map.SizeFactor, 0), ConvertWorldCoordXZToMapCoord(world.Y, map.SizeFactor, 0));
+    }
+}
+
+namespace Lumina.Excel.Sheets {
+    internal readonly record struct RowReference(uint RowId);
+    internal readonly record struct Map(uint RowId, ushort SizeFactor, RowReference TerritoryType);
+    internal readonly record struct MobHuntTarget(uint RowId, RowReference Name);
+}
+
+namespace GillionsGameSync {
+    internal interface IBattleNpc { uint NameId { get; } uint CurrentHp { get; } Vector3 Position { get; } }
+    internal sealed record Monster(uint NameId, uint CurrentHp, Vector3 Position) : IBattleNpc;
+    internal sealed record Player(Vector3 Position);
+    internal sealed class Objects : IEnumerable {
+        internal Player? LocalPlayer;
+        internal readonly List<object> Loaded = [];
+        public IEnumerator GetEnumerator() => Loaded.GetEnumerator();
+    }
+    internal sealed class Sheet<T>(Func<uint, T?> row) where T : struct { internal T? GetRowOrDefault(uint id) => row(id); }
+    internal sealed record Repository(string Version);
+    internal sealed class GameFiles { internal readonly Dictionary<string, Repository> Repositories = new() { ["ffxiv"] = new("2026.11.25.0000.0000") }; }
+    internal sealed class GameSheets {
+        internal readonly GameFiles GameData = new();
+        internal Sheet<T> GetExcelSheet<T>() where T : struct => new(id =>
+            typeof(T) == typeof(Map) ? (T)(object)new Map(id, 100, new(Fixture.Territory))
+            : typeof(T) == typeof(MobHuntTarget) ? (T)(object)new MobHuntTarget(id, new(Fixture.NameId)) : null);
+    }
+    internal sealed class Client { internal bool IsLoggedIn = true; internal uint TerritoryType = Fixture.Territory, MapId = Fixture.MapId, Instance = 0; }
+    internal sealed class PlayerFacts { internal bool IsLoaded = true; internal RowReference CurrentWorld = new(66); }
+    internal sealed class Conditions { internal bool this[ConditionFlag flag] => false; }
+    internal sealed class Chat { internal readonly List<string> Lines = []; internal void Print(string line, string tag) => Lines.Add(line); }
+    internal sealed class GameMap {
+        internal readonly List<MapLinkPayload> Flags = [];
+        internal bool OpenMapWithMapLink(MapLinkPayload link) { Flags.Add(link); return true; }
+    }
+    internal sealed class Log { internal void Information(string line, params object?[] values) { } }
+    internal sealed record Session(string Origin);
+    internal sealed class Configuration {
+        internal bool UseSonarChatMessages = true, AutomaticallyShowHuntMap = true, SkipHuntFateTargets;
+        internal Session ActiveSession = new("https://test.gillions.app");
+    }
+    internal sealed class Authority {
+        internal bool Fresh(long tick) => true;
+        internal bool Allows(string key, bool local, long tick) => local;
+    }
+    internal sealed class Frame { internal Task RunOnFrameworkThread(Action action) { action(); return Task.CompletedTask; } }
+    internal sealed record ClientProfile(string ProductName);
+    public enum SyncRequestMode { Personal }
+    public sealed record SyncRequestPermit(string Origin, string Token, CancellationToken Cancellation);
+    internal static class SyncResponsePolicy {
+        internal static Task<string> ReadBoundedAsync(HttpContent content, int maximumBytes, CancellationToken cancellation) => content.ReadAsStringAsync(cancellation);
+    }
+    internal sealed record HuntProgressRow(string Key, string Name, bool Complete = false);
+    internal sealed class BillView { internal HuntTabBills TabBills = HuntTabBills.Unknown; }
+    internal sealed record FateTiming(int StartTimeEpoch, short DurationSeconds);
+    internal sealed record FateContext(ulong LocalCharacter, uint World, uint Territory, uint Instance);
+    internal sealed class FateView { internal HuntsFates Hunts = HuntsFates.Unavailable; internal bool CanFlag(HuntsFates snapshot) => ReferenceEquals(snapshot, Hunts); }
+    internal sealed class Contact { internal bool Lost = false; }
+    internal sealed class Behind { internal void Pending(SyncCategory category, long now, JournalReason reason) { } }
+
+    // The website: keeps the bytes of every request and acknowledges the plan.
+    internal sealed class Website : HttpMessageHandler {
+        internal readonly List<byte[]> Bodies = [];
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation) {
+            var body = await request.Content!.ReadAsByteArrayAsync(cancellation);
+            Bodies.Add(body);
+            long revision = System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("planRevision").GetInt64();
+            return new(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent($$"""{"ok":true,"planRevision":{{revision}}}""") };
+        }
+    }
+
+    public sealed partial class Plugin {
+        private const string PluginVersion = "0.0.0";
+        internal readonly Objects objects = new();
+        internal readonly Client clientState = new();
+        internal readonly PlayerFacts playerState = new(), huntPlayerState = new();
+        internal readonly Configuration configuration = new();
+        internal readonly GameMap huntMapGui = new();
+        internal readonly Chat chatGui = new();
+        internal readonly FateView fateLocal = new();
+        internal readonly BillView huntLocal = new();
+        internal readonly Website Site = new();
+        private readonly GameSheets dataManager = new();
+        private readonly Conditions marketConditions = new();
+        private readonly Log log = new();
+        private readonly Authority permissionAuthority = new();
+        private readonly Frame framework = new();
+        private readonly ClientProfile RetainerClient = new("GillionsGameSync");
+        private readonly Contact contact = new();
+        private readonly Behind behind = new();
+        private readonly HttpClient personalHttp;
+        private readonly object? activeOwnedState = new();
+        private readonly bool disposed = false;
+        internal Plugin() => personalHttp = new(Site);
+
+        // What the generated methods read and write; each is the plugin's own field of the same name.
+        private readonly HuntDeferState huntDefer = new();
+        private readonly HuntRouteFollower huntRouteFollower = new();
+        private readonly HuntRouteShownFlag huntRouteShown = new();
+        private readonly HuntFlagGate huntFlagGate = new();
+        private readonly HuntRouteClickLatch huntRouteClick = new();
+        private readonly HuntHeldWebsiteFlag<HeldWebsiteFlag> huntHeldWebsiteFlag = new();
+        private bool huntDeferSupported = true, exactHuntFlag, huntMapPollInFlight, huntRouteSiteChoice, huntRouteSiteWebsite;
+        private uint currentHuntWorld;
+        private WebsiteResponseClock? huntAwarenessClock;
+        private HuntAvailability currentHuntAvailability;
+        private DateTime? currentBRankSeenAt;
+        private (DateTime Until, int Instance, MapLinkPayload Link)? huntSonar;
+        private HuntTabMapPoint? huntTabMap;
+        private HuntRoutePlan huntRoutePlan = HuntRoutePlan.Empty;
+        private RouteStop[] huntRouteSkipped = [];
+        private string? huntRouteFlaggedKey, huntRouteArrivalKey, huntRouteSiteChosen;
+        private string huntRouteSignature = "";
+        private long huntRouteNextCheck;
+        private RouteChange huntRoutePendingTrigger;
+
+        private static bool SitePermissionOrigin => true;
+        private static bool HasPairedSession => true;
+        private static bool HuntReceivingEnabled => true;
+        private static bool HuntRouteAutoFlags => true;
+        private static bool HuntRouteReporting => true;
+        private static bool HuntRouteBetweenAreas => false;
+        private static bool HuntsPageOpen => true;
+        private static HuntSpawnFile? HuntSpawns => null;
+        private static bool ExplicitPermission(string key) => true;
+        private static bool PersonalEnabled(string key) => true;
+        private static bool HuntFocusActive(DateTime now) => false;
+        private static bool PermitIsCurrent(SyncRequestPermit permit) => true;
+        private SyncRequestPermit CapturePermit(SyncRequestMode mode) => new(configuration.ActiveSession.Origin, "fixture", default);
+        private static void RequireDispatch(HttpRequestMessage request, SyncRequestPermit permit) { }
+        private static Task<GillionsHttpException?> ReadPersonalUploadFailureAsync(HttpResponseMessage response, CancellationToken cancellation) => Task.FromResult<GillionsHttpException?>(null);
+        private static void ContactProven(long now) { }
+        private static void SyncSucceeded(SyncCategory category) { }
+        private static void ForgetSyncCategory(SyncCategory category) { }
+        private static void SyncFailed(SyncCategory category, Exception? error, TimeSpan wait) => throw new InvalidOperationException("the report was not sent", error);
+        private static void JournalAdd(JournalEntry entry) { }
+        private static void RecordDiagnostic(string line) { }
+
+        // The steps a case takes; each calls the real method the game would.
+        internal bool CommandArrives(HuntMapRequest command, WebsiteResponseClock clock) => PresentHuntMap(command, clock, new());
+        internal void AwarenessTick(HuntMapRequest command) => SeeBRank(command, true, DateTime.UtcNow);
+        internal void ChatPosition(MapLinkPayload link) => huntSonar = (DateTime.UtcNow.AddSeconds(60), 0, link);
+        internal void Planned(HuntRoutePlan plan) => ApplyHuntRoute(new(plan, null, []), RouteChange.Start, local: true);
+        internal void Follow() => FollowHuntRoute();
+        internal void Click() => FollowHuntRouteClick(huntRoutePlan.Legs[0]);
+        internal void MarkOnly() => MarkHuntRouteLeg(huntRoutePlan.Legs[0]);
+        internal string? Target => huntRoutePlan.Legs.FirstOrDefault()?.Stop.Key;
+        internal async Task SendReports() {
+            for (int i = 0; i < 4; i++) {
+                TickHuntRouteReport();
+                if (huntRouteReportRequest is { } sending) await sending.Task;
+            }
+        }
+    }
+}

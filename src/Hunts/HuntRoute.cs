@@ -195,12 +195,13 @@ internal sealed record RouteLeg(RouteStop Stop, int Group, RouteAetheryte? Entry
         ? new(point, Stop.Points.Length == 0 ? RoutePointWhy.Aetheryte : Stop.FateArea ? RoutePointWhy.Fate : RoutePointWhy.Area) : null;
 }
 
-internal enum RoutePointWhy : byte { Area, Fate, Sighting, Aetheryte }
+internal enum RoutePointWhy : byte { Area, Fate, Aetheryte }
 internal sealed record RouteShownPoint(RoutePoint Point, RoutePointWhy Why);
 
-// #1382: the point the report names for the current target. The page and the flag in the game must show the same place, and the
-// flag stays where it was put. So once a flag was put for the target, its point holds until the next flag or another target;
-// before that each new plan sets it. Sending the held plan again never moves it. Framework thread.
+// #1382: the point the report names for the current target: always one of the target's own (RouteLeg.Shown), never a position
+// this PC read. The page should show the place the game flags, and the flag stays where it was put. So once a flag was put for
+// the target, its point holds until the next flag or another target; before that each new plan sets it. Sending the held plan
+// again never moves it. Framework thread.
 internal sealed class HuntRouteShownFlag {
     private string? target;
     private RouteShownPoint? point;
@@ -905,14 +906,11 @@ internal static class HuntRouteReport {
     // The Site's key rule (hunt-route-plans.mjs KEY at Site 145471e9): the presence rule plus targetId at least 1.
     internal static bool Key(string key) => HuntRoutePresence.Key(key) && key[(key.LastIndexOf(':') + 1)..] != "0";
 
-    // A map link's coordinate as the game prints it: cut to one decimal, with the game's own small allowance.
-    internal static double LinkCoordinate(float coordinate) => Math.Floor((coordinate + 0.02) * 10) / 10;
-
     private static double Coordinate(RoutePoint? point, bool x) =>
         point is { } p && HuntSpawnFile.MapCoordinate(p) ? Math.Round(x ? p.X : p.Y, 1, MidpointRounding.AwayFromZero) : 0;
 
     internal static string Word(RoutePointWhy why) => why switch {
-        RoutePointWhy.Fate => "fate", RoutePointWhy.Sighting => "sighting", RoutePointWhy.Aetheryte => "aetheryte", _ => "area",
+        RoutePointWhy.Fate => "fate", RoutePointWhy.Aetheryte => "aetheryte", _ => "area",
     };
 
     // The order: every open key in plan order, keys sharing a stop side by side, then stops the planner could not route.
@@ -930,8 +928,7 @@ internal static class HuntRouteReport {
         for (int i = 0; i < plan.Legs.Length; i++)
             foreach (var key in plan.Legs[i].Stop.Keys ?? [plan.Legs[i].Stop.Key]) {
                 if (!seen.Add(key)) continue;
-                // A sighting is the current target's only: the Site takes it at index 0 and nowhere else.
-                bool fits = points[i] is { } point && HuntSpawnFile.MapCoordinate(point.Point) && (order.Count == 0 || point.Why != RoutePointWhy.Sighting);
+                bool fits = points[i] is { } point && HuntSpawnFile.MapCoordinate(point.Point);
                 places.Add(fits ? (plan.Legs[i].Stop.MapId, points[i]!) : null);
                 order.Add(key);
             }

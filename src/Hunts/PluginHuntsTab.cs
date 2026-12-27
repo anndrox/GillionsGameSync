@@ -60,13 +60,11 @@ public sealed partial class Plugin {
 
     // 0.0.127 (design v9.1 sections 2 and 6): one map and one chat line for a Hunts row click (page or overlay) or a B-rank
     // or FATE flag. Framework thread (QueueUiAction). The first source that exists:
-    // - while Gillions follows: a live sighting the website holds, the linked FATE while it is up, the route leg's own point
+    // - while Gillions follows: a live sighting (read on this PC or from chat), the linked FATE while it is up, the leg's own point
     //   (legLink), then the website's usual-area point, so clicking never swaps a precise flag for a coarser one;
     // - otherwise: the website's current point for the target (any kind), the linked FATE while it is up, then legLink.
     // 0.0.127.1: then, in Testing, the target's own spawn point (HuntBillSpawn), so a bill row's flag always flags when the
     // row draws one. The order is HuntFlagChoice. None: noPoint, or a line that there is no map point (never silent).
-    private HuntFlagSource huntFlagPlaced; // what the last FlagHuntTarget put on the map; None when it put nothing
-
     private bool FlagHuntTarget(uint targetId, uint mapId, string name, uint fateId, bool following,
         MapLinkPayload? legLink = null, string? noPoint = null) {
         var point = CurrentHuntTabPoint() is { } current && current.Matches(targetId, mapId) ? current : null;
@@ -75,7 +73,6 @@ public sealed partial class Plugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink(targetId, mapId, fateId);
 #endif
-        huntFlagPlaced = HuntFlagSource.None;
         var source = HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,
             legLink is not null, spawn is not null);
         MapLinkPayload? link = source switch {
@@ -93,7 +90,6 @@ public sealed partial class Plugin {
             chatGui.Print($"{name}: couldn't open the map.", "Gillions");
             return false;
         }
-        huntFlagPlaced = source;
         chatGui.Print(point is { Exact: true } && ReferenceEquals(link, point.Link) ? $"{name}: sighting marked on your map." : $"{name} marked on your map.", "Gillions");
         return true;
     }

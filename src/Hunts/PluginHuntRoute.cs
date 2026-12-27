@@ -298,8 +298,8 @@ public sealed partial class Plugin {
         if (flag == HuntFollowFlag.None) return;
         if (FlagHuntRouteLeg(current) == HuntFlagResult.Placed)
             chatGui.Print(flag == HuntFollowFlag.Arrival ? $"{current.Stop.Name}: spawn area marked on your map." : $"Next Hunt target {current.Stop.Name} marked on your map.", "Gillions");
-        // #1382: the flag may have gone to another place than the one reported before (the area nearest you on arrival, or a
-        // sighting); an unchanged point is not sent again (the report's signature holds the point).
+        // #1382: the target's point may be another than the one reported before (the area nearest you on arrival); an
+        // unchanged point is not sent again (the report's signature holds the point).
         QueueHuntRouteReport(HuntRouteReason.Zone);
     }
 
@@ -324,7 +324,7 @@ public sealed partial class Plugin {
         var link = HuntRouteLegLink(leg, out var noPoint);
         bool shown = FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
         if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);
-        if (shown) NoteHuntRouteFlag(leg, huntFlagPlaced);
+        if (shown) NoteHuntRouteFlag(leg);
         if (shown) ReportMovedHuntFlag(leg);
     }
 
@@ -380,7 +380,7 @@ public sealed partial class Plugin {
         var link = HuntRouteLegLink(leg, out var noPoint);
         bool marked = FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
         if (!marked || !IsCurrentHuntRouteLeg(leg)) return;
-        NoteHuntRouteFlag(leg, huntFlagPlaced);
+        NoteHuntRouteFlag(leg);
         ReportMovedHuntFlag(leg);
     }
 
@@ -635,15 +635,9 @@ public sealed partial class Plugin {
         dataManager.GetExcelSheet<Map>().GetRowOrDefault(leg.Stop.MapId) is { SizeFactor: > 0 } map && map.TerritoryType.RowId == leg.Stop.TerritoryId
         && HuntRouteLegShown(leg) is { } shown && HuntSpawnFile.MapCoordinate(shown.Point, map.SizeFactor) ? shown : null;
 
-    // #1382, framework thread: a flag was put for a leg. The report names that place, except a position this PC read itself (a
-    // FATE that is up, or a chat message): that stays here, and the leg's own point is named instead. A sighting the website
-    // holds is the website's own point, so it is named as it is.
-    private void NoteHuntRouteFlag(RouteLeg leg, HuntFlagSource source) {
-        var sighting = source == HuntFlagSource.Website && CurrentHuntTabPoint() is { Exact: true, RelayUntil: null } point
-            && point.Matches(leg.Stop.TargetId, leg.Stop.MapId) ? point.Link : null;
-        huntRouteShown.Flagged(leg.Stop.Key, sighting is null ? HuntRouteReportPoint(leg)
-            : new(new(HuntRouteReport.LinkCoordinate(sighting.XCoord), HuntRouteReport.LinkCoordinate(sighting.YCoord)), RoutePointWhy.Sighting));
-    }
+    // #1382, framework thread: a flag was put for a leg. The report names the leg's own point, whatever the flag shows: a flag
+    // on a position this PC read (a monster nearby, a FATE that is up, a chat message) stays here, and so does that position.
+    private void NoteHuntRouteFlag(RouteLeg leg) => huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));
 
     // 0.0.127.1: the shipped spawn file, once the route geography is built (the Hunts page or overlay asks for it).
     private HuntSpawnFile? HuntSpawns => huntRouteGeography is { IsCompletedSuccessfully: true } geography ? geography.Result.Spawns : null;
@@ -668,7 +662,7 @@ public sealed partial class Plugin {
 
     // Framework thread: the follower's own automatic flags (new target while contact is lost, and arrival). 0.0.127: three
     // results, so a map that did not open is told apart from a target with no point.
-    // 0.0.127.1 (PP ruling 12-08): a live sighting the website holds for the target (an exact point) is the better point for
+    // 0.0.127.1 (PP ruling 12-08): a live sighting of the target (an exact point, read on this PC or from chat) is the better point for
     // this one flag; otherwise the leg's own point. Still the game's flag, never a second one.
     private HuntFlagResult FlagHuntRouteLeg(RouteLeg leg) {
         var sighting = CurrentHuntTabPoint() is { Exact: true } point && point.Matches(leg.Stop.TargetId, leg.Stop.MapId) ? point.Link : null;
@@ -679,7 +673,7 @@ public sealed partial class Plugin {
             return HuntFlagResult.NoPoint;
         }
         if (!huntMapGui.OpenMapWithMapLink(link)) return HuntFlagResult.NotOpened;
-        NoteHuntRouteFlag(leg, sighting is null ? HuntFlagSource.Leg : HuntFlagSource.Website);
+        NoteHuntRouteFlag(leg);
         return HuntFlagResult.Placed;
     }
 }

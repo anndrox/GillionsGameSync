@@ -60,6 +60,9 @@ python (Join-Path $root 'tests/submarine-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Submarine source-boundary fixtures failed.' }
 python (Join-Path $root 'tests/hunt-recovery-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt support/authority recovery fixtures failed.' }
+# #1382: the route report's bytes while a flag stands on a position this PC read (six cases, six planted faults).
+python (Join-Path $root 'tests/hunt-report-position-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Hunt report positions failed.' }
 # Hunt sync hotfix: outage/retry/pacing/outbox/journal fixtures and wiring.
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.SyncReliabilityTests/GillionsGameSync.SyncReliabilityTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'Sync reliability fixtures failed.' }

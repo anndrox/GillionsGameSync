@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- #1382: the route report's bytes when a flag stands on a position this PC read. Built by tests/hunt-report-position-test.py,
+       which copies the production methods into generated/. No game, Dalamud, socket or package is needed. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Boundary stubs keep fields only the plugin's other methods read. -->
+    <NoWarn>$(NoWarn);CS0649;CS0414;CS0169</NoWarn>
+    <DefineConstants>GILLIONS_PUBLIC_BUILD</DefineConstants>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Hunts/HuntRoute.cs" Link="HuntRoute.cs" />
+    <Compile Include="../../src/Hunts/HuntRouteClick.cs" Link="HuntRouteClick.cs" />
+    <Compile Include="../../src/Hunts/HuntFlagChoice.cs" Link="HuntFlagChoice.cs" />
+    <Compile Include="../../src/Hunts/HuntAwareness.cs" Link="HuntAwareness.cs" />
+    <Compile Include="../../src/Hunts/HuntMapRequests.cs" Link="HuntMapRequests.cs" />
+    <Compile Include="../../src/Hunts/HuntMonsterName.cs" Link="HuntMonsterName.cs" />
+    <Compile Include="../../src/Hunts/HuntsFates.cs" Link="HuntsFates.cs" />
+    <Compile Include="../../src/Hunts/PluginHuntRouteReport.cs" Link="PluginHuntRouteReport.cs" />
+    <Compile Include="../../src/Native/NativeProduct.cs" Link="NativeProduct.cs" />
+    <Compile Include="../../src/Sync/WebsiteResponseClock.cs" Link="WebsiteResponseClock.cs" />
+    <Compile Include="../../src/Sync/WebsiteCommandTrace.cs" Link="WebsiteCommandTrace.cs" />
+    <Compile Include="../../src/Sync/SyncReliability.cs" Link="SyncReliability.cs" />
+    <Compile Include="../../src/Sync/SyncJournal.cs" Link="SyncJournal.cs" />
+    <Compile Include="../../src/Core/FeatureIsolation.cs" Link="FeatureIsolation.cs" />
+  </ItemGroup>
+</Project>

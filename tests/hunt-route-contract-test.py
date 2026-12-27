@@ -421,16 +421,15 @@ def check(files):
     need('            HuntSpawnArea.Of(points); //' in input_from_all and 'var areas = Of(points);' in route, 'the spawn areas are worked out on the worker, once')
     need('huntRouteShown.Planned(target?.Stop.Key, target is null ? null : HuntRouteReportPoint(target));' in between(glue, 'private void ApplyHuntRoute(', 'QueueHuntRouteReport('),
          'each new plan names the current target\'s point before it is reported')
-    need('if (!huntMapGui.OpenMapWithMapLink(link)) return HuntFlagResult.NotOpened;\n        NoteHuntRouteFlag(leg, sighting is null ? HuntFlagSource.Leg : HuntFlagSource.Website);\n        return HuntFlagResult.Placed;' in leg_flag,
+    need('if (!huntMapGui.OpenMapWithMapLink(link)) return HuntFlagResult.NotOpened;\n        NoteHuntRouteFlag(leg);\n        return HuntFlagResult.Placed;' in leg_flag,
          'an automatic flag is noted only once it is on the map')
-    need('if (shown) NoteHuntRouteFlag(leg, huntFlagPlaced);\n        if (shown) ReportMovedHuntFlag(leg);' in flag_clicked, 'a clicked flag is noted and reported, only when it was put')
+    need('if (shown) NoteHuntRouteFlag(leg);\n        if (shown) ReportMovedHuntFlag(leg);' in flag_clicked, 'a clicked flag is noted and reported, only when it was put')
     mark = between(glue, 'private void MarkHuntRouteLeg(RouteLeg leg) {', '\n    }\n')
-    need('if (!marked || !IsCurrentHuntRouteLeg(leg)) return;\n        NoteHuntRouteFlag(leg, huntFlagPlaced);\n        ReportMovedHuntFlag(leg);' in mark, 'Mark only moves the reported point of the current target alone')
-    note = between(glue, 'private void NoteHuntRouteFlag(RouteLeg leg, HuntFlagSource source) {', '\n    }\n')
-    need('var sighting = source == HuntFlagSource.Website && CurrentHuntTabPoint() is { Exact: true, RelayUntil: null } point\n' in note
-         and 'sighting is null ? HuntRouteReportPoint(leg)' in note, 'only a sighting the website holds is named; a FATE or chat position stays on this PC')
-    need('huntFlagPlaced = HuntFlagSource.None;' in flag and flag.count('huntFlagPlaced = source;') == 1 and flag.find('OpenMapWithMapLink(link)') < flag.find('huntFlagPlaced = source;'),
-         'the source is kept only for a flag that is on the map')
+    need('if (!marked || !IsCurrentHuntRouteLeg(leg)) return;\n        NoteHuntRouteFlag(leg);\n        ReportMovedHuntFlag(leg);' in mark, 'Mark only moves the reported point of the current target alone')
+    # What a flag shows may be a position this PC read; the report never is (tests/hunt-report-position-test.py runs that path).
+    need('private void NoteHuntRouteFlag(RouteLeg leg) => huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));' in glue
+         and glue.count('huntRouteShown.Flagged(') == 1 and 'enum RoutePointWhy : byte { Area, Fate, Aetheryte }' in route,
+         "the report names only the target's own point")
     need('huntRouteFlaggedKey = huntRouteArrivalKey = null;\n        huntRouteShown.Clear();' in glue, 'another character or a logout forgets the point')
     need('if (http is { Status: 400 } && body.Points && !huntRoutePointsRefused) {' in report and 0 <= report.find('huntRoutePointsRefused = true;') < report.find('if (http is { Status: 400 }) {'),
          'refused with points: the same plan once more without them')
@@ -659,13 +658,12 @@ mutants = {
     'report sends the off-map pick (#1382)': ('PluginHuntRouteReport.cs', '?? HuntRouteReportPoint(leg) : HuntRouteReportPoint(leg))]', '?? HuntRouteReportPoint(leg) : leg.Shown(0, null))]'),
     'areas worked out on the game thread (#1382)': ('PluginHuntRoute.cs', '            HuntSpawnArea.Of(points); // here, on the worker: the flag and the report then only look them up\n', ''),
     'report forgets where the flag went (#1382)': ('PluginHuntRouteReport.cs', 'index == 0 ? huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg) : ', ''),
-    'an automatic flag is not noted (#1382)': ('PluginHuntRoute.cs', '        NoteHuntRouteFlag(leg, sighting is null ? HuntFlagSource.Leg : HuntFlagSource.Website);\n', ''),
-    'a clicked flag is not noted (#1382)': ('PluginHuntRoute.cs', '        if (shown) NoteHuntRouteFlag(leg, huntFlagPlaced);\n', ''),
+    'an automatic flag is not noted (#1382)': ('PluginHuntRoute.cs', '        NoteHuntRouteFlag(leg);\n        return HuntFlagResult.Placed;\n', '        return HuntFlagResult.Placed;\n'),
+    'a clicked flag is not noted (#1382)': ('PluginHuntRoute.cs', '        if (shown) NoteHuntRouteFlag(leg);\n', ''),
     'a clicked flag is not reported (#1382)': ('PluginHuntRoute.cs', '        if (shown) ReportMovedHuntFlag(leg);\n', ''),
     'Mark only on another target moves the point (#1382)': ('PluginHuntRoute.cs', 'if (!marked || !IsCurrentHuntRouteLeg(leg)) return;', 'if (!marked) return;'),
-    'a chat position leaves the PC (#1382)': ('PluginHuntRoute.cs', 'is { Exact: true, RelayUntil: null } point\n', 'is { Exact: true } point\n'),
-    'a FATE position counts as a sighting (#1382)': ('PluginHuntRoute.cs', 'var sighting = source == HuntFlagSource.Website && CurrentHuntTabPoint()', 'var sighting = CurrentHuntTabPoint()'),
-    'a flag that did not open counts (#1382)': ('PluginHuntsTab.cs', '        huntFlagPlaced = HuntFlagSource.None;\n', ''),
+    'a position this PC read leaves it (#1382)': ('PluginHuntRoute.cs', 'huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));',
+                                                  'huntRouteShown.Flagged(leg.Stop.Key, CurrentHuntTabPoint() is { Exact: true } at ? new(new(at.Link.XCoord, at.Link.YCoord), RoutePointWhy.Area) : HuntRouteReportPoint(leg));'),
     'the point survives a logout (#1382)': ('PluginHuntRoute.cs', '        huntRouteShown.Clear();\n', ''),
     'refused points are sent again and again (#1382)': ('PluginHuntRouteReport.cs', 'if (http is { Status: 400 } && body.Points && !huntRoutePointsRefused) {', 'if (http is { Status: 400 } && body.Points) {'),
     'points stay off after contact (#1382)': ('PluginHuntRouteReport.cs', '            huntRoutePointsRefused = false; // the Site may be another version now\n', ''),

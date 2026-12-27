@@ -699,6 +699,7 @@ Case("T2b points (#1382): one for each key, with its reason, and nothing the Sit
     var plan = new HuntRoutePlan(legs, [new("Region A", 0, 5)], [Stop("3:1:0:16", 699, two)], 0, 0, 50, true, 5);
     RouteShownPoint?[] shown = [.. legs.Select(leg => leg.Shown(0, null))];
     Check(shown.Select(point => point?.Why).SequenceEqual([RoutePointWhy.Area, RoutePointWhy.Fate, RoutePointWhy.Aetheryte, RoutePointWhy.Aetheryte, null]), "reasons");
+    Check(Enum.GetValues<RoutePointWhy>().Select(HuntRouteReport.Word).SequenceEqual(["area", "fate", "aetheryte"]), "no reason stands for a position this PC read");
     Check(legs.Select((leg, i) => leg.FlagPoint(695, new(29, 29)) == leg.Shown(695, new(29, 29))?.Point).All(same => same), "the reported point is the flag's own point");
     Check(ReferenceEquals(HuntSpawnArea.Of(two), HuntSpawnArea.Of(two)) && HuntSpawnArea.Of(two).SequenceEqual(HuntSpawnArea.Areas(two)), "a list's areas are worked out once");
     Check(legs[0].Shown(695, new(29, 29))!.Point.X >= 30 && legs[0].Shown(1, new(29, 29))!.Point.X < 11, "on its map the area nearest you, elsewhere the largest");
@@ -706,16 +707,14 @@ Case("T2b points (#1382): one for each key, with its reason, and nothing the Sit
     var sent = HuntRouteReport.Build(1, HuntRouteReason.Start, build, plan, false, [], shown)!;
     Check(sent.Points && Points(sent) == """[[695,10,10,"area"],[695,10,10,"area"],[696,5.6,6.7,"fate"],[697,30,10,"aetheryte"],[697,30,10,"aetheryte"],null,null]""", "points: " + Points(sent));
     Check(sent.Order.Length == 7 && sent.Order[6] == "3:1:0:16", "an unrouted key is listed and has no point");
-    var sighted = HuntRouteReport.Build(2, HuntRouteReason.Start, build, plan, false, [], [new(new(12.34, 20), RoutePointWhy.Sighting), .. shown[1..]])!;
-    Check(Points(sighted).StartsWith("""[[695,12.3,20,"sighting"],null,[696""", StringComparison.Ordinal), "a sighting stands at the current target only, not at a key that shares it");
-    Check(Encoding.UTF8.GetString(sighted.Json).Contains("\"mapX\":12.3,\"mapY\":20,"), "the target's own coordinates are the sighting's too");
-    var laterSighting = HuntRouteReport.Build(2, HuntRouteReason.Start, build, plan, false, [], [shown[0], new(new(12, 20), RoutePointWhy.Sighting), .. shown[2..]])!;
-    Check(Points(laterSighting).Contains("""area"],null,[697"""), "a sighting never stands after the first key");
+    var other = HuntRouteReport.Build(2, HuntRouteReason.Start, build, plan, false, [], [new(new(12.34, 20), RoutePointWhy.Area), .. shown[1..]])!;
+    Check(Points(other).StartsWith("""[[695,12.3,20,"area"],[695,12.3,20,"area"],[696""", StringComparison.Ordinal), "a key that shares the stop has the same point");
+    Check(Encoding.UTF8.GetString(other.Json).Contains("\"mapX\":12.3,\"mapY\":20,"), "the target's own coordinates are its point's");
     var none = HuntRouteReport.Build(3, HuntRouteReason.Start, build, plan, false, [], [null, .. shown[1..]])!;
     Check(Points(none).StartsWith("[null,null,[696", StringComparison.Ordinal) && Encoding.UTF8.GetString(none.Json).Contains("\"mapX\":0,\"mapY\":0"), "no flag: 0 and null together");
     var outside = HuntRouteReport.Build(3, HuntRouteReason.Start, build, plan, false, [], [new(new(0.4, 20), RoutePointWhy.Area), new(new(double.NaN, 3), RoutePointWhy.Fate), .. shown[2..]])!;
     Check(Points(outside).StartsWith("[null,null,null,[697", StringComparison.Ordinal) && Encoding.UTF8.GetString(outside.Json).Contains("\"mapX\":0,\"mapY\":0"), "a point outside every map is never sent");
-    Check(sent.Signature != sighted.Signature && sent.Signature == HuntRouteReport.Build(9, HuntRouteReason.Zone, build, plan, false, [], shown)!.Signature, "a changed point changes the signature; a new revision doesn't");
+    Check(sent.Signature != other.Signature && sent.Signature == HuntRouteReport.Build(9, HuntRouteReason.Zone, build, plan, false, [], shown)!.Signature, "a changed point changes the signature; a new revision doesn't");
     var moved = HuntRouteReport.Build(4, HuntRouteReason.Start, build, plan, false, [], [shown[0], new(new(5, 6), RoutePointWhy.Fate), .. shown[2..]])!;
     Check(moved.Signature != sent.Signature, "a later leg's changed point too");
     var plain = HuntRouteReport.Build(5, HuntRouteReason.Start, build, plan, false, [], shown, withPoints: false)!;
@@ -734,7 +733,7 @@ Case("T2b points (#1382): one for each key, with its reason, and nothing the Sit
 });
 
 Case("T2c the current target's point stays where its flag was put (#1382)", () => {
-    RouteShownPoint a = new(new(10, 10), RoutePointWhy.Area), b = new(new(30, 30), RoutePointWhy.Area), s = new(new(12, 13), RoutePointWhy.Sighting);
+    RouteShownPoint a = new(new(10, 10), RoutePointWhy.Area), b = new(new(30, 30), RoutePointWhy.Area), s = new(new(12, 13), RoutePointWhy.Fate);
     var shown = new HuntRouteShownFlag();
     Check(shown.For("k") is null, "nothing yet");
     shown.Planned("k", a);
@@ -767,7 +766,6 @@ Case("T2d the points the Site did not use (#1382): read for the logs only; anyth
         """{"pointsReplaced":[{"index":0,"why":"map"},{"index":0,"why":"map"},{"index":0,"why":"map"},{"index":0,"why":"map"}]}"""])
         Check(Read(bad).Length == 0, "malformed: " + bad);
     Check(HuntRouteReport.Acknowledged(JsonDocument.Parse("""{"ok":true,"planRevision":4,"pointsReplaced":7}""").RootElement) == 4, "the acknowledgement stands");
-    Check(HuntRouteReport.LinkCoordinate(21.4f) == 21.4 && HuntRouteReport.LinkCoordinate(21.45f) == 21.4 && HuntRouteReport.LinkCoordinate(21.39f) == 21.4, "a link's coordinate as the game prints it");
 });
 
 Case("T3 revisions, reasons and the acknowledgement", () => {
