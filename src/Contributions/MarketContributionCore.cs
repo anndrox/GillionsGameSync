@@ -77,6 +77,7 @@ internal sealed class MarketContributor : IDisposable {
     private Task active = Task.CompletedTask;
     private bool enabled = true, disposed, inFlight, endpointStopped;
     private string? deniedAuthorization;
+    private readonly PassingRefusal passing = new();
     private int epoch;
     private string status = "On; awaiting compatible authenticated Gillions market intake. No market queries or upload before compatibility acceptance.";
     internal MarketContributor(Action<string> report, Func<DateTime>? utcNow = null) {
@@ -144,7 +145,7 @@ internal sealed class MarketContributor : IDisposable {
         lock (gate) {
             if (!Ready || inFlight) return;
             pending.RemoveAll(p => !Fresh(p.Observation, now));
-            if (pending.Count == 0 || now < pending[0].Due) return;
+            if (pending.Count == 0 || now < pending[0].Due || passing.Holds(session!.AuthorizationKey, now)) return;
             while (attempts.TryPeek(out var at) && at <= now.AddMinutes(-1)) attempts.Dequeue();
             if (attempts.Count >= 6) return;
             var captured = session!; var capturedEpoch = epoch;
@@ -177,12 +178,13 @@ internal sealed class MarketContributor : IDisposable {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
             using var response = await captured.Send(body, deadline.Token);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) {
+            var refusal = ContributionAnswer.MayRefuse(response.StatusCode) ? await ContributionAnswer.ReadRefusalAsync(response.Content) : [];
+            if (ContributionAnswer.Refused(response.StatusCode, refusal)) {
                 lock (gate) {
                     if (session is null || session.AuthorizationKey == captured.AuthorizationKey) deniedAuthorization = captured.AuthorizationKey;
                     if (session?.AuthorizationKey == captured.AuthorizationKey) pending.Clear();
                 }
-                await captured.Deny(); // Persist enrollment stop before reading any response.
+                await captured.Deny(); // Persist enrollment stop, also after a logout or Off since.
                 outcome = "Market authorization denied; stopped for this pairing. Ordinary sync remains separate.";
                 return;
             }
@@ -191,13 +193,14 @@ internal sealed class MarketContributor : IDisposable {
                 lock (gate) if (Current(captured, capturedEpoch)) {
                     if (recent.Count >= MaximumPending) recent.Remove(recent.MinBy(p => p.Value).Key);
                     recent[row.Fingerprint] = utcNow();
+                    passing.Ended();
                 }
                 outcome = "Gillions accepted a partial market observation; not a complete market snapshot.";
                 return;
             }
-            // Only these two need their content; reading it must not cost any other answer its own meaning.
-            var refusal = response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed
-                ? await ReadBounded(response.Content, deadline.Token) : [];
+            // Besides a 401 or 403, only these two need their content; reading it must not cost any other answer its own meaning.
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+                refusal = await ReadBounded(response.Content, deadline.Token);
             if (ContributionAnswer.UnknownAddress(response.StatusCode, refusal)) {
                 lock (gate) if (session is null || session.AuthorizationKey == captured.AuthorizationKey) { endpointStopped = true; pending.Clear(); }
                 outcome = "Gillions has no Market address for this plugin; stopped until the plugin is reloaded. No alternate receiver.";
@@ -205,6 +208,7 @@ internal sealed class MarketContributor : IDisposable {
                 retry = ContributionAnswer.Temporary(response.StatusCode, refusal);
                 delay = Math.Max(delay, response.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0);
                 if (response.Headers.RetryAfter?.Date is { } at) delay = Math.Max(delay, (at.UtcDateTime - utcNow()).TotalSeconds);
+                if (ContributionAnswer.Passing(response.StatusCode, refusal)) lock (gate) passing.Refused(captured.AuthorizationKey, utcNow(), delay);
                 outcome = retry ? "Market intake temporarily unavailable; bounded transient retry." : "Market observation rejected; not retrying unchanged invalid data.";
             }
         } catch (OperationCanceledException) when (cancel.IsCancellationRequested) {

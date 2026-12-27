@@ -1688,7 +1688,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         objects.LocalPlayer?.Name.TextValue ?? "", objects.LocalPlayer?.HomeWorld.Value.Name.ToString() ?? "");
 
     // Null: the burst stays one row.
-    private GilLedgerEvent[]? SeparateGilChanges(long before) => gilBurst.Separate(before, recentGilLedgerLogs)?.Select(part =>
+    private GilLedgerEvent[]? SeparateGilChanges(long before) => gilBurst.Separate(before, recentGilLedgerLogs, recentGilLedgerChat)?.Select(part =>
         CreateGilLedgerEvent(part.Change, part.Cause.Kind, part.Cause.Confidence, part.Cause.ItemId, part.Cause.ItemQuantity, null, null,
             part.Log.LogMessageId, part.Log.IntegerParameters) with { OccurredAtUtc = part.AtUtc }).ToArray();
 
@@ -1745,6 +1745,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         gilLedgerDirty = false;
         var delta = currentGil.Value - lastObservedGil.Value;
         var separate = SeparateGilChanges(lastObservedGil.Value);
+        var marketPurchases = gilBurst.MarketPurchases(recentGilLedgerLogs); // before the burst is cleared
         lastObservedGil = currentGil;
         gilBurst.Clear(DateTime.UtcNow);
         if (separate is not null) {
@@ -1780,7 +1781,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             RecordDiagnostic($"Pending retainer Gil receipt: +{delta:#,##0} gil; awaiting a matching retainer balance withdrawal.");
             return;
         }
-        var classification = GilLedgerCause.Classify(delta, recent, recentChatSale);
+        var classification = GilLedgerCause.Single(delta, recent, recentChatSale, marketPurchases);
         CurrentState.PendingGilLedgerEvents.Add(CreateGilLedgerEvent(
             delta, classification.Kind, classification.Confidence, classification.ItemId, classification.ItemQuantity,
             classification.RetainerId, classification.RetainerName, recent?.LogMessageId, recent?.IntegerParameters ?? []));

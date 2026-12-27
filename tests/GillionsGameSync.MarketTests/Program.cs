@@ -143,15 +143,26 @@ throttled.RefreshSession(Session((_, _) => { rateCalls++; var r = new HttpRespon
 throttled.Observe(Observation()); now = now.AddSeconds(3); throttled.Tick(now); await throttled.WhenIdleAsync();
 now = now.AddSeconds(30); throttled.Tick(now); await throttled.WhenIdleAsync(); Check(rateCalls == 1, "Retry-After ignored.");
 
+HttpResponseMessage Refusal(HttpStatusCode status) => new(status) { Content = new StringContent("{\"ok\":false,\"code\":\"MARKET_PERMISSION_REQUIRED\",\"error\":\"synthetic\",\"retryable\":false}") };
 using var denied = new MarketContributor(_ => {}, () => now);
 int deniedCalls = 0, denials = 0;
-var denialSession = Session((_, _) => { deniedCalls++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)); }, deny: () => { denials++; return Task.CompletedTask; });
+var denialSession = Session((_, _) => { deniedCalls++; return Task.FromResult(Refusal(HttpStatusCode.Forbidden)); }, deny: () => { denials++; return Task.CompletedTask; });
 denied.RefreshSession(denialSession); denied.Observe(Observation()); now = now.AddSeconds(3); denied.Tick(now); await denied.WhenIdleAsync();
 denied.RefreshSession(denialSession); denied.Observe(Observation()); now = now.AddSeconds(30); denied.Tick(now); await denied.WhenIdleAsync();
 Check(deniedCalls == 1 && denials == 1, "Auth denial did not stop enrollment or request durable stop.");
 using var reloadDenied = new MarketContributor(_ => {}, () => now);
 reloadDenied.RefreshSession(Session(Accept, blocked: true)); Check(!reloadDenied.Observe(Observation()), "Persisted enrollment denial ignored.");
 
+// A real refusal counts even when the player logs out while its content is still on the way. Off for good only for that pairing.
+foreach (var status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden }) {
+    using var late = new MarketContributor(_ => {}, () => now); using var login = new CancellationTokenSource(); int stored = 0;
+    var slow = new SlowContent("{\"ok\":false,\"code\":\"DEVICE_INVALID\"}");
+    late.RefreshSession(new("late", "late-pair", false, world, login.Token, () => { stored++; return Task.CompletedTask; }, (_, _) => Task.FromResult(new HttpResponseMessage(status) { Content = slow })));
+    late.Observe(Observation()); now = now.AddSeconds(3); late.Tick(now); await slow.Asked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    login.Cancel(); late.RefreshSession(null); slow.Go.SetResult(); await late.WhenIdleAsync();
+    Check(stored == 1, $"A logout lost a real HTTP {(int)status}.");
+    late.RefreshSession(new("later", "late-pair", false, world, default, () => Task.CompletedTask, Accept)); Check(!late.Observe(Observation()), $"Sharing went on after HTTP {(int)status}.");
+}
 using var absent = new MarketContributor(_ => {}, () => now);
 int absentCalls = 0;
 absent.RefreshSession(Session((_, _) => { absentCalls++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{\"ok\":false,\"error\":\"Unknown game-sync endpoint.\"}") }); }));
@@ -162,13 +173,37 @@ Check(absent.EndpointStopped && absent.Status.Contains("stopped until the plugin
 
 // A failing server, and an answer that did not come from Gillions: the same observation goes out again.
 foreach (var (status, content) in new (int, string)[] { (408, ""), (500, ""), (502, ""), (503, ""), (504, ""), (520, "<html>"), (302, ""), (307, "<html>login</html>"),
-    (404, "<html>not found</html>"), (404, ""), (404, "[]"), (404, "{\"ok\":true}"), (404, new string('x', 9000)), (405, "<html>") }) {
+    (404, "<html>not found</html>"), (404, ""), (404, "[]"), (404, "{\"ok\":true}"), (404, new string('x', 9000)), (405, "<html>"),
+    (401, ""), (401, "<html>login</html>"), (403, "<html>blocked</html>"), (403, "{\"error\":\"Forbidden\"}"), (403, "{\"ok\":false,\"error\":\"" + new string('x', 9000) + "\"}") }) {
     using var elsewhere = new MarketContributor(_ => {}, () => now); var bodies = new List<byte[]>();
     elsewhere.RefreshSession(Session((body, _) => { bodies.Add(body); return Task.FromResult(bodies.Count > 1 ? Receipt(body) : new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(content) }); }));
     elsewhere.Observe(Observation()); now = now.AddSeconds(3); elsewhere.Tick(now); await elsewhere.WhenIdleAsync();
-    Check(bodies.Count == 1 && elsewhere.PendingCount == 1 && !elsewhere.EndpointStopped, $"HTTP {status} dropped the observation or stopped sharing.");
+    Check(bodies.Count == 1 && elsewhere.PendingCount == 1 && !elsewhere.EndpointStopped, $"HTTP {status} dropped the observation or stopped sharing: {content[..Math.Min(60, content.Length)]}");
     now = now.AddSeconds(11); elsewhere.Tick(now); await elsewhere.WhenIdleAsync();
     Check(bodies.Count == 2 && bodies[0].SequenceEqual(bodies[1]) && elsewhere.PendingCount == 0 && elsewhere.Status.Contains("accepted"), $"HTTP {status} was not retried unchanged.");
+}
+
+// A refusal of Gillions that ends by itself: sharing goes on, but later each time. One hour with a new observation every 5 seconds.
+foreach (var code in new[] { "HTTPS_ORIGIN_REQUIRED", "TESTING_PRODUCT_REQUIRED", "ACCOUNT_UNAVAILABLE" })
+foreach (var (asked, expected) in new (int, int[])[] { (0, [0, 1, 3, 7, 15, 31]), (600, [0, 10, 20, 30, 40, 56]), (3600, [0]) }) {
+    using var passing = new MarketContributor(_ => {}, () => now); var sentAt = new List<DateTime>(); bool over = false; int denies = 0; string key = "pair-a", login = "a"; uint price = 0;
+    MarketContributionSession Passing() => new(login, key, false, world, default, () => { denies++; return Task.CompletedTask; }, (body, _) => {
+        sentAt.Add(now); if (over) return Task.FromResult(Receipt(body));
+        var refusal = new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("{\"ok\":false,\"code\":\"" + code + "\"}") };
+        if (asked > 0) refusal.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(asked)); return Task.FromResult(refusal); });
+    async Task Run(int steps) { for (var i = 0; i < steps; i++) { passing.RefreshSession(Passing()); passing.Observe(MarketObservation.ListingsPacket(world, 5333, [new("12345678901234567890", true, 7, ++price, 1)], now)); now = now.AddSeconds(5); passing.Tick(now); await passing.WhenIdleAsync(); } }
+    await Run(720);
+    var minutes = sentAt.Select(at => (int)Math.Round((at - sentAt[0]).TotalMinutes)).ToArray();
+    Check(minutes.SequenceEqual(expected), $"{code}, Retry-After {asked}: one hour sent at minutes {string.Join(' ', minutes)}.");
+    Check(denies == 0 && passing.PendingCount <= 25, $"{code} ended sharing or let old observations pile up.");
+    // A logout, Off and On, or another login of the same pairing doesn't shorten the wait; a new pairing or choice does.
+    var before = sentAt.Count; passing.RefreshSession(null); passing.SetEnabled(false); passing.SetEnabled(true); login = "b"; if (asked < 3600) await Run(6);
+    Check(sentAt.Count == before, $"{code}, Retry-After {asked}: a new login shortened the wait.");
+    key = "pair-b"; await Run(2); Check(sentAt.Count == before + 1, $"{code}: a new pairing had to wait.");
+    // Once Gillions accepts again, the usual pace is back, and the next refusal starts at the first wait.
+    over = true; now = now.AddSeconds(asked + 60); await Run(12); Check(sentAt.Count >= before + 4, $"{code}, Retry-After {asked}: still held back after a success.");
+    over = false; await Run(1); var refused = sentAt[^1]; over = true; await Run(12 + asked / 5 + 1); var next = sentAt.Append(DateTime.MaxValue).First(at => at > refused);
+    Check((next - refused).TotalSeconds is var gap && gap >= Math.Max(60, asked) && gap <= Math.Max(60, asked) + 10, $"{code}: the next refusal waited {gap} seconds.");
 }
 
 using var bounded = new MarketContributor(_ => {}, () => now); bounded.RefreshSession(Session(Accept));
@@ -267,11 +302,20 @@ staleDenial.RefreshSession(new("old-runtime", "old-enrollment", false, world, de
 staleDenial.Observe(Observation()); now = now.AddSeconds(3); staleDenial.Tick(now);
 await oldStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 staleDenial.RefreshSession(new("new-runtime", "new-enrollment", true, world, default, () => Task.CompletedTask, Accept));
-oldReply.SetResult(new(HttpStatusCode.Forbidden)); await staleDenial.WhenIdleAsync();
+oldReply.SetResult(Refusal(HttpStatusCode.Forbidden)); await staleDenial.WhenIdleAsync();
 Check(!staleDenial.Observe(Observation()), "Old late denial cleared a newer enrollment's stop.");
 contributor.Dispose();
 Console.WriteLine($"Market passive public-event/allowlist/partial/consent/bounded transport fixtures passed: {checks}; no native game reads or live traffic.");
 
+// Content that arrives only when the test lets it, and then only for a reader that has not given up.
+sealed class SlowContent(string text) : HttpContent {
+    internal readonly TaskCompletionSource Asked = new(TaskCreationOptions.RunContinuationsAsynchronously), Go = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    protected override async Task<Stream> CreateContentReadStreamAsync(CancellationToken token) {
+        Asked.TrySetResult(); await Go.Task.WaitAsync(token); return new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
+    }
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => throw new NotSupportedException();
+    protected override bool TryComputeLength(out long length) { length = 0; return false; }
+}
 sealed class FakeMarketBoard : IMarketBoard {
     private IMarketBoard.OfferingsReceivedDelegate? listings;
     private IMarketBoard.HistoryReceivedDelegate? history;

@@ -68,6 +68,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
     private int generation;
     private int batchLimit = 100;
     private int failures;
+    private readonly PassingRefusal passing = new();
 
     internal GillionsPartyFinderContributor(IPartyFinderContributionSource source,
         Func<GillionsPartyFinderSession?> captureSession, Func<bool> enabled, Action<string> report,
@@ -145,7 +146,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
         lock (gate) {
             if (disposed || !enabledState || session is null || blockedAuthorization == session.AuthorizationKey || endpointStopped || inFlight) return;
             // Check the deadline before scanning; this runs every frame.
-            if (pending.Count == 0 || now < due) return;
+            if (pending.Count == 0 || now < due || passing.Holds(session.AuthorizationKey, now)) return;
             foreach (var row in pending.Where(pair => !Fresh(pair.Value, now)).ToArray()) pending.Remove(row.Key);
             if (pending.Count == 0) return;
             while (attempts.TryPeek(out var attempt) && attempt <= now.AddMinutes(-1)) attempts.Dequeue();
@@ -207,9 +208,10 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(30)); // Includes response-body reads, not only headers.
             using var response = await captured.Send(body, deadline.Token);
-            // Record authorization denial immediately, before response reads or any
-            // runtime-current test. Logout/opt-out must not erase a received denial.
-            var denied = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+            // Record authorization denial immediately, before any runtime-current test.
+            // Logout/opt-out must not erase a received denial, nor cut off reading who sent it.
+            var refusal = ContributionAnswer.MayRefuse(response.StatusCode) ? await ContributionAnswer.ReadRefusalAsync(response.Content) : [];
+            var denied = ContributionAnswer.Refused(response.StatusCode, refusal);
             if (denied) {
                 stop = true;
                 lock (gate) {
@@ -221,11 +223,11 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
             if (response.StatusCode == HttpStatusCode.OK) {
                 var bytes = await ReadBounded(response.Content, deadline.Token);
                 ValidateAcknowledgement(bytes, batch);
-                lock (gate) if (Current(captured, epoch)) failures = 0;
+                lock (gate) if (Current(captured, epoch)) { failures = 0; passing.Ended(); }
                 outcome = $"Gillions Party Finder accepted {batch.Length} observations (current cache only; not xivpf delivery).";
             } else {
-                byte[] bytes;
-                try { bytes = await ReadBounded(response.Content, deadline.Token); }
+                var bytes = refusal;
+                try { if (!ContributionAnswer.MayRefuse(response.StatusCode)) bytes = await ReadBounded(response.Content, deadline.Token); }
                 catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException
                     || error is OperationCanceledException && !cancellation.IsCancellationRequested) { bytes = []; }
                 retry = ContributionAnswer.Temporary(response.StatusCode, bytes);
@@ -237,6 +239,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
                 }
                 var code = ErrorCode(bytes);
                 wait = Math.Max(Backoff(), RetryAfter(response, bytes));
+                if (ContributionAnswer.Passing(response.StatusCode, bytes)) lock (gate) passing.Refused(captured.AuthorizationKey, utcNow(), wait);
                 outcome = $"Gillions Party Finder: HTTP {(int)response.StatusCode}; {code}; "
                     + (denied ? "authorization stopped; check the account and contribution permission on Gillions."
                         : stop ? "Gillions has no such address; stopped until the plugin is reloaded."
@@ -305,7 +308,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
             using var doc = JsonDocument.Parse(bytes);
             var code = doc.RootElement.GetProperty("code").GetString();
             return code is "INVALID_JSON" or "INVALID_PARTY_FINDER_REQUEST" or "DEVICE_INVALID" or "ACCOUNT_UNAVAILABLE"
-                or "TESTING_PRODUCT_REQUIRED" or "PARTY_FINDER_PERMISSION_REQUIRED" or "METHOD_NOT_ALLOWED" or "PAYLOAD_TOO_LARGE"
+                or "TESTING_PRODUCT_REQUIRED" or "HTTPS_ORIGIN_REQUIRED" or "PARTY_FINDER_PERMISSION_REQUIRED" or "METHOD_NOT_ALLOWED" or "PAYLOAD_TOO_LARGE"
                 or "UNSUPPORTED_MEDIA_TYPE" or "RATE_LIMITED" or "INTAKE_BUSY" or "INTAKE_UNAVAILABLE" ? code : "UNEXPECTED_RESPONSE";
         } catch { return "UNEXPECTED_RESPONSE"; }
     }

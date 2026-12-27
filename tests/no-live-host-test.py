@@ -11,14 +11,17 @@ pwsh. Network use inside a git, dotnet or pwsh child is not seen. No .ps1 or .mj
 It fails if any test calls one of these; if a tests/live file does not exit 3 with its own REFUSED line; if a test
 outside tests/live exits non-zero (except those in EXIT_EXCEPTIONS, each with its reason); or if a test times out.
 Exit codes: 0 passed; 1 a test reached, or would reach, a live host; 4 no test did, but one failed of itself (its name and
-its own last line are in the last line printed); 2 nothing was judged, or the guard's own checks failed.
+its own last line are in the last line printed); 2 nothing was judged, or the guard's own checks failed; 5 the guard itself
+crashed.
 Self-checks and planted cases run first and prove that each check fires, and that a clean file, git, a loopback socket
 and a proper refusal pass.
 Usage: python -X utf8 tests/no-live-host-test.py [--jobs N] [--timeout S] [--plants-only]   (defaults 2 and 1800)
 """
 import argparse
 import concurrent.futures
+import contextlib
 import glob
+import io
 import os
 import shutil
 import subprocess
@@ -26,6 +29,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OPT_IN = 'GILLIONS_LIVE_HOST_TARGET'
@@ -156,13 +160,17 @@ def run_one(path, work, shims, timeout, base=None):
         result = subprocess.run([sys.executable, '-X', 'utf8', '-c', BOOT, log, path], cwd=ROOT, env=env,
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8',
                                 errors='replace', timeout=timeout)
-        rc, err = result.returncode, result.stderr
+        rc, err, out = result.returncode, result.stderr, result.stdout
     except subprocess.TimeoutExpired as error:
-        rc, err = 'timeout', error.stderr or ''
-        if isinstance(err, bytes):
-            err = err.decode('utf-8', 'replace')
+        rc, err, out = 'timeout', *(part.decode('utf-8', 'replace') if isinstance(part, bytes) else part or '' for part in (error.stderr, error.output))
     calls = open(log, encoding='utf-8').read().splitlines()
-    return path, rc, err.strip().splitlines()[-3:], calls, time.monotonic() - started
+    return path, rc, last_words(err, out), calls, time.monotonic() - started
+
+
+def last_words(err, out):
+    """What a test said last: the end of its error output; without one, its last printed line, marked as such (a tests/live
+    file has to refuse in its error output, so a printed refusal must not read as one)."""
+    return err.strip().splitlines()[-3:] or ['printed: ' + line for line in out.strip().splitlines()[-1:]]
 
 
 def judge(path, rc, err, calls, real):
@@ -177,6 +185,16 @@ def judge(path, rc, err, calls, real):
     elif rc != 0 and not (real and os.path.basename(path) in EXIT_EXCEPTIONS):
         problems.append('exited %r (last %r)' % (rc, err[-1:] if err else []))
     return problems
+
+
+def guarded(run):
+    """Runs the check. An error of the check itself gets a code and a last line of its own: Python's 1 would read as "reached"."""
+    try:
+        return run()
+    except Exception as error:
+        traceback.print_exc()
+        print('no-live-host: the check itself failed, so it says nothing about the tests: %s: %s' % (type(error).__name__, ' '.join(str(error).split())))
+        return 5
 
 
 def verdict(findings):
@@ -260,6 +278,15 @@ def self_checks(work, shims):
         failed.append('the exit code does not tell a live host from a test that failed of itself')
     if 'tests/a.py' not in verdict([own])[1] or 'its own error' not in verdict([own])[1]:
         failed.append('the last line does not name the failed test and its own error')
+    if last_words('one\ntwo\n', 'out') != ['one', 'two'] or last_words(' \n', 'a\nits own error\n') != ['printed: its own error'] or last_words('', ''):
+        failed.append('the last words of a test are not its error output, else its last printed line')
+    if not judge('tests/live/d.py', 3, last_words('', 'REFUSED live-host test d.py: %s is not %s; nothing was run' % (OPT_IN, TARGET)), [], True):
+        failed.append('a refusal that was only printed counts as a refusal')
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+        codes = [guarded(lambda: 0), guarded(lambda: {}['no such\nkey'])]
+    if codes != [0, 5] or not said.getvalue().splitlines()[-1].startswith('no-live-host: the check itself failed') or 'KeyError' not in said.getvalue():
+        failed.append('a crash of the check has no exit code and text of its own')
     # The shims-first check refuses shims that another folder's tools shadow.
     shadow = os.path.join(work, 'shadow')
     make_shims(shadow)
@@ -366,4 +393,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(guarded(main))

@@ -167,6 +167,7 @@ switch ($LASTEXITCODE) {
     0 { }
     1 { throw "A test reached, or would reach, a live host without the opt-in. $(@($liveHostLines)[-1])" }
     4 { throw "A test failed of itself; none reached a live host. $(@($liveHostLines)[-1])" }
+    5 { throw "The live-host check itself failed; it says nothing about the tests. $(@($liveHostLines)[-1])" }
     default { throw "The live-host check could not judge the tests. $(@($liveHostLines)[-1])" }
 }
 python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')

@@ -67,11 +67,22 @@ internal static class GilLedgerCause {
     // separate item page.
     private static int NormalizeLedgerItemId(int itemId) => itemId is >= 1_000_000 and < 2_000_000 ? itemId - 1_000_000 : itemId;
 
+    // One row for one change, with the messages of market purchases since the last row. Such a message has no amount, so with
+    // more than one nobody knows what the change stands for: no number of pieces, and no item when they name different ones.
+    // It isn't known whether the game writes one or two of them for a single purchase.
+    internal static GilLedgerClassification Single(long gilDelta, GilLedgerLogEvidence? evidence, GilLedgerChatEvidence? chatSale, GilLedgerLogEvidence[] marketPurchases) {
+        var cause = Classify(gilDelta, evidence, chatSale);
+        if (cause.Kind != "market_purchase" || marketPurchases.Length == 1) return cause;
+        return cause with { ItemId = marketPurchases.All(log => Classify(-1, log, null).ItemId == cause.ItemId) ? cause.ItemId : null, ItemQuantity = null };
+    }
+
     internal const int MaximumSteps = 8, MaximumLogs = 12;
     // Several changes in one short burst, such as two purchases in a row: one cause for each, in order, when each change
-    // has a log message of its own that confirms it. Null when that leaves a doubt; the burst then stays one row.
+    // has a log message of its own that confirms it. Null when that leaves a doubt; the burst then stays one row. A doubt is
+    // also a message that names a cause but fits none of the changes: two changes were then read as one.
     internal static (GilLedgerLogEvidence Log, GilLedgerClassification Cause)[]? Split(IReadOnlyList<long> changes, IReadOnlyList<GilLedgerLogEvidence> logs) {
         if (changes.Count is < 2 or > MaximumSteps || logs.Count < changes.Count || logs.Count > MaximumLogs) return null;
+        if (logs.Any(log => NamesCause(log.LogMessageId) && !changes.Any(change => Classify(change, log, null).Confidence == "confirmed"))) return null;
         (GilLedgerLogEvidence Log, GilLedgerClassification Cause)[]? found = null;
         var picked = new (GilLedgerLogEvidence Log, GilLedgerClassification Cause)[changes.Count];
         // False: a second way to pair them gives other causes.
@@ -88,8 +99,18 @@ internal static class GilLedgerCause {
             }
             return true;
         }
-        return Pair(0, 0) ? found : null;
+        // One teleport can write two of its messages, and a second one can't follow within a burst.
+        if (!Pair(0, 0) || found is null || found.Count(pair => pair.Cause.Kind == "teleport") > 1) return null;
+        // A market purchase's message has no amount. More equal ones than changes: one change stands for several purchases, and
+        // which one can't be known. These rows keep their item, but no number of pieces.
+        foreach (var cause in found.Select(pair => pair.Cause).Where(cause => cause.Kind == "market_purchase").Distinct().ToArray())
+            if (logs.Count(log => Classify(-1, log, null) == cause) > found.Count(pair => pair.Cause == cause))
+                for (var index = 0; index < found.Length; index++)
+                    if (found[index].Cause == cause) found[index].Cause = cause with { ItemQuantity = null };
+        return found;
     }
+    // The messages by which Classify can confirm a cause.
+    private static bool NamesCause(uint logMessageId) => logMessageId is 1605 or 952 or 533 or 732 or 733 or 1385 or 734 or 1687 or 1688;
 }
 
 // The balances seen since the last ledger row, and the log messages that belong to them.
@@ -103,12 +124,16 @@ internal sealed class GilBurst {
         if (steps.Count <= GilLedgerCause.MaximumSteps) steps.Add((gil.Value, now));
     }
     internal void Clear(DateTime now) { steps.Clear(); sinceUtc = now; }
+    internal GilLedgerLogEvidence[] MarketPurchases(IEnumerable<GilLedgerLogEvidence> recent) => recent.Where(entry => entry.LogMessageId == 734 && entry.ObservedAtUtc > sinceUtc).ToArray();
     // Gil moved to or from a retainer (736, 737) is matched with the retainer's balance instead.
-    internal (long Change, DateTime AtUtc, GilLedgerLogEvidence Log, GilLedgerClassification Cause)[]? Separate(long before, IEnumerable<GilLedgerLogEvidence> recent) {
+    // A retainer's sale of the same amount as one of the changes may be that change: the one row then accounts for the sale.
+    internal (long Change, DateTime AtUtc, GilLedgerLogEvidence Log, GilLedgerClassification Cause)[]? Separate(long before,
+        IEnumerable<GilLedgerLogEvidence> recent, IEnumerable<GilLedgerChatEvidence> recentChat) {
         if (steps.Count < 2) return null;
         var logs = recent.Where(entry => entry.ObservedAtUtc > sinceUtc).ToArray();
         if (logs.Any(entry => entry.LogMessageId is 736 or 737)) return null;
         var changes = steps.Select((step, index) => step.Gil - (index == 0 ? before : steps[index - 1].Gil)).ToArray();
+        if (recentChat.Any(sale => sale.IsRetainerSale && sale.ObservedAtUtc > sinceUtc && changes.Contains(sale.Amount))) return null;
         return GilLedgerCause.Split(changes, logs)?.Select((pair, index) => (changes[index], steps[index].AtUtc, pair.Log, pair.Cause)).ToArray();
     }
 }

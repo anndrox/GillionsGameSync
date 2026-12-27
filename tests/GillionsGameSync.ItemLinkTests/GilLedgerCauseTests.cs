@@ -17,6 +17,10 @@ internal static class GilLedgerCauseTests {
         Check(Split([-500, -90], Log(533, 0, 0, 0), Log(1385, 0)) == "teleport:x/533 repair:x/1385", "a teleport and a repair");
         // Any doubt keeps the burst as one row.
         Check(Split([-500, -90], Log(533, 0, 0, 0), Log(732, 0, 0, 0), Log(1385, 0)) == "one row", "a message left over that would confirm another cause");
+        Check(Split([-120, -580], potion, ether, Log(533, 0, 0, 0)) == "one row", "a purchase read together with a teleport");
+        Check(Split([-120, -80], potion, ether, Log(1605, 300)) == "one row", "a reward message that fits no change");
+        Check(Split([-80, -500], Log(533, 0, 0, 0), Log(732, 0, 0, 0)) == "one row", "an unknown change beside a teleport with two messages");
+        Check(Split([-120, -500], potion, Log(533, 0, 0, 0), Log(732, 0, 0, 0)) == "one row", "a purchase, then a teleport with two messages");
         Check(Split([-120], potion, ether) == "one row", "a single change");
         Check(Split([-120, -80], potion) == "one row", "one message for two changes");
         Check(Split([-120, -81], potion, ether) == "one row", "an amount that does not match");
@@ -25,19 +29,42 @@ internal static class GilLedgerCauseTests {
         Check(Split([-500, -90, -70], Log(533, 0, 0, 0), Log(1385, 0), Log(533, 0, 0, 0), Log(1385, 0)) == "one row", "two ways to pair them");
         Check(Split(Enumerable.Repeat(-120L, 9).ToArray(), Enumerable.Repeat(potion, 9).ToArray()) == "one row", "too many changes");
         Check(Split([-120, -120], Enumerable.Repeat(potion, 13).ToArray()) == "one row", "too many messages");
-        Check(Split(Enumerable.Repeat(-120L, 8).ToArray(), Enumerable.Repeat(potion, 12).ToArray()).Split(' ').Length == 8, "the largest burst");
+        Check(Split(Enumerable.Repeat(-120L, 8).ToArray(), Enumerable.Repeat(potion, 12).ToArray()) == string.Join(' ', Enumerable.Repeat("vendor_purchase:4551x3/1687", 8)),
+            "the largest burst: a merchant's message has the amount, so each change is one purchase of 3");
+        // A market purchase's message has no amount.
+        var board = Log(734, 4551, 99); var other = Log(734, 4555, 5);
+        Check(Split([-300, -100], board, board) == "market_purchase:4551x99/734 market_purchase:4551x99/734", "two market purchases");
+        Check(Split([-300, -100], board, board, board) == "market_purchase:4551x/734 market_purchase:4551x/734", "three equal market purchases in two changes: no number of pieces");
+        Check(Split([-300, -100], board, Log(734, 1_004_551, 99), board) == "market_purchase:4551x/734 market_purchase:4551x/734", "nor when one of them was high quality");
+        Check(Split([-300, -100], board, board, other) == "one row", "three market purchases of two kinds in two changes");
+        Check(Split([-300, 36, -50], board, board, sold, other) == "market_purchase:4551x/734 vendor_sale:5057x2/1688 market_purchase:4555x5/734", "a purchase that stands alone keeps its number");
+
+        // One change, one row: the number of pieces only when one market purchase was seen since the last row.
+        string Single(long change, GilLedgerLogEvidence log, params GilLedgerLogEvidence[] purchases) => GilLedgerCause.Single(change, log, null, purchases) is var cause ? $"{cause.Kind}:{cause.ItemId}x{cause.ItemQuantity}" : "";
+        Check(Single(-300, board, board) == "market_purchase:4551x99", "one market purchase in one change");
+        Check(Single(-600, board, board, board) == "market_purchase:4551x", "two equal messages for one change: no number of pieces");
+        Check(Single(-600, board, Log(734, 1_004_551, 99), board) == "market_purchase:4551x", "nor when one of them was high quality");
+        Check(Single(-600, other, board, other) == "market_purchase:x" && Single(-900, board, board, other, board) == "market_purchase:x", "different items for one change: no item either");
+        Check(Single(-300, board) == "market_purchase:4551x", "nor from a message that belongs to the row before");
+        Check(Single(-120, potion) == "vendor_purchase:4551x3" && Single(-120, potion, board, other) == "vendor_purchase:4551x3", "a merchant's message proves its own number");
+        Check(Single(-300, Log(1385, 0), board, other) == "repair:x", "another cause stays as it is");
 
         // The balances of one burst.
         var t0 = new DateTime(2026, 12, 27, 12, 0, 0, DateTimeKind.Utc); DateTime At(double seconds) => t0.AddSeconds(seconds);
-        var burst = new GilBurst(); var logs = new List<GilLedgerLogEvidence>();
-        string Rows(long before) => burst.Separate(before, logs) is { } parts
+        var burst = new GilBurst(); var logs = new List<GilLedgerLogEvidence>(); var chat = new List<GilLedgerChatEvidence>();
+        string Rows(long before) => burst.Separate(before, logs, chat) is { } parts
             ? string.Join(' ', parts.Select(part => $"{part.Change}@{Math.Round((part.AtUtc - t0).TotalSeconds, 3)}:{part.Cause.Kind}/{part.Log.LogMessageId}")) : "one row";
         burst.Note(null, 1000, At(0)); burst.Note(1000, 1000, At(0)); burst.Note(1000, null, At(0));
         logs.Add(potion with { ObservedAtUtc = At(0.1) }); burst.Note(1000, 880, At(0.1)); burst.Note(1000, 880, At(0.2));
         Check(Rows(1000) == "one row", "one change is one row");
         logs.Add(ether with { ObservedAtUtc = At(0.3) }); burst.Note(1000, 800, At(0.3));
         Check(Rows(1000) == "-120@0.1:vendor_purchase/1687 -80@0.3:vendor_purchase/1687", "each change keeps its amount, time and message");
+        GilLedgerChatEvidence Sale(double at, long amount, string? retainer) => new(At(at), 5057, 1, amount, retainer, retainer);
+        chat.Add(Sale(0.2, 36, "r1")); chat.Add(Sale(0.2, 5000, "r1"));
+        Check(Rows(1000) == "-120@0.1:vendor_purchase/1687 -80@0.3:vendor_purchase/1687", "a retainer's sale of another amount");
         logs.Add(sold with { ObservedAtUtc = At(0.4) }); burst.Note(1000, 836, At(0.4));
+        Check(Rows(1000) == "one row", "a change that may be a retainer's sale");
+        chat.Clear(); chat.Add(Sale(0.4, 36, null)); Check(Rows(1000).Split(' ').Length == 3, "a sale of the player's own");
         logs.Add(potion with { ObservedAtUtc = At(0.5) }); burst.Note(1000, 716, At(0.5));
         Check(Rows(1000).Split(' ').Length == 4, "a purchase and a sale of one burst");
         logs.Add(Log(737, 5) with { ObservedAtUtc = At(0.6) }); Check(Rows(1000) == "one row", "Gil given to a retainer goes its own way");
@@ -45,6 +72,9 @@ internal static class GilLedgerCauseTests {
         Check(Rows(716) == "one row", "messages of an earlier burst are not used again");
         logs.Add(potion with { ObservedAtUtc = At(1.1) }); logs.Add(ether with { ObservedAtUtc = At(1.2) });
         Check(Rows(716) == "-120@1.1:vendor_purchase/1687 -80@1.2:vendor_purchase/1687", "the next burst starts afresh");
+        burst.Clear(At(1.5)); logs.Clear(); logs.Add(board with { ObservedAtUtc = At(1.4) }); logs.Add(board with { ObservedAtUtc = At(1.6) }); logs.Add(potion with { ObservedAtUtc = At(1.7) });
+        Check(burst.MarketPurchases(logs).Length == 1, "only market purchases since the last row count");
+        logs.Add(board with { ObservedAtUtc = At(1.8) }); Check(burst.MarketPurchases(logs).Length == 2, "a second market purchase");
         burst.Clear(At(2)); logs.Clear();
         for (var i = 1; i <= 12; i++) { burst.Note(10000, 10000 - 120 * i, At(2 + i / 10.0)); logs.Add(potion with { ObservedAtUtc = At(2 + i / 10.0) }); }
         Check(Rows(10000) == "one row", "more changes than can be separated");

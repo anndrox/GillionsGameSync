@@ -38,14 +38,16 @@ public sealed partial class Plugin {
         desynthesisDecision = null;
         desynthesisQueue.SetEnabled(false);
         StopDesynthesisSend();
+        desynthesisRetry.Clear();
     }
 
-    // A send that was under way keeps its batch: Gillions knows a repeated result by its event ID.
+    // A send that was under way keeps its batch: Gillions knows a repeated result by its event ID. A wait that Gillions asked
+    // for, or that follows its refusal, stays with the batch; only a wait after a lost connection ends here.
     private void StopDesynthesisSend() {
         var lifetime = desynthesisLifetime;
         desynthesisLifetime = null;
         try { lifetime?.Cancel(); } finally { lifetime?.Dispose(); }
-        desynthesisRetry.Clear();
+        desynthesisRetry.ClearTransportWait();
     }
 
     private bool AuthorizeDesynthesisCapture() {

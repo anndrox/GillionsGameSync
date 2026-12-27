@@ -14,13 +14,20 @@ runtime_base='54492975c7b6ff2f90f3745bcf6bcde12365fbee'
 cs=(r/'GillionsGameSync.csproj').read_text()
 assert '<Version>1.0.31.26</Version>' in cs and 'GILLIONS_PUBLIC_BUILD' in cs
 assert 'https://xivpf.com/contribute/multiple' not in cs
-# Market (#1615): only an answer from Gillions itself stops sharing. Exactly these three places; MarketTests covers them.
+# Market (#1615): only an answer from Gillions itself stops sharing. Exactly these places; MarketTests covers them.
 market_changes=[
+ ('    private readonly PassingRefusal passing = new();\n', ''),
+ ('                    passing.Ended();\n', ''),
+ (' || passing.Holds(session!.AuthorizationKey, now)) return;', ') return;'),
+ ('                if (ContributionAnswer.Passing(response.StatusCode, refusal)) lock (gate) passing.Refused(captured.AuthorizationKey, utcNow(), delay);\n', ''),
+ ('            var refusal = ContributionAnswer.MayRefuse(response.StatusCode) ? await ContributionAnswer.ReadRefusalAsync(response.Content) : [];\n            if (ContributionAnswer.Refused(response.StatusCode, refusal)) {\n',
+  '            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) {\n'),
+ ('// Persist enrollment stop, also after a logout or Off since.','// Persist enrollment stop before reading any response.'),
  ('    // For the window only: Gillions said that it has no such address.\n    internal bool EndpointStopped { get { lock (gate) return endpointStopped; } }\n',
   ''),
  ('status = "Gillions has no Market address for this plugin; stopped until the plugin is reloaded.";',
   'status = "Market endpoint unavailable/redirected; stopped for this load. Site must establish the contract.";'),
- ('                return;\n            }\n            // Only these two need their content; reading it must not cost any other answer its own meaning.\n            var refusal = response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed\n                ? await ReadBounded(response.Content, deadline.Token) : [];\n            if (ContributionAnswer.UnknownAddress(response.StatusCode, refusal)) {\n                lock (gate) if (session is null || session.AuthorizationKey == captured.AuthorizationKey) { endpointStopped = true; pending.Clear(); }\n                outcome = "Gillions has no Market address for this plugin; stopped until the plugin is reloaded. No alternate receiver.";\n            } else {\n                retry = ContributionAnswer.Temporary(response.StatusCode, refusal);\n',
+ ('                return;\n            }\n            // Besides a 401 or 403, only these two need their content; reading it must not cost any other answer its own meaning.\n            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)\n                refusal = await ReadBounded(response.Content, deadline.Token);\n            if (ContributionAnswer.UnknownAddress(response.StatusCode, refusal)) {\n                lock (gate) if (session is null || session.AuthorizationKey == captured.AuthorizationKey) { endpointStopped = true; pending.Clear(); }\n                outcome = "Gillions has no Market address for this plugin; stopped until the plugin is reloaded. No alternate receiver.";\n            } else {\n                retry = ContributionAnswer.Temporary(response.StatusCode, refusal);\n',
   '            } else if ((int)response.StatusCode is >= 300 and < 400 || response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) {\n                lock (gate) if (session is null || session.AuthorizationKey == captured.AuthorizationKey) { endpointStopped = true; pending.Clear(); }\n                outcome = "Market endpoint unavailable/redirected; stopped for this load. No alternate receiver.";\n            } else {\n                retry = response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout;\n'),
 ]
 for p in ['FateTransport.cs','FateDiscovery.cs','PersonalSync.cs','TravelSync.cs','MarketContributionCore.cs','PartyFinderLinkRequests.cs']:

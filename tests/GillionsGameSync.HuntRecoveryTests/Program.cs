@@ -631,5 +631,21 @@ await Case("a batch whose answer never came keeps its number and its events",asy
     p.PresenceError=Answer(502);await p.Presence("");p.Lapse();p.PresenceError=null;p.Handler.Status=201;await p.Presence(Desynthesis());p.DesynthRetryNow();await p.DesynthTick();
     Check(p.DesynthWaiting==0&&p.Handler.Bodies.Count==2&&JsonNode.DeepEquals(first,JsonNode.Parse(p.Handler.Bodies[1])),"the same results went out under another number");
 });
+foreach(var (name,status,after) in new (string,int,TimeSpan?)[]{("Gillions asked for a wait of 10 minutes",429,TimeSpan.FromMinutes(10)),("Gillions refused the batch",400,null)})
+    await Case($"kept desynthesis results keep their wait after a presence error when {name}",async()=>{
+        using var p=await Desynthing();p.Handler.Status=status;p.Handler.RejectionBody="{\"ok\":false,\"code\":\"SYNTHETIC\",\"error\":\"synthetic\"}";p.Handler.RetryAfter=after;await p.DesynthTick();
+        Check(p.Handler.Calls==1&&p.DesynthWaiting==1,"the answer dropped the result");p.Handler.Status=201;
+        p.PresenceError=Answer(503);await p.Presence("");p.Lapse();p.PresenceError=null;await p.Presence(Desynthesis());await p.DesynthTick();
+        Check(p.Handler.Calls==1&&p.DesynthWaiting==1,"the results went out before the time");
+        p.DesynthRetryNow();await p.DesynthTick();Check(p.Handler.Calls==2&&p.DesynthWaiting==0,"the results did not go out after the wait");
+        await p.Presence(Desynthesis(false));await p.Presence(Desynthesis(true,otherChoice));p.Handler.Status=status;Check(p.Desynth(5003),"not taken after a new choice");await p.DesynthTick();
+        await p.Presence(Desynthesis(false));await p.Presence(Desynthesis());p.Handler.Status=201;Check(p.Desynth(5004),"not taken after a new choice");await p.DesynthTick();
+        Check(p.Handler.Calls==4&&p.DesynthWaiting==0,"an old wait held up the results of a new choice");
+    });
+await Case("a wait after a lost connection ends when contact comes back",async()=>{
+    using var p=await Desynthing();p.Handler.Throw=new HttpRequestException("synthetic");await p.DesynthTick();p.Handler.Throw=null;
+    p.PresenceError=new HttpRequestException("synthetic");await p.Presence("");p.Lapse();p.PresenceError=null;await p.Presence(Desynthesis());await p.DesynthTick();
+    Check(p.Handler.Calls==2&&p.DesynthWaiting==0,"the results still waited");
+});
 Console.WriteLine(JsonSerializer.Serialize(new {fixtureOnly=true,sourceVariant="maintained-source",passed,failed,assertions,results},new JsonSerializerOptions{WriteIndented=true}));
 return failed==0?0:1;
