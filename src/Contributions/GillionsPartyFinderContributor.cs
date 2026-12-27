@@ -238,7 +238,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
                     retry = true;
                 }
                 var code = ErrorCode(bytes);
-                wait = Math.Max(Backoff(), RetryAfter(response, bytes));
+                wait = Math.Max(Backoff(), ContributionAnswer.Wait(RetryAfter(response, bytes), bytes));
                 if (ContributionAnswer.Passing(response.StatusCode, bytes)) lock (gate) passing.Refused(captured.AuthorizationKey, utcNow(), wait);
                 outcome = $"Gillions Party Finder: HTTP {(int)response.StatusCode}; {code}; "
                     + (denied ? "authorization stopped; check the account and contribution permission on Gillions."
@@ -317,7 +317,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
         if (response.Headers.RetryAfter?.Date is { } date) seconds = Math.Max(seconds, (date - DateTimeOffset.UtcNow).TotalSeconds);
         try {
             using var doc = JsonDocument.Parse(bytes);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("retryAfterSeconds", out var value) && value.TryGetInt32(out var supplied)) seconds = Math.Max(seconds, supplied);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("retryAfterSeconds", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var supplied)) seconds = Math.Max(seconds, supplied);
         } catch (JsonException) { }
         return Math.Max(0, seconds);
     }

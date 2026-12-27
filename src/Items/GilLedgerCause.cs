@@ -67,11 +67,17 @@ internal static class GilLedgerCause {
     // separate item page.
     private static int NormalizeLedgerItemId(int itemId) => itemId is >= 1_000_000 and < 2_000_000 ? itemId - 1_000_000 : itemId;
 
-    // One row for one change, with the messages of market purchases since the last row. Such a message has no amount, so with
-    // more than one nobody knows what the change stands for: no number of pieces, and no item when they name different ones.
-    // It isn't known whether the game writes one or two of them for a single purchase.
-    internal static GilLedgerClassification Single(long gilDelta, GilLedgerLogEvidence? evidence, GilLedgerChatEvidence? chatSale, GilLedgerLogEvidence[] marketPurchases) {
+    // One row for one change, with all the messages since the last row. When they name more than one cause and none of them
+    // proves the whole amount, the change stands for several things, and the newest message must not name it alone.
+    // The message of a market purchase has no amount, so with more than one nobody knows what the change stands for: no number
+    // of pieces, and no item when they name different ones. It isn't known whether the game writes one or two of them for a
+    // single purchase.
+    internal static GilLedgerClassification Single(long gilDelta, GilLedgerLogEvidence? evidence, GilLedgerChatEvidence? chatSale, GilLedgerLogEvidence[] logs) {
         var cause = Classify(gilDelta, evidence, chatSale);
+        bool amountProven = cause is { Confidence: "confirmed", Kind: "vendor_purchase" or "vendor_sale" or "retainer_sale" }
+            || evidence?.LogMessageId == 1605 && cause.Confidence == "confirmed";
+        if (!amountProven && logs.Any(log => NamedKind(log.LogMessageId) is { } kind && kind != cause.Kind)) return new("unclassified", "inferred", null, null);
+        var marketPurchases = logs.Where(log => log.LogMessageId == 734).ToArray();
         if (cause.Kind != "market_purchase" || marketPurchases.Length == 1) return cause;
         return cause with { ItemId = marketPurchases.All(log => Classify(-1, log, null).ItemId == cause.ItemId) ? cause.ItemId : null, ItemQuantity = null };
     }
@@ -109,8 +115,12 @@ internal static class GilLedgerCause {
                     if (found[index].Cause == cause) found[index].Cause = cause with { ItemQuantity = null };
         return found;
     }
-    // The messages by which Classify can confirm a cause.
-    private static bool NamesCause(uint logMessageId) => logMessageId is 1605 or 952 or 533 or 732 or 733 or 1385 or 734 or 1687 or 1688;
+    // The messages by which Classify can confirm a cause, and which one.
+    private static bool NamesCause(uint logMessageId) => NamedKind(logMessageId) is not null;
+    private static string? NamedKind(uint logMessageId) => logMessageId switch {
+        1605 or 952 => "quest_or_leve_reward", 533 or 732 or 733 => "teleport", 1385 => "repair", 734 => "market_purchase",
+        1687 => "vendor_purchase", 1688 => "vendor_sale", _ => null,
+    };
 }
 
 // The balances seen since the last ledger row, and the log messages that belong to them.
@@ -124,13 +134,13 @@ internal sealed class GilBurst {
         if (steps.Count <= GilLedgerCause.MaximumSteps) steps.Add((gil.Value, now));
     }
     internal void Clear(DateTime now) { steps.Clear(); sinceUtc = now; }
-    internal GilLedgerLogEvidence[] MarketPurchases(IEnumerable<GilLedgerLogEvidence> recent) => recent.Where(entry => entry.LogMessageId == 734 && entry.ObservedAtUtc > sinceUtc).ToArray();
+    internal GilLedgerLogEvidence[] SinceLastRow(IEnumerable<GilLedgerLogEvidence> recent) => recent.Where(entry => entry.ObservedAtUtc > sinceUtc).ToArray();
     // Gil moved to or from a retainer (736, 737) is matched with the retainer's balance instead.
     // A retainer's sale of the same amount as one of the changes may be that change: the one row then accounts for the sale.
     internal (long Change, DateTime AtUtc, GilLedgerLogEvidence Log, GilLedgerClassification Cause)[]? Separate(long before,
         IEnumerable<GilLedgerLogEvidence> recent, IEnumerable<GilLedgerChatEvidence> recentChat) {
         if (steps.Count < 2) return null;
-        var logs = recent.Where(entry => entry.ObservedAtUtc > sinceUtc).ToArray();
+        var logs = SinceLastRow(recent);
         if (logs.Any(entry => entry.LogMessageId is 736 or 737)) return null;
         var changes = steps.Select((step, index) => step.Gil - (index == 0 ? before : steps[index - 1].Gil)).ToArray();
         if (recentChat.Any(sale => sale.IsRetainerSale && sale.ObservedAtUtc > sinceUtc && changes.Contains(sale.Amount))) return null;

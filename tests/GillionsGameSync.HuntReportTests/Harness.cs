@@ -79,10 +79,10 @@ namespace GillionsGameSync {
     internal sealed class Frame { internal Task RunOnFrameworkThread(Action action) { action(); return Task.CompletedTask; } }
     internal sealed record ClientProfile(string ProductName);
     public enum SyncRequestMode { Personal }
-    public sealed record SyncRequestPermit(string Origin, string Token, CancellationToken Cancellation);
-    internal static class SyncResponsePolicy {
-        internal static Task<string> ReadBoundedAsync(HttpContent content, int maximumBytes, CancellationToken cancellation) => content.ReadAsStringAsync(cancellation);
-    }
+    public sealed record SyncRequestPermit(string Origin, string Token, CancellationToken Cancellation, ulong ContentId = 0, int Session = 0);
+    internal sealed record TravelDestination(uint AetheryteId, uint TerritoryId, uint? ObservedListGil, bool? Free, bool? Favored);
+    internal sealed record TravelObservation(uint TerritoryId, DateTime ObservedAtUtc, TravelDestination[] Destinations);
+    internal sealed class TravelView { internal TravelObservation? Current(ulong character, DateTime now) => null; }
     internal sealed record HuntProgressRow(string Key, string Name, bool Complete = false);
     internal sealed class BillView { internal HuntTabBills TabBills = HuntTabBills.Unknown; }
     internal sealed record FateTiming(int StartTimeEpoch, short DurationSeconds);
@@ -91,12 +91,20 @@ namespace GillionsGameSync {
     internal sealed class Contact { internal bool Lost = false; }
     internal sealed class Behind { internal void Pending(SyncCategory category, long now, JournalReason reason) { } }
 
-    // The website: keeps the bytes of every request and acknowledges the plan.
+    // The website: keeps the bytes of every request and acknowledges the plan, unless a case gives other answers.
     internal sealed class Website : HttpMessageHandler {
         internal readonly List<byte[]> Bodies = [];
+        internal Func<(int Status, string Text, int RetryAfter)?>? Answer;
+        internal Action? Under; // what happens while a request is under way
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation) {
             var body = await request.Content!.ReadAsByteArrayAsync(cancellation);
             Bodies.Add(body);
+            Under?.Invoke();
+            if (Answer?.Invoke() is { } answer) {
+                var other = new HttpResponseMessage((HttpStatusCode)answer.Status) { RequestMessage = request, Content = new StringContent(answer.Text) };
+                if (answer.RetryAfter > 0) other.Headers.RetryAfter = new(TimeSpan.FromSeconds(answer.RetryAfter));
+                return other;
+            }
             long revision = System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("planRevision").GetInt64();
             return new(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent($$"""{"ok":true,"planRevision":{{revision}}}""") };
         }
@@ -119,7 +127,8 @@ namespace GillionsGameSync {
         private readonly Authority permissionAuthority = new();
         private readonly Frame framework = new();
         private readonly ClientProfile RetainerClient = new("GillionsGameSync");
-        private readonly Contact contact = new();
+        internal readonly Contact contact = new();
+        private readonly TravelView travelLocal = new();
         private readonly Behind behind = new();
         private readonly HttpClient personalHttp;
         private readonly object? activeOwnedState = new();
@@ -146,6 +155,16 @@ namespace GillionsGameSync {
         private string huntRouteSignature = "";
         private long huntRouteNextCheck;
         private RouteChange huntRoutePendingTrigger;
+        private const int HuntRouteQuoteLimit = 4096;
+        private readonly Dictionary<(uint From, uint Aetheryte), uint> huntRouteQuotes = [];
+        private readonly HashSet<(uint From, uint Aetheryte, uint Gil)> huntRouteLogged = [];
+        private int huntRouteQuoteVersion;
+        private ulong huntRouteCharacter, activeRetainerCharacterContentId;
+        private DateTime huntRouteQuotesAt;
+        private bool huntOverlayPlayerOpened;
+        internal bool TravelEnabled = true; // the location permission
+        internal int Session, ContactsProven;
+        internal readonly List<Exception?> Failures = [];
 
         private static bool SitePermissionOrigin => true;
         private static bool HasPairedSession => true;
@@ -153,19 +172,23 @@ namespace GillionsGameSync {
         private static bool HuntRouteAutoFlags => true;
         private static bool HuntRouteReporting => true;
         private static bool HuntRouteBetweenAreas => false;
-        private static bool HuntsPageOpen => true;
+        internal bool PageOpen = true; // the Hunts page, or an overlay that counts as one
+        private bool HuntsPageOpen => PageOpen;
+        private static bool HuntRouteActive => true;
+        private readonly Task<HuntRouteGeography>? huntRouteGeography = null;
         private static HuntSpawnFile? HuntSpawns => null;
         private static bool ExplicitPermission(string key) => true;
         private static bool PersonalEnabled(string key) => true;
         private static bool HuntFocusActive(DateTime now) => false;
-        private static bool PermitIsCurrent(SyncRequestPermit permit) => true;
-        private SyncRequestPermit CapturePermit(SyncRequestMode mode) => new(configuration.ActiveSession.Origin, "fixture", default);
+        private bool PermitIsCurrent(SyncRequestPermit permit) => permit.ContentId == activeRetainerCharacterContentId && permit.Session == Session;
+        private SyncRequestPermit CapturePermit(SyncRequestMode mode) => new(configuration.ActiveSession.Origin, "fixture", default, activeRetainerCharacterContentId, Session);
         private static void RequireDispatch(HttpRequestMessage request, SyncRequestPermit permit) { }
-        private static Task<GillionsHttpException?> ReadPersonalUploadFailureAsync(HttpResponseMessage response, CancellationToken cancellation) => Task.FromResult<GillionsHttpException?>(null);
-        private static void ContactProven(long now) { }
+        private static async Task<GillionsHttpException?> ReadPersonalUploadFailureAsync(HttpResponseMessage response, CancellationToken cancellation) =>
+            response.IsSuccessStatusCode ? null : await SyncResponsePolicy.ReadFailureAsync(response, cancellation);
+        private void ContactProven(long now) => ContactsProven++;
         private static void SyncSucceeded(SyncCategory category) { }
         private static void ForgetSyncCategory(SyncCategory category) { }
-        private static void SyncFailed(SyncCategory category, Exception? error, TimeSpan wait) => throw new InvalidOperationException("the report was not sent", error);
+        private void SyncFailed(SyncCategory category, Exception? error, TimeSpan wait) => Failures.Add(error);
         private static void JournalAdd(JournalEntry entry) { }
         private static void RecordDiagnostic(string line) { }
 
@@ -174,10 +197,22 @@ namespace GillionsGameSync {
         internal void AwarenessTick(HuntMapRequest command) => SeeBRank(command, true, DateTime.UtcNow);
         internal void ChatPosition(MapLinkPayload link) => huntSonar = (DateTime.UtcNow.AddSeconds(60), 0, link);
         internal void Planned(HuntRoutePlan plan) => ApplyHuntRoute(new(plan, null, []), RouteChange.Start, local: true);
+        internal void Report(HuntRouteReason reason) => QueueHuntRouteReport(reason, force: true);
         internal void Follow() => FollowHuntRoute();
         internal void Click() => FollowHuntRouteClick(huntRoutePlan.Legs[0]);
-        internal void MarkOnly() => MarkHuntRouteLeg(huntRoutePlan.Legs[0]);
+        internal void MarkOnly(int leg = 0) => MarkHuntTarget(huntRoutePlan.Legs[leg].Stop.TargetId, huntRoutePlan.Legs[leg].Stop.MapId);
+        internal void ClickRow(uint target, uint map, uint fateId) => ClickHuntTarget(target, map, "Row", fateId);
         internal string? Target => huntRoutePlan.Legs.FirstOrDefault()?.Stop.Key;
+        // The game's side of a login, a logout and another character; the plugin's own code runs on the next frame.
+        internal void Character(ulong id) {
+            activeRetainerCharacterContentId = id;
+            clientState.IsLoggedIn = id != 0;
+            RecordHuntRouteQuotes(new(new TeleportFares(new Dictionary<uint, TelepoPlace>(), new Dictionary<int, TelepoRelayLeg[]>()), [], null), DateTime.UtcNow);
+        }
+        internal void ContactIs(bool lost) { contact.Lost = lost; TickHuntRouteContact(true); }
+        internal bool AwaitsContactReport => huntRouteHandBack.AwaitingAck;
+        internal double WaitSeconds => Math.Max(0, (huntRouteReportNotBefore - Environment.TickCount64) / 1000.0);
+        internal void WaitOver() => huntRouteReportNotBefore = 0;
         internal async Task SendReports() {
             for (int i = 0; i < 4; i++) {
                 TickHuntRouteReport();

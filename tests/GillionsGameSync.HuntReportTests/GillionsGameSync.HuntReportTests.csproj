@@ -23,6 +23,7 @@
     <Compile Include="../../src/Sync/WebsiteResponseClock.cs" Link="WebsiteResponseClock.cs" />
     <Compile Include="../../src/Sync/WebsiteCommandTrace.cs" Link="WebsiteCommandTrace.cs" />
     <Compile Include="../../src/Sync/SyncReliability.cs" Link="SyncReliability.cs" />
+    <Compile Include="../../src/Sync/SyncTransportPolicy.cs" Link="SyncTransportPolicy.cs" />
     <Compile Include="../../src/Sync/SyncJournal.cs" Link="SyncJournal.cs" />
     <Compile Include="../../src/Core/FeatureIsolation.cs" Link="FeatureIsolation.cs" />
   </ItemGroup>

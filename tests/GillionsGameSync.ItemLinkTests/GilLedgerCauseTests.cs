@@ -40,14 +40,23 @@ internal static class GilLedgerCauseTests {
         Check(Split([-300, 36, -50], board, board, sold, other) == "market_purchase:4551x/734 vendor_sale:5057x2/1688 market_purchase:4555x5/734", "a purchase that stands alone keeps its number");
 
         // One change, one row: the number of pieces only when one market purchase was seen since the last row.
-        string Single(long change, GilLedgerLogEvidence log, params GilLedgerLogEvidence[] purchases) => GilLedgerCause.Single(change, log, null, purchases) is var cause ? $"{cause.Kind}:{cause.ItemId}x{cause.ItemQuantity}" : "";
+        string Single(long change, GilLedgerLogEvidence log, params GilLedgerLogEvidence[] since) => GilLedgerCause.Single(change, log, null, since) is var cause ? $"{cause.Kind}:{cause.ItemId}x{cause.ItemQuantity}" : "";
         Check(Single(-300, board, board) == "market_purchase:4551x99", "one market purchase in one change");
         Check(Single(-600, board, board, board) == "market_purchase:4551x", "two equal messages for one change: no number of pieces");
         Check(Single(-600, board, Log(734, 1_004_551, 99), board) == "market_purchase:4551x", "nor when one of them was high quality");
         Check(Single(-600, other, board, other) == "market_purchase:x" && Single(-900, board, board, other, board) == "market_purchase:x", "different items for one change: no item either");
         Check(Single(-300, board) == "market_purchase:4551x", "nor from a message that belongs to the row before");
         Check(Single(-120, potion) == "vendor_purchase:4551x3" && Single(-120, potion, board, other) == "vendor_purchase:4551x3", "a merchant's message proves its own number");
-        Check(Single(-300, Log(1385, 0), board, other) == "repair:x", "another cause stays as it is");
+        // Several causes in one change: the newest message doesn't name it alone.
+        var port = Log(733, 0, 0, 0); var repair = Log(1385, 0); var quest = Log(952, 1); var paid = Log(1605, 500);
+        Check(Single(-700, port, repair, port) == "unclassified:x" && Single(-700, repair, port, repair) == "unclassified:x", "a repair and a teleport in one change");
+        Check(Single(-300, repair, board, other) == "unclassified:x" && Single(-300, board, repair, board) == "unclassified:x", "a market purchase and a repair in one change");
+        Check(Single(400, quest, port, quest) == "unclassified:x" && Single(400, Log(1603, 1), port, Log(1603, 1)) == "unclassified:x", "a teleport and a quest's reward in one change");
+        Check(GilLedgerCause.Single(-700, port, null, [repair, port]).Confidence == "inferred", "and nothing about it is confirmed");
+        Check(Single(-90, port, Log(533, 0, 0, 0), port) == "teleport:x" && Single(-90, repair, repair) == "repair:x" && Single(-90, repair) == "repair:x", "several messages of one cause");
+        Check(Single(500, paid, port, paid) == "quest_or_leve_reward:x" && Single(501, paid, paid) == "unclassified:x", "a message that names the whole amount proves it");
+        Check(Single(-300, repair, Log(1603, 1), Log(736, 1), repair) == "repair:x", "messages that confirm no cause don't count");
+        Check(GilLedgerCause.Single(36, port, new(DateTime.UtcNow, 5057, 1, 36, "r1", "r1"), [port, repair]).Kind == "retainer_sale", "a sale of the same amount in the chat proves it");
 
         // The balances of one burst.
         var t0 = new DateTime(2026, 12, 27, 12, 0, 0, DateTimeKind.Utc); DateTime At(double seconds) => t0.AddSeconds(seconds);
@@ -73,8 +82,8 @@ internal static class GilLedgerCauseTests {
         logs.Add(potion with { ObservedAtUtc = At(1.1) }); logs.Add(ether with { ObservedAtUtc = At(1.2) });
         Check(Rows(716) == "-120@1.1:vendor_purchase/1687 -80@1.2:vendor_purchase/1687", "the next burst starts afresh");
         burst.Clear(At(1.5)); logs.Clear(); logs.Add(board with { ObservedAtUtc = At(1.4) }); logs.Add(board with { ObservedAtUtc = At(1.6) }); logs.Add(potion with { ObservedAtUtc = At(1.7) });
-        Check(burst.MarketPurchases(logs).Length == 1, "only market purchases since the last row count");
-        logs.Add(board with { ObservedAtUtc = At(1.8) }); Check(burst.MarketPurchases(logs).Length == 2, "a second market purchase");
+        Check(burst.SinceLastRow(logs).Length == 2, "only messages since the last row count");
+        logs.Add(board with { ObservedAtUtc = At(1.8) }); Check(burst.SinceLastRow(logs).Length == 3, "and all of them");
         burst.Clear(At(2)); logs.Clear();
         for (var i = 1; i <= 12; i++) { burst.Note(10000, 10000 - 120 * i, At(2 + i / 10.0)); logs.Add(potion with { ObservedAtUtc = At(2 + i / 10.0) }); }
         Check(Rows(10000) == "one row", "more changes than can be separated");

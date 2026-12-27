@@ -1,4 +1,5 @@
-"""#1382: no position this PC read leaves it with the Hunt route report.
+"""#1382: no position this PC read leaves it with the Hunt route report, and what follows from the website's answers, a logout
+and location sharing that is switched off.
 
 Runs the plugin's own code from the website's Hunt command to the bytes of the report's request, with a monster, a FATE
 and a chat message whose positions only this PC knows. Complete production methods are copied from today's source into a
@@ -17,6 +18,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 project = 'GillionsGameSync.HuntReportTests'
+REPORT, MODEL = 'src/Hunts/PluginHuntRouteReport.cs', 'src/Hunts/HuntRoute.cs'
 ROUTE, TAB, AWARE, PLUGIN = ('src/Hunts/PluginHuntRoute.cs', 'src/Hunts/PluginHuntsTab.cs', 'src/Hunts/PluginHuntAwareness.cs', 'src/Core/Plugin.cs')
 NOTE = 'huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));'
 FLAGGED = 'huntRouteShown.Flagged(leg.Stop.Key, {} is {{ }} at ? new(new(Math.Round(at.XCoord, 1), Math.Round(at.YCoord, 1)), RoutePointWhy.Area) : HuntRouteReportPoint(leg));'
@@ -29,6 +31,28 @@ faults = [
     ("a FATE's live position is reported", ROUTE, NOTE, FLAGGED.format('LiveFateLink(HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), leg.Stop.MapId)'), 'M6 ', AREA),
     ("the player's position is reported", ROUTE, 'return leg.Shown(clientState.MapId, player);', 'return player is { } here ? new(here, RoutePointWhy.Area) : leg.Shown(clientState.MapId, player);', 'M4 ', AREA),
     ('a monster nearby is not seen (the cases would prove nothing)', AWARE, 'npc.NameId != nameId', 'npc.NameId == nameId', 'M2 ', 'the flag in the game is on the position this PC read'),
+    ('location sharing off still names the nearest area', REPORT, 'HuntRouteReportPoint(leg, located: false)', 'HuntRouteReportPoint(leg, located: current)', 'S1 ', "the target's own area is the one with the most points"),
+    ("a later target names the area nearest the player", REPORT, '!current || !TravelEnabled', '!TravelEnabled', 'S2 ', "a later target's area is the one with the most points"),
+    ('location sharing off still says that the zone changed', MODEL, '!located && reason is HuntRouteReason.Zone or HuntRouteReason.Quote', '!located && reason is HuntRouteReason.Quote', 'S1 ', 'no reason names the zone'),
+    ('location sharing off still says that a price was seen', MODEL, '!located && reason is HuntRouteReason.Zone or HuntRouteReason.Quote', '!located && reason is HuntRouteReason.Zone', 'S1 ', 'no reason names the zone'),
+    ('the zone is never named', MODEL, '!located && reason is', 'reason is', 'S2 ', 'the reason as it is'),
+    ('location sharing off still sends the estimate', REPORT, '!huntRoutePointsRefused, TravelEnabled);', '!huntRoutePointsRefused);', 'S1 ', 'no estimate'),
+    ('a report made before location sharing went off is sent as it is', REPORT, 'if (body.Located != TravelEnabled) {', 'if (!body.Located && TravelEnabled) {', 'S3 ', 'made again without the location'),
+    ('a report made without the permission stays so after contact', REPORT, 'if (body.Located != TravelEnabled) {', 'if (body.Located && !TravelEnabled) {', 'S4 ', 'made again with the location'),
+    ('a 403 from elsewhere counts as contact', REPORT, 'http is { Status: 403, SiteAnswer: true }', 'http is { Status: 403 }', 'A6 ', 'it is no contact with Gillions'),
+    ('any 400 switches the points off', REPORT, 'http is { Status: 400, SiteAnswer: true } && body.Points', 'http is { Status: 400 } && body.Points', 'A1 ', 'it is no contact with Gillions'),
+    ('a 400 from elsewhere drops the report', REPORT, '        if (http is { Status: 400, SiteAnswer: true }) {\n', '        if (http is { Status: 400 }) {\n', 'A1 ', "it can't set a long wait"),
+    ('any page sets the wait', REPORT, 'http is { SiteAnswer: true, RetryAfter: { } after }', 'http is { RetryAfter: { } after }', 'A1 ', "it can't set a long wait"),
+    ('a logout keeps the waiting report', ROUTE, '            ForgetHuntRouteReport();\n', '', 'L1 ', 'the next character sends nothing of it'),
+    ('a logout keeps the last signature', REPORT, '        huntRouteReportSlot = null;\n        huntRouteReportSignature = "";\n        huntRouteHandBack.NoPlan();',
+     '        huntRouteReportSlot = null;\n        huntRouteHandBack.NoPlan();', 'L1 ', "the next character's own plan goes out"),
+    ('a report under way is sent again for the next character', REPORT, ' && huntRoutePlanned\n                && request.Permit.ContentId == activeRetainerCharacterContentId)', ')', 'L2 ', 'it is not sent again for the next character'),
+    ("the followed target's flag comes over the first clicked row", ROUTE, 'following: false)) KeepClickedHuntFlag(); // a target', 'following: false)) { } // a target', 'K1 ', 'the clicked row stays marked'),
+    ("the same in the followed target's own zone", ROUTE, '        if (clientState.MapId == stop.MapId) huntRouteArrivalKey = stop.Key;\n', '', 'K2 ', 'the clicked row stays marked'),
+    ("the followed target's flag comes over a target marked only", ROUTE, '        if (marked) KeepClickedHuntFlag();\n', '', 'K3 ', 'the marked target stays marked'),
+    ('a clicked row takes the arrival flag away', ROUTE, '        if (clientState.MapId == stop.MapId) huntRouteArrivalKey', '        huntRouteArrivalKey', 'K1 ', "reaching the followed target's zone still flags it"),
+    ('a click without a map point counts too', ROUTE, 'else if (FlagHuntTarget(targetId, mapId, name, fateId, following: false)) KeepClickedHuntFlag();', 'else { FlagHuntTarget(targetId, mapId, name, fateId, following: false); KeepClickedHuntFlag(); }', 'K4 ', 'the followed target is flagged'),
+    ('a contact report is awaited from a plan that is gone', REPORT, '        huntRouteHandBack.NoPlan(); // a hand-back has no plan', '        // a hand-back has no plan', 'L4 ', 'no plan to wait for'),
 ]
 
 
@@ -44,10 +68,12 @@ def generated(read):
     parts = [method(route, '    private ' + name + '(') for name in (
         'void ApplyHuntRoute', 'void FollowHuntRoute', 'void FollowHuntRouteClick', 'void FlagClickedTarget', 'bool HuntRouteClickTakes',
         'bool HuntRouteStopIs', 'void MarkHuntRouteLeg', 'void ReportMovedHuntFlag', 'MapLinkPayload? HuntRouteLegLink',
-        'RouteShownPoint? HuntRouteLegShown', 'MapLinkPayload? HuntBillSpawnLink', 'HuntFlagResult FlagHuntRouteLeg')]
+        'RouteShownPoint? HuntRouteLegShown', 'MapLinkPayload? HuntBillSpawnLink', 'HuntFlagResult FlagHuntRouteLeg',
+        'void RecordHuntRouteQuotes', 'void ResetHuntRouteFollower', 'void ClickHuntTarget', 'void KeepClickedHuntFlag', 'void MarkHuntTarget')]
     parts += [line(route, '    private ' + name) for name in (
         'bool IsCurrentHuntRouteLeg(', 'RoutePoint? HuntRouteLegPoint(', 'RouteShownPoint? HuntRouteReportPoint(', 'void NoteHuntRouteFlag(',
-        'bool HuntWebsiteFlagAllowed(', 'sealed record HeldWebsiteFlag(')]
+        'bool HuntWebsiteFlagAllowed(', 'sealed record HeldWebsiteFlag(', 'RouteLeg? HuntRouteLegFor(')]
+    parts.append(cut(route, '    private void NoteHuntClick() {', ' }\n'))
     parts.append(cut(route, '    private static RouteChangeWord HuntRouteChangeWord(', '\n    };\n'))
     parts += [method(tab, '    private ' + name + '(') for name in (
         'void RememberHuntTabMap', 'bool FlagHuntTarget', 'MapLinkPayload? LiveFateLink', 'HuntTabMapPoint? CurrentHuntTabPoint')]
@@ -63,14 +89,12 @@ def generated(read):
     parts.append('    private bool PresentHuntMap(HuntMapRequest r, WebsiteResponseClock commandClock, WebsiteCommandTrace timing) {\n'
                  '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n' + present + '    }\n')
     parts.append('    private void SeeBRank(HuntMapRequest command, bool settled, DateTime now) {\n' + seen + '    }\n')
-    capture = cut(route, 'internal sealed record HuntRouteResult(', ';\n')
+    capture = cut(route, 'internal sealed record HuntRouteResult(', ';\n') + cut(route, 'internal sealed record HuntRouteGeography(', ';\n')
     records = tab[tab.index('internal sealed record HuntTabBillRow('):tab.index('internal sealed record HuntTabMark(')]
-    failure = cut(read('src/Sync/SyncTransportPolicy.cs'), 'public class GillionsHttpException(', '\n}\n')
-    refusal = 'internal static class SiteRefusalPolicy { internal const string Rejected = "REJECTED"; }\n'
     return ('// Copied from the plugin\'s source by tests/hunt-report-position-test.py; do not edit.\n'
             'using System.Numerics;\nusing Dalamud.Game.ClientState.Conditions;\nusing Dalamud.Game.Text.SeStringHandling.Payloads;\n'
             'using Dalamud.Utility;\nusing Lumina.Excel.Sheets;\nnamespace GillionsGameSync;\n'
-            + capture + records + failure + refusal + 'public sealed partial class Plugin {\n' + '\n'.join(parts) + '}\n')
+            + capture + records + 'public sealed partial class Plugin {\n' + '\n'.join(parts) + '}\n')
 
 
 def run(base, fault=None):

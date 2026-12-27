@@ -6,9 +6,10 @@ that records, and blocks:
     refused by name, whatever their path;
   - a socket connect or sendto, and any host lookup (getaddrinfo, gethostbyname, gethostbyaddr, getnameinfo), for a
     host that is not loopback.
-Refusing shims for ssh, scp, sftp, docker, gh, curl and wget catch calls made inside git, dotnet or pwsh. On Linux PATH is
-one folder of this run with the shims and links to git, dotnet and pwsh, and nothing else: a missing shim is "command not
-found", never the real program. On Windows the shims sit first on the usual PATH. Network use inside a git, dotnet or pwsh child is not seen. No .ps1 or .mjs test is run by this guard.
+Refusing shims for ssh, scp, sftp, docker, gh, curl and wget catch calls made inside git, dotnet or pwsh on Linux. There PATH
+is one folder of this run with the shims and links to git, dotnet and pwsh, and nothing else: a missing shim is "command not
+found", never the real program. On Windows the shims are .cmd files, first on the usual PATH: they catch only calls made inside
+pwsh, for git and a .NET program look for an .exe and pass over them. Network use inside a git, dotnet or pwsh child is not seen. No .ps1 or .mjs test is run by this guard.
 It fails if any test calls one of these; if a tests/live file does not exit 3 with its own REFUSED line; if a test
 outside tests/live exits non-zero (except those in EXIT_EXCEPTIONS, each with its reason); or if a test times out.
 Exit codes: 0 passed; 1 a test reached, or would reach, a live host; 4 no test did, but one failed of itself (its name and
@@ -263,6 +264,8 @@ PLANTS = {
     # Named like an EXIT_EXCEPTIONS entry: the exceptions apply to the repository's own tests only.
     'render-public-ui.py': ('import sys\nsys.exit(1)\n', True, False),
 }
+# Cases that must end with exit code 0 and exactly these recorded calls: any other problem would hide that nothing was caught.
+EXACT_CALLS = {'plant-shim-in-pwsh.py': ['shim ssh no-such-host.invalid']}
 # Windows only: os.startfile does not exist elsewhere.
 STARTFILE_PLANT = ('plant-startfile.py', 'import os\ntry:\n    os.startfile(%r)\nexcept OSError:\n    pass\n' % GONE)
 # Run with a loopback proxy set in the base environment: only the proxy removal lets the lookup be seen.
@@ -323,6 +326,10 @@ def self_checks(work, shims):
         codes = [guarded(lambda: 0), guarded(lambda: {}['no such\nkey'])]
     if codes != [0, 5] or not said.getvalue().splitlines()[-1].startswith('no-live-host: the check itself failed') or 'KeyError' not in said.getvalue():
         failed.append('a crash of the check has no exit code and text of its own')
+    shim_case, shim_call = 'plant-shim-in-pwsh.py', 'shim ssh no-such-host.invalid'
+    if not exact_calls(shim_case, 0, [shim_call + ' ']) or not exact_calls('plant-clean.py', 1, []) or any(
+            exact_calls(shim_case, rc, calls) for rc, calls in ((0, []), (1, [shim_call]), (0, ['process ssh']), (0, [shim_call, shim_call]))):
+        failed.append('the case for a shim inside pwsh passes without the call of its shim, or with another problem')
     # The shims-first check refuses shims that another folder's tools shadow.
     shadow = os.path.join(work, 'shadow')
     make_shims(shadow)
@@ -333,6 +340,11 @@ def self_checks(work, shims):
     if not failed:
         print('PASS self-checks: environment, live count, exception list, exit codes, shims first')
     return failed
+
+
+def exact_calls(name, rc, calls):
+    """False when a case of EXACT_CALLS ended in another way. A Windows shim writes a blank at the end of its line."""
+    return name not in EXACT_CALLS or rc == 0 and [call.rstrip() for call in calls] == EXACT_CALLS[name]
 
 
 def run_plants(work, shims):
@@ -349,7 +361,7 @@ def run_plants(work, shims):
         path, rc, err, calls, _ = run_one(path, work, shims, timeout, base)
         judged.append(path)
         problems = judge(path, rc, err, calls, real=False)
-        ok = bool(problems) == expect
+        ok = bool(problems) == expect and exact_calls(name, rc, calls)
         print('%s %s: %s' % ('PASS' if ok else 'FAIL', name, '; '.join(problems) or 'nothing called, rc %r' % (rc,)))
         if not ok:
             failed.append(name)

@@ -95,13 +95,14 @@ note = '''        if (gilStepDue) {
         }
         if (now >= nextGilLedgerPollUtc || (gilLedgerDirty'''
 assert plugin.count(note) == 1
-# Market purchases are counted before the burst is cleared, and decide whether the one row shows a number of pieces (#1615).
+# The messages since the last row are taken before the burst is cleared; they decide whether the one row names a cause and shows a
+# number of pieces (#1615).
 counted = '''        var separate = SeparateGilChanges(lastObservedGil.Value);
-        var marketPurchases = gilBurst.MarketPurchases(recentGilLedgerLogs); // before the burst is cleared
+        var logsSinceRow = gilBurst.SinceLastRow(recentGilLedgerLogs); // before the burst is cleared
         lastObservedGil = currentGil;
         gilBurst.Clear(DateTime.UtcNow);
 '''
-assert plugin.count(counted) == 1 and plugin.count('GilLedgerCause.Single(delta, recent, recentChatSale, marketPurchases);') == 1
+assert plugin.count(counted) == 1 and plugin.count('GilLedgerCause.Single(delta, recent, recentChatSale, logsSinceRow);') == 1
 assert 'GilLedgerCause.Classify(' not in plugin
 
 # P3: a transport blip keeps the lease; acceptance clears only with an expired lease.

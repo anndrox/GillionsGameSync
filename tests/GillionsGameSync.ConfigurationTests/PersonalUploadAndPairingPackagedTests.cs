@@ -121,6 +121,7 @@ internal static class PersonalUploadAndPairingPackagedTests {
             (400, """{"code":"INVALID_HUNT_COVERAGE","error":"Future/invalid travel observations are not current."}""", "Location: not accepted by the site", false),
             (409, """{"code":"TRAVEL_NOT_NEWER","error":"Travel replacement must be newer."}""", "Location: not accepted by the site", false),
             (403, """{"code":"ACCOUNT_DISABLED","error":"private words"}""", "Location: not accepted by the site", false),
+            (408, """{"code":"REQUEST_TIMEOUT","error":"private words"}""", "", false),
             (429, """{"code":"RATE_LIMITED","error":"private words"}""", "", false),
             (503, """{"code":"TRAVEL_CAPACITY","error":"private words"}""", "", false),
             (400, "<html><body>a proxy's page</body></html>", "", false),

@@ -86,7 +86,7 @@ public sealed partial class Plugin {
         long revision = HuntRouteReport.NextRevision(huntRouteRevision, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         var body = HuntRouteReport.Build(revision, reason, HuntRouteGameVersion(), plan,
             first is not null && huntRouteFollower.Pinned == first.Stop.Key, huntRouteFollower.Skipped,
-            [.. plan.Legs.Select((leg, index) => index == 0 ? huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg) : HuntRouteReportPoint(leg))], !huntRoutePointsRefused);
+            [.. plan.Legs.Select((leg, index) => HuntRouteSentPoint(leg, index == 0))], !huntRoutePointsRefused, TravelEnabled);
         if (body is null) {
             if (reason == HuntRouteReason.Contact) huntRouteHandBack.NoPlan();
             if (!huntRouteReportShapeLogged) {
@@ -101,6 +101,20 @@ public sealed partial class Plugin {
         huntRouteReportSlot = body;
     }
 
+    // The point a report names. For the current target, with location sharing on, the one the game flags, which may be the area
+    // nearest the player. For every other target, and for all of them with it off, the area the website itself would pick: that
+    // one has nothing to do with where the player stands.
+    private RouteShownPoint? HuntRouteSentPoint(RouteLeg leg, bool current) => !current || !TravelEnabled ? HuntRouteReportPoint(leg, located: false)
+        : huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg);
+
+    // A logout or another character: neither the plan nor a report of it, waiting or under way, belongs to the next one.
+    private void ForgetHuntRouteReport() {
+        huntRoutePlanned = false;
+        huntRouteReportSlot = null;
+        huntRouteReportSignature = "";
+        huntRouteHandBack.NoPlan(); // a hand-back has no plan to wait for until the next one is made
+    }
+
     // Every frame (TickHuntRoute): apply a finished send, then send the slot when contact allows.
     private void TickHuntRouteReport() {
         if (huntRouteReportRequest is { } request) {
@@ -108,7 +122,8 @@ public sealed partial class Plugin {
             huntRouteReportRequest = null;
             var reply = request.Task.IsCompletedSuccessfully ? request.Task.Result : null;
             if (reply is not null && PermitIsCurrent(request.Permit)) ApplyHuntRouteReportReply(reply);
-            else if (reply is not null && huntRouteReportSlot is null && HuntRouteReporting) huntRouteReportSlot = reply.Body; // session changed mid-send: resend
+            else if (reply is not null && huntRouteReportSlot is null && HuntRouteReporting && huntRoutePlanned
+                && request.Permit.ContentId == activeRetainerCharacterContentId) huntRouteReportSlot = reply.Body; // session changed mid-send, same character: resend
         }
         if (!HuntRouteReporting) { huntRouteReportSlot = null; return; }
         var sharing = HuntRouteSharing;
@@ -128,6 +143,14 @@ public sealed partial class Plugin {
         // While contact is lost the slot waits: only the newest plan goes out once contact returns (latest wins).
         if (sharing is null || contact.Lost || Environment.TickCount64 < huntRouteReportNotBefore || !clientState.IsLoggedIn
             || !HasPairedSession || activeOwnedState is null || !NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin)) return;
+        if (body.Located != TravelEnabled) {
+            // Location sharing was switched since it was made, or its permission had run out while contact was lost: the same
+            // plan again, by what holds now.
+            huntRouteReportSlot = null;
+            QueueHuntRouteReport(body.Reason, force: true);
+            if (huntRouteReportSlot is not { } current) return;
+            body = current;
+        }
         SyncRequestPermit permit;
         try { permit = CapturePermit(SyncRequestMode.Personal); }
         catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { return; }
@@ -220,26 +243,26 @@ public sealed partial class Plugin {
             if (huntRouteReportSlot is null) QueueHuntRouteReport(body.Reason, force: true);
             return;
         }
-        if (http is { Status: 400 } && body.Points && !huntRoutePointsRefused) {
+        if (http is { Status: 400, SiteAnswer: true } && body.Points && !huntRoutePointsRefused) {
             // A Site that does not take points: the same plan again, once, without them.
             huntRoutePointsRefused = true;
             HuntRouteReportOutcome(reply, JournalEvent.Retry);
             QueueHuntRouteReport(body.Reason, force: true);
             return;
         }
-        if (http is { Status: 400 }) {
+        if (http is { Status: 400, SiteAnswer: true }) {
             // A shape the Site refuses is not resent; the next plan change is sent as usual. A refused "contact" ends the
             // hand-back, so the website's flags are not held back by a Site that cannot read it.
             SyncFailed(SyncCategory.HuntRoute, reply.Error, TimeSpan.Zero);
             if (body.Reason == HuntRouteReason.Contact) huntRouteHandBack.NoPlan();
             return;
         }
-        // 429, 5xx, a timeout or a transport failure: keep flagging locally if contact is lost, and resend the newest plan.
-        var wait = http?.RetryAfter is { } after && after > TimeSpan.Zero ? after
+        // 429, 5xx, a timeout, a transport failure or a 400 that is not from Gillions: keep flagging locally if contact is lost, and resend the newest plan.
+        var wait = http is { SiteAnswer: true, RetryAfter: { } after } && after > TimeSpan.Zero ? after
             : TimeSpan.FromSeconds(TransportRetryPolicy.ShortSeconds[Math.Min(huntRouteReportFailures, TransportRetryPolicy.ShortSeconds.Length - 1)]);
         huntRouteReportFailures++;
         // Any other 403 (the Site's owner-unavailable answer: no ack, its old plan put back) is a wait, not a refusal (D1).
-        if (http?.Status == 403) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);
+        if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);
         else SyncFailed(SyncCategory.HuntRoute, reply.Error, wait);
         huntRouteReportNotBefore = Environment.TickCount64 + (long)wait.TotalMilliseconds;
         huntRouteReportSlot ??= body;

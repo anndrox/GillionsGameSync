@@ -373,7 +373,7 @@ def check(files):
     need('SyncFailed(' not in stale and 'HuntRouteReportOutcome(reply, JournalEvent.Retry);' in stale, 'a 409 is never a failure')
     outcome = between(report, 'private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null) {', '\n    }\n')
     need('health.' not in outcome and 'Isolation.' not in outcome and 'behind.Forget' not in outcome, 'outcomes are never a refusal')
-    need('if (http?.Status == 403) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);' in reply, 'another 403 (owner unavailable) is a wait')
+    need('if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);' in reply, 'another 403 (owner unavailable) is a wait')
     need('ForgetSyncCategory(SyncCategory.HuntRoute);' in between(report, 'private void LeaveHuntRouteFlow() {', '\n    }\n'), 'leaving forgets the category')
     need('if (!huntRouteReportWithheld) ForgetSyncCategory(SyncCategory.HuntRoute);' in send, 'consent off forgets the category')
     # C1: the 60 s location cadence only while reports flow; it ends at once when they stop.
@@ -420,8 +420,15 @@ def check(files):
     need('return HuntSpawnArea.Choose(Stop.Points, playerMap == Stop.MapId ? player : null);' in route
          and 'var point = HuntSpawnArea.Choose(points, playerMap == mapId ? player : null);' in route
          and 'MinBy(point => point.To(from))' not in route, 'a leg and a bill row flag a spawn area anchor, never the nearest raw point')
-    need('[.. plan.Legs.Select((leg, index) => index == 0 ? huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg) : HuntRouteReportPoint(leg))], !huntRoutePointsRefused);' in report
+    # The nearest area only for the current target; with location sharing off for none, and no estimate or zone reason either.
+    need('[.. plan.Legs.Select((leg, index) => HuntRouteSentPoint(leg, index == 0))], !huntRoutePointsRefused, TravelEnabled);' in report
+         and 'HuntRouteSentPoint(RouteLeg leg, bool current) => !current || !TravelEnabled ? HuntRouteReportPoint(leg, located: false)\n        : huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg);' in report
+         and '(located ? HuntRouteLegShown(leg) : leg.Shown(0, null)) is { } shown' in glue and glue.count('Shown(0, null)') == 1
          and 'FlagPoint(0, null)' not in report and 'Shown(0, null)' not in report, 'the route report sends the points the game flags')
+    need('if (first is not null && located) {\n                    json.WriteStartObject("estimate");' in route and 'if (body.Located != TravelEnabled) {' in report,
+         'no estimate, and no waiting report, from before location sharing went off')
+    need('ResetHuntRouteFollower(); // logout or another character: the followed target, pin and skips go\n            ForgetHuntRouteReport();' in glue
+         and '&& request.Permit.ContentId == activeRetainerCharacterContentId) huntRouteReportSlot = reply.Body;' in report, 'no report goes from one character to the next')
     # #1382: the current target's point is where its flag went: noted at every flag, held through a new plan, and reported.
     need('private RoutePoint? HuntRouteLegPoint(RouteLeg leg) => HuntRouteLegShown(leg)?.Point;' in glue, 'the flag and the report read one point')
     need('            HuntSpawnArea.Of(points); //' in input_from_all and 'var areas = Of(points);' in route, 'the spawn areas are worked out on the worker, once')
@@ -437,7 +444,7 @@ def check(files):
          and glue.count('huntRouteShown.Flagged(') == 1 and 'enum RoutePointWhy : byte { Area, Fate, Aetheryte }' in route,
          "the report names only the target's own point")
     need('huntRouteFlaggedKey = huntRouteArrivalKey = null;\n        huntRouteShown.Clear();' in glue, 'another character or a logout forgets the point')
-    need('if (http is { Status: 400 } && body.Points && !huntRoutePointsRefused) {' in report and 0 <= report.find('huntRoutePointsRefused = true;') < report.find('if (http is { Status: 400 }) {'),
+    need('if (http is { Status: 400, SiteAnswer: true } && body.Points && !huntRoutePointsRefused) {' in report and 0 <= report.find('huntRoutePointsRefused = true;') < report.find('if (http is { Status: 400, SiteAnswer: true }) {'),
          'refused with points: the same plan once more without them')
     replaced = between(report, 'private void LogReplacedPoints(', '\n    }\n')
     need('MapX' not in replaced and 'Point.X' not in replaced and '.Json' not in replaced and 'if (now == huntRoutePointsReplaced) return;' in replaced, 'replaced points are logged once, without a position')
@@ -565,7 +572,7 @@ mutants = {
     'held for every permission (0.0.124)': ('PermissionAuthority.cs', '=> Fresh(clock) && Decided(key, historical);', '=> valid && Decided(key, historical);'),
     'ungated flag': ('PluginHuntRoute.cs', 'if (current is null || !HuntRouteAutoFlags) return;', 'if (current is null) return;'),
     'switch turns health red (D1)': ('PluginHuntRouteReport.cs', 'HuntRouteReportOutcome(reply, JournalEvent.Dropped);', 'SyncFailed(SyncCategory.HuntRoute, reply.Error, TimeSpan.Zero);'),
-    'owner-unavailable 403 red (D1)': ('PluginHuntRouteReport.cs', 'if (http?.Status == 403) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);', 'if (false) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);'),
+    'owner-unavailable 403 red (D1)': ('PluginHuntRouteReport.cs', 'if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);', 'if (false) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);'),
     'leaving keeps red (D1)': ('PluginHuntRouteReport.cs', '        ForgetSyncCategory(SyncCategory.HuntRoute); // nothing more is sent', '        // nothing more is sent'),
     'no contact report': ('PluginHuntRouteReport.cs', '            QueueHuntRouteReport(HuntRouteReason.Contact, force: true); // sent first (C2)\n', ''),
     'report while lost': ('PluginHuntRouteReport.cs', 'if (sharing is null || contact.Lost ||', 'if (sharing is null ||'),
@@ -663,9 +670,12 @@ mutants = {
                                         'return Stop.Points.MinBy(point => point.To(player ?? Entry?.Position ?? default));'),
     'bill row nearest raw point (#1382)': ('HuntRoute.cs', 'var point = HuntSpawnArea.Choose(points, playerMap == mapId ? player : null);',
                                            'var point = playerMap == mapId && player is { } from ? points.MinBy(point => point.To(from)) : HuntRoutePlanner.Medoid(points);'),
-    'report sends the off-map pick (#1382)': ('PluginHuntRouteReport.cs', '?? HuntRouteReportPoint(leg) : HuntRouteReportPoint(leg))]', '?? HuntRouteReportPoint(leg) : leg.Shown(0, null))]'),
+    'report sends the off-map pick (#1382)': ('PluginHuntRouteReport.cs', '?? HuntRouteReportPoint(leg);', '?? leg.Shown(0, null);'),
+    'location sharing off: the nearest area is reported (#1382)': ('PluginHuntRouteReport.cs', 'HuntRouteReportPoint(leg, located: false)', 'HuntRouteReportPoint(leg)'),
+    'location sharing off: the estimate is reported (#1382)': ('HuntRoute.cs', 'if (first is not null && located) {', 'if (first is not null) {'),
+    'a report goes on to the next character (#1382)': ('PluginHuntRoute.cs', '            ForgetHuntRouteReport();\n', ''),
     'areas worked out on the game thread (#1382)': ('PluginHuntRoute.cs', '            HuntSpawnArea.Of(points); // here, on the worker: the flag and the report then only look them up\n', ''),
-    'report forgets where the flag went (#1382)': ('PluginHuntRouteReport.cs', 'index == 0 ? huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg) : ', ''),
+    'report forgets where the flag went (#1382)': ('PluginHuntRouteReport.cs', 'huntRouteShown.For(leg.Stop.Key) ?? ', ''),
     'an automatic flag is not noted (#1382)': ('PluginHuntRoute.cs', '        NoteHuntRouteFlag(leg);\n        return HuntFlagResult.Placed;\n', '        return HuntFlagResult.Placed;\n'),
     'a clicked flag is not noted (#1382)': ('PluginHuntRoute.cs', '        if (shown) NoteHuntRouteFlag(leg);\n', ''),
     'a clicked flag is not reported (#1382)': ('PluginHuntRoute.cs', '        if (shown) ReportMovedHuntFlag(leg);\n', ''),
@@ -673,7 +683,7 @@ mutants = {
     'a position this PC read leaves it (#1382)': ('PluginHuntRoute.cs', 'huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));',
                                                   'huntRouteShown.Flagged(leg.Stop.Key, CurrentHuntTabPoint() is { Exact: true } at ? new(new(at.Link.XCoord, at.Link.YCoord), RoutePointWhy.Area) : HuntRouteReportPoint(leg));'),
     'the point survives a logout (#1382)': ('PluginHuntRoute.cs', '        huntRouteShown.Clear();\n', ''),
-    'refused points are sent again and again (#1382)': ('PluginHuntRouteReport.cs', 'if (http is { Status: 400 } && body.Points && !huntRoutePointsRefused) {', 'if (http is { Status: 400 } && body.Points) {'),
+    'refused points are sent again and again (#1382)': ('PluginHuntRouteReport.cs', 'if (http is { Status: 400, SiteAnswer: true } && body.Points && !huntRoutePointsRefused) {', 'if (http is { Status: 400, SiteAnswer: true } && body.Points) {'),
     'points stay off after contact (#1382)': ('PluginHuntRouteReport.cs', '            huntRoutePointsRefused = false; // the Site may be another version now\n', ''),
     'report point unchecked on its map (#1382)': ('PluginHuntRoute.cs', 'HuntSpawnFile.MapCoordinate(shown.Point, map.SizeFactor) ? shown : null;', 'HuntSpawnFile.MapCoordinate(shown.Point) ? shown : null;'),
     'a replaced point is logged with its place (#1382)': ('SyncJournal.cs', '            w.WriteNumber("at", Math.Clamp(replaced.Index, 0, 999));\n', '            w.WriteNumber("at", Math.Clamp(replaced.Index, 0, 999)); w.WriteNumber("x", 0);\n'),

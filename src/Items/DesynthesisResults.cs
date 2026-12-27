@@ -18,6 +18,7 @@ internal static class DesynthesisResults {
     internal const int BatchSize = 250;
     internal const string Unusable = "INVALID_DESYNTHESIS_RESULTS"; // Gillions refuses a whole batch for one result in it
     internal const long AsideMilliseconds = 600_000;
+    internal const int RefusedInARow = 3; // then the rest waits too, instead of one upload for each
 
     // The results a success leaves out ("skipped", one entry with the event ID for each). Whatever the reason: they wait.
     internal static HashSet<string> LeftOut(string receipt) {
@@ -86,12 +87,13 @@ internal sealed class DesynthesisBatch(DesynthesisObservation[] observations) {
 // The queue and its currently prepared prefix have one framework-thread owner.
 // Overflow retires the prepared prefix because it would contain an evicted row.
 // Results Gillions can't take now (an item it doesn't know yet, or a time ahead of its clock) are set aside, so that newer
-// ones go on. They are offered again when nothing else waits: after 10 minutes, then each time after twice as long.
+// ones go on. They are offered again when nothing else waits: after 10 minutes, then each time after twice as long. After
+// three refused one by one with no success between, all the others wait with them, and go first when it is their time.
 internal sealed class DesynthesisQueue {
     private readonly Queue<DesynthesisObservation> pending = new();
     private readonly List<DesynthesisObservation> aside = [];
     private DesynthesisBatch? batch;
-    private int limit = DesynthesisResults.BatchSize, offers;
+    private int limit = DesynthesisResults.BatchSize, offers, refusedAlone;
     private long asideUntil;
     internal bool Enabled { get; private set; }
 
@@ -102,7 +104,7 @@ internal sealed class DesynthesisQueue {
         aside.Clear();
         batch = null;
         limit = DesynthesisResults.BatchSize;
-        offers = 0;
+        offers = refusedAlone = 0;
     }
 
     internal bool Capture(uint source, int? job, DateTime now, ReadOnlySpan<DesynthesisOutput> outputs) {
@@ -128,14 +130,18 @@ internal sealed class DesynthesisQueue {
         foreach (var result in aside) pending.Enqueue(result);
         aside.Clear();
         offers++;
+        refusedAlone = 0;
     }
 
     // Gillions refused the whole batch for something in it: half of it goes next. One result refused alone is set aside.
     internal void Refused(DesynthesisBatch refused, long clock) {
         if (!ReferenceEquals(batch, refused)) return;
         batch = null;
-        if (refused.Count > 1) limit = refused.Count / 2;
-        else SetAside(pending.Dequeue(), clock);
+        if (refused.Count > 1) { limit = refused.Count / 2; return; }
+        SetAside(pending.Dequeue(), clock);
+        if (++refusedAlone < DesynthesisResults.RefusedInARow) return;
+        aside.InsertRange(0, pending); // before the refused ones: next time these are tried first
+        pending.Clear();
     }
 
     // A success that left some results out. Before Acknowledge, which removes the whole batch.
@@ -154,6 +160,7 @@ internal sealed class DesynthesisQueue {
         if (!ReferenceEquals(batch, accepted)) return;
         while (pending.Dequeue().EventId != accepted.LastEventId) { }
         batch = null;
+        refusedAlone = 0;
         limit = Math.Min(DesynthesisResults.BatchSize, limit * 2);
     }
 }

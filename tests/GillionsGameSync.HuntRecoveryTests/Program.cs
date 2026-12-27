@@ -664,6 +664,27 @@ await Case("one unknown item in 200 results: the others go out, and it is set as
     var calls=p.Handler.Calls;await p.DesynthTick();Check(p.Handler.Calls==calls,"the result set aside went out before its time");
     Check(p.Desynth(5201),"not taken");await p.DesynthTick();Check(stored[^1]==5201&&p.DesynthWaiting==0,"a newer result waited");
 });
+await Case("a hundred results Gillions can't take: after three refused one by one all of them wait",async()=>{
+    using var p=new Plugin();p.Handler.Status=201;await p.Presence(Desynthesis());stored.Clear();p.Handler.Answer=RefusesAll;for(uint i=0;i<100;i++)Check(p.Desynth(9000+i),"not taken");
+    for(var i=0;i<200&&p.DesynthWaiting>0;i++)await p.DesynthTick();
+    Check(p.Handler.Calls==9&&p.DesynthAside==100,"not 100, 50, 25, 12, 6, 3 and three single ones, but "+p.Handler.Calls); // it was one upload for each result
+    Check(p.DesynthAsideWait is >590_000 and <=600_000,"the first wait is not 10 minutes");
+    p.DesynthAsideDue();await p.DesynthTick();for(var i=0;i<200&&p.DesynthWaiting>0;i++)await p.DesynthTick();
+    Check(p.Handler.Calls==12&&Rows(p.Handler.Bodies[9]).Single().Item==9003&&p.DesynthAsideWait is >1_190_000 and <=1_200_000,"not three others, then 20 minutes");
+    Check(p.Desynth(9050),"not taken");await p.DesynthTick();Check(p.Handler.Calls==13&&p.DesynthAside==101&&p.DesynthWaiting==0,"a new one was not tried once");
+    p.Handler.Answer=body=>{stored.AddRange(Rows(body).Select(row=>row.Item));return(201,Receipt());};p.DesynthAsideDue();for(var i=0;i<200&&p.DesynthWaiting+p.DesynthAside>0;i++)await p.DesynthTick();
+    Check(stored.Count==101&&stored.Distinct().Count()==100,"they did not all go out once Gillions knows the items");
+});
+await Case("three results Gillions can't take in front of others: the others go first the next time",async()=>{
+    using var p=new Plugin();p.Handler.Status=201;await p.Presence(Desynthesis());stored.Clear();p.Handler.Answer=RefusesAll;foreach(var i in new uint[]{9001,9002,9003,5001,5002,5003,5004,5005})Check(p.Desynth(i),"not taken");
+    for(var i=0;i<40&&p.DesynthWaiting>0;i++)await p.DesynthTick();Check(stored.Count==0&&p.DesynthAside==8,"not all set aside");
+    p.DesynthAsideDue();await p.DesynthTick();for(var i=0;i<40&&p.DesynthWaiting>0;i++)await p.DesynthTick();
+    Check(stored.SequenceEqual([5001u,5002u,5003u,5004u,5005u])&&p.DesynthAside==3,"the others were held up again");
+});
+await Case("a success between them starts the count again",async()=>{
+    using var p=new Plugin();p.Handler.Status=201;await p.Presence(Desynthesis());stored.Clear();p.Handler.Answer=RefusesAll;foreach(var i in new uint[]{9001,9002,5001,9003,9004,5002})Check(p.Desynth(i),"not taken");
+    for(var i=0;i<40&&p.DesynthWaiting>0;i++)await p.DesynthTick();Check(stored.SequenceEqual([5001u,5002u])&&p.DesynthAside==4,"results were set aside untried");
+});
 await Case("a success names left-out results: they are set aside and offered again, later each time",async()=>{
     using var p=await Desynthing();stored.Clear();p.Handler.Answer=LeavesOut;Check(p.Desynth(9001)&&p.Desynth(5003)&&p.Desynth(9002),"not taken");await p.DesynthTick();
     Check(p.Handler.Calls==1&&stored.SequenceEqual([5001u,5003u])&&p.DesynthWaiting==0&&p.DesynthAside==2,"the left-out results were dropped, or held up the rest");

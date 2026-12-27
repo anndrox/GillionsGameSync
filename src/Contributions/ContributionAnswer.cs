@@ -34,6 +34,8 @@ internal static class ContributionAnswer {
     // Gillions itself says that it has no such address: nothing changes until the plugin is loaded again.
     internal static bool UnknownAddress(HttpStatusCode status, ReadOnlySpan<byte> body) =>
         status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed && FromGillions(body, out _);
+    // How long an answer may hold sharing back: a day when Gillions asks for it, half an hour when something in between does.
+    internal static double Wait(double askedSeconds, ReadOnlySpan<byte> body) => Math.Clamp(askedSeconds, 0, FromGillions(body, out _) ? 86400 : 1800);
     // Gillions never redirects these addresses, and its own refusals are JSON with "ok": false. A redirect, or a 401,
     // 403, 404 or 405 with any other content, comes from something in between, such as a login page of a hotel network.
     private static bool Elsewhere(HttpStatusCode status, ReadOnlySpan<byte> body) =>

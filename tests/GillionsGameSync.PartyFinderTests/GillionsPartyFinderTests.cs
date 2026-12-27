@@ -218,6 +218,28 @@ internal static class GillionsPartyFinderTests {
             var refused = h.RequestTimes[^1]; over = true; await Run(12 + asked / 5 + 8); var next = h.RequestTimes.Append(DateTime.MaxValue).First(at => at > refused);
             Check((next - refused).TotalSeconds is var gap && gap >= Math.Max(60, asked) && gap <= Math.Max(60, asked) + 30, $"{code}: the next refusal waited {gap} seconds.");
         }
+        // How long an answer may hold sharing back: half an hour when it isn't from Gillions, a day when it is.
+        foreach (var (status, content, asked, least, most) in new (int, string, int, int, int)[] {
+            (503, "<html>busy</html>", 86400, 1800, 1900), (302, "", 86400, 1800, 1900), (403, "<html>login</html>", 86400, 1800, 1900), (503, "<html>busy</html>", 300, 300, 400),
+            (503, "{\"ok\":false,\"code\":\"INTAKE_BUSY\"}", 7200, 7200, 7300), (429, "{\"ok\":false,\"code\":\"RATE_LIMITED\"}", 864000, 86400, 86500) }) {
+            using var h = new Harness { Enabled = true };
+            h.Handler = (body, _) => {
+                if (h.Requests.Count > 1) return Task.FromResult(Ack(body));
+                var answer = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(content) };
+                answer.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(asked));
+                return Task.FromResult(answer);
+            };
+            h.Source.Emit(); await h.Flush();
+            for (uint i = 0; i < 9000 && h.Requests.Count < 2; i++) { h.Source.Emit(i % 5 + 2, 3600); await h.Flush(20); }
+            Check(h.Requests.Count == 2 && (h.RequestTimes[1] - h.RequestTimes[0]).TotalSeconds is var gap && gap >= least && gap <= most, $"HTTP {status}, {asked} seconds asked: waited {(h.RequestTimes[^1] - h.RequestTimes[0]).TotalSeconds}.");
+        }
+        // A retryAfterSeconds that is no number says nothing, and must not cost a passing refusal its own wait.
+        foreach (var odd in new[] { "null", "\"60\"", "{}", "1.5", "99999999999" }) {
+            using var h = new Harness { Enabled = true };
+            h.Handler = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("{\"ok\":false,\"code\":\"ACCOUNT_UNAVAILABLE\",\"retryAfterSeconds\":" + odd + "}") });
+            for (uint i = 1; i <= 120; i++) { h.Source.Emit(i, 3600); await h.Flush(5); }
+            Check(h.Requests.Count == 4 && h.BlockedGeneration == "", $"retryAfterSeconds {odd}: {h.Requests.Count} requests in ten minutes, not at 0, 1, 3 and 7.");
+        }
         using (var h = new Harness { Enabled = true }) {
             h.Handler = (_, _) => Task.FromResult(Error(HttpStatusCode.Forbidden, "TESTING_PRODUCT_REQUIRED", 600));
             h.Source.Emit(); await h.Flush(); h.Key = "session-b";

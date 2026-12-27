@@ -1745,7 +1745,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         gilLedgerDirty = false;
         var delta = currentGil.Value - lastObservedGil.Value;
         var separate = SeparateGilChanges(lastObservedGil.Value);
-        var marketPurchases = gilBurst.MarketPurchases(recentGilLedgerLogs); // before the burst is cleared
+        var logsSinceRow = gilBurst.SinceLastRow(recentGilLedgerLogs); // before the burst is cleared
         lastObservedGil = currentGil;
         gilBurst.Clear(DateTime.UtcNow);
         if (separate is not null) {
@@ -1781,7 +1781,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             RecordDiagnostic($"Pending retainer Gil receipt: +{delta:#,##0} gil; awaiting a matching retainer balance withdrawal.");
             return;
         }
-        var classification = GilLedgerCause.Single(delta, recent, recentChatSale, marketPurchases);
+        var classification = GilLedgerCause.Single(delta, recent, recentChatSale, logsSinceRow);
         CurrentState.PendingGilLedgerEvents.Add(CreateGilLedgerEvent(
             delta, classification.Kind, classification.Confidence, classification.ItemId, classification.ItemQuantity,
             classification.RetainerId, classification.RetainerName, recent?.LogMessageId, recent?.IntegerParameters ?? []));

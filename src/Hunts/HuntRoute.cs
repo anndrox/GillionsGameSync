@@ -876,7 +876,7 @@ internal static class HuntRoutePresence {
 internal enum HuntRouteReason : byte { Start, Finished, Zone, Bill, Pin, Skip, Defer, Quote, Cleared, Contact }
 
 // Order: the keys the report lists, in its order. Points: whether it carries "points".
-internal sealed record HuntRouteReportBody(long PlanRevision, HuntRouteReason Reason, byte[] Json, string Signature, string[] Order, bool Points);
+internal sealed record HuntRouteReportBody(long PlanRevision, HuntRouteReason Reason, byte[] Json, string Signature, string[] Order, bool Points, bool Located = true);
 internal sealed record HuntRoutePointReplaced(int Index, string Why);
 
 internal static class HuntRouteReport {
@@ -918,9 +918,11 @@ internal static class HuntRouteReport {
     // Null when the plan cannot be sent within the contract (more than 110 keys, a bad key, over 8192 bytes): then the
     // plugin sends nothing and the website keeps its own picker, as with no plan. The signature leaves out the revision
     // and the estimate, so an unchanged plan is not sent again. Points that would pass the size limit are left out, and so are
-    // points when withPoints is false (a Site that refused them); the website then shows its own.
+    // points when withPoints is false (a Site that refused them); the website then shows its own. located is false with location
+    // sharing off: no estimate then, because its time and Gil count from where the player stands, and no reason that says the
+    // player changed zones (or saw a price there); "bill" is what most plan changes send anyway. The order stays the game's own.
     internal static HuntRouteReportBody? Build(long planRevision, HuntRouteReason reason, string gameVersion, HuntRoutePlan plan,
-        bool pinned, IEnumerable<string> skipped, IReadOnlyList<RouteShownPoint?> points, bool withPoints = true) {
+        bool pinned, IEnumerable<string> skipped, IReadOnlyList<RouteShownPoint?> points, bool withPoints = true, bool located = true) {
         if (planRevision is < 1 or > MaximumSafeInteger || !GameVersion(gameVersion) || points.Count != plan.Legs.Length) return null;
         var order = new List<string>();
         var places = new List<(uint Map, RouteShownPoint Point)?>();
@@ -949,7 +951,7 @@ internal static class HuntRouteReport {
         string signature = $"{first?.Key}|{(first is null ? "" : $"{first.TerritoryId}|{first.MapId}|{Coordinate(flag, true)}|{Coordinate(flag, false)}")}|{pinned}|"
             + string.Join(',', order) + "|" + string.Join(',', skips) + "|"
             + (carried ? string.Join(',', places.Select(place => place is { } at ? $"{at.Map}:{Coordinate(at.Point.Point, true)}:{Coordinate(at.Point.Point, false)}:{Word(at.Point.Why)}" : "")) : "none");
-        return new(planRevision, reason, bytes, signature, [.. order], carried);
+        return new(planRevision, reason, bytes, signature, [.. order], carried, located);
 
         byte[] Write(bool withPlaces) {
             using var stream = new System.IO.MemoryStream();
@@ -957,7 +959,7 @@ internal static class HuntRouteReport {
                 json.WriteStartObject();
                 json.WriteNumber("schemaVersion", 1);
                 json.WriteNumber("planRevision", planRevision);
-                json.WriteString("reason", Word(reason));
+                json.WriteString("reason", Word(!located && reason is HuntRouteReason.Zone or HuntRouteReason.Quote ? HuntRouteReason.Bill : reason));
                 json.WriteString("gameVersion", gameVersion);
                 if (first is null) json.WriteNull("target");
                 else {
@@ -991,7 +993,7 @@ internal static class HuntRouteReport {
                     foreach (var key in skips) json.WriteStringValue(key);
                     json.WriteEndArray();
                 }
-                if (first is not null) {
+                if (first is not null && located) {
                     json.WriteStartObject("estimate");
                     json.WriteNumber("gil", Math.Clamp(plan.Gil, 0, 10_000_000));
                     json.WriteNumber("seconds", (int)Math.Clamp(Math.Round(plan.Seconds), 0, 864_000));
