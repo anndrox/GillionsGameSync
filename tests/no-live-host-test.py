@@ -10,6 +10,8 @@ Refusing shims for ssh, scp, sftp, docker, gh, curl and wget also sit first on P
 pwsh. Network use inside a git, dotnet or pwsh child is not seen. No .ps1 or .mjs test is run by this guard.
 It fails if any test calls one of these; if a tests/live file does not exit 3 with its own REFUSED line; if a test
 outside tests/live exits non-zero (except those in EXIT_EXCEPTIONS, each with its reason); or if a test times out.
+Exit codes: 0 passed; 1 a test reached, or would reach, a live host; 4 no test did, but one failed of itself (its name and
+its own last line are in the last line printed); 2 nothing was judged, or the guard's own checks failed.
 Self-checks and planted cases run first and prove that each check fires, and that a clean file, git, a loopback socket
 and a proper refusal pass.
 Usage: python -X utf8 tests/no-live-host-test.py [--jobs N] [--timeout S] [--plants-only]   (defaults 2 and 1800)
@@ -177,6 +179,20 @@ def judge(path, rc, err, calls, real):
     return problems
 
 
+def verdict(findings):
+    """findings: (name, path, calls, problems) of the tests with a problem. Returns (exit code, last line): 1 only when a
+    test called something the guard refuses or a tests/live file did not refuse; else 4 with each test and its own error."""
+    if not findings:
+        return 0, ''
+    reached = [name for name, path, calls, _ in findings if calls or os.path.basename(os.path.dirname(path)) == 'live']
+    if reached:
+        others = [name for name, *_ in findings if name not in reached]
+        return 1, 'no-live-host: FAILED, reached or would reach a live host: ' + ', '.join(reached) + (
+            '; failed of themselves: ' + ', '.join(others) if others else '')
+    return 4, 'no-live-host: no test reached a live host, but failed of itself: ' + '; '.join(
+        '%s %s' % (name, ', '.join(problems)) for name, _, _, problems in findings)
+
+
 REFUSAL = ("import os, sys\nprint('REFUSED live-host test %%s: %s is not %s; nothing was run' %% os.path.basename(__file__), "
            "file=sys.stderr); sys.exit(3)\n" % (OPT_IN, TARGET))
 GONE = '/nonexistent/ssh'
@@ -236,6 +252,14 @@ def self_checks(work, shims):
         failed.append('the tests/live count check does not refuse 3')
     if stale_exceptions({'no-such-test.py': 'x'}, os.path.join(ROOT, 'tests')) != ['no-such-test.py']:
         failed.append('the exception list check does not name a missing test')
+    # What the run says at the end: only a refused call, or a tests/live file that did not refuse, is "a live host".
+    own = ('tests/a.py', 'tests/a.py', [], ["exited 1 (last ['its own error'])"])
+    call = ('tests/b.py', 'tests/b.py', ['program ssh'], ['called program ssh', 'exited 1 (last [])'])
+    opened = ('tests/live/c.py', 'tests/live/c.py', [], ['did not refuse (rc 0, last [])'])
+    if [verdict(f)[0] for f in ([], [own], [call], [opened], [own, call])] != [0, 4, 1, 1, 1]:
+        failed.append('the exit code does not tell a live host from a test that failed of itself')
+    if 'tests/a.py' not in verdict([own])[1] or 'its own error' not in verdict([own])[1]:
+        failed.append('the last line does not name the failed test and its own error')
     # The shims-first check refuses shims that another folder's tools shadow.
     shadow = os.path.join(work, 'shadow')
     make_shims(shadow)
@@ -244,7 +268,7 @@ def self_checks(work, shims):
     for line in failed:
         print('FAIL self-check: ' + line)
     if not failed:
-        print('PASS self-checks: environment, live count, exception list, shims first')
+        print('PASS self-checks: environment, live count, exception list, exit codes, shims first')
     return failed
 
 
@@ -306,7 +330,7 @@ def main():
         failed = self_checks(work, shims) + run_plants(work, shims)
         if failed:
             print('no-live-host: FAILED planted cases: ' + '; '.join(failed))
-            return 1
+            return 2
         planted = len([p for p in PLANTS.values() if not (p[2] and os.name == 'nt')]) + 2 + (os.name == 'nt') + len(LIVE_PLANTS)
         if options.plants_only:
             print('no-live-host: planted cases passed (%d), no tests run' % planted)
@@ -331,10 +355,11 @@ def main():
                 print('%s %s (rc %r, %.0f s)%s%s' % ('FAIL' if problems else 'ok', name, rc, seconds,
                                                    ': ' + '; '.join(problems) if problems else '', excepted))
                 if problems:
-                    failed.append(name)
-    if failed:
-        print('no-live-host: FAILED: ' + ', '.join(failed))
-        return 1
+                    failed.append((name, path, calls, problems))
+    code, line = verdict(failed)
+    if code:
+        print(line)
+        return code
     print('no-live-host: passed, %d tests run without %s or a proxy, none started a program other than %s or reached a '
           'non-loopback host; %d planted cases' % (len(tests), OPT_IN, ', '.join(ALLOWED), planted + len(live)))
     return 0

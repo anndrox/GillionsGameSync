@@ -40,6 +40,17 @@ jobs:
           }
           "DALAMUD_HOME=$destination" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Install Dalamud's font for the drawing test
+        shell: pwsh
+        run: |
+          # Where verify.ps1 and the test read it: three folders above DALAMUD_HOME, as XIVLauncher lays it out.
+          $font = [IO.Path]::GetFullPath((Join-Path $env:DALAMUD_HOME '../../../dalamudAssets/dev/UIRes/NotoSansCJKjp-Medium.otf'))
+          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $font) | Out-Null
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/goatcorp/DalamudAssets/a3e3be3d3aa7d7a001b39b857a7bd421ac6f77a7/UIRes/NotoSansCJKjp-Medium.otf' -OutFile $font
+          if ((Get-FileHash -LiteralPath $font -Algorithm SHA256).Hash -cne '6FB729C205020908E61AF84C198720306694C2B7D3DEBF804CA6EBCACBC0DB06') {
+            throw 'The font checksum did not match.'
+          }
+
       - name: Verify plugin
         shell: pwsh
         run: ./scripts/verify.ps1
