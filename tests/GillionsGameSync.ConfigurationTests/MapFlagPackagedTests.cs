@@ -86,7 +86,7 @@ internal static class MapFlagPackagedTests {
                 setting.SetValue(config, true);
             }
         }
-        authorityType.GetMethod("Invalidate", instance)!.Invoke(authority, null);
+        authorityType.GetMethod("Invalidate", instance)!.Invoke(authority, [false]);
         Check(!Enabled("MapFlagsEnabled"), "missing or expired authority prevents delivery");
         // Public SDK constructor, no game method is invoked.
         Check(typeof(MapLinkPayload).GetConstructor([typeof(uint), typeof(uint), typeof(float), typeof(float), typeof(float)]) is not null,
