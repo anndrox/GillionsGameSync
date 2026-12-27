@@ -25,6 +25,7 @@ H14 = 'H14 cheapest from here'
 H15 = 'H15 cheapest from here on the fixture'
 W8 = 'W8 a live sighting the member did not click'
 W9 = 'W9 a website flag dropped in town is held'
+T2B, T2C, T2D = 'T2b points (#1382)', 'T2c the current target', 'T2d the points the Site did not use'
 H16 = 'H16 Skip FATE targets'
 mutations = [
     ('the follower ignores the fare from here (0.0.129.5)', 'HuntRoute.cs',
@@ -89,6 +90,15 @@ mutations = [
     ('kept and left-out swapped', 'HuntRoute.cs',
      '(LeftOut(setting, targetId(row), fateId(row)) ? left : kept).Add(row);', '(LeftOut(setting, targetId(row), fateId(row)) ? kept : left).Add(row);',
      H16, 'off: nothing left out'),
+    ('a FATE area is named a spawn area', 'HuntRoute.cs', 'Stop.FateArea ? RoutePointWhy.Fate : RoutePointWhy.Area', 'RoutePointWhy.Area', T2B, 'reasons'),
+    ('a sighting stands at every key of its stop', 'HuntRoute.cs', ' && (order.Count == 0 || point.Why != RoutePointWhy.Sighting);', ';', T2B, 'a sighting stands at the current target only'),
+    ('a point outside every map is sent', 'HuntRoute.cs', 'points[i] is { } point && HuntSpawnFile.MapCoordinate(point.Point) && ', 'points[i] is { } point && ', T2B, 'a point outside every map is never sent'),
+    ('the size limit drops the whole report', 'HuntRoute.cs', '        if (carried && bytes.Length > MaximumBytes) bytes = Write(carried = false);\n', '', T2B, 'too large with points'),
+    ('points are not in the signature', 'HuntRoute.cs', "string.Join(',', places.Select(place =>", "string.Join(',', places.Take(1).Select(place =>", T2B, "a later leg's changed point too"),
+    ('a refused Site still gets points', 'HuntRoute.cs', 'bool carried = withPoints && order.Count > 0;', 'bool carried = order.Count > 0;', T2B, 'without points for a Site that refused them'),
+    ('a new plan moves a put flag', 'HuntRoute.cs', '        if (flagged && key == target) return;\n', '', T2C, "flagged: a new plan with the same target keeps the flag's place"),
+    ('another target keeps the old place', 'HuntRoute.cs', 'if (flagged && key == target) return;', 'if (flagged) return;', T2C, 'another target starts anew'),
+    ('a place in the order past its end is read', 'HuntRoute.cs', 'index < 0 || index >= order', 'index < 0', T2D, 'malformed: '),
 ]
 
 
@@ -128,8 +138,8 @@ with tempfile.TemporaryDirectory(prefix='gillions-cheapest-first-mutation-') as 
     shutil.copy2(root / 'GillionsGameSync.csproj', base / 'GillionsGameSync.csproj')  # FindRoot's marker; not built
     fails, passes = run(tests)
     unexpected = fails
-    if unexpected or not all(any(p.startswith(case) for p in passes) for case in (H14, H15, W8, W9, H16)):
-        raise SystemExit(f'CONTROL failed: {unexpected or "H14, H15, W8, W9 or H16 did not pass"}; fix the suite before mutating.')
+    if unexpected or not all(any(p.startswith(case) for p in passes) for case in (H14, H15, W8, W9, H16, T2B, T2C, T2D)):
+        raise SystemExit(f'CONTROL failed: {unexpected or "H14, H15, W8, W9, H16, T2b, T2c or T2d did not pass"}; fix the suite before mutating.')
     print(f'CONTROL passed ({len(passes)} cases, none failed).')
     caught = 0
     for label, name, before, after, case, message in mutations:

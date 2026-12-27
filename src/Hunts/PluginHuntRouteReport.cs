@@ -13,7 +13,7 @@ namespace GillionsGameSync;
 
 // 0.0.123 (design v3; REQUEST-SHAPE-v2 section 2; Site agreement df90d714; conditions C1 and C2): the plan report and the
 // hand-back. One latest-wins slot: a plan change replaces a report not yet sent. Framework thread, except the send itself.
-internal sealed record HuntRouteReportReply(HuntRouteReportBody Body, int Status, long? Acked, Exception? Error);
+internal sealed record HuntRouteReportReply(HuntRouteReportBody Body, int Status, long? Acked, Exception? Error, HuntRoutePointReplaced[]? Replaced = null);
 
 public sealed partial class Plugin {
     private readonly HuntRouteHandBack huntRouteHandBack = new();
@@ -26,6 +26,8 @@ public sealed partial class Plugin {
     private bool huntRoutePlanned;
     private bool huntRouteReportShapeLogged;
     private bool huntRouteReportWithheld;
+    private bool huntRoutePointsRefused;               // #1382: the Site refused a report with points; without them until contact returns
+    private string huntRoutePointsReplaced = "";       // the replaced points last logged, so the same ones are not logged again
     internal const int HuntRouteLocationSeconds = 60; // C1: the location cadence while reports flow (otherwise 15 s)
 
     // A report carries the bill targets, so it needs the same consent as the Hunt bill upload (personalHunts given
@@ -57,7 +59,10 @@ public sealed partial class Plugin {
             QueueHuntRouteReport(HuntRouteReason.Start, force: true); // back in the flow (a presence said "game" again): the Site gets the held plan
         }
         if (contact.Lost) huntRouteHandBack.Lost();
-        else if (huntRouteHandBack.Back()) QueueHuntRouteReport(HuntRouteReason.Contact, force: true); // sent first (C2)
+        else if (huntRouteHandBack.Back()) {
+            huntRoutePointsRefused = false; // the Site may be another version now
+            QueueHuntRouteReport(HuntRouteReason.Contact, force: true); // sent first (C2)
+        }
     }
 
     // Off: the Site's switch, 403 HUNT_ROUTE_DISABLED, a route error or isolation. The website's flow as today.
@@ -80,7 +85,8 @@ public sealed partial class Plugin {
         var first = plan.Legs.FirstOrDefault();
         long revision = HuntRouteReport.NextRevision(huntRouteRevision, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         var body = HuntRouteReport.Build(revision, reason, HuntRouteGameVersion(), plan,
-            first is not null && huntRouteFollower.Pinned == first.Stop.Key, huntRouteFollower.Skipped, first is null ? null : HuntRouteLegPoint(first));
+            first is not null && huntRouteFollower.Pinned == first.Stop.Key, huntRouteFollower.Skipped,
+            [.. plan.Legs.Select((leg, index) => index == 0 ? huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg) : HuntRouteReportPoint(leg))], !huntRoutePointsRefused);
         if (body is null) {
             if (reason == HuntRouteReason.Contact) huntRouteHandBack.NoPlan();
             if (!huntRouteReportShapeLogged) {
@@ -164,7 +170,7 @@ public sealed partial class Plugin {
             var json = await SyncResponsePolicy.ReadBoundedAsync(response.Content, 4096, deadline.Token);
             using var document = JsonDocument.Parse(json);
             return HuntRouteReport.Acknowledged(document.RootElement) is { } acked
-                ? new(body, (int)response.StatusCode, acked, null)
+                ? new(body, (int)response.StatusCode, acked, null, body.Points ? HuntRouteReport.Replaced(document.RootElement, body.Order.Length) : null)
                 : new(body, (int)response.StatusCode, null, new InvalidDataException("Not a hunt route acknowledgement."));
         } catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException
             or InvalidOperationException or JsonException or InvalidDataException) {
@@ -194,6 +200,7 @@ public sealed partial class Plugin {
             JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
                 Route = new JournalRouteReport(acked, RouteWord(body.Reason)), Status = reply.Status,
             });
+            if (reply.Replaced is { } replaced) LogReplacedPoints(body, replaced);
             return;
         }
         var http = reply.Error as GillionsHttpException;
@@ -213,6 +220,13 @@ public sealed partial class Plugin {
             if (huntRouteReportSlot is null) QueueHuntRouteReport(body.Reason, force: true);
             return;
         }
+        if (http is { Status: 400 } && body.Points && !huntRoutePointsRefused) {
+            // A Site that does not take points: the same plan again, once, without them.
+            huntRoutePointsRefused = true;
+            HuntRouteReportOutcome(reply, JournalEvent.Retry);
+            QueueHuntRouteReport(body.Reason, force: true);
+            return;
+        }
         if (http is { Status: 400 }) {
             // A shape the Site refuses is not resent; the next plan change is sent as usual. A refused "contact" ends the
             // hand-back, so the website's flags are not held back by a Site that cannot read it.
@@ -229,6 +243,20 @@ public sealed partial class Plugin {
         else SyncFailed(SyncCategory.HuntRoute, reply.Error, wait);
         huntRouteReportNotBefore = Environment.TickCount64 + (long)wait.TotalMilliseconds;
         huntRouteReportSlot ??= body;
+    }
+
+    // #1382: the points the website did not use, one line each in the log and the sync log: target key, place in the order and
+    // why, never a position. The same ones as last time are not written again.
+    private void LogReplacedPoints(HuntRouteReportBody body, HuntRoutePointReplaced[] replaced) {
+        var now = string.Join(',', replaced.Select(point => $"{body.Order[point.Index]}={point.Why}"));
+        if (now == huntRoutePointsReplaced) return;
+        huntRoutePointsReplaced = now;
+        foreach (var point in replaced) {
+            log.Information("Hunt route: the website uses its own point for {Key} (place {Index}): {Why}.", body.Order[point.Index], point.Index, point.Why);
+            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
+                Route = new JournalRoutePoint(body.PlanRevision, body.Order[point.Index], point.Index, point.Why == "map"),
+            });
+        }
     }
 }
 #endif

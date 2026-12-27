@@ -41,6 +41,9 @@ internal sealed record JournalFare(int From, int To, int Aetheryte, int Quote, i
 internal sealed record JournalRouteTarget(int Target, int Territory, int Map, RouteChangeWord Reason, int Stops) : JournalRouteFact;
 // 0.0.123: one plan report sent or acknowledged (category huntroute): its planRevision and reason; Contact is the hand-back.
 internal sealed record JournalRouteReport(long Revision, RouteChangeWord Reason) : JournalRouteFact;
+// #1382: one point of an acknowledged report the website did not use: the target key, its place in the order, and why (another
+// map, else out of range). Never a position.
+internal sealed record JournalRoutePoint(long Revision, string Key, int Index, bool OtherMap) : JournalRouteFact;
 // Testing 0.0.128.0 (PP 12-09): one read of the GC supply agent's missions block. Fixed words, item row ids and
 // requested quantities only (slot order; 8 supply then 3 provisioning); an exception type name, never its message.
 // 0.0.129.0: Popup marks a read of the Timers popup's values (not the agent); Jobs are its rows' ClassJob ids.
@@ -447,6 +450,12 @@ internal static class Journal {
         if (e.Route is JournalRouteReport report) {
             w.WriteNumber("rev", report.Revision);
             w.WriteString("why", RouteChangeWords.Text(report.Reason));
+        }
+        if (e.Route is JournalRoutePoint replaced) {
+            w.WriteNumber("rev", replaced.Revision);
+            w.WriteString("key", replaced.Key.Length <= 40 && replaced.Key.All(c => char.IsAsciiDigit(c) || c == ':') ? replaced.Key : "other");
+            w.WriteNumber("at", Math.Clamp(replaced.Index, 0, 999));
+            w.WriteString("point", replaced.OtherMap ? "map" : "range");
         }
         if (e.Route is JournalFare fare) {
             w.WriteNumber("from", fare.From);

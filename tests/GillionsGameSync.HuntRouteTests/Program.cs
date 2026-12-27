@@ -654,34 +654,120 @@ Case("H12 a new pinStamp or skipStamp applies a repeated /hunts choice over in-g
 // ---- 0.0.123: the plan report, revisions and the hand-back (design v3, C2, Site agreement df90d714) ----
 HuntRoutePlan ReportPlan(params RouteStop[] stops) => new(stops.Select((stop, i) => new RouteLeg(stop, 0, null, RouteFare.Here, 0, 10)).ToArray(),
     [new("Region A", 120, stops.Length), new("Region B", 0, 0)], [], 120, 0, 64.6, true, 900);
+// One point for the first leg (none without coordinates), nothing for the others.
+RouteShownPoint?[] At(HuntRoutePlan plan, double? x = null, double? y = null) =>
+    [.. plan.Legs.Select((_, i) => i == 0 && x is { } px && y is { } py ? new RouteShownPoint(new(px, py), RoutePointWhy.Area) : null)];
 RouteStop KeyStop(string key, params string[] shared) => new(key, 7, key, "Zone", 956, 695, [new(21.44, 13.05)], false, shared.Length == 0 ? null : [key, .. shared]);
 
 Case("T1 the report body is the Site's exact shape: order with shared keys, skips outside it, estimate, rounded flag", () => {
     var plan = ReportPlan(KeyStop("6:2:3:1234", "9:0:1:1234"), KeyStop("6:2:4:1240"));
     var body = HuntRouteReport.Build(1765034567890, HuntRouteReason.Finished, "2026.11.25.0000.0000", plan, false,
-        ["7:1:0:1500", "6:2:4:1240", "7:1:0:1500"], new RoutePoint(21.44, 13.05))!;
-    Check(Encoding.UTF8.GetString(body.Json) == """{"schemaVersion":1,"planRevision":1765034567890,"reason":"finished","gameVersion":"2026.11.25.0000.0000","target":{"key":"6:2:3:1234","territoryId":956,"mapId":695,"mapX":21.4,"mapY":13.1,"pinned":false},"order":["6:2:3:1234","9:0:1:1234","6:2:4:1240"],"skipped":["7:1:0:1500"],"estimate":{"gil":120,"seconds":65,"regionChanges":1}}""",
+        ["7:1:0:1500", "6:2:4:1240", "7:1:0:1500"], At(plan, 21.44, 13.05))!;
+    Check(Encoding.UTF8.GetString(body.Json) == """{"schemaVersion":1,"planRevision":1765034567890,"reason":"finished","gameVersion":"2026.11.25.0000.0000","target":{"key":"6:2:3:1234","territoryId":956,"mapId":695,"mapX":21.4,"mapY":13.1,"pinned":false},"order":["6:2:3:1234","9:0:1:1234","6:2:4:1240"],"points":[[695,21.4,13.1,"area"],[695,21.4,13.1,"area"],null],"skipped":["7:1:0:1500"],"estimate":{"gil":120,"seconds":65,"regionChanges":1}}""",
         Encoding.UTF8.GetString(body.Json));
-    var again = HuntRouteReport.Build(1765034567891, HuntRouteReason.Bill, "2026.11.25.0000.0000", plan with { Gil = 999 }, false, ["7:1:0:1500"], new RoutePoint(21.44, 13.05))!;
+    var again = HuntRouteReport.Build(1765034567891, HuntRouteReason.Bill, "2026.11.25.0000.0000", plan with { Gil = 999 }, false, ["7:1:0:1500"], At(plan, 21.44, 13.05))!;
     Check(again.Signature == body.Signature, "the revision, reason and estimate are not in the signature");
-    var pinned = HuntRouteReport.Build(1765034567892, HuntRouteReason.Pin, "2026.11.25.0000.0000", plan, true, [], new RoutePoint(21.44, 13.05))!;
+    var pinned = HuntRouteReport.Build(1765034567892, HuntRouteReason.Pin, "2026.11.25.0000.0000", plan, true, [], At(plan, 21.44, 13.05))!;
     Check(pinned.Signature != body.Signature && Encoding.UTF8.GetString(pinned.Json).Contains("\"pinned\":true") && !Encoding.UTF8.GetString(pinned.Json).Contains("skipped"), "pinned, no skipped field when none");
-    var empty = HuntRouteReport.Build(5, HuntRouteReason.Cleared, "2026.11.25.0000.0000", HuntRoutePlan.Empty, false, [], null)!;
+    var empty = HuntRouteReport.Build(5, HuntRouteReason.Cleared, "2026.11.25.0000.0000", HuntRoutePlan.Empty, false, [], [])!;
     Check(Encoding.UTF8.GetString(empty.Json) == """{"schemaVersion":1,"planRevision":5,"reason":"cleared","gameVersion":"2026.11.25.0000.0000","target":null,"order":[]}""", "cleared: no target, empty order");
-    var noFlag = HuntRouteReport.Build(6, HuntRouteReason.Start, "2026.11.25.0000.0000", plan, false, [], null)!;
+    var noFlag = HuntRouteReport.Build(6, HuntRouteReason.Start, "2026.11.25.0000.0000", plan, false, [], At(plan))!;
     Check(Encoding.UTF8.GetString(noFlag.Json).Contains("\"mapX\":0,\"mapY\":0"), "no flag point: 0, inside the Site's 0-100 range");
 });
 
 Case("T2 a report outside the contract is not built: 111 keys, a zero target id, a bad build, a bad revision; the fullest body fits 8192", () => {
     var many = Enumerable.Range(1, 111).Select(i => KeyStop($"21:{1000000 - i}:4:{1000000 - i}")).ToArray();
-    Check(HuntRouteReport.Build(1, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(many), false, [], null) is null, "111 order keys");
-    Check(HuntRouteReport.Build(1, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(KeyStop("6:2:3:0")), false, [], null) is null, "targetId 0");
-    Check(HuntRouteReport.Build(1, HuntRouteReason.Start, "2026.11.25", ReportPlan(KeyStop("6:2:3:1")), false, [], null) is null, "bad game version");
-    Check(HuntRouteReport.Build(0, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(KeyStop("6:2:3:1")), false, [], null) is null, "revision 0");
+    Check(HuntRouteReport.Build(1, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(many), false, [], At(ReportPlan(many))) is null, "111 order keys");
+    Check(HuntRouteReport.Build(1, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(KeyStop("6:2:3:0")), false, [], [null]) is null, "targetId 0");
+    Check(HuntRouteReport.Build(1, HuntRouteReason.Start, "2026.11.25", ReportPlan(KeyStop("6:2:3:1")), false, [], [null]) is null, "bad game version");
+    Check(HuntRouteReport.Build(0, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(KeyStop("6:2:3:1")), false, [], [null]) is null, "revision 0");
     var full = HuntRouteReport.Build(HuntRouteReport.MaximumSafeInteger, HuntRouteReason.Finished, "2026.11.25.0000.0000",
         ReportPlan(many[..110]) with { Gil = 10_000_000, Seconds = 864_000 }, true,
-        Enumerable.Range(1, 110).Select(i => $"21:{1000000 + i}:4:{1000000 + i}"), new RoutePoint(40.9, 40.9));
+        Enumerable.Range(1, 110).Select(i => $"21:{1000000 + i}:4:{1000000 + i}"), At(ReportPlan(many[..110]), 40.9, 40.9));
     Check(full is not null && full.Json.Length <= HuntRouteReport.MaximumBytes, "fullest body: " + full?.Json.Length);
+});
+
+Case("T2b points (#1382): one for each key, with its reason, and nothing the Site would refuse", () => {
+    const string build = "2026.11.25.0000.0000";
+    RouteStop Stop(string key, uint map, RoutePoint[] points, bool fate = false, params string[] shared) =>
+        new(key, 7, key, "Zone", 956, map, points, fate, shared.Length == 0 ? null : [key, .. shared]);
+    var gate = new RouteAetheryte(1, 956, 697, new(30.04, 9.96), "Gate");
+    RoutePoint[] two = [new(10, 10), new(10.5, 10), new(10.2, 10.4), new(30, 30), new(30.5, 30)];
+    RouteLeg Leg(RouteStop stop, RouteAetheryte? entry = null, RouteAetheryte? back = null) => new(stop, 0, entry, RouteFare.Here, 0, 10, back);
+    RouteLeg[] legs = [Leg(Stop("1:1:0:11", 695, two, false, "2:1:0:11")), Leg(Stop("1:1:1:12", 696, [new(5.55, 6.66)], true)),
+        Leg(Stop("1:1:2:13", 697, []), gate), Leg(Stop("1:1:3:14", 697, []), null, gate), Leg(Stop("1:1:4:15", 698, []))];
+    var plan = new HuntRoutePlan(legs, [new("Region A", 0, 5)], [Stop("3:1:0:16", 699, two)], 0, 0, 50, true, 5);
+    RouteShownPoint?[] shown = [.. legs.Select(leg => leg.Shown(0, null))];
+    Check(shown.Select(point => point?.Why).SequenceEqual([RoutePointWhy.Area, RoutePointWhy.Fate, RoutePointWhy.Aetheryte, RoutePointWhy.Aetheryte, null]), "reasons");
+    Check(legs.Select((leg, i) => leg.FlagPoint(695, new(29, 29)) == leg.Shown(695, new(29, 29))?.Point).All(same => same), "the reported point is the flag's own point");
+    Check(ReferenceEquals(HuntSpawnArea.Of(two), HuntSpawnArea.Of(two)) && HuntSpawnArea.Of(two).SequenceEqual(HuntSpawnArea.Areas(two)), "a list's areas are worked out once");
+    Check(legs[0].Shown(695, new(29, 29))!.Point.X >= 30 && legs[0].Shown(1, new(29, 29))!.Point.X < 11, "on its map the area nearest you, elsewhere the largest");
+    string Points(HuntRouteReportBody? body) => JsonDocument.Parse(body!.Json).RootElement.TryGetProperty("points", out var points) ? points.GetRawText() : "absent";
+    var sent = HuntRouteReport.Build(1, HuntRouteReason.Start, build, plan, false, [], shown)!;
+    Check(sent.Points && Points(sent) == """[[695,10,10,"area"],[695,10,10,"area"],[696,5.6,6.7,"fate"],[697,30,10,"aetheryte"],[697,30,10,"aetheryte"],null,null]""", "points: " + Points(sent));
+    Check(sent.Order.Length == 7 && sent.Order[6] == "3:1:0:16", "an unrouted key is listed and has no point");
+    var sighted = HuntRouteReport.Build(2, HuntRouteReason.Start, build, plan, false, [], [new(new(12.34, 20), RoutePointWhy.Sighting), .. shown[1..]])!;
+    Check(Points(sighted).StartsWith("""[[695,12.3,20,"sighting"],null,[696""", StringComparison.Ordinal), "a sighting stands at the current target only, not at a key that shares it");
+    Check(Encoding.UTF8.GetString(sighted.Json).Contains("\"mapX\":12.3,\"mapY\":20,"), "the target's own coordinates are the sighting's too");
+    var laterSighting = HuntRouteReport.Build(2, HuntRouteReason.Start, build, plan, false, [], [shown[0], new(new(12, 20), RoutePointWhy.Sighting), .. shown[2..]])!;
+    Check(Points(laterSighting).Contains("""area"],null,[697"""), "a sighting never stands after the first key");
+    var none = HuntRouteReport.Build(3, HuntRouteReason.Start, build, plan, false, [], [null, .. shown[1..]])!;
+    Check(Points(none).StartsWith("[null,null,[696", StringComparison.Ordinal) && Encoding.UTF8.GetString(none.Json).Contains("\"mapX\":0,\"mapY\":0"), "no flag: 0 and null together");
+    var outside = HuntRouteReport.Build(3, HuntRouteReason.Start, build, plan, false, [], [new(new(0.4, 20), RoutePointWhy.Area), new(new(double.NaN, 3), RoutePointWhy.Fate), .. shown[2..]])!;
+    Check(Points(outside).StartsWith("[null,null,null,[697", StringComparison.Ordinal) && Encoding.UTF8.GetString(outside.Json).Contains("\"mapX\":0,\"mapY\":0"), "a point outside every map is never sent");
+    Check(sent.Signature != sighted.Signature && sent.Signature == HuntRouteReport.Build(9, HuntRouteReason.Zone, build, plan, false, [], shown)!.Signature, "a changed point changes the signature; a new revision doesn't");
+    var moved = HuntRouteReport.Build(4, HuntRouteReason.Start, build, plan, false, [], [shown[0], new(new(5, 6), RoutePointWhy.Fate), .. shown[2..]])!;
+    Check(moved.Signature != sent.Signature, "a later leg's changed point too");
+    var plain = HuntRouteReport.Build(5, HuntRouteReason.Start, build, plan, false, [], shown, withPoints: false)!;
+    Check(!plain.Points && Points(plain) == "absent" && plain.Signature != sent.Signature, "without points for a Site that refused them");
+    Check(HuntRouteReport.Build(6, HuntRouteReason.Start, build, plan, false, [], shown[1..]) is null, "one point for each leg, or no report");
+    Check(Points(HuntRouteReport.Build(7, HuntRouteReason.Cleared, build, HuntRoutePlan.Empty, false, [], [])) == "absent", "no target: no points");
+    // The largest report: 110 keys and 110 skips of the longest form. With points it passes the limit, so they are left out.
+    RouteStop Long(int i) => KeyStop($"21:10000000:4:{4294967000 + i}");
+    var big = ReportPlan(Enumerable.Range(1, 110).Select(Long).ToArray());
+    string[] skips = [.. Enumerable.Range(111, 110).Select(i => $"21:10000000:4:{4294967000L + i}")];
+    RouteShownPoint?[] all = [.. big.Legs.Select(leg => leg.Shown(0, null))];
+    var full = HuntRouteReport.Build(8, HuntRouteReason.Start, build, big, false, skips, all);
+    var half = HuntRouteReport.Build(8, HuntRouteReason.Start, build, big, false, [], all);
+    Check(full is { Points: false } && full.Json.Length <= HuntRouteReport.MaximumBytes && full.Order.Length == 110, "too large with points: sent without them, " + full?.Json.Length);
+    Check(half is { Points: true } && half.Json.Length <= HuntRouteReport.MaximumBytes, "110 keys with points fit, " + half?.Json.Length);
+});
+
+Case("T2c the current target's point stays where its flag was put (#1382)", () => {
+    RouteShownPoint a = new(new(10, 10), RoutePointWhy.Area), b = new(new(30, 30), RoutePointWhy.Area), s = new(new(12, 13), RoutePointWhy.Sighting);
+    var shown = new HuntRouteShownFlag();
+    Check(shown.For("k") is null, "nothing yet");
+    shown.Planned("k", a);
+    Check(shown.For("k") == a && shown.For("other") is null, "a plan names it");
+    shown.Planned("k", b);
+    Check(shown.For("k") == b, "no flag yet: a new plan names it anew");
+    shown.Flagged("k", a);
+    shown.Planned("k", b);
+    Check(shown.For("k") == a, "flagged: a new plan with the same target keeps the flag's place");
+    shown.Flagged("k", s);
+    Check(shown.For("k") == s, "the next flag moves it");
+    shown.Planned("n", b);
+    Check(shown.For("n") == b && shown.For("k") is null, "another target starts anew");
+    shown.Planned("n", a);
+    Check(shown.For("n") == a, "and is not held before its own flag");
+    shown.Flagged("p", s);
+    shown.Planned("p", a);
+    Check(shown.For("p") == s, "a clicked target's flag holds through the plan it causes");
+    shown.Clear();
+    Check(shown.For("p") is null, "cleared");
+});
+
+Case("T2d the points the Site did not use (#1382): read for the logs only; anything malformed counts as none", () => {
+    HuntRoutePointReplaced[] Read(string json, int order = 3) => HuntRouteReport.Replaced(JsonDocument.Parse(json).RootElement, order);
+    Check(Read("""{"ok":true,"planRevision":4,"pointsReplaced":[{"index":1,"why":"map"},{"index":2,"why":"range"}]}""")
+        .SequenceEqual([new(1, "map"), new(2, "range")]), "both reasons");
+    Check(Read("""{"ok":true,"planRevision":4}""").Length == 0 && Read("""{"ok":true,"planRevision":4,"pointsReplaced":[]}""").Length == 0, "absent or empty");
+    foreach (var bad in (string[])["""{"pointsReplaced":7}""", """{"pointsReplaced":[1]}""", """{"pointsReplaced":[{"index":3,"why":"map"}]}""", """{"pointsReplaced":[{"index":-1,"why":"map"}]}""",
+        """{"pointsReplaced":[{"index":"1","why":"map"}]}""", """{"pointsReplaced":[{"index":1,"why":"else"}]}""", """{"pointsReplaced":[{"index":1}]}""", "[]",
+        """{"pointsReplaced":[{"index":0,"why":"map"},{"index":0,"why":"map"},{"index":0,"why":"map"},{"index":0,"why":"map"}]}"""])
+        Check(Read(bad).Length == 0, "malformed: " + bad);
+    Check(HuntRouteReport.Acknowledged(JsonDocument.Parse("""{"ok":true,"planRevision":4,"pointsReplaced":7}""").RootElement) == 4, "the acknowledgement stands");
+    Check(HuntRouteReport.LinkCoordinate(21.4f) == 21.4 && HuntRouteReport.LinkCoordinate(21.45f) == 21.4 && HuntRouteReport.LinkCoordinate(21.39f) == 21.4, "a link's coordinate as the game prints it");
 });
 
 Case("T3 revisions, reasons and the acknowledgement", () => {

@@ -189,6 +189,30 @@ internal sealed record RouteLeg(RouteStop Stop, int Group, RouteAetheryte? Entry
         if (Stop.Points.Length == 0) return (Entry ?? Fallback)?.Position;
         return HuntSpawnArea.Choose(Stop.Points, playerMap == Stop.MapId ? player : null);
     }
+
+    // #1382: the same point with its reason, as the route report names it.
+    internal RouteShownPoint? Shown(uint playerMap, RoutePoint? player) => FlagPoint(playerMap, player) is { } point
+        ? new(point, Stop.Points.Length == 0 ? RoutePointWhy.Aetheryte : Stop.FateArea ? RoutePointWhy.Fate : RoutePointWhy.Area) : null;
+}
+
+internal enum RoutePointWhy : byte { Area, Fate, Sighting, Aetheryte }
+internal sealed record RouteShownPoint(RoutePoint Point, RoutePointWhy Why);
+
+// #1382: the point the report names for the current target. The page and the flag in the game must show the same place, and the
+// flag stays where it was put. So once a flag was put for the target, its point holds until the next flag or another target;
+// before that each new plan sets it. Sending the held plan again never moves it. Framework thread.
+internal sealed class HuntRouteShownFlag {
+    private string? target;
+    private RouteShownPoint? point;
+    private bool flagged;
+
+    internal void Planned(string? key, RouteShownPoint? fresh) {
+        if (flagged && key == target) return;
+        (target, point, flagged) = (key, fresh, false);
+    }
+    internal void Flagged(string key, RouteShownPoint? at) => (target, point, flagged) = (key, at, true);
+    internal RouteShownPoint? For(string key) => key == target ? point : null;
+    internal void Clear() => (target, point, flagged) = (null, null, false);
 }
 // 0.0.127.1 (owner 12-08: a bill row's flag must put a flag on the map): a bill target's own spawn points with no route leg
 // (bill order, or a target the planner left out). The same points a route stop gets (HuntRouteInputFrom): a hunt FATE
@@ -249,9 +273,14 @@ internal static class HuntSpawnArea {
         return [.. areas.OrderByDescending(a => a.Count).ThenBy(a => a.Compactness).ThenBy(a => a.Anchor.X).ThenBy(a => a.Anchor.Y)];
     }
 
+    // The areas of one list of points, worked out once: up to several milliseconds for the longest lists. The planner's worker asks
+    // first (HuntRouteInputFrom), so the framework thread only looks them up. A list of points is never changed.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RoutePoint[], Area[]> Known = new();
+    internal static Area[] Of(RoutePoint[] points) => Known.GetValue(points, Areas);
+
     // Null when no point is valid. A tie in distance keeps the Site's order.
     internal static RoutePoint? Choose(RoutePoint[] points, RoutePoint? player) {
-        var areas = Areas(points);
+        var areas = Of(points);
         if (areas.Length == 0) return null;
         return player is { } from ? areas.MinBy(a => a.Anchor.To(from))!.Anchor : areas[0].Anchor;
     }
@@ -845,7 +874,9 @@ internal static class HuntRoutePresence {
 // change, and "contact", sent first when contact returns. Pure: the plugin passes the plan, follower state and clock.
 internal enum HuntRouteReason : byte { Start, Finished, Zone, Bill, Pin, Skip, Defer, Quote, Cleared, Contact }
 
-internal sealed record HuntRouteReportBody(long PlanRevision, HuntRouteReason Reason, byte[] Json, string Signature);
+// Order: the keys the report lists, in its order. Points: whether it carries "points".
+internal sealed record HuntRouteReportBody(long PlanRevision, HuntRouteReason Reason, byte[] Json, string Signature, string[] Order, bool Points);
+internal sealed record HuntRoutePointReplaced(int Index, string Why);
 
 internal static class HuntRouteReport {
     internal const string Path = "/api/game-sync/hunt-route/report";
@@ -874,67 +905,121 @@ internal static class HuntRouteReport {
     // The Site's key rule (hunt-route-plans.mjs KEY at Site 145471e9): the presence rule plus targetId at least 1.
     internal static bool Key(string key) => HuntRoutePresence.Key(key) && key[(key.LastIndexOf(':') + 1)..] != "0";
 
+    // A map link's coordinate as the game prints it: cut to one decimal, with the game's own small allowance.
+    internal static double LinkCoordinate(float coordinate) => Math.Floor((coordinate + 0.02) * 10) / 10;
+
     private static double Coordinate(RoutePoint? point, bool x) =>
         point is { } p && HuntSpawnFile.MapCoordinate(p) ? Math.Round(x ? p.X : p.Y, 1, MidpointRounding.AwayFromZero) : 0;
 
+    internal static string Word(RoutePointWhy why) => why switch {
+        RoutePointWhy.Fate => "fate", RoutePointWhy.Sighting => "sighting", RoutePointWhy.Aetheryte => "aetheryte", _ => "area",
+    };
+
     // The order: every open key in plan order, keys sharing a stop side by side, then stops the planner could not route.
+    // points: one for each leg, null where there is none; the first is the current target's flag (#1382).
     // Null when the plan cannot be sent within the contract (more than 110 keys, a bad key, over 8192 bytes): then the
     // plugin sends nothing and the website keeps its own picker, as with no plan. The signature leaves out the revision
-    // and the estimate, so an unchanged plan is not sent again.
+    // and the estimate, so an unchanged plan is not sent again. Points that would pass the size limit are left out, and so are
+    // points when withPoints is false (a Site that refused them); the website then shows its own.
     internal static HuntRouteReportBody? Build(long planRevision, HuntRouteReason reason, string gameVersion, HuntRoutePlan plan,
-        bool pinned, IEnumerable<string> skipped, RoutePoint? flag) {
-        if (planRevision is < 1 or > MaximumSafeInteger || !GameVersion(gameVersion)) return null;
+        bool pinned, IEnumerable<string> skipped, IReadOnlyList<RouteShownPoint?> points, bool withPoints = true) {
+        if (planRevision is < 1 or > MaximumSafeInteger || !GameVersion(gameVersion) || points.Count != plan.Legs.Length) return null;
         var order = new List<string>();
+        var places = new List<(uint Map, RouteShownPoint Point)?>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var stop in plan.Legs.Select(leg => leg.Stop).Concat(plan.Unrouted))
+        for (int i = 0; i < plan.Legs.Length; i++)
+            foreach (var key in plan.Legs[i].Stop.Keys ?? [plan.Legs[i].Stop.Key]) {
+                if (!seen.Add(key)) continue;
+                // A sighting is the current target's only: the Site takes it at index 0 and nowhere else.
+                bool fits = points[i] is { } point && HuntSpawnFile.MapCoordinate(point.Point) && (order.Count == 0 || point.Why != RoutePointWhy.Sighting);
+                places.Add(fits ? (plan.Legs[i].Stop.MapId, points[i]!) : null);
+                order.Add(key);
+            }
+        foreach (var stop in plan.Unrouted)
             foreach (var key in stop.Keys ?? [stop.Key])
-                if (seen.Add(key)) order.Add(key);
+                if (seen.Add(key)) { order.Add(key); places.Add(null); }
         var skips = skipped.Where(key => !seen.Contains(key)).Distinct(StringComparer.Ordinal).ToList();
         if (order.Count > HuntRoutePresence.MaximumKeys || skips.Count > HuntRoutePresence.MaximumKeys
             || !order.All(Key) || !skips.All(Key)) return null;
         var first = plan.Legs.FirstOrDefault()?.Stop;
         if (first is not null && (first.TerritoryId is 0 or > int.MaxValue || first.MapId is 0 or > int.MaxValue)) return null;
-        if (first is null) order.Clear(); // only unrouted stops left: no target, so the order is empty (Site rule)
-        using var stream = new System.IO.MemoryStream();
-        using (var json = new Utf8JsonWriter(stream)) {
-            json.WriteStartObject();
-            json.WriteNumber("schemaVersion", 1);
-            json.WriteNumber("planRevision", planRevision);
-            json.WriteString("reason", Word(reason));
-            json.WriteString("gameVersion", gameVersion);
-            if (first is null) json.WriteNull("target");
-            else {
-                json.WriteStartObject("target");
-                json.WriteString("key", first.Key);
-                json.WriteNumber("territoryId", first.TerritoryId);
-                json.WriteNumber("mapId", first.MapId);
-                json.WriteNumber("mapX", Coordinate(flag, true));
-                json.WriteNumber("mapY", Coordinate(flag, false));
-                json.WriteBoolean("pinned", pinned);
-                json.WriteEndObject();
-            }
-            json.WriteStartArray("order");
-            foreach (var key in order) json.WriteStringValue(key);
-            json.WriteEndArray();
-            if (skips.Count > 0) {
-                json.WriteStartArray("skipped");
-                foreach (var key in skips) json.WriteStringValue(key);
-                json.WriteEndArray();
-            }
-            if (first is not null) {
-                json.WriteStartObject("estimate");
-                json.WriteNumber("gil", Math.Clamp(plan.Gil, 0, 10_000_000));
-                json.WriteNumber("seconds", (int)Math.Clamp(Math.Round(plan.Seconds), 0, 864_000));
-                json.WriteNumber("regionChanges", Math.Clamp(plan.Groups.Length - 1, 0, 1000));
-                json.WriteEndObject();
-            }
-            json.WriteEndObject();
-        }
-        var bytes = stream.ToArray();
+        if (first is null) { order.Clear(); places.Clear(); } // only unrouted stops left: no target, so the order is empty (Site rule)
+        var flag = points.Count > 0 ? points[0]?.Point : null;
+        bool carried = withPoints && order.Count > 0;
+        var bytes = Write(carried);
+        if (carried && bytes.Length > MaximumBytes) bytes = Write(carried = false);
         if (bytes.Length > MaximumBytes) return null;
         string signature = $"{first?.Key}|{(first is null ? "" : $"{first.TerritoryId}|{first.MapId}|{Coordinate(flag, true)}|{Coordinate(flag, false)}")}|{pinned}|"
-            + string.Join(',', order) + "|" + string.Join(',', skips);
-        return new(planRevision, reason, bytes, signature);
+            + string.Join(',', order) + "|" + string.Join(',', skips) + "|"
+            + (carried ? string.Join(',', places.Select(place => place is { } at ? $"{at.Map}:{Coordinate(at.Point.Point, true)}:{Coordinate(at.Point.Point, false)}:{Word(at.Point.Why)}" : "")) : "none");
+        return new(planRevision, reason, bytes, signature, [.. order], carried);
+
+        byte[] Write(bool withPlaces) {
+            using var stream = new System.IO.MemoryStream();
+            using (var json = new Utf8JsonWriter(stream)) {
+                json.WriteStartObject();
+                json.WriteNumber("schemaVersion", 1);
+                json.WriteNumber("planRevision", planRevision);
+                json.WriteString("reason", Word(reason));
+                json.WriteString("gameVersion", gameVersion);
+                if (first is null) json.WriteNull("target");
+                else {
+                    json.WriteStartObject("target");
+                    json.WriteString("key", first.Key);
+                    json.WriteNumber("territoryId", first.TerritoryId);
+                    json.WriteNumber("mapId", first.MapId);
+                    json.WriteNumber("mapX", Coordinate(flag, true));
+                    json.WriteNumber("mapY", Coordinate(flag, false));
+                    json.WriteBoolean("pinned", pinned);
+                    json.WriteEndObject();
+                }
+                json.WriteStartArray("order");
+                foreach (var key in order) json.WriteStringValue(key);
+                json.WriteEndArray();
+                if (withPlaces) {
+                    json.WriteStartArray("points");
+                    foreach (var place in places) {
+                        if (place is not { } at) { json.WriteNullValue(); continue; }
+                        json.WriteStartArray();
+                        json.WriteNumberValue(at.Map);
+                        json.WriteNumberValue(Coordinate(at.Point.Point, true));
+                        json.WriteNumberValue(Coordinate(at.Point.Point, false));
+                        json.WriteStringValue(Word(at.Point.Why));
+                        json.WriteEndArray();
+                    }
+                    json.WriteEndArray();
+                }
+                if (skips.Count > 0) {
+                    json.WriteStartArray("skipped");
+                    foreach (var key in skips) json.WriteStringValue(key);
+                    json.WriteEndArray();
+                }
+                if (first is not null) {
+                    json.WriteStartObject("estimate");
+                    json.WriteNumber("gil", Math.Clamp(plan.Gil, 0, 10_000_000));
+                    json.WriteNumber("seconds", (int)Math.Clamp(Math.Round(plan.Seconds), 0, 864_000));
+                    json.WriteNumber("regionChanges", Math.Clamp(plan.Groups.Length - 1, 0, 1000));
+                    json.WriteEndObject();
+                }
+                json.WriteEndObject();
+            }
+            return stream.ToArray();
+        }
+    }
+
+    // The points the Site did not use, from the same 200 answer: only for the logs. Anything malformed counts as none and never
+    // voids the acknowledgement.
+    internal static HuntRoutePointReplaced[] Replaced(JsonElement root, int order) {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("pointsReplaced", out var list) || list.ValueKind != JsonValueKind.Array
+            || list.GetArrayLength() > order) return [];
+        var replaced = new List<HuntRoutePointReplaced>();
+        foreach (var item in list.EnumerateArray()) {
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("index", out var at) || at.ValueKind != JsonValueKind.Number
+                || !at.TryGetInt32(out var index) || index < 0 || index >= order
+                || !item.TryGetProperty("why", out var why) || why.ValueKind != JsonValueKind.String || why.GetString() is not ("map" or "range")) return [];
+            replaced.Add(new(index, why.GetString()!));
+        }
+        return [.. replaced];
     }
 
     internal static bool GameVersion(string? version) =>
