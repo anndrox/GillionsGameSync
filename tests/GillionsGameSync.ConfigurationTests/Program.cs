@@ -30,6 +30,10 @@ if (args.Length == 4 && args[3] == "--desynthesis-check") {
     DesynthesisPackagedTests.Run(pluginAssembly);
     return;
 }
+if (args.Length == 4 && args[3] == "--saddlebag-upload-check") {
+    SaddlebagUploadPackagedTests.Run(pluginAssembly);
+    return;
+}
 if (args.Length == 4 && args[3].StartsWith("--measure-config-save=", StringComparison.Ordinal)) {
     NativeObservationPackagedTests.MeasureSave(pluginAssembly, fixturePath, int.Parse(args[3]["--measure-config-save=".Length..]));
     return;
@@ -87,6 +91,7 @@ NativeCompatibilityPackagedTests.Run(pluginAssembly,libraryPath);
 AppearanceRenderPackagedTests.Run(pluginAssembly);
 DesynthesisPackagedTests.Run(pluginAssembly);
 AppearanceBackgroundPackagedTests.Run(pluginAssembly);
+SaddlebagUploadPackagedTests.Run(pluginAssembly);
 if (args.Length != 4 || args[3] != "--skip-channel-uninstall")
     ChannelIsolationPackagedTests.Run(pluginAssembly,fixturePath);
 DistributionManifestPackagedTests.Run(pluginAssembly);

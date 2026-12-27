@@ -29,6 +29,8 @@ internal static class FeatureRegistry {
         Core("sync reliability"), Core("observation recovery"), Core("session context"),
         // Testing 0.0.129.8 (PP 12-24): core, never paused: a paused measure would miss a character switch and give wrong facts.
         Core("login load measure"),
+        // #1781: core, never paused: a paused watch would miss that the saddlebag was opened or unloaded.
+        Core("saddlebag pages"),
         new("framework update", ComponentKind.Container, false, "framework update"),
         Core("settings save"),
         new("status display", ComponentKind.Container, false, "status display"),

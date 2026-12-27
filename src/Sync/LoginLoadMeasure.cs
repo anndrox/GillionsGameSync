@@ -7,7 +7,7 @@ namespace GillionsGameSync;
 // 20 glamour plates, each of AgentFateProgress's three Shared FATE tabs and each saddlebag container carry no character id, so after a
 // character switch they might still hold the previous character's data. Nobody has seen that in the game. Until the owner's
 // two-character check answers it, Game Sync only MEASURES: it holds nothing back, saves nothing differently and shows no hint of its
-// own; plates, Shared FATEs and saddlebags are read and sent as before (the plates and Shared FATEs as in Stable 1.0.31.25). No read,
+// own; plates and Shared FATEs are read and sent as in Stable 1.0.31.25, saddlebags by the rules in EmptyContainerReads.cs. No read,
 // send or store calls this file.
 //
 // PP 12-24 (REVIEW-3): the measure is built from exactly the data the real read would send at that moment, not from a view of its
@@ -18,7 +18,7 @@ namespace GillionsGameSync;
 // For each part (the plates, each FATE tab, each saddlebag page) the measure gives fixed facts, never content, names or ids:
 //   - at a login's first frame: how the login started (the first login of this plugin session, a switch, a relog, or a plugin
 //     load while logged in); whether the previous login left data in the part; and whether the part would send nothing ("empty";
-//     for a saddlebag page "not_loaded": the stored copy is sent), an empty page ("loaded_empty": it replaces the stored copy),
+//     for a saddlebag page "not_loaded": the stored copy is sent), an empty page ("loaded_empty": it replaces the stored copy only by the rules in EmptyContainerReads.cs),
 //     or data equal to or different from what the previous login left, or unknown (no previous login seen);
 //   - at each of the part's first three changes in that login: the change's number, after how many openings of its window, and
 //     its state then, by the same words.
@@ -150,7 +150,7 @@ internal static class LoginLoadKeys {
     }
 
     // A saddlebag page as NativeInventoryCollector.ReadAllContainers takes it. Not loaded: nothing is read, and the stored copy is sent
-    // ("not_loaded"). Loaded with no row: the page is sent as empty and replaces the stored copy ("loaded_empty"). Otherwise every row
+    // ("not_loaded"). Loaded with no row ("loaded_empty"): sent as empty only by the rules in EmptyContainerReads.cs. Otherwise every row
     // the read takes (an item, a quantity, not symbolic), with its slot, item, and NQ and HQ quantity.
     internal static LoginPartKey BagKey(bool loaded, ReadOnlySpan<BagSlotRaw> slots) {
         if (!loaded) return LoginPartKey.Nothing;

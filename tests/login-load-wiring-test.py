@@ -5,7 +5,7 @@ reads and sends don't depend on the measure in any way, so with or without it th
   R1 The glamour plate read and send is Stable 1.0.31.25's, byte for byte (sha256 of the block).
   R2 The Shared FATE read and send is Stable 1.0.31.25's, byte for byte.
   R3 The inventory read, saddlebags included, is Testing's read from before the guard (d0fe4fb^), byte for byte: it differs
-     from Stable 1.0.31.25 only by Testing 0.0.129.5's row slots (#1321), and reads no page as not loaded.
+     from Stable 1.0.31.25 only by Testing 0.0.129.5's row slots (#1321), and the rule for empty pages (#1781) comes after it.
   M1 No read, send, store, window or report code names the measure: NativeLoginLoads and LoginLoadMeasure appear only in the
      measure's own file, its fields and frame block in Plugin.cs, the login flags entry, its four key probes and LoginFlags in
      DirectGameSnapshotCollector.cs.
