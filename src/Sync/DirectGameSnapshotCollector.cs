@@ -61,7 +61,7 @@ public static class DirectGameSnapshotCollector {
     // these resources wholesale, so an empty upload would delete valid data.
     internal static IEnumerable<GameSnapshot> Collect(IDalamudPluginInterface pluginInterface, IClientState clientState, IObjectTable objects, IDataManager dataManager, IUnlockState unlockState, IReadOnlyDictionary<string, long>? retainerGilBalances, RetainerVentureLocalState? retainerVentureState, IEnumerable<string> scopes,
         IDictionary<string, InventoryContainerObservation>? inventoryContainers, ICollection<string>? withheld, NativeRowBudget budget,
-        IDictionary<string, DateTime>? inventoryReadTimes = null) {
+        IDictionary<string, DateTime>? inventoryReadTimes = null, bool loginSettled = false) {
         var selected = new HashSet<string>(scopes ?? [], StringComparer.Ordinal);
         var identity = new { name = objects.LocalPlayer?.Name.TextValue ?? "", world = objects.LocalPlayer?.HomeWorld.Value.Name.ToString() ?? "" };
         if (identity.name.Length == 0 || identity.world.Length == 0) {
@@ -105,7 +105,17 @@ public static class DirectGameSnapshotCollector {
         if (selected.Contains("currencies")) {
             var currencies = CurrencyCollector.Read();
             if (currencies is null) withheld?.Add("currencies:" + NativeAvailability.NotLoaded);
+#if GILLIONS_TEST_BUILD
+            else {
+                // Forgejo #1847: with the currencies the game keeps outside the Currency container. specialCurrencies is
+                // additive: "read", or "not_read" when only the container's rows are in this upload. "read" lets the Site
+                // replace every stored amount of the others.
+                var special = SpecialCurrencyLocal.Read(dataManager, currencies, loginSettled);
+                yield return new GameSnapshot("currencies", new { character = identity, items = special.Rows, specialCurrencies = special.State });
+            }
+#else
             else yield return new GameSnapshot("currencies", new { character = identity, items = currencies });
+#endif
         }
         if (selected.Contains("achievements")) {
             var achievements = AchievementCollector.ReadUnlockedIds(dataManager, unlockState, budget);

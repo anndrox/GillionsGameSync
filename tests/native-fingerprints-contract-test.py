@@ -32,8 +32,10 @@ for name in listed:
 # never uploaded; it runs only on GC's exact runtimes, and the packaged native compatibility test pins what it reads.
 # ItemOrderLocal.cs (Testing 0.0.129.5, Forgejo #1321) reads the bags' display order; the positions go up through ordinary
 # sync (inventory), which is not fingerprinted, as for DirectGameSnapshotCollector.cs. It runs only on GC's exact runtimes.
+# SpecialCurrencyLocal.cs (Forgejo #1847) reads the currencies outside the Currency container; the rows go up through ordinary
+# sync (currencies), which is not fingerprinted either. It runs only on GC's exact runtimes.
 outside = {'Plugin.cs', 'DirectGameSnapshotCollector.cs', 'BeastmasterLocalView.cs', 'DashboardLocalView.cs', 'DeviceCredential.cs', 'GcMissionsLocal.cs', 'HousingStorageLocal.cs',
-           'ItemOrderLocal.cs'}
+           'ItemOrderLocal.cs', 'SpecialCurrencyLocal.cs'}
 # The project compiles every .cs file outside tests/, so one left at the top would ship without the source checks seeing it.
 stray = sorted(path.name for path in r.glob('*.cs'))
 assert not stray, 'move these sources to a folder in src/: ' + ', '.join(stray)

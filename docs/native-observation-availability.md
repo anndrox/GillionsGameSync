@@ -70,6 +70,14 @@ The armoire, glamour dresser, achievements and titles have a state of their own 
 
 - Withheld while the `Currency` container is not loaded.
 - A loaded container with no positive balance sends `items: []`, a genuine "all zero".
+- Testing also reads the currencies the game keeps outside that container (`CurrencyManager`): scrips, Bicolor Gemstones,
+  Ventures, society currencies and the other items of the game's Currency category.
+  - They are in the same `items` list, with `source: "native_currency_manager"`, one row per item id.
+  - `specialCurrencies` is `"read"` or `"not_read"`. With `"read"` the Site replaces every stored amount of these currencies.
+  - `"not_read"` sends none of them: an unsupported game version, the first 15 seconds after a login, one of the game's two
+    lists without an entry, nothing but zeros, or an amount that is impossible or above the game's own limit.
+  - A currency the game has no entry for is not in the list: not known, which is not 0.
+  - Currencies that only exist in one area (Bozjan Clusters, Island Sanctuary) are not sent.
 
 ### gil (ledger)
 
