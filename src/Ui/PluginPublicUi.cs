@@ -696,7 +696,7 @@ public sealed partial class Plugin {
             huntRoutePendingTrigger = RouteChange.Bill; // #1479: the routable targets changed, as a bill change does
             RequestConfigurationSave();
         });
-        SettingsHelp("Leaves out hunt targets that only appear in a FATE.");
+        SettingsHelp("Leaves out hunt targets known only from a FATE. All others stay in the route.");
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         SettingsGroup("Map");

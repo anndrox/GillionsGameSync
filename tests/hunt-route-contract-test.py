@@ -476,6 +476,7 @@ def check(files):
          'the left-out names are one per target and map, as the page counts them')
     need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        SettingsGroup("Hunt route");\n        var skipFate = configuration.SkipHuntFateTargets;' in ui,
          'the Skip FATE targets checkbox sits under its own Hunt route header')
+    need('SettingsHelp("Leaves out hunt targets known only from a FATE. All others stay in the route.");' in ui, 'the setting promises no more than the list holds')
     toggle = between(ui, 'if (ImGui.Checkbox("Skip FATE targets", ref skipFate)) QueueUiAction(() => {', 'SettingsHelp(')
     need('configuration.SkipHuntFateTargets = skipFate;' in toggle and 'huntRoutePendingTrigger = RouteChange.Bill;' in toggle
          and 'RequestConfigurationSave();' in toggle, 'the checkbox saves and re-plans as a bill change')
@@ -571,6 +572,7 @@ mutants = {
     'resource Testing-only again (Stable 1.0.31.23)': ('GillionsGameSync.csproj', '<EmbeddedResource Include="data/hunt-spawn', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt-spawn'),
     'network in the glue': ('PluginHuntRoute.cs', 'private void ResetHuntRouteFollower() {', 'private void ResetHuntRouteFollower() { _ = personalHttp;'),
     'second send': ('PluginHuntRouteReport.cs', 'private void LeaveHuntRouteFlow() {', 'private void LeaveHuntRouteFlow() { _ = personalHttp.SendAsync(null!);'),
+    'the setting promises every FATE target (#1479)': ('PluginPublicUi.cs', 'hunt targets known only from a FATE. All others stay in the route.', 'all FATE targets.'),
     'the FATE-only list does not ship (#1479)': ('GillionsGameSync.csproj', '    <EmbeddedResource Include="data/hunt-fate-only-v1.json" LogicalName="GillionsGameSync.HuntFateOnly.json" />\n', ''),
     'FATE skip on by default (#1479)': ('Plugin.cs', '    public bool SkipHuntFateTargets { get; set; }\n', '    public bool SkipHuntFateTargets { get; set; } = true;\n'),
     'route capture drops the FATE setting (#1479)': ('PluginHuntRoute.cs', 'local ? [.. huntRouteFollower.Skipped] : [], configuration.SkipHuntFateTargets);', 'local ? [.. huntRouteFollower.Skipped] : []);'),
