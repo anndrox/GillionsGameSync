@@ -249,6 +249,25 @@ internal static class NativeCompatibilityPackagedTests {
             var container=N("InventoryContainer");Check(container.StructLayoutAttribute!.Size==0x20,"InventoryContainer size");
             Offset(container,"Items",0x8);Offset(container,"Size",0x14);Offset(container,"IsLoaded",0x18);
         }
+        // Forgejo #1847: the currencies outside the Currency container use GC's gate and read only what is pinned here: CurrencyManager's
+        // three lists and the amount, limit and no-limit fields of their entries.
+        if (plugin.GetType("GillionsGameSync.SpecialCurrencyCompatibility") is { } specialGate && plugin.GetType("GillionsGameSync.GcMissionsCompatibility") is { } gcGateForSpecial)
+            Check((bool)specialGate.GetMethod("SupportsRuntime",flags)!.Invoke(null,[P(runtime!,"GameBuild")])!
+                == (bool)gcGateForSpecial.GetMethod("SupportsRuntime",flags)!.Invoke(null,[P(runtime!,"GameBuild")])!,"special currency gate is GC's gate");
+        if (installed is "7.58.1.9524" or "7.58.1.9564" or "7.58.1.9653") {
+            var special=N("CurrencyManager");Check(special.StructLayoutAttribute!.Size==0x30,"CurrencyManager size");
+            Check(special.GetMethod("Instance",BindingFlags.Static|BindingFlags.Public)!.GetParameters().Length==0,"CurrencyManager.Instance takes no arguments");
+            foreach(var (list,at,entry) in new[]{("SpecialItemBucket",0x0,"SpecialCurrencyItem"),("ItemBucket",0x10,"CurrencyItem"),("ContentItemBucket",0x20,"ContentCurrencyItem")}){
+                Offset(special,list,at);
+                var arguments=special.GetField(list)!.FieldType.GetGenericArguments();
+                Check(arguments[0]==typeof(uint)&&arguments[1]==special.GetNestedType(entry),"CurrencyManager."+list+" holds "+entry+" by item id");
+                Check(special.GetNestedType(entry)!.StructLayoutAttribute!.Size==0x20,entry+" size");
+            }
+            void Entry(string type,string field,int at,Type kind){Offset(special.GetNestedType(type)!,field,at);Check(special.GetNestedType(type)!.GetField(field)!.FieldType==kind,type+"."+field+" type");}
+            Entry("SpecialCurrencyItem","MaxCount",0x4,typeof(uint));Entry("SpecialCurrencyItem","Count",0x8,typeof(uint));
+            Entry("CurrencyItem","MaxCount",0x0,typeof(ushort));Entry("CurrencyItem","Count",0x2,typeof(ushort));Entry("CurrencyItem","IsUnlimited",0x4,typeof(bool));
+            Entry("ContentCurrencyItem","MaxCount",0x0,typeof(ushort));Entry("ContentCurrencyItem","Count",0x4,typeof(ushort));Entry("ContentCurrencyItem","IsUnlimited",0x8,typeof(bool));
+        }
         if (installed is "7.57.0.9480" or "7.58.1.9524" or "7.58.1.9564" or "7.58.1.9653") {
             Type Ui(string name)=>native.GetType("FFXIVClientStructs.FFXIV."+name,true)!;
             Offset(Ui("Component.GUI.AtkUnitBase"),"Flags198",0x198);

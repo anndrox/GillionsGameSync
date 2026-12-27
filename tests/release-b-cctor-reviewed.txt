@@ -151,6 +151,8 @@ GillionsGameSync.SharedFateCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.SheetRowCache`1	static fields: Object,ObservedSheetRows`1
 GillionsGameSync.SheetRowCache`1+<>c	static fields: <>c,Func`2
 GillionsGameSync.SiteRefusalPolicy	static fields: Regex,String
+GillionsGameSync.SpecialCurrencyLocal+<>c	static fields: <>c,Func`2 (lambda cache; reads nothing)
+GillionsGameSync.SpecialCurrencyPolicy+<>c	static fields: <>c,Func`2,Predicate`1 (lambda cache; reads nothing)
 GillionsGameSync.SubmarineLocalView	static fields: String[],AddonEvent[]
 GillionsGameSync.SubmarineLocalView+<>c	static fields: <>c,Func`2
 GillionsGameSync.SubmarineVoyageRetentionPolicy+<>c	static fields: <>c,Func`1,Func`2

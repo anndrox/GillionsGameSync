@@ -102,6 +102,11 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.ItemOrderTests/Gil
 if ($LASTEXITCODE -ne 0) { throw 'Item order fixtures failed.' }
 python (Join-Path $root 'tests/item-order-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Item order source boundaries failed.' }
+# Forgejo #1847: the currencies outside the Currency container (scrips, Bicolor Gemstones and more): the rules and the source boundaries.
+dotnet run --project (Join-Path $root 'tests/GillionsGameSync.SpecialCurrencyTests/GillionsGameSync.SpecialCurrencyTests.csproj') -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Special currency fixtures failed.' }
+python (Join-Path $root 'tests/special-currency-contract-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Special currency source boundaries failed.' }
 python (Join-Path $root 'tests/saddlebag-open-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Saddlebag-open contract failed.' }
 python (Join-Path $root 'tests/empty-container-wiring-test.py')

@@ -160,6 +160,20 @@ internal static class UnlockSendTests {
         Check(EventSendSchedule.LoginQuiet == TimeSpan.FromSeconds(15)
             && EventSendSchedule.Resources.SequenceEqual(["collectibles", "character", "reputation", "quest_journal", "currencies"]), "the quiet time and the sections with an event");
 
+        // Automatic sync off: no Observe and no Due, only InWorld on every frame. The quiet time still ends 15 s after the first one.
+        var off = new EventSendSchedule();
+        off.Observe(t0, "currencies", 1);
+        off.Restart();
+        Check(off.Quiet(t0.AddDays(1)), "a restart alone never ends the quiet time");
+        var world = t0.AddMinutes(5);
+        for (var ms = 0; ms <= 14900; ms += 100) off.InWorld(world.AddMilliseconds(ms));
+        Check(off.Quiet(world.AddSeconds(14.9)) && !off.Quiet(world.AddSeconds(15)), "automatic sync off: quiet for 15 s from the first frame in the world, not from the last");
+        for (var ms = 15000; ms <= 16000; ms += 100) off.InWorld(world.AddMilliseconds(ms));
+        Check(!off.Quiet(world.AddSeconds(16)) && !off.Quiet(world.AddHours(1)), "automatic sync off: Sync now 16 s after the login reads the scrips");
+        Check(off.Due(world.AddHours(1)) is null, "automatic sync off: the frames alone queue no send");
+        off.Restart(); off.InWorld(world.AddHours(2));
+        Check(off.Quiet(world.AddHours(2).AddSeconds(14)) && !off.Quiet(world.AddHours(2).AddSeconds(15)), "automatic sync off: a character change waits again");
+
         // 6. The unlock journal: which sheets raised the event, never a row id; the login fill as one line; 30 lines a minute.
         var unlocks = new UnlockJournal();
         Check(unlocks.Drain(t0, false, []).Count == 0, "no event, no line");

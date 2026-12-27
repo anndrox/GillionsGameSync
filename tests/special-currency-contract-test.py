@@ -1,0 +1,125 @@
+"""Forgejo #1847: the currencies outside the Currency container (scrips, Bicolor Gemstones, society currencies): source boundaries.
+
+  C1 Testing only: the rules compile into Testing and their test project, the reader and the chat check into Testing only; the
+     Stable build sends the same currencies as before.
+  C2 Read-only: no write, no hook and no call of a CurrencyManager function except Instance.
+  C3 Gated: nothing of CurrencyManager is touched unless the exact-runtime gate passes; every list's count comes before its entries.
+  C4 The upload: today's rows and the new ones in one list, with the additive state; the area list is never part of it.
+  C5 The chat check sends nothing and writes nothing to the log.
+  C6 Nothing is read while the login's quiet time runs; a sync in that time is followed by one more when it ends. The quiet
+     time ends with automatic sync off as well, so Sync now reads them.
+  C7 Outside the native fingerprint sets; the verifier runs the fixtures and this check.
+
+  python -I tests/special-currency-contract-test.py             check, then prove that each fault below is caught
+"""
+import re
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+NAMES = {'policy': 'src/Items/SpecialCurrency.cs', 'local': 'src/Items/SpecialCurrencyLocal.cs', 'check': 'src/Items/PluginSpecialCurrency.cs',
+         'collector': 'src/Sync/DirectGameSnapshotCollector.cs', 'plugin': 'src/Core/Plugin.cs', 'sends': 'src/Sync/EventSends.cs', 'sets': 'src/Native/native-fingerprints.txt',
+         'outside': 'tests/native-fingerprints-contract-test.py', 'verify': 'scripts/verify.ps1'}
+sources = {key: (root / name).read_text(encoding='utf-8') for key, name in NAMES.items()}
+
+UPLOAD = '''#if GILLIONS_TEST_BUILD
+            else {
+                // Forgejo #1847: with the currencies the game keeps outside the Currency container. specialCurrencies is
+                // additive: "read", or "not_read" when only the container's rows are in this upload. "read" lets the Site
+                // replace every stored amount of the others.
+                var special = SpecialCurrencyLocal.Read(dataManager, currencies, loginSettled);
+                yield return new GameSnapshot("currencies", new { character = identity, items = special.Rows, specialCurrencies = special.State });
+            }
+#else
+            else yield return new GameSnapshot("currencies", new { character = identity, items = currencies });
+#endif
+'''
+SETTLED = 'var loginSettled = !eventSends.Quiet(DateTime.UtcNow);'
+AGAIN = 'if (!loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) Interlocked.Increment(ref currencyEventRevision);'
+OFF = '        if (!configuration.AutomaticSync) eventSends.InWorld(now);\n#endif\n        if (!configuration.AutomaticSync) return;\n'
+COMMAND = 'else if (arguments.Trim().Equals("currencies", StringComparison.OrdinalIgnoreCase)) SpecialCurrencyCheck();'
+
+
+def code(text):
+    return '\n'.join(line.split('//', 1)[0] for line in text.split('\n'))
+
+
+def whole_file_under(text, expression):
+    lines = text.strip().split('\n')
+    return lines[0].strip() == '#if ' + expression and lines[-1].strip() == '#endif' and sum(1 for l in lines if re.match(r'\s*#\s*if\b', l)) == 1
+
+
+def in_testing_block(text, needle):
+    before = text[:text.index(needle)]
+    opened = [m.group(1).strip() for m in re.finditer(r'#\s*if\s+([^\n]*)', before)]
+    return len(opened) > len(re.findall(r'#\s*endif\b', before)) and opened[-1] == 'GILLIONS_TEST_BUILD'
+
+
+def problems(s):
+    found = []
+
+    def need(ok, what):
+        if not ok: found.append(what)
+    policy, local, check = code(s['policy']), code(s['local']), code(s['check'])
+    need(whole_file_under(s['policy'], 'GILLIONS_TEST_BUILD || GILLIONS_SPECIAL_CURRENCY_TESTS') and whole_file_under(s['local'], 'GILLIONS_TEST_BUILD')
+         and whole_file_under(s['check'], 'GILLIONS_TEST_BUILD'), 'C1 the files are Testing only')
+    need(s['plugin'].count(COMMAND) == 1 and in_testing_block(s['plugin'], COMMAND), 'C1 the command is Testing only')
+    need(s['collector'].count(UPLOAD) == 1 and s['collector'].count('GameSnapshot("currencies"') == 2, 'C1 C4 the upload block, with the Stable one unchanged')
+    write = re.compile(r'Marshal\.|Hook|Signature|Callback|ExecuteCommand|SetItemData|\.Remove\(|\.TryAdd|\.Clear\(|->\w+(\.\w+)*\s*[-+*/|&^]?=[^=]|(^|[;{(])\s*\*\s*\w+\s*=[^=]', re.MULTILINE)
+    for name, text in (('policy', policy), ('local', local), ('check', check)):
+        need(not write.search(text), 'C2 read-only: ' + name)
+    need(set(re.findall(r'CurrencyManager\.(\w+)', local)) == {'Instance'}
+         and set(re.findall(r'manager->(\w+)', local)) == {'SpecialItemBucket', 'ItemBucket', 'ContentItemBucket'}, 'C2 only the three lists are read')
+    order = [local.find(x) for x in ('SpecialCurrencyCompatibility.SupportsRuntime(game.Version)', 'if (!settled) return SpecialCurrencyPolicy.Unread(currencies, "login");', 'CurrencyManager.Instance()', 'manager == null',
+             'manager->SpecialItemBucket.LongCount is < 0 or > SpecialCurrencyPolicy.MaxEntries', 'manager->ItemBucket.LongCount is < 0 or > SpecialCurrencyPolicy.MaxEntries',
+             'manager->ContentItemBucket.LongCount is < 0 or > SpecialCurrencyPolicy.MaxEntries', 'in manager->SpecialItemBucket)', 'in manager->ItemBucket)', 'in manager->ContentItemBucket)')]
+    need(-1 not in order and order == sorted(order), 'C3 gate, null, counts, then entries')
+    need(local.count('.Count >= SpecialCurrencyPolicy.MaxEntries) return SpecialCurrencyPolicy.Unread(currencies, "count");') == 3, 'C3 no walk goes past the limit')
+    need(all(local.count(f'if (manager->{b}.LongCount > 0) foreach (ref readonly var pair in manager->{b}) {{') == 1 for b in ('SpecialItemBucket', 'ItemBucket', 'ContentItemBucket'))
+         and local.count('foreach (ref') == 3, 'C3 an empty list is not walked')
+    need('internal static bool SupportsRuntime(string? game) => GcMissionsCompatibility.SupportsRuntime(game);' in local, 'C3 the GC missions exact runtimes')
+    need('[[.. scrips], [.. others]], [.. area],' in local and policy.count('area.') == 2 and '[.. area.Where(entry => entry.Count > 0).Select(entry => entry.ItemId)]);' in policy
+         and not re.search(r'foreach \(var \w+ in area\)', policy), 'C4 the area list is only counted')
+    need('id => items.GetRowOrDefault(id)?.ItemUICategory.RowId == CurrencyCategory);' in local and 'CurrencyCategory = 100;' in local, 'C4 only items of the Currency category')
+    need(s['plugin'].count(SETTLED) == 1 and -1 < s['plugin'].find(SETTLED) < s['plugin'].find(AGAIN) < s['plugin'].find('DirectGameSnapshotCollector.Collect(') and 'state.InventoryContainerReadTimes, loginSettled).ToArray();' in s['plugin']
+         and s['collector'].count('bool loginSettled = false)') == 1, 'C6 the quiet time is asked before the read and passed on')
+    need(s['plugin'].count(AGAIN) == 1 and in_testing_block(s['plugin'], AGAIN), 'C6 one more send after the login')
+    need(s['plugin'].count(OFF) == 1 and in_testing_block(s['plugin'], OFF) and s['plugin'].count('eventSends.InWorld(') == 1
+         and s['sends'].count('internal void InWorld(DateTime now) => Arm(now);') == 1, 'C6 the quiet time ends with automatic sync off as well')
+    need('SpecialCurrencyLocal.Read(dataManager, currencies, !eventSends.Quiet(DateTime.UtcNow));' in check, 'C6 the chat check waits as well')
+    need(not re.search(r'JournalAdd|RecordDiagnostic|GameSnapshot|SyncAsync|log\.|http', check), 'C5 the chat check only prints')
+    need('SpecialCurrency' not in s['sets'] and "'SpecialCurrencyLocal.cs'" in s['outside'], 'C7 outside the fingerprint sets, and listed as such')
+    need('tests/GillionsGameSync.SpecialCurrencyTests/GillionsGameSync.SpecialCurrencyTests.csproj' in s['verify']
+         and 'tests/special-currency-contract-test.py' in s['verify'], 'C7 verify.ps1 runs both checks')
+    return found
+
+
+assert not problems(sources), problems(sources)
+
+FAULTS = [
+    ('reader in Stable', 'local', '#if GILLIONS_TEST_BUILD', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD', 'C1'),
+    ('command outside the Testing block', 'plugin', '        ' + COMMAND + '\n#endif\n', '#endif\n        ' + COMMAND + '\n', 'C1'),
+    ('state missing from the upload', 'collector', ', specialCurrencies = special.State', '', 'C4'),
+    ('Stable upload changed', 'collector', '#else\n            else yield return new GameSnapshot("currencies", new { character = identity, items = currencies });',
+     '#else\n            else yield return new GameSnapshot("currencies", new { character = identity, items = currencies, specialCurrencies = "not_read" });', 'C1'),
+    ('a game function is called', 'local', 'pair.Item2.Count, pair.Item2.MaxCount, false', 'manager->GetItemCount(pair.Item1), pair.Item2.MaxCount, false', 'C2'),
+    ('no runtime gate', 'local', ' || !SpecialCurrencyCompatibility.SupportsRuntime(game.Version)', '', 'C3'),
+    ('other runtimes', 'local', '=> GcMissionsCompatibility.SupportsRuntime(game);', '=> game is not null;', 'C3'),
+    ('the login is ignored', 'plugin', 'state.InventoryContainerReadTimes, loginSettled).ToArray();', 'state.InventoryContainerReadTimes, true).ToArray();', 'C6'),
+    ('settled by default', 'collector', 'bool loginSettled = false)', 'bool loginSettled = true)', 'C6'),
+    ('read during the login', 'local', '        if (!settled) return SpecialCurrencyPolicy.Unread(currencies, "login");\n', '', 'C3'),
+    ('no send after the login', 'plugin', '        ' + AGAIN + '\n', '', 'C6'),
+    ('automatic sync off never settles', 'plugin', '        if (!configuration.AutomaticSync) eventSends.InWorld(now);\n', '', 'C6'),
+    ('the wait starts after the return', 'plugin', OFF, '#endif\n        if (!configuration.AutomaticSync) return;\n        eventSends.InWorld(now);\n', 'C6'),
+    ('InWorld starts nothing', 'sends', 'InWorld(DateTime now) => Arm(now);', 'InWorld(DateTime now) { }', 'C6'),
+    ('an empty list is walked', 'local', 'if (manager->ItemBucket.LongCount > 0) foreach', 'foreach', 'C3'),
+    ('a count unchecked', 'local', '                || manager->ItemBucket.LongCount is < 0 or > SpecialCurrencyPolicy.MaxEntries\n', '', 'C3'),
+    ('an endless walk', 'local', '                if (others.Count >= SpecialCurrencyPolicy.MaxEntries) return SpecialCurrencyPolicy.Unread(currencies, "count");\n', '', 'C3'),
+    ('area currencies sent', 'local', '[[.. scrips], [.. others]], [.. area],', '[[.. scrips], [.. others], [.. area]], [.. area],', 'C4'),
+    ('any category', 'local', 'items.GetRowOrDefault(id)?.ItemUICategory.RowId == CurrencyCategory', 'items.GetRowOrDefault(id) is not null', 'C4'),
+    ('the chat check logs', 'check', 'var zero = read.ZeroIds.ToHashSet();', 'var zero = read.ZeroIds.ToHashSet(); RecordDiagnostic("x");', 'C5'),
+]
+for name, key, old, new, expected in FAULTS:
+    assert sources[key].count(old) >= 1, 'fault no longer applies: ' + name
+    hits = problems({**sources, key: sources[key].replace(old, new, 1)})
+    assert any(hit.startswith(expected) or expected in hit.split() for hit in hits), 'fault not caught for its own reason: ' + name + ' ' + str(hits)
+print(f'Special currency source PASS: Testing only, read-only, exact-runtime gate, counts before entries, one list with its state, area list never sent; {len(FAULTS)} faults caught.')

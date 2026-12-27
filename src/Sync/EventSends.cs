@@ -39,7 +39,7 @@ internal sealed class EventSendSchedule {
         foreach (var resource in Resources) schedules[resource] = new();
     }
 
-    // Quiet from a restart until LoginQuiet after the first Observe or Due. A wall clock moved backwards ends it.
+    // Quiet from a restart until LoginQuiet after the first Observe, Due or InWorld. A wall clock moved backwards ends it.
     internal bool Quiet(DateTime now) => quietPending || (now < quietUntil && quietUntil - now <= LoginQuiet);
 
     // A login, a character change, a new pairing or a recovery: drop what is pending; quiet until the character is in the world.
@@ -57,6 +57,9 @@ internal sealed class EventSendSchedule {
         quietPending = false;
         quietUntil = now + LoginQuiet;
     }
+
+    // Every frame with automatic sync off: nothing is observed or due then, but Sync now still asks whether the login is over.
+    internal void InWorld(DateTime now) => Arm(now);
 
     // Every frame, for each section: its event counter. The first value seen is the baseline; a change queues a send, or is
     // noted while quiet. A section not in Resources is ignored.

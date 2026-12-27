@@ -463,6 +463,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
         // Testing 0.0.129.5 (Forgejo #1321 item 2, the owner check): where the game shows each stack of an item.
         else if (arguments.TrimStart().StartsWith("where ", StringComparison.OrdinalIgnoreCase)) ItemOrderWhere(arguments.TrimStart()[6..].Trim());
+        // Forgejo #1847, the check in the game: the currencies outside the Currency container.
+        else if (arguments.Trim().Equals("currencies", StringComparison.OrdinalIgnoreCase)) SpecialCurrencyCheck();
 #endif
         else publicUi.ShowMain();
         settingsVisible = publicUi.Visible;
@@ -973,6 +975,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at, SyncRequestMode.Hydration));
             return;
         }
+#if GILLIONS_TEST_BUILD
+        // Forgejo #1847: the login's quiet time ends with automatic sync off as well; until then Sync now leaves the scrips out.
+        if (!configuration.AutomaticSync) eventSends.InWorld(now);
+#endif
         if (!configuration.AutomaticSync) return;
         if (!presenceInFlight && now >= nextRetainerPresenceUtc)
             Observe("presence", now, static (plugin, at) => plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at));
@@ -2341,9 +2347,15 @@ public sealed partial class Plugin : IDalamudPlugin {
         }
         var stamp = CarriedStamp(state.InventoryContainers);
         var readStamp = ReadTimeStamp(state.InventoryContainerReadTimes);
+        var loginSettled = !eventSends.Quiet(DateTime.UtcNow);
+#if GILLIONS_TEST_BUILD
+        // Forgejo #1847: a read during the login goes without scrips and the like. Counted as a currency change, it becomes one more
+        // send when the quiet time ends, instead of waiting for the rotation.
+        if (!loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) Interlocked.Increment(ref currencyEventRevision);
+#endif
         var withheldBefore = withheld.Count;
         var snapshots = DirectGameSnapshotCollector.Collect(pluginInterface, clientState, objects, dataManager, unlockState,
-            state.RetainerGilBalances, state.RetainerState, scopes, state.InventoryContainers, withheld, budget, state.InventoryContainerReadTimes).ToArray();
+            state.RetainerGilBalances, state.RetainerState, scopes, state.InventoryContainers, withheld, budget, state.InventoryContainerReadTimes, loginSettled).ToArray();
 #if GILLIONS_TEST_BUILD
         GuardPortraitLists(state, snapshots, withheld, withheldBefore);
 #endif
