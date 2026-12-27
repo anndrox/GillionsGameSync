@@ -85,6 +85,17 @@ for cls, props in {'HuntSyncOutbox': ['SchemaVersion', 'Characters'],
     assert found == props, (cls, found)
 print('P5 PASS: unlink, Hunts off, consent revoked and grant change clear the outbox; it holds only acked counts and the grant.')
 
+# A burst of actions becomes a ledger row each only when every balance in it is noted: an inventory event asks for it, and the
+# next frame reads it inside the Gil ledger's own guard, never the event itself.
+raw = body(plugin, 'private void OnInventoryChangedRaw(', '\n    }\n')
+assert 'gilLedgerDirty = gilStepDue = true;' in raw and 'ReadGil' not in raw
+note = '''        if (gilStepDue) {
+            gilStepDue = false;
+            Observe("Gil ledger", now, static (plugin, at) => plugin.gilBurst.Note(plugin.lastObservedGil, NativeInventoryCollector.ReadGil(), at));
+        }
+        if (now >= nextGilLedgerPollUtc || (gilLedgerDirty'''
+assert plugin.count(note) == 1
+
 # P3: a transport blip keeps the lease; acceptance clears only with an expired lease.
 presence = body(plugin, 'private async Task SendRetainerPresenceAsync(', 'private void ClearRetainerServerAcceptance()')
 catch = presence.split('} catch (Exception error) {', 1)[1]

@@ -197,6 +197,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private bool gilLedgerDirty;
     // The balances seen since the last ledger row, so that two actions in one burst keep a cause each.
     private readonly GilBurst gilBurst = new();
+    private bool gilStepDue; // an inventory event came in: the next frame notes the balance
     private readonly List<GilLedgerLogEvidence> recentGilLedgerLogs = [];
     private readonly List<GilLedgerChatEvidence> recentGilLedgerChat = [];
     private readonly Dictionary<string, DateTime> emittedRetainerChatEvidence = new(StringComparer.Ordinal);
@@ -993,6 +994,10 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (!presenceInFlight && now >= nextRetainerPresenceUtc)
             Observe("presence", now, static (plugin, at) => plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at));
         Observe("Retainer ventures", now, static (plugin, at) => plugin.ObserveRetainerVentures(at));
+        if (gilStepDue) {
+            gilStepDue = false;
+            Observe("Gil ledger", now, static (plugin, at) => plugin.gilBurst.Note(plugin.lastObservedGil, NativeInventoryCollector.ReadGil(), at));
+        }
         if (now >= nextGilLedgerPollUtc || (gilLedgerDirty && now >= nextGilLedgerFlushUtc)) {
             nextGilLedgerPollUtc = now.AddMilliseconds(GilLedgerPollIntervalMilliseconds);
             Observe("Gil ledger", now, static (plugin, _) => plugin.CaptureOwnedGilLedgerChange());
@@ -1155,8 +1160,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         // The event itself is a copied native state notification. We take the
         // balance once the game has finished its short update burst so a single
         // action becomes one ledger row rather than slot-level noise.
-        gilLedgerDirty = true;
-        gilBurst.Note(lastObservedGil, NativeInventoryCollector.ReadGil(), DateTime.UtcNow);
+        gilLedgerDirty = gilStepDue = true;
         nextGilLedgerFlushUtc = DateTime.UtcNow.AddMilliseconds(750);
         if (configuration.AutomaticSync && !string.IsNullOrWhiteSpace(configuration.DeviceToken))
             inventoryUploads.Changed(DateTime.UtcNow, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));
