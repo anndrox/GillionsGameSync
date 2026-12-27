@@ -68,6 +68,9 @@ await Case("M6 a FATE that is up, then a click on its row", async () => {
     await Expect(plugin, fate);
 });
 
+// Two answers: a page that is not from Gillions, and a refusal of Gillions.
+const string Page = "<html>Bad request</html>", Refusal = """{"ok":false,"code":"HUNT_ROUTE_FIELDS","error":"synthetic"}""";
+
 // Location sharing off: nothing in the report follows from where the player stands.
 await Case("S1 location sharing off: the areas the website would pick, and no estimate", async () => {
     var seen = new List<string>();
@@ -116,8 +119,8 @@ await Case("S3 a waiting report made with location sharing on, sent after it was
     plugin.TravelEnabled = false;
     plugin.contact.Lost = false;
     await plugin.SendReports();
-    var root = Json(plugin.Site.Bodies.Single());
-    Fixture.Check(Same(Target(root), Fixture.Most) && !root.TryGetProperty("estimate", out _) && Reason(plugin.Site.Bodies[0]) == "bill", "made again without the location");
+    Fixture.Check(Unlocated(plugin.Site.Bodies[0]) && Reason(plugin.Site.Bodies[0]) == "bill", "made again without the location");
+    Fixture.Check(plugin.Site.Bodies.Count == 1, "only once");
 });
 await Case("S4 contact lost until the permission ran out, then back: the area the game flags again", async () => {
     var plugin = Fixture.Plugin(player, null);
@@ -131,8 +134,174 @@ await Case("S4 contact lost until the permission ran out, then back: the area th
     var root = Json(plugin.Site.Bodies.Single());
     Fixture.Check(!Same(Target(root), Fixture.Most) && root.TryGetProperty("estimate", out _) && root.GetProperty("reason").GetString() == "contact", "made again with the location");
 });
+// A pin ends when the player leaves the target's zone after reaching it. With sharing off the report doesn't say so.
+await Case("P1 location sharing off: a pin that ends by leaving the zone stays in the report", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.TravelEnabled = false;
+    plugin.Pin(Fixture.Plan());
+    await plugin.SendReports();
+    Fixture.Check(plugin.GamePinned && Pinned(plugin.Site.Bodies.Single()), "pinned at first");
+    plugin.InAndOut(Fixture.Plan());
+    await plugin.SendReports();
+    Fixture.Check(!plugin.GamePinned, "the pin has ended in the game");
+    Fixture.Check(plugin.Site.Bodies.Count == 1, "no report about it");
+    plugin.Report(HuntRouteReason.Bill);
+    await plugin.SendReports();
+    Fixture.Check(Pinned(plugin.Site.Bodies[1]), "a later report still says pinned");
+});
+await Case("P2 location sharing on: the end is reported, and switching it off doesn't bring the pin back", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Pin(Fixture.Plan());
+    await plugin.SendReports();
+    plugin.InAndOut(Fixture.Plan());
+    await plugin.SendReports();
+    Fixture.Check(Pinned(plugin.Site.Bodies[0]) && !Pinned(plugin.Site.Bodies[^1]), "the end is reported");
+    plugin.TravelEnabled = false;
+    await plugin.SendReports();
+    Fixture.Check(!Json(plugin.Site.Bodies[^1]).TryGetProperty("estimate", out _) && !Pinned(plugin.Site.Bodies[^1]), "still not pinned");
+});
+await Case("P3 location sharing off: a pin cleared on /hunts after its zone was left is reported", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.TravelEnabled = false;
+    plugin.OnHunts(new(1, Fixture.Key, [], [], 10, 0));
+    plugin.Replanned(Fixture.Plan(), RouteChange.Pin);
+    plugin.InAndOut(Fixture.Plan());
+    await plugin.SendReports();
+    Fixture.Check(Pinned(plugin.Site.Bodies.Single()), "pinned until then");
+    Fixture.Check(plugin.OnHunts(new(2, Fixture.Key, [], [], 10, 0)) == RouteChange.None, "a change of something else is no choice of a pin");
+    Fixture.Check(plugin.OnHunts(new(3, null, [], [], 11, 0)) == RouteChange.Skip, "the choice asks for a plan");
+    plugin.Replanned(Fixture.Plan(), RouteChange.Skip);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 2 && !Pinned(plugin.Site.Bodies[1]), "cleared by the player: reported");
+});
+await Case("P4 location sharing off: another target ends it", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.TravelEnabled = false;
+    plugin.Pin(Fixture.Plan());
+    plugin.InAndOut(Fixture.Plan());
+    plugin.Replanned(Fixture.Plan(swapped: true), RouteChange.Bill);
+    plugin.Replanned(Fixture.Plan(), RouteChange.Bill);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Target == Fixture.Key && !Pinned(plugin.Site.Bodies.Single()), "the same target later is not pinned");
+});
+await Case("P5 location sharing off: another character ends it", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.TravelEnabled = false;
+    plugin.Character(1);
+    plugin.Pin(Fixture.Plan());
+    plugin.InAndOut(Fixture.Plan());
+    plugin.Character(2);
+    plugin.Replanned(Fixture.Plan(), RouteChange.Start);
+    await plugin.SendReports();
+    Fixture.Check(!Pinned(plugin.Site.Bodies.Single()), "the next character has no pin");
+});
+await Case("P6 the zone left while contact is lost, then location sharing off: the end is not reported", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.ContactIs(lost: false);
+    plugin.Pin(Fixture.Plan());
+    await plugin.SendReports();
+    plugin.ContactIs(lost: true);
+    plugin.InAndOut(Fixture.Plan());
+    await plugin.SendReports();
+    plugin.TravelEnabled = false;
+    plugin.ContactIs(lost: false);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 2 && Pinned(plugin.Site.Bodies[1]) && Unlocated(plugin.Site.Bodies[1]), "the next report still says pinned");
+});
+// Location sharing switched off: the website gets the same plan without the area and the estimate, as the next report.
+await Case("W1 switched off after a report: one more, without the location", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Planned(Fixture.Plan());
+    plugin.Follow();
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 1 && !Unlocated(plugin.Site.Bodies[0]), "with the location before");
+    plugin.TravelEnabled = false;
+    await plugin.SendReports();
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 2, "one report at the switch");
+    Fixture.Check(Unlocated(plugin.Site.Bodies[1]) && Reason(plugin.Site.Bodies[1]) == "bill", "it holds no location");
+});
+await Case("W2 switched off during a waiting time: nothing before it ends, then the report without the location", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    int calls = 0;
+    plugin.Site.Answer = () => ++calls == 1 ? (503, """{"ok":false,"code":"SITE_BUSY"}""", 600) : null;
+    plugin.Planned(Fixture.Plan());
+    plugin.Follow();
+    await plugin.SendReports();
+    plugin.TravelEnabled = false;
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 1 && plugin.WaitSeconds > 0, "the wait is kept");
+    plugin.WaitOver();
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 2 && Unlocated(plugin.Site.Bodies[1]), "the next one holds no location");
+});
+await Case("W3 switched off while a report is under way: whatever comes of it, the next one holds no location", async () => {
+    foreach (var answer in new (int, string, int)?[] { null, (500, Page, 0), (409, """{"ok":false,"code":"HUNT_ROUTE_STALE"}""", 0), (400, Refusal, 0) }) {
+        var plugin = Fixture.Plugin(player, null);
+        int calls = 0;
+        plugin.Site.Under = () => { plugin.Site.Under = null; plugin.TravelEnabled = false; };
+        plugin.Site.Answer = () => ++calls == 1 ? answer : null;
+        plugin.Planned(Fixture.Plan());
+        plugin.Follow();
+        await plugin.SendReports();
+        plugin.WaitOver();
+        await plugin.SendReports();
+        Fixture.Check(plugin.Site.Bodies.Count == 2 && Unlocated(plugin.Site.Bodies[1]), "one more, without the location");
+    }
+});
+await Case("W4 switched off while contact is lost: the contact report holds no location, and nothing follows it", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.ContactIs(lost: false);
+    plugin.Planned(Fixture.Plan());
+    plugin.Follow();
+    await plugin.SendReports();
+    plugin.ContactIs(lost: true);
+    plugin.TravelEnabled = false;
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 1, "nothing while contact is lost");
+    plugin.ContactIs(lost: false);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 2 && Unlocated(plugin.Site.Bodies[1]) && Reason(plugin.Site.Bodies[1]) == "contact", "one contact report without the location");
+});
+await Case("W5 switched off with the session changed under way: the resend holds no location", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Character(1);
+    plugin.Site.Under = () => { plugin.Site.Under = null; plugin.Session++; plugin.TravelEnabled = false; };
+    plugin.Planned(Fixture.Plan());
+    plugin.Follow();
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 2 && Unlocated(plugin.Site.Bodies[1]), "one more, without the location");
+});
+await Case("W6 switched off with a plan too long to send: the next one goes out, also when it is the plan sent before", async () => {
+    var plugin = Fixture.Plugin(World((float)Fixture.Most.X, (float)Fixture.Most.Y), null);
+    plugin.Planned(Fixture.Plan());
+    plugin.Follow();
+    await plugin.SendReports();
+    plugin.Replanned(Fixture.TooLong(), RouteChange.Bill);
+    plugin.TravelEnabled = false;
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 1, "a plan too long is not sent");
+    plugin.Replanned(Fixture.Plan(), RouteChange.Bill);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 2 && Unlocated(plugin.Site.Bodies[1]), "the next one without the location");
+});
+await Case("N1 a target without known points: no point with location sharing off, whatever aetheryte is near", async () => {
+    var seen = new List<string>();
+    foreach (var (at, sharing) in new[] { (new RoutePoint(12, 14), false), (new RoutePoint(33, 8), false), (new RoutePoint(33, 8), true) }) {
+        var plugin = Fixture.Plugin(player, null);
+        plugin.TravelEnabled = sharing;
+        plugin.Planned(Fixture.PlanWithoutPoints(at));
+        plugin.Follow();
+        await plugin.SendReports();
+        var root = Json(plugin.Site.Bodies[^1]);
+        var points = root.GetProperty("points").EnumerateArray().ToArray();
+        if (sharing) { Fixture.Check(points.All(point => point.ValueKind == JsonValueKind.Array && point[3].GetString() == "aetheryte") && Same(Target(root), at), "with sharing on the aetheryte"); continue; }
+        Fixture.Check(points.Length == 2 && points.All(point => point.ValueKind == JsonValueKind.Null) && Same(Target(root), new(0, 0)), "no point for either target");
+        seen.Add(root.GetProperty("target").GetRawText() + root.GetProperty("points").GetRawText());
+    }
+    Fixture.Check(seen.Distinct().Count() == 1, "the same report from every place");
+});
 // Answers.
-const string Page = "<html>Bad request</html>", Refusal = """{"ok":false,"code":"HUNT_ROUTE_FIELDS","error":"synthetic"}""";
 await Case("A1 a 400 that is not from Gillions: the points stay on, and the same report goes out again", async () => {
     var plugin = Fixture.Plugin(player, null);
     int calls = 0;
@@ -288,6 +457,8 @@ return failed == 0 ? 0 : 1;
 static JsonElement Json(byte[] body) => JsonDocument.Parse(body).RootElement;
 static string? Reason(byte[] body) => Json(body).GetProperty("reason").GetString();
 static RoutePoint Point(JsonElement root, int at) => new(root.GetProperty("points")[at][1].GetDouble(), root.GetProperty("points")[at][2].GetDouble());
+static bool Pinned(byte[] body) => Json(body).GetProperty("target").GetProperty("pinned").GetBoolean();
+static bool Unlocated(byte[] body) => !Json(body).TryGetProperty("estimate", out _) && Same(Target(Json(body)), Fixture.Most);
 static bool HasPoints(byte[] body) => Json(body).TryGetProperty("points", out _);
 static RoutePoint Target(JsonElement root) => new(root.GetProperty("target").GetProperty("mapX").GetDouble(), root.GetProperty("target").GetProperty("mapY").GetDouble());
 static bool Same(RoutePoint a, RoutePoint b) => Math.Abs(a.X - b.X) < 0.051 && Math.Abs(a.Y - b.Y) < 0.051;
@@ -351,9 +522,20 @@ internal static class Fixture {
         TargetId = TargetId, TargetName = "Target", TerritoryId = Territory, MapId = MapId, MapX = 10.2f, MapY = 10.1f, CandidateCount = 1,
         ExpiresAtUtc = DateTime.UtcNow.AddMinutes(2), Classification = "UNKNOWN", ContractVersion = 2, CandidateKind = "DISCRETE_SPAWN_LOCATIONS",
     };
-    internal static HuntRoutePlan Plan() {
+    internal static HuntRoutePlan Plan(bool swapped = false) {
         RouteLeg Leg(string key, uint target, RoutePoint[] points) =>
             new(new(key, target, "Target", "Zone", Territory, MapId, points, false), 0, null, RouteFare.Here, 0, 10);
-        return new([Leg(Key, TargetId, Spawns), Leg("1:1:1:78", 78, Later)], [new("Region", 0, 2)], [], 0, 0, 20, true, 2);
+        RouteLeg first = Leg(Key, TargetId, Spawns), second = Leg("1:1:1:78", 78, Later);
+        return new(swapped ? [second, first] : [first, second], [new("Region", 0, 2)], [], 0, 0, 20, true, 2);
+    }
+    // Two targets a new patch added: no known points, so the flag goes to the zone's aetheryte the planner uses.
+    internal static HuntRoutePlan PlanWithoutPoints(RoutePoint aetheryte) {
+        var plan = Plan();
+        return plan with { Legs = [.. plan.Legs.Select(leg => leg with { Stop = leg.Stop with { Points = [] }, Entry = null, Fallback = new(1, Territory, MapId, aetheryte, "Aetheryte") })] };
+    }
+    // More targets than a report may hold.
+    internal static HuntRoutePlan TooLong() {
+        var plan = Plan();
+        return plan with { Legs = [plan.Legs[0], .. Enumerable.Range(0, 111).Select(i => plan.Legs[1] with { Stop = plan.Legs[1].Stop with { Key = $"2:{i}:0:{i + 100}" } })] };
     }
 }

@@ -197,6 +197,21 @@ namespace GillionsGameSync {
         internal void AwarenessTick(HuntMapRequest command) => SeeBRank(command, true, DateTime.UtcNow);
         internal void ChatPosition(MapLinkPayload link) => huntSonar = (DateTime.UtcNow.AddSeconds(60), 0, link);
         internal void Planned(HuntRoutePlan plan) => ApplyHuntRoute(new(plan, null, []), RouteChange.Start, local: true);
+        // A later plan as the planner makes it: fresh, and kept when the followed target can still be routed.
+        internal void Replanned(HuntRoutePlan plan, RouteChange trigger) =>
+            ApplyHuntRoute(new(plan, plan.Legs.FirstOrDefault()?.Stop.Key == (huntRouteFollower.Pinned ?? huntRouteFollower.Current) ? plan : null, []), trigger, local: true);
+        internal void Pin(HuntRoutePlan plan) { huntRouteFollower.Pin(plan.Legs[0].Stop.Key); Replanned(plan, RouteChange.Pin); }
+        internal bool GamePinned => huntRouteFollower.Pinned is not null;
+        // The player's choice on /hunts, as presence brings it.
+        internal RouteChange OnHunts(HuntRoutePreferences choice) => huntRouteFollower.ApplySite(choice);
+        // Into the followed target's zone and out again; the next plan follows as in the game.
+        internal void InAndOut(HuntRoutePlan plan) {
+            clientState.MapId = Fixture.MapId;
+            FollowHuntRoute();
+            clientState.MapId = Fixture.OtherMap;
+            FollowHuntRoute();
+            Replanned(plan, RouteChange.Zone);
+        }
         internal void Report(HuntRouteReason reason) => QueueHuntRouteReport(reason, force: true);
         internal void Follow() => FollowHuntRoute();
         internal void Click() => FollowHuntRouteClick(huntRoutePlan.Legs[0]);

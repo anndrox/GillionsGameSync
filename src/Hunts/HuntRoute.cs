@@ -663,6 +663,12 @@ internal sealed class HuntRouteFollower {
     internal const double MinimumGainShare = 0.2, MinimumGain = 300;
     private readonly HashSet<string> skipped = new(StringComparer.Ordinal);
     private bool arrived;
+    // The pinned target whose zone the player has left: the pin has ended (Observe), and that alone says that the player was there.
+    // With location sharing off the route report keeps saying pinned, until the target changes, the player chooses on /hunts, or
+    // the website knows it from a report with the location.
+    private string? leftPin;
+    internal bool ReportedPinned(string key, bool located) => Pinned == key || !located && leftPin == key;
+    internal void LeftPinReported() => leftPin = null;
     internal string? Current { get; private set; }
     internal string? Pinned { get; private set; }
     internal IReadOnlySet<string> Skipped => skipped;
@@ -714,6 +720,8 @@ internal sealed class HuntRouteFollower {
         var nextDeferred = preferences.Deferred.ToHashSet(StringComparer.Ordinal);
         var pinBefore = Pinned;
         var skippedBefore = skipped.ToHashSet(StringComparer.Ordinal);
+        bool leftPinCleared = leftPin is not null && (pinStamped || preferences.Pin != sitePin); // the player's own choice is reported
+        if (leftPinCleared) leftPin = null;
         if (pinStamped) Pinned = preferences.Pin;                       // the /hunts pin chosen again: it wins, null clears
         else if (preferences.Pin != sitePin) {
             if (preferences.Pin is not null) Pinned = preferences.Pin; // a new /hunts pin
@@ -736,7 +744,7 @@ internal sealed class HuntRouteFollower {
         siteSkipStamp = preferences.SkipStamp;
         siteSkipped = nextSkipped;
         siteDeferred = nextDeferred;
-        if (Pinned == pinBefore && skipped.SetEquals(skippedBefore)) return RouteChange.None;
+        if (Pinned == pinBefore && !leftPinCleared && skipped.SetEquals(skippedBefore)) return RouteChange.None;
         Version++;
         return Pinned != pinBefore && Pinned is not null ? RouteChange.Pin : deferEntered || deferLeft ? RouteChange.Defer : RouteChange.Skip;
     }
@@ -753,7 +761,7 @@ internal sealed class HuntRouteFollower {
         sitePin = null;
         siteSkipped = new(StringComparer.Ordinal);
         siteDeferred = new(StringComparer.Ordinal);
-        Current = Pinned = null;
+        Current = Pinned = leftPin = null;
         arrived = false;
         Version++;
     }
@@ -765,7 +773,7 @@ internal sealed class HuntRouteFollower {
         if (playerMap == currentMap) { arrived = true; return false; }
         if (!arrived) return false;
         arrived = false;
-        if (Pinned == Current) Pinned = null;
+        if (Pinned == Current) (Pinned, leftPin) = (null, Current);
         Current = null;
         Version++;
         return true;
@@ -779,6 +787,7 @@ internal sealed class HuntRouteFollower {
         if (Pinned is not null && keptKey != Pinned) Pinned = null; // the pin is finished or gone
         var chosen = kept is not null && (Pinned is not null || !(ClearlyBetter(fresh, kept) || CheaperFromHere(fresh, kept))) ? kept : fresh;
         Current = chosen.Legs.FirstOrDefault()?.Stop.Key;
+        if (leftPin != Current) leftPin = null;
         if (Current == before) { change = RouteChange.None; return chosen; }
         arrived = false;
         change = Current is null ? RouteChange.Cleared
@@ -875,8 +884,8 @@ internal static class HuntRoutePresence {
 // change, and "contact", sent first when contact returns. Pure: the plugin passes the plan, follower state and clock.
 internal enum HuntRouteReason : byte { Start, Finished, Zone, Bill, Pin, Skip, Defer, Quote, Cleared, Contact }
 
-// Order: the keys the report lists, in its order. Points: whether it carries "points".
-internal sealed record HuntRouteReportBody(long PlanRevision, HuntRouteReason Reason, byte[] Json, string Signature, string[] Order, bool Points, bool Located = true);
+// Order: the keys the report lists, in its order. Points: whether it carries "points". Pinned: what it says of the target.
+internal sealed record HuntRouteReportBody(long PlanRevision, HuntRouteReason Reason, byte[] Json, string Signature, string[] Order, bool Points, bool Located = true, bool Pinned = false);
 internal sealed record HuntRoutePointReplaced(int Index, string Why);
 
 internal static class HuntRouteReport {
@@ -951,7 +960,7 @@ internal static class HuntRouteReport {
         string signature = $"{first?.Key}|{(first is null ? "" : $"{first.TerritoryId}|{first.MapId}|{Coordinate(flag, true)}|{Coordinate(flag, false)}")}|{pinned}|"
             + string.Join(',', order) + "|" + string.Join(',', skips) + "|"
             + (carried ? string.Join(',', places.Select(place => place is { } at ? $"{at.Map}:{Coordinate(at.Point.Point, true)}:{Coordinate(at.Point.Point, false)}:{Word(at.Point.Why)}" : "")) : "none");
-        return new(planRevision, reason, bytes, signature, [.. order], carried, located);
+        return new(planRevision, reason, bytes, signature, [.. order], carried, located, pinned);
 
         byte[] Write(bool withPlaces) {
             using var stream = new System.IO.MemoryStream();

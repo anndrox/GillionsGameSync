@@ -26,6 +26,7 @@ public sealed partial class Plugin {
     private bool huntRoutePlanned;
     private bool huntRouteReportShapeLogged;
     private bool huntRouteReportWithheld;
+    private bool huntRouteLocatedSent;                 // the last report sent was made with location sharing on
     private bool huntRoutePointsRefused;               // #1382: the Site refused a report with points; without them until contact returns
     private string huntRoutePointsReplaced = "";       // the replaced points last logged, so the same ones are not logged again
     internal const int HuntRouteLocationSeconds = 60; // C1: the location cadence while reports flow (otherwise 15 s)
@@ -85,7 +86,7 @@ public sealed partial class Plugin {
         var first = plan.Legs.FirstOrDefault();
         long revision = HuntRouteReport.NextRevision(huntRouteRevision, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         var body = HuntRouteReport.Build(revision, reason, HuntRouteGameVersion(), plan,
-            first is not null && huntRouteFollower.Pinned == first.Stop.Key, huntRouteFollower.Skipped,
+            first is not null && huntRouteFollower.ReportedPinned(first.Stop.Key, TravelEnabled), huntRouteFollower.Skipped,
             [.. plan.Legs.Select((leg, index) => HuntRouteSentPoint(leg, index == 0))], !huntRoutePointsRefused, TravelEnabled);
         if (body is null) {
             if (reason == HuntRouteReason.Contact) huntRouteHandBack.NoPlan();
@@ -103,8 +104,10 @@ public sealed partial class Plugin {
 
     // The point a report names. For the current target, with location sharing on, the one the game flags, which may be the area
     // nearest the player. For every other target, and for all of them with it off, the area the website itself would pick: that
-    // one has nothing to do with where the player stands.
-    private RouteShownPoint? HuntRouteSentPoint(RouteLeg leg, bool current) => !current || !TravelEnabled ? HuntRouteReportPoint(leg, located: false)
+    // one has nothing to do with where the player stands. A target without known points is flagged at an aetheryte, and which one
+    // can follow from the fare where the player stands: with location sharing off it has no point.
+    private RouteShownPoint? HuntRouteSentPoint(RouteLeg leg, bool current) => !TravelEnabled && leg.Stop.Points.Length == 0 ? null
+        : !current || !TravelEnabled ? HuntRouteReportPoint(leg, located: false)
         : huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg);
 
     // A logout or another character: neither the plan nor a report of it, waiting or under way, belongs to the next one.
@@ -112,6 +115,7 @@ public sealed partial class Plugin {
         huntRoutePlanned = false;
         huntRouteReportSlot = null;
         huntRouteReportSignature = "";
+        huntRouteLocatedSent = false; // the next character's first plan goes out in any case
         huntRouteHandBack.NoPlan(); // a hand-back has no plan to wait for until the next one is made
     }
 
@@ -139,6 +143,14 @@ public sealed partial class Plugin {
             huntRouteReportWithheld = false;
             QueueHuntRouteReport(HuntRouteReason.Start, force: true); // shared again: the Site gets the plan held now
         }
+        if (sharing == true && !TravelEnabled && huntRouteLocatedSent) {
+            // Location sharing went off: the website still holds an area or an estimate that follows from where the player stood. The
+            // same plan goes out without them, as the next report; a waiting one is made again below. If this plan can't be sent,
+            // the next one that can goes out even when it is the plan sent before.
+            huntRouteLocatedSent = false;
+            huntRouteReportSignature = "";
+            if (huntRouteReportSlot is null) QueueHuntRouteReport(HuntRouteReason.Bill, force: true);
+        }
         if (huntRouteReportSlot is not { } body) return;
         // While contact is lost the slot waits: only the newest plan goes out once contact returns (latest wins).
         if (sharing is null || contact.Lost || Environment.TickCount64 < huntRouteReportNotBefore || !clientState.IsLoggedIn
@@ -155,6 +167,7 @@ public sealed partial class Plugin {
         try { permit = CapturePermit(SyncRequestMode.Personal); }
         catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { return; }
         huntRouteReportSlot = null;
+        huntRouteLocatedSent = body.Located;
         huntRouteHandBack.Sent(body.PlanRevision, body.Reason == HuntRouteReason.Contact);
         JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Sent) {
             Route = new JournalRouteReport(body.PlanRevision, RouteWord(body.Reason)),
@@ -220,6 +233,7 @@ public sealed partial class Plugin {
             huntRouteReportFailures = 0;
             SyncSucceeded(SyncCategory.HuntRoute);
             huntRouteHandBack.Acknowledged(acked);
+            if (body is { Located: true, Pinned: false }) huntRouteFollower.LeftPinReported();
             JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
                 Route = new JournalRouteReport(acked, RouteWord(body.Reason)), Status = reply.Status,
             });
