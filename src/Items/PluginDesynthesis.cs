@@ -15,13 +15,33 @@ public sealed partial class Plugin {
     private bool desynthesisSupported;
     private long nextDesynthesisSend;
 
-    private bool DesynthesisAllowed => !disposed && clientState.IsLoggedIn && activeOwnedState is not null
+    // The Site decision the waiting results were read under; null when none are kept.
+    private string? desynthesisDecision;
+
+    private bool DesynthesisOwner => !disposed && clientState.IsLoggedIn && activeOwnedState is not null
         && playerState.IsLoaded && playerState.ContentId != 0 && playerState.ContentId == activeRetainerCharacterContentId
-        && SitePermissionOrigin && HasPairedSession
+        && SitePermissionOrigin && HasPairedSession;
+    private bool DesynthesisAllowed => DesynthesisOwner
         && permissionAuthority.Allows(DesynthesisResults.Permission, false, Environment.TickCount64);
+    // Forgejo #1615: while Gillions can't be reached, or answers with an error of its own, results are still read and wait in
+    // memory under the last decision, On. Nothing is sent until Gillions confirms that same decision. Any other answer, another
+    // decision (Off, or Off and On again), a new pairing, another character and a logout drop them.
+    private bool DesynthesisKept => desynthesisDecision is { } decision && DesynthesisOwner
+        && permissionAuthority.KeptIdentity(DesynthesisResults.Permission) == decision;
+
+    private void DesynthesisPermissionChanged() {
+        if (DesynthesisKept) StopDesynthesisSend();
+        else ResetDesynthesis();
+    }
 
     private void ResetDesynthesis() {
+        desynthesisDecision = null;
         desynthesisQueue.SetEnabled(false);
+        StopDesynthesisSend();
+    }
+
+    // A send that was under way keeps its batch: Gillions knows a repeated result by its event ID.
+    private void StopDesynthesisSend() {
         var lifetime = desynthesisLifetime;
         desynthesisLifetime = null;
         try { lifetime?.Cancel(); } finally { lifetime?.Dispose(); }
@@ -30,15 +50,20 @@ public sealed partial class Plugin {
 
     private bool AuthorizeDesynthesisCapture() {
         if (!DesynthesisAllowed) {
+            if (DesynthesisKept) return true;
             ResetDesynthesis();
             return false;
+        }
+        if (!DesynthesisKept) {
+            ResetDesynthesis();
+            desynthesisDecision = permissionAuthority.KeptIdentity(DesynthesisResults.Permission);
         }
         desynthesisQueue.SetEnabled(true);
         return true;
     }
 
     private void TickDesynthesis() {
-        if (!AuthorizeDesynthesisCapture() || !desynthesisSupported || desynthesisFlight is { IsCancellationRequested: false }) return;
+        if (!AuthorizeDesynthesisCapture() || !DesynthesisAllowed || !desynthesisSupported || desynthesisFlight is { IsCancellationRequested: false }) return;
         var clock = Environment.TickCount64;
         if (clock < nextDesynthesisSend || desynthesisQueue.Prepare() is not { } batch || !desynthesisRetry.Ready(clock, batch.Nonce)) return;
         var permit = CapturePermit(SyncRequestMode.Personal);

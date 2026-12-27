@@ -39,7 +39,12 @@ internal sealed class PermissionAuthority {
         session = binding; device = deviceId; Enrollment = null; latestIssued = DateTime.MinValue;
         decisions.Clear(); explicitSeen.Clear(); Invalidate();
     }
-    internal void Invalidate() { valid = false; expiresClock = 0; custody++; }
+    // serverError: Gillions answered with an error of its own (HTTP 5xx, 408, 429) and decided nothing. The permission is gone
+    // all the same; only KeptIdentity still knows the decision.
+    internal void Invalidate(bool serverError = false) { valid = false; expiresClock = 0; custody++; if (!serverError) kept = false; }
+    // Forgejo #1615: true from an accepted answer until Gillions refuses, sends an unusable answer, or the pairing or character
+    // changes. A lapse, a lost connection and a server error leave it.
+    private bool kept;
     // 0.0.126 (lost kills, Reviewer B1): the custody of an explicit ON decision whose lease may have lapsed. It is the
     // decision's identity, valid or not, plus a count that every Invalidate (an answer from Gillions, a refusal or a
     // rejected response) and every new pairing or character (Bind) moves. It never reads the clock or contact.Lost, so a
@@ -47,6 +52,9 @@ internal sealed class PermissionAuthority {
     private long custody;
     internal string? HeldCustody(string key) => valid && decisions.TryGetValue(key, out var p) && p.State == "explicit" && p.Enabled == true
         ? custody.ToString(CultureInfo.InvariantCulture) + ":" + p.Identity : null;
+    // Forgejo #1615: the identity of an explicit ON decision that nothing has replaced since, however long ago it came. For keeping
+    // results on this PC only: it never allows sending, which needs Allows.
+    internal string? KeptIdentity(string key) => kept && decisions.TryGetValue(key, out var p) && p.State == "explicit" && p.Enabled == true ? p.Identity : null;
     internal bool Fresh(long clock) => valid && clock < expiresClock;
     internal bool ExplicitSeen(string key) => explicitSeen.Contains(key);
     internal bool Explicit(string key, long clock) => Fresh(clock) && decisions.TryGetValue(key, out var p) && p.State == "explicit";
@@ -114,7 +122,7 @@ internal sealed class PermissionAuthority {
             decisions.Clear(); foreach (var (key, decision) in next) {
                 decisions.Add(key, decision); if (decision.State == "explicit") explicitSeen.Add(key);
             }
-            expiresClock = checked(clock + (long)Math.Min(30000, (expires - issuerUpperUtc).TotalMilliseconds)); valid = true;
+            expiresClock = checked(clock + (long)Math.Min(30000, (expires - issuerUpperUtc).TotalMilliseconds)); valid = kept = true;
             return true;
         } catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or KeyNotFoundException or OverflowException or ArgumentException) { return Reject(); }
     }

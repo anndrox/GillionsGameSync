@@ -86,6 +86,9 @@ internal static class TransportRetryPolicy {
     // No answer from Gillions (P3 presence blip): the lease and acceptance are kept.
     internal static bool IsNetwork(Exception? error) => error is not null && Classify(error) == SyncFailureKind.Transport;
 
+    // Gillions answered, but only that it can't right now: no decision about this PC or its permissions.
+    internal static bool ServerError(Exception? error) => error is GillionsHttpException { Status: >= 500 or 408 or 429 };
+
     // Any Gillions JSON answer, success or failure, proves contact (PP 12-05).
     internal static bool SiteAnswer(Exception? error) => error is GillionsHttpException { SiteAnswer: true };
 

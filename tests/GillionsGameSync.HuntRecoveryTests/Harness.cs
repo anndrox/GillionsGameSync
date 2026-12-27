@@ -34,7 +34,9 @@ internal static class FateIdleDiscovery {internal static bool PresenceAuthorized
 internal static class TravelSyncPolicy {internal const string Capability="travel_context_v1";internal static bool Compatible(string s,string o)=>false;}
 // Stable 1.0.31.23 (PP 12-12): the presence path's capability headers and hooks compile in Stable too; inert stubs.
 internal static class AppearancePolicy {internal const string Capability="appearance_v1";}
-internal static class DesynthesisResults {internal const string Capability="desynthesis_results_v1";internal const string Permission="desynthesisResults";internal static bool Compatible(string j,string o)=>false;}
+internal sealed class DesynthesisResultSource; // reads the game's result windows; the cases call the capture themselves
+internal sealed class FixtureClient {internal bool IsLoggedIn=true;}
+internal sealed class FixturePlayer {internal bool IsLoaded=true;internal ulong ContentId=123;}
 internal static class HuntRoutePresence {internal const string Header="x-gillions-hunt-route-capability";internal const string Capabilities="follow,report";internal const string RevisionHeader="x-gillions-hunt-route-revision";}
 internal static class HuntFocusState {internal const string Header="X-Synthetic-Focus",Contract="none";}
 internal static class HuntMapTransport { internal static CancellationTokenSource Deadline(CancellationToken a,CancellationToken b)=>CancellationTokenSource.CreateLinkedTokenSource(a,b); }
@@ -97,14 +99,25 @@ public sealed partial class Plugin : IDisposable {
     internal readonly FakeHandler Handler=new();
     private readonly RetainerClientProfile RetainerClient=new(NativeProduct.Name,true);
     private const string HuntDeferHeader="x-gillions-hunt-defer-capability",TrackedFatesHeader="x-gillions-tracked-fates-capability";
-    private bool desynthesisSupported;
+    // Forgejo #1615: the real desynthesis queue and sender (PluginDesynthesis.cs), as the game's result windows and the framework use them.
+    private readonly FixtureClient clientState=new();
+    private readonly FixturePlayer playerState=new();
+    private SyncRequestPermit CapturePermit(SyncRequestMode mode)=>Permit();
+    internal bool Desynth(uint item)=>AuthorizeDesynthesisCapture()&&desynthesisQueue.Capture(item,null,DateTime.UtcNow,[new(2,1)]);
+    internal int DesynthWaiting=>((System.Collections.ICollection)typeof(DesynthesisQueue).GetField("pending",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(desynthesisQueue)!).Count;
+    internal async Task DesynthTick() {
+        nextDesynthesisSend=0;TickDesynthesis();
+        for(var i=0;i<500&&desynthesisFlight is {IsCancellationRequested:false};i++)await Task.Delay(10);
+        if(desynthesisFlight is {IsCancellationRequested:false})throw new Exception("the desynthesis send did not end");
+    }
+    internal void DesynthRetryNow()=>desynthesisRetry.Clear();
+    internal void Logout() {clientState.IsLoggedIn=false;TickDesynthesis();clientState.IsLoggedIn=true;}
     private long? HuntRoutePresenceRevision=>null;
     private void ApplySharingStatus(string json,SyncRequestPermit permit){}
     private void PauseAppearance(){}
     private void ApplyHuntAwareness(string json,uint world){}
     private void SuspendHuntAwareness(){}
     private void ApplyHuntRoutePresence(string json){}
-    private void ResetDesynthesis(){}
     private void ResetHuntSplit(){}
     private string nextPresence="";
     private string responseOrigin="https://gillions.app";
@@ -149,6 +162,7 @@ public sealed partial class Plugin : IDisposable {
     private void RequirePermit(SyncRequestPermit p) {if(!PermitIsCurrent(p))throw new OperationCanceledException();}
     private Task CommitAsync(SyncRequestPermit p,Action<object> change) {RequirePermit(p);change(activeOwnedState!);return Task.CompletedTask;}
     internal Plugin() {
+        desynthesisSource=new();
         configuration.ActiveSession=PairedSession.Create("https://gillions.app","11111111-1111-4111-8111-111111111111","fixture-token-at-least-twenty-four");
         personalHttp=new(Handler);huntLocal=new(new HuntBillRetentionPolicy(configuration.HuntBills){SiteRetentionAuthorized=()=>ExplicitPermission("personalHunts"),SiteRetentionCustody=HuntHeldCustody,Flushed=()=>Flushes++});
     }

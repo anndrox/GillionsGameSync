@@ -567,5 +567,69 @@ await Case("0.0.121 item 1: a kept bill from another build is left out of every 
     Check(policy.SkippedForVersion(key,floor).Length==0&&policy.PreparePrivateExport(key).Contains(HuntBillRetentionPolicy.RunningCollectorVersion,StringComparison.Ordinal),"a re-stamped bill still skipped");
     await Task.CompletedTask;
 });
+// Forgejo #1615, desynthesis results while Gillions is away. The real presence, permission, queue and send code.
+const string otherChoice="44444444-4444-4444-8444-444444444444";
+string Desynthesis(bool enabled=true,string gen=generation,bool decided=true)=>Presence(null,mutate:root=>{
+    if(decided)root["permissionAuthority"]!["permissions"]!["desynthesisResults"]=new JsonObject{["scope"]="device",["state"]="explicit",["enabled"]=enabled,["generation"]=gen,["decidedAt"]=DateTime.UtcNow.AddMinutes(-1)};
+    ((JsonArray)root["personalObservations"]!["resources"]!).Add(new JsonObject{["resourceType"]="desynthesis_results",["schemaVersion"]=1,
+        ["collectorSchema"]="desynthesis-results-v1",["capability"]="desynthesis_results_v1",["maxPayloadBytes"]=65536});
+});
+async Task<Plugin> Desynthing() {
+    var p=new Plugin();p.Handler.Status=201;await p.Presence(Desynthesis());
+    Check(p.Desynth(5001)&&p.DesynthWaiting==1&&p.Handler.Calls==0,"a result was not taken while sharing is on");return p;
+}
+uint[] SentItems(Plugin p)=>p.Handler.Bodies.SelectMany(body=>JsonNode.Parse(body)!["payload"]!["observations"]!.AsArray()).Select(row=>row!["sourceItemId"]!.GetValue<uint>()).ToArray();
+Exception Answer(int status)=>new GillionsHttpException("SYNTHETIC","synthetic",status,null);
+var away=new (string Name,Func<Plugin,Task> Leave)[] {
+    ("the 30 s permission runs out",p=>{p.Lapse();return Task.CompletedTask;}),
+    ("the connection is lost",async p=>{p.PresenceError=new HttpRequestException("synthetic");await p.Presence("");p.Lapse();}),
+    ("Gillions answers with HTTP 500",async p=>{p.PresenceError=Answer(500);await p.Presence("");}),
+    ("Gillions answers with HTTP 503, twice",async p=>{p.PresenceError=Answer(503);await p.Presence("");await p.Presence("");}),
+    ("Gillions answers with HTTP 429, and the 30 s run out",async p=>{p.PresenceError=Answer(429);await p.Presence("");p.Lapse();}),
+};
+foreach(var (name,leave) in away) await Case("desynthesis results wait while "+name,async()=>{
+    using var p=await Desynthing();await leave(p);
+    Check(p.DesynthWaiting==1,"the waiting result was dropped");
+    Check(p.Desynth(5002)&&p.DesynthWaiting==2,"a result made meanwhile was not taken");
+    await p.DesynthTick();Check(p.Handler.Calls==0,"something was sent without a fresh permission");
+    p.PresenceError=null;await p.Presence(Desynthesis());await p.DesynthTick();
+    Check(p.Handler.Calls==1&&SentItems(p).SequenceEqual([5001u,5002u])&&p.DesynthWaiting==0,"the results did not go out once, in order, after contact came back");
+    await p.DesynthTick();Check(p.Handler.Calls==1,"the results went out twice");
+});
+var ended=new (string Name,Func<Plugin,Task> End)[] {
+    ("sharing is switched off meanwhile",p=>p.Presence(Desynthesis(false))),
+    ("sharing is switched off and on again meanwhile",p=>p.Presence(Desynthesis(true,otherChoice))),
+    ("Gillions no longer names the choice",p=>p.Presence(Desynthesis(decided:false))),
+    ("Gillions refuses this PC (HTTP 401)",async p=>{p.PresenceError=Answer(401);await p.Presence("");}),
+    ("Gillions refuses this PC (HTTP 403)",async p=>{p.PresenceError=Answer(403);await p.Presence("");}),
+    ("the answer has no usable permissions",p=>p.Presence(Presence(null,mutate:root=>root["permissionAuthority"]!["revision"]=2))),
+    ("the character logs out",p=>{p.Logout();return Task.CompletedTask;}),
+    ("another character is played",p=>{p.ChangeCharacter(456);return Task.CompletedTask;}),
+    ("this PC is paired again",p=>{p.ChangeSession();return Task.CompletedTask;}),
+};
+foreach(var (name,end) in ended) foreach(var afterError in new[]{false,true})
+    await Case($"waiting desynthesis results are dropped when {name}{(afterError?", after an HTTP 500":", after a lapse")}",async()=>{
+        using var p=await Desynthing();
+        if(afterError){p.PresenceError=Answer(500);await p.Presence("");p.PresenceError=null;}else p.Lapse();
+        Check(p.DesynthWaiting==1,"the result did not wait before the case begins");
+        await end(p);await p.DesynthTick();
+        Check(p.DesynthWaiting==0&&p.Handler.Calls==0,"the results stayed or went out");
+        p.PresenceError=null;await p.Presence(Desynthesis());await p.DesynthTick();
+        Check(p.DesynthWaiting==0&&p.Handler.Calls==0,"dropped results came back");
+    });
+await Case("nothing is taken before Gillions has said On once, whatever goes wrong",async()=>{
+    using var p=new Plugin();Check(!p.Desynth(5001),"taken before the first contact");
+    p.PresenceError=Answer(500);await p.Presence("");Check(!p.Desynth(5001),"taken after an error as the first answer");
+    p.PresenceError=null;await p.Presence(Desynthesis(false));Check(!p.Desynth(5001),"taken while Off");
+    p.Lapse();Check(!p.Desynth(5001),"taken after an Off ran out");
+    p.PresenceError=Answer(500);await p.Presence("");Check(!p.Desynth(5001)&&p.DesynthWaiting==0,"taken while Off, after an error");
+});
+await Case("a batch whose answer never came keeps its number and its events",async()=>{
+    using var p=await Desynthing();p.Handler.Throw=new HttpRequestException("synthetic");await p.DesynthTick();
+    Check(p.Handler.Calls==1&&p.DesynthWaiting==1,"a failed send dropped the result");p.Handler.Throw=null;p.Handler.Status=500;p.DesynthRetryNow();await p.DesynthTick();
+    var first=JsonNode.Parse(p.Handler.Bodies.Single())!;Check(p.DesynthWaiting==1,"an HTTP 500 to the upload dropped the result");
+    p.PresenceError=Answer(502);await p.Presence("");p.Lapse();p.PresenceError=null;p.Handler.Status=201;await p.Presence(Desynthesis());p.DesynthRetryNow();await p.DesynthTick();
+    Check(p.DesynthWaiting==0&&p.Handler.Bodies.Count==2&&JsonNode.DeepEquals(first,JsonNode.Parse(p.Handler.Bodies[1])),"the same results went out under another number");
+});
 Console.WriteLine(JsonSerializer.Serialize(new {fixtureOnly=true,sourceVariant="maintained-source",passed,failed,assertions,results},new JsonSerializerOptions{WriteIndented=true}));
 return failed==0?0:1;

@@ -178,7 +178,7 @@ public sealed partial class Plugin {
 #endif
         if (permissionTransitions.GetValueOrDefault(key) == identity) return;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        if (key == DesynthesisResults.Permission) ResetDesynthesis();
+        if (key == DesynthesisResults.Permission) DesynthesisPermissionChanged();
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (key == MapFlagPolicy.PermissionKey) requestLifetime.InvalidateItemLinks();

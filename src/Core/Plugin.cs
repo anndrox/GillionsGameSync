@@ -696,7 +696,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 // Hunt upload. Only an answer from Gillions (refusal, bad response) or lease
                 // expiry revokes permission.
                 var transportBlip = TransportRetryPolicy.IsNetwork(error);
-                if (!transportBlip) { permissionAuthority.Invalidate(); ReconcilePermissions(force: true); }
+                if (!transportBlip) { permissionAuthority.Invalidate(TransportRetryPolicy.ServerError(error)); ReconcilePermissions(force: true); }
                 if (presenceFailureCount == 0)
                     log.Information("{Line}", RetainerPresencePolicy.LostLine(error.GetType().Name, (error as GillionsHttpException)?.Status));
                 if (!transportBlip) ClearRetainerServerAcceptance();
