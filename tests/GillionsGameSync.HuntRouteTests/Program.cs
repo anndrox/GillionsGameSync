@@ -570,6 +570,9 @@ Case("H9 presence huntRoute: the switch and the /hunts preferences are read stri
     Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"pin\":null}}}")!.Preferences is { Pin: null, Skipped.Length: 0 }, "no pin, no lists");
     foreach (var bad in new[] { "\"6:2:5:1\"", "\"6:02:3:1\"", "\"6:2:3\"", "\"a:2:3:1\"", "\"6:2:3:12345678901\"", "7" })
         Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"skipped\":[" + bad + "]}}}") is null, "bad key " + bad);
+    bool Field(string fields) => Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"reportFields\":" + fields + "}}")!.SkipFateField;
+    Check(Field("[\"skipFateTargets\"]") && Field("[1,null,\"x\",\"skipFateTargets\"]") && !full.SkipFateField && !absent.SkipFateField, "the optional report fields (#1479)");
+    Check(new[] { "[]", "null", "7", "{}", "\"skipFateTargets\"", "[\"skipfatetargets\"]", "[[\"skipFateTargets\"]]" }.All(fields => !Field(fields)), "anything else names no field, and the rest is still read");
     var many = string.Join(",", Enumerable.Range(1, 111).Select(i => $"\"1:{i}:0:1\""));
     Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":1,\"skipped\":[" + many + "]}}}") is null, "over 110 keys: unread");
     Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"game\",\"preferences\":{\"revision\":-1}}}") is null, "negative revision");
@@ -671,6 +674,10 @@ Case("T1 the report body is the Site's exact shape: order with shared keys, skip
     Check(pinned.Signature != body.Signature && Encoding.UTF8.GetString(pinned.Json).Contains("\"pinned\":true") && !Encoding.UTF8.GetString(pinned.Json).Contains("skipped"), "pinned, no skipped field when none");
     var empty = HuntRouteReport.Build(5, HuntRouteReason.Cleared, "2026.11.25.0000.0000", HuntRoutePlan.Empty, false, [], [])!;
     Check(Encoding.UTF8.GetString(empty.Json) == """{"schemaVersion":1,"planRevision":5,"reason":"cleared","gameVersion":"2026.11.25.0000.0000","target":null,"order":[]}""", "cleared: no target, empty order");
+    foreach (var setting in new[] { true, false }) {
+        var told = HuntRouteReport.Build(5, HuntRouteReason.Cleared, "2026.11.25.0000.0000", HuntRoutePlan.Empty, false, [], [], skipFate: setting)!;
+        Check(Encoding.UTF8.GetString(told.Json) == Encoding.UTF8.GetString(empty.Json)[..^1] + ",\"skipFateTargets\":" + (setting ? "true}" : "false}") && told.SkipFate == setting, "the setting (#1479) as true or false");
+    }
     var noFlag = HuntRouteReport.Build(6, HuntRouteReason.Start, "2026.11.25.0000.0000", plan, false, [], At(plan))!;
     Check(Encoding.UTF8.GetString(noFlag.Json).Contains("\"mapX\":0,\"mapY\":0"), "no flag point: 0, inside the Site's 0-100 range");
 });
@@ -683,7 +690,7 @@ Case("T2 a report outside the contract is not built: 111 keys, a zero target id,
     Check(HuntRouteReport.Build(0, HuntRouteReason.Start, "2026.11.25.0000.0000", ReportPlan(KeyStop("6:2:3:1")), false, [], [null]) is null, "revision 0");
     var full = HuntRouteReport.Build(HuntRouteReport.MaximumSafeInteger, HuntRouteReason.Finished, "2026.11.25.0000.0000",
         ReportPlan(many[..110]) with { Gil = 10_000_000, Seconds = 864_000 }, true,
-        Enumerable.Range(1, 110).Select(i => $"21:{1000000 + i}:4:{1000000 + i}"), At(ReportPlan(many[..110]), 40.9, 40.9));
+        Enumerable.Range(1, 110).Select(i => $"21:{1000000 + i}:4:{1000000 + i}"), At(ReportPlan(many[..110]), 40.9, 40.9), skipFate: false);
     Check(full is not null && full.Json.Length <= HuntRouteReport.MaximumBytes, "fullest body: " + full?.Json.Length);
 });
 

@@ -363,6 +363,124 @@ await Case("A5 contact lost and back: the newest plan goes out as contact", asyn
     await plugin.SendReports();
     Fixture.Check(plugin.Site.Bodies.Count == 2 && Json(plugin.Site.Bodies[1]).GetProperty("reason").GetString() == "contact" && !plugin.AwaitsContactReport, "one contact report");
 });
+// #1479: the "Skip FATE targets" setting goes along only to a website that names the field.
+const string Named = """{"ok":true,"huntRoute":{"schemaVersion":1,"planner":"game","acceptsReports":true,"reportFields":["other","skipFateTargets"]}}""";
+const string Unnamed = """{"ok":true,"huntRoute":{"schemaVersion":1,"planner":"game","acceptsReports":true}}""";
+await Case("F1 a website that doesn't name the field never gets it", async () => {
+    foreach (var presence in new[] { Unnamed, Named.Replace("skipFateTargets", "SkipFateTargets"), Named.Replace("""["other","skipFateTargets"]""", "\"skipFateTargets\""), Named.Replace("\"skipFateTargets\"", "7") }) {
+        var plugin = Fixture.Plugin(player, null);
+        plugin.Presence(presence);
+        plugin.Planned(Fixture.Plan(), skipFate: true);
+        await plugin.SendReports();
+        Fixture.Check(plugin.Site.Bodies.Count == 1 && SkipFate(plugin.Site.Bodies[0]) is null, "the field is left out");
+    }
+});
+await Case("F2 the first presence that names it gets the setting at once, the next ones nothing", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Presence(Unnamed);
+    plugin.Planned(Fixture.Plan());
+    await plugin.SendReports();
+    plugin.Presence(Named);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Select(SkipFate).SequenceEqual([null, false]), "one report with the setting");
+    plugin.Presence(Named);
+    plugin.Presence(Named);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 2, "and no more");
+});
+await Case("F3 a changed setting is sent also when the route stays the same", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Presence(Named);
+    plugin.Planned(Fixture.Plan());
+    await plugin.SendReports();
+    plugin.Replanned(Fixture.Plan(), RouteChange.Bill);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 1, "nothing without a change");
+    plugin.Replanned(Fixture.Plan(), RouteChange.Bill, skipFate: true);
+    await plugin.SendReports();
+    plugin.Replanned(Fixture.Plan(), RouteChange.Bill);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Select(SkipFate).SequenceEqual([false, true, false]), "one report for each change");
+});
+await Case("F4 a waiting report is made again when the website stops naming the field", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Presence(Named);
+    plugin.contact.Lost = true;
+    plugin.Planned(Fixture.Plan(), skipFate: true);
+    await plugin.SendReports();
+    plugin.contact.Lost = false;
+    plugin.Presence(Unnamed);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 1 && SkipFate(plugin.Site.Bodies[0]) is null, "sent without it");
+});
+await Case("F5 refused although it is named: once more without it, with the points, and no loop", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Site.Answer = () => SkipFate(plugin.Site.Bodies[^1]) is null ? null : (400, Refusal, 0);
+    plugin.Presence(Named);
+    plugin.Planned(Fixture.Plan(), skipFate: true);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Select(SkipFate).SequenceEqual([true, null]) && HasPoints(plugin.Site.Bodies[1]), "once more, the points stay");
+    plugin.Presence(Named);
+    plugin.Replanned(Fixture.Plan(swapped: true), RouteChange.Bill, skipFate: true);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 3 && SkipFate(plugin.Site.Bodies[2]) is null, "still without it while presence goes on naming it");
+    plugin.Site.Answer = null;
+    plugin.Presence(Unnamed);
+    plugin.Presence(Named);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 4 && SkipFate(plugin.Site.Bodies[3]) == true, "back when a website names it anew");
+});
+await Case("F6 refused for another reason: without the setting, then without the points, then not again", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Site.Answer = () => (400, Refusal, 0);
+    plugin.Presence(Named);
+    plugin.Planned(Fixture.Plan());
+    await plugin.SendReports();
+    plugin.WaitOver();
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Select(body => (SkipFate(body), HasPoints(body))).SequenceEqual([(false, true), (null, true), (null, false)]), "three reports");
+});
+await Case("F7 contact lost and back: a refused field is tried again", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.ContactIs(lost: false);
+    plugin.Site.Answer = () => SkipFate(plugin.Site.Bodies[^1]) is null ? null : (400, Refusal, 0);
+    plugin.Presence(Named);
+    plugin.Planned(Fixture.Plan(), skipFate: true);
+    await plugin.SendReports();
+    plugin.Site.Answer = null;
+    plugin.ContactIs(lost: true);
+    plugin.ContactIs(lost: false);
+    await plugin.SendReports();
+    Fixture.Check(Reason(plugin.Site.Bodies[^1]) == "contact" && SkipFate(plugin.Site.Bodies[^1]) == true, "the contact report has it");
+});
+await Case("F8 a 400 that is not from Gillions leaves the field on", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    int calls = 0;
+    plugin.Site.Answer = () => ++calls == 1 ? (400, Page, 0) : null;
+    plugin.Presence(Named);
+    plugin.Planned(Fixture.Plan(), skipFate: true);
+    await plugin.SendReports();
+    plugin.WaitOver();
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Select(SkipFate).SequenceEqual([true, true]), "the same report again");
+});
+await Case("F9 the report says what its plan was made with, not what was clicked since", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Presence(Named);
+    plugin.Planned(Fixture.Plan());
+    plugin.configuration.SkipHuntFateTargets = true;
+    plugin.Report(HuntRouteReason.Zone);
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 1 && SkipFate(plugin.Site.Bodies[0]) == false, "the plan still holds its FATE targets");
+});
+await Case("F10 only FATE targets left and skipped: no target, and the setting says why", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Presence(Named);
+    plugin.Planned(HuntRoutePlan.Empty, skipFate: true);
+    await plugin.SendReports();
+    var root = Json(plugin.Site.Bodies.Single());
+    Fixture.Check(root.GetProperty("target").ValueKind == JsonValueKind.Null && root.GetProperty("order").GetArrayLength() == 0 && SkipFate(plugin.Site.Bodies[0]) == true, "an empty plan with the setting");
+});
 // Another character.
 await Case("L1 a waiting report ends with a logout", async () => {
     var plugin = Fixture.Plugin(player, null);
@@ -459,6 +577,7 @@ static string? Reason(byte[] body) => Json(body).GetProperty("reason").GetString
 static RoutePoint Point(JsonElement root, int at) => new(root.GetProperty("points")[at][1].GetDouble(), root.GetProperty("points")[at][2].GetDouble());
 static bool Pinned(byte[] body) => Json(body).GetProperty("target").GetProperty("pinned").GetBoolean();
 static bool Unlocated(byte[] body) => !Json(body).TryGetProperty("estimate", out _) && Same(Target(Json(body)), Fixture.Most);
+static bool? SkipFate(byte[] body) => Json(body).TryGetProperty("skipFateTargets", out var setting) ? setting.GetBoolean() : null;
 static bool HasPoints(byte[] body) => Json(body).TryGetProperty("points", out _);
 static RoutePoint Target(JsonElement root) => new(root.GetProperty("target").GetProperty("mapX").GetDouble(), root.GetProperty("target").GetProperty("mapY").GetDouble());
 static bool Same(RoutePoint a, RoutePoint b) => Math.Abs(a.X - b.X) < 0.051 && Math.Abs(a.Y - b.Y) < 0.051;

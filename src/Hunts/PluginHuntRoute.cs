@@ -32,7 +32,7 @@ internal sealed record HuntRouteGeography(TeleportFares Fares, RouteAetheryte[] 
 internal sealed record HuntRouteCapture(HuntTabBillRow[] Rows, uint Territory, uint Map, Vector3? Position, uint FreeAetheryte,
     uint[] Favoured, Dictionary<(uint From, uint Aetheryte), uint> Quotes, bool Local, string? Follow, string[] Skipped,
     bool SkipFate = false);
-internal sealed record HuntRouteResult(HuntRoutePlan Fresh, HuntRoutePlan? Kept, RouteStop[] Skipped);
+internal sealed record HuntRouteResult(HuntRoutePlan Fresh, HuntRoutePlan? Kept, RouteStop[] Skipped, bool SkipFate = false);
 
 public sealed partial class Plugin {
     internal const int HuntRouteQuoteLimit = 4096;
@@ -227,7 +227,7 @@ public sealed partial class Plugin {
         var half = HuntRoutePlanner.Budget / 2;
         var fresh = HuntRoutePlanner.Plan(input, half);
         var kept = capture.Follow is { } key ? HuntRoutePlanner.PlanFrom(input, key, half) : null;
-        return new(fresh, kept, skipped);
+        return new(fresh, kept, skipped, capture.SkipFate);
     }
 
     // Framework thread.
@@ -237,6 +237,7 @@ public sealed partial class Plugin {
         var plan = huntRouteFollower.Choose(result.Fresh, result.Kept, trigger, out var change);
         huntRoutePlan = plan;
         huntRoutePlanned = true;
+        huntRoutePlanSkipFate = result.SkipFate;
         var target = plan.Legs.FirstOrDefault();
         huntRouteShown.Planned(target?.Stop.Key, target is null ? null : HuntRouteReportPoint(target));
         // 0.0.127: a skipped row's click waits for this, the first plan applied after it; it flags before FollowHuntRoute runs.
@@ -470,6 +471,7 @@ public sealed partial class Plugin {
         if (website != huntRouteSiteWebsite) {
             huntRouteSiteWebsite = website; // 0.0.127.1: the switch stops the report only; following carries on as it is
         }
+        NoteHuntRouteFields(state.SkipFateField);
         if (state.Preferences is not { } preferences) return;
         var change = huntRouteFollower.ApplySite(preferences);
         if (huntFlagGate.Site(change)) huntRouteSiteChoice = true; // the first presence brings back the saved /hunts state

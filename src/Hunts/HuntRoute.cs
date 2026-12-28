@@ -803,7 +803,8 @@ internal sealed class HuntRouteFollower {
 // SkipStamp (Reviewer P1) change on every /hunts pin or skip choice, even one that repeats; null when the Site sends none.
 internal sealed record HuntRoutePreferences(long Revision, string? Pin, string[] Skipped, string[] Deferred,
     long? PinStamp = null, long? SkipStamp = null);
-internal sealed record HuntRouteSiteState(bool? Website, HuntRoutePreferences? Preferences);
+// SkipFateField (#1479): the response names "skipFateTargets" among the optional report fields this Site accepts.
+internal sealed record HuntRouteSiteState(bool? Website, HuntRoutePreferences? Preferences, bool SkipFateField = false);
 
 internal static class HuntRoutePresence {
     internal const string Header = "x-gillions-hunt-route-capability";
@@ -856,8 +857,13 @@ internal static class HuntRoutePresence {
             if (!Stamp(given, "pinStamp", out var pinStamp) || !Stamp(given, "skipStamp", out var skipStamp)) return null;
             preferences = new(number, pin, skipped, deferred, pinStamp, skipStamp);
         }
-        return new(website, preferences);
+        return new(website, preferences, NamesField(route, HuntRouteReport.SkipFateField));
     }
+
+    // "reportFields": optional. A list that is not one, or an entry that is not a word, names nothing: the field then stays out.
+    private static bool NamesField(JsonElement route, string field) =>
+        route.TryGetProperty("reportFields", out var fields) && fields.ValueKind == JsonValueKind.Array
+        && fields.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String && item.GetString() == field);
 
     // pinStamp and skipStamp: optional, a whole number 0 to 2^52-1 like the revision; absent or null is no stamp.
     private static bool Stamp(JsonElement owner, string name, out long? stamp) {
@@ -885,11 +891,14 @@ internal static class HuntRoutePresence {
 internal enum HuntRouteReason : byte { Start, Finished, Zone, Bill, Pin, Skip, Defer, Quote, Cleared, Contact }
 
 // Order: the keys the report lists, in its order. Points: whether it carries "points". Pinned: what it says of the target.
-internal sealed record HuntRouteReportBody(long PlanRevision, HuntRouteReason Reason, byte[] Json, string Signature, string[] Order, bool Points, bool Located = true, bool Pinned = false);
+// SkipFate: the "Skip FATE targets" setting it carries, null when it leaves the field out.
+internal sealed record HuntRouteReportBody(long PlanRevision, HuntRouteReason Reason, byte[] Json, string Signature, string[] Order, bool Points, bool Located = true, bool Pinned = false,
+    bool? SkipFate = null);
 internal sealed record HuntRoutePointReplaced(int Index, string Why);
 
 internal static class HuntRouteReport {
     internal const string Path = "/api/game-sync/hunt-route/report";
+    internal const string SkipFateField = "skipFateTargets";
     internal const int MaximumBytes = 8192;
     internal const long MaximumSafeInteger = (1L << 53) - 1;
 
@@ -930,8 +939,11 @@ internal static class HuntRouteReport {
     // points when withPoints is false (a Site that refused them); the website then shows its own. located is false with location
     // sharing off: no estimate then, because its time and Gil count from where the player stands, and no reason that says the
     // player changed zones (or saw a price there); "bill" is what most plan changes send anyway. The order stays the game's own.
+    // skipFate: the setting this plan was made with, or null for a Site that does not take the field. It is part of the signature,
+    // so a changed setting is sent also when the plan stays the same.
     internal static HuntRouteReportBody? Build(long planRevision, HuntRouteReason reason, string gameVersion, HuntRoutePlan plan,
-        bool pinned, IEnumerable<string> skipped, IReadOnlyList<RouteShownPoint?> points, bool withPoints = true, bool located = true) {
+        bool pinned, IEnumerable<string> skipped, IReadOnlyList<RouteShownPoint?> points, bool withPoints = true, bool located = true,
+        bool? skipFate = null) {
         if (planRevision is < 1 or > MaximumSafeInteger || !GameVersion(gameVersion) || points.Count != plan.Legs.Length) return null;
         var order = new List<string>();
         var places = new List<(uint Map, RouteShownPoint Point)?>();
@@ -959,8 +971,9 @@ internal static class HuntRouteReport {
         if (bytes.Length > MaximumBytes) return null;
         string signature = $"{first?.Key}|{(first is null ? "" : $"{first.TerritoryId}|{first.MapId}|{Coordinate(flag, true)}|{Coordinate(flag, false)}")}|{pinned}|"
             + string.Join(',', order) + "|" + string.Join(',', skips) + "|"
-            + (carried ? string.Join(',', places.Select(place => place is { } at ? $"{at.Map}:{Coordinate(at.Point.Point, true)}:{Coordinate(at.Point.Point, false)}:{Word(at.Point.Why)}" : "")) : "none");
-        return new(planRevision, reason, bytes, signature, [.. order], carried, located, pinned);
+            + (carried ? string.Join(',', places.Select(place => place is { } at ? $"{at.Map}:{Coordinate(at.Point.Point, true)}:{Coordinate(at.Point.Point, false)}:{Word(at.Point.Why)}" : "")) : "none")
+            + (skipFate is { } setting ? $"|{setting}" : "");
+        return new(planRevision, reason, bytes, signature, [.. order], carried, located, pinned, skipFate);
 
         byte[] Write(bool withPlaces) {
             using var stream = new System.IO.MemoryStream();
@@ -1009,6 +1022,7 @@ internal static class HuntRouteReport {
                     json.WriteNumber("regionChanges", Math.Clamp(plan.Groups.Length - 1, 0, 1000));
                     json.WriteEndObject();
                 }
+                if (skipFate is { } leftOut) json.WriteBoolean(SkipFateField, leftOut);
                 json.WriteEndObject();
             }
             return stream.ToArray();
