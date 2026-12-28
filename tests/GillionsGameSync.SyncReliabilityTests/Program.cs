@@ -253,6 +253,10 @@ await Case("T18 no secrets in the journal or the export", async () => {
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcValues) {
                 Route = new JournalGcValues("Bearer", 2, [.. Enumerable.Range(0, 500).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))]),
             });
+            // #1884: one line per accepted FATE upload and per accepted location upload: kind, count and time.
+            journal.Add(Journal.Upload(new DateTime(2026, 12, 28, 1, 2, 3, 456, DateTimeKind.Utc), SyncCategory.Fate, 3));
+            journal.Add(Journal.Upload(new DateTime(2026, 12, 28, 1, 2, 4, DateTimeKind.Utc), SyncCategory.Travel, 1));
+            journal.Add(Journal.Upload(new DateTime(2026, 12, 28, 1, 2, 5, DateTimeKind.Utc), SyncCategory.Fate, -1));
             // Testing 0.0.129.3 (Forgejo #1350): housing storage diagnostics: fixed words, counts, item row ids and an 8-hex token only.
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Housing) { Route = new JournalHousing("inside", "fc", true, false, true, "0a1b2c3d", 15, null) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Housing) {
@@ -309,6 +313,10 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(text.Contains("\"c\":\"feature\",\"e\":\"paused\"") && text.Contains("\"f\":\"Hunt bills\"") && text.Contains("\"error\":\"InvalidOperationException\"")
             && text.Contains("\"f\":\"all features\"") && text.Contains("\"p95_lo_us\":2048,\"p95_hi_us\":2436"), "release B fields missing");
         Check(text.Contains("\"c\":\"route\",\"e\":\"fare\",\"from\":1185,\"to\":1186,\"aeth\":216,\"quote\":354,\"est\":707,\"adj\":353,\"discount\":\"favoured\"}"), "fare line missing");
+        Check(text.Split('\n').Where(line => line.Contains("\"c\":\"fate\"") || line.Contains("\"c\":\"travel\"")).Select(line => line.TrimEnd('\r')).SequenceEqual([
+            "{\"t\":\"2026-12-28T01:02:03.456Z\",\"c\":\"fate\",\"e\":\"acked\",\"q\":3}",
+            "{\"t\":\"2026-12-28T01:02:04.000Z\",\"c\":\"travel\",\"e\":\"acked\",\"q\":1}",
+            "{\"t\":\"2026-12-28T01:02:05.000Z\",\"c\":\"fate\",\"e\":\"acked\",\"q\":0}"]), "FATE and location uploads: kind, count and time, nothing else (#1884)");
         Check(text.Contains("\"c\":\"route\",\"e\":\"target\",\"mob\":1234,\"terr\":956,\"map\":695,\"why\":\"finished\",\"stops\":7}"), "route target line missing");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"timers\",\"when\":\"after_close\",\"agent\":true,\"block\":true,\"kept\":false,\"items\":[5061,0,5062,5063,5064,5065,5066,5067,5111,5112,5113],\"qty\":[2,0,3,1,1,1,1,1,10,20,999]}"), "GC missions line missing (11 slots, quantity capped)");
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"supply\",\"when\":\"open\",\"agent\":true,\"active\":false,\"block\":false,\"kept\":false,\"items\":[],\"qty\":[]}")

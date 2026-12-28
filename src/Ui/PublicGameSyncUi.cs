@@ -109,7 +109,7 @@ internal sealed class PublicGameSyncUi : IDisposable {
         // size the window really gets: scaled, and the player's own when one is saved. FirstUseEver leaves a saved place alone.
         public override void PreDraw() {
             if(!placing) return;
-            placing=false; placed=opensAt==OpensAt.CenterEveryTime;
+            placing=false; placed=true;
             var screen=ImGui.GetMainViewport();
             ImGui.SetNextWindowPos(screen.Pos+screen.Size/2,
                 opensAt==OpensAt.CenterEveryTime ? ImGuiCond.Always : ImGuiCond.FirstUseEver,new Vector2(0.5f,0.5f));
@@ -117,10 +117,12 @@ internal sealed class PublicGameSyncUi : IDisposable {
         public override void Draw() {
             if(placed) {
                 placed=false;
-                // A window larger than the screen keeps its title bar in view.
-                var place=ImGui.GetWindowPos();
-                var visible=Vector2.Max(place,ImGui.GetMainViewport().Pos);
-                if(visible!=place) ImGui.SetWindowPos(visible);
+                // A window larger than the screen keeps its title bar in view. Only one that stands in the center: a saved
+                // place, or one the player chose while the window was collapsed, stays, on another monitor as well.
+                var screen=ImGui.GetMainViewport(); var place=ImGui.GetWindowPos();
+                var fromCenter=Vector2.Abs(place+ImGui.GetWindowSize()/2-screen.Pos-screen.Size/2);
+                var visible=Vector2.Max(place,screen.Pos);
+                if(visible!=place && fromCenter.X<=1 && fromCenter.Y<=1) ImGui.SetWindowPos(visible);
             }
             draw();
         }

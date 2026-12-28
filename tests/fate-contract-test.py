@@ -64,4 +64,28 @@ assert not re.search(r'WriteAll|SavePluginConfig|File\.|IPlayerState|IObjectTabl
 assert 'body=(byte[])bytes.Clone()' in model and 'internal byte[] CopyBody()' in model
 assert 'timedOccurrences.Count < 128' in model and 'costs.Count == 240' in model
 assert not re.search(r'WriteAll|SavePluginConfig|File\.',model+transport)
+# #1884: the sync log gets one line for each FATE upload and each location upload Gillions accepted, and for no other: after
+# the receipt is checked, with a count and nothing else of what was sent.
+FATE_LINE = 'JournalAdd(Journal.Upload(DateTime.UtcNow,SyncCategory.Fate,accepted));'
+TRAVEL_LINE = 'JournalAdd(Journal.Upload(DateTime.UtcNow, SyncCategory.Travel, 1));'
+JOURNAL_UPLOAD = ('internal static JournalEntry Upload(DateTime now, SyncCategory category, int count) => '
+                  'new(now, category, JournalEvent.Acked) { Queue = Math.Max(0, count) };')
+
+
+def upload_lines(text, journal):
+    fate = text.split('private async Task ContributeFateAsync', 1)[1].split('private MarketContributionSession', 1)[0]
+    counted = ('            if(receipt) {\n                using var r=JsonDocument.Parse(text); accepted=r.RootElement.GetProperty("acceptedCount").GetInt32();\n'
+               '                ' + FATE_LINE + '\n            }\n')
+    receipt = '                throw new InvalidOperationException("Invalid travel receipt.");\n            ' + TRAVEL_LINE + '\n'
+    return (counted in fate and receipt in text and text.count('Journal.Upload(') == 2 and journal.count(JOURNAL_UPLOAD) == 1)
+
+
+journal_source = (root / 'src/Sync/SyncJournal.cs').read_text(encoding='utf-8')
+assert upload_lines(plugin, journal_source)
+for before, after in [(FATE_LINE, ''), (TRAVEL_LINE, ''), ('SyncCategory.Fate,accepted', 'SyncCategory.Fate,batch.BatchId'),
+                      ('            if(receipt) {\n', '            {\n'),
+                      ('                throw new InvalidOperationException("Invalid travel receipt.");\n            ' + TRAVEL_LINE,
+                       '                { ' + TRAVEL_LINE + ' throw new InvalidOperationException("Invalid travel receipt."); }')]:
+    assert plugin.count(before) == 1 and not upload_lines(plugin.replace(before, after), journal_source), 'fault not caught: ' + before
+assert not upload_lines(plugin, journal_source.replace('Queue = Math.Max(0, count) }', 'Queue = Math.Max(0, count), Character = "x" }'))
 print('FATE source boundaries PASS: typed public API; independent bounded reads; lifecycle invalidation; RAM-only sender; exact Site policy; no Stable or sender setting expansion.')

@@ -43,6 +43,9 @@ static class Placement {
                 FirstTimeWindow("pairing", "welcome window", new(460, 520), at, screen.Pos, screen.Size, scale);
             }
         TooLarge();
+        FirstTimeTooLarge("main", "main window", new(600, 460));
+        FirstTimeTooLarge("pairing", "welcome window", new(460, 520));
+        MovedWhileCollapsed();
         OverlayUnchanged();
         Console.WriteLine($"Window placement passed: {passed} checks.");
     }
@@ -122,6 +125,44 @@ static class Placement {
         var window = game.Window("notes");
         window.Open(); game.Frames(window, 3);
         Near(window.Pos, new(pos.X + (1280 - 840) / 2f, pos.Y), "update window larger than the screen keeps its title bar in view");
+    }
+
+    // #1884: the same for the main and the welcome window, which only open in the center until the player has moved them.
+    private static void FirstTimeTooLarge(string field, string name, Vector2 opens) {
+        var pos = new Vector2(2560, 180); var size = new Vector2(1280, 600); const float scale = 1.5f;
+        using (var game = new Game(pos, size, scale)) {
+            var window = game.Window(field);
+            window.Open(); game.Frames(window, 3);
+            Near(window.Pos, new(pos.X + (size.X - opens.X * scale) / 2, pos.Y), $"{name} larger than the screen keeps its title bar in view");
+            var moved = pos + new Vector2(30, -50);
+            window.MoveTo = moved; game.Frames(window, 3);
+            window.Close(); game.Frames(window, 2);
+            window.Open(); game.Frames(window, 3);
+            Near(window.Pos, moved, $"{name} larger than the screen opened again stays where the player left it");
+        }
+        // A place saved on a monitor to the left of and above the game's own screen.
+        using (var game = new Game(pos, size, scale)) {
+            var window = game.Window(field);
+            var saved = pos + new Vector2(-1500, -120);
+            game.Saved(window, saved, opens * scale);
+            window.Open(); game.Frames(window, 3);
+            Near(window.Pos, saved, $"{name} saved on another monitor stays there");
+        }
+    }
+
+    // #1884: opened collapsed, moved to a monitor to the left and above, then expanded: it stays there.
+    private static void MovedWhileCollapsed() {
+        var pos = new Vector2(2560, 180);
+        using var game = new Game(pos, new(1920, 1080), 1f);
+        var window = game.Window("notes");
+        window.Open(); game.Frames(window, 3);
+        window.Collapse = true; game.Frames(window, 2);
+        window.Close(); game.Frames(window, 2);
+        window.Open(); game.Frames(window, 3);
+        var moved = pos + new Vector2(-1500, -120);
+        window.MoveTo = moved; game.Frames(window, 3);
+        window.Expand = true; game.Frames(window, 3);
+        Near(window.Pos, moved, "update window moved to another monitor while collapsed stays when expanded");
     }
 
     // The Hunt overlay opens where Dalamud puts it, as before.
@@ -208,7 +249,7 @@ sealed class Driven(Window value) {
     internal Window Value => value;
     internal Vector2 Pos, Size;
     internal int Drawn;
-    internal bool Collapse;
+    internal bool Collapse, Expand;
     internal Vector2 Center => Pos + Size / 2;
     internal Vector2? MoveTo, ResizeTo;
     internal void Open() => value.IsOpen = true;
@@ -225,6 +266,7 @@ sealed class Driven(Window value) {
         if (value.Size is { } size) ImGui.SetNextWindowSize(size * scale, value.SizeCondition);
         if (value.SizeConstraints is { } limits) ImGui.SetNextWindowSizeConstraints(limits.MinimumSize * scale, limits.MaximumSize);
         bool open = true;
+        if (Expand) { ImGui.SetNextWindowCollapsed(false); Expand = false; }
         if (ImGui.Begin(value.WindowName, ref open, value.Flags)) { Drawn++; value.Draw(); }
         // The player's collapse, drag and resize.
         if (Collapse) { ImGui.SetWindowCollapsed(true); Collapse = false; }

@@ -58,8 +58,12 @@ internal sealed class EventSendSchedule {
         quietUntil = now + LoginQuiet;
     }
 
-    // Every frame with automatic sync off: nothing is observed or due then, but Sync now still asks whether the login is over.
-    internal void InWorld(DateTime now) => Arm(now);
+    // Every frame, with automatic sync off as well: Sync now still asks whether the login is over. after: a section to send once
+    // when the quiet time ends, whether or not an event raised it (a section that can't be read whole before).
+    internal void InWorld(DateTime now, string? after = null) {
+        Arm(now);
+        if (after is not null && Quiet(now) && schedules.ContainsKey(after)) duringQuiet.Add(after);
+    }
 
     // Every frame, for each section: its event counter. The first value seen is the baseline; a change queues a send, or is
     // noted while quiet. A section not in Resources is ignored.

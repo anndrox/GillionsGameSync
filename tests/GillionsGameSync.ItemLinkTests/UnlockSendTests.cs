@@ -174,6 +174,37 @@ internal static class UnlockSendTests {
         off.Restart(); off.InWorld(world.AddHours(2));
         Check(off.Quiet(world.AddHours(2).AddSeconds(14)) && !off.Quiet(world.AddHours(2).AddSeconds(15)), "automatic sync off: a character change waits again");
 
+        // #1884: a section to send once when the quiet time ends, although no event raised it (the currencies with their scrips).
+        List<string> Sends(EventSendSchedule schedule, DateTime from, double seconds, bool automatic, long revision = 1, double automaticFrom = 0) {
+            var sends = new List<string>();
+            for (var ms = 0; ms <= seconds * 1000; ms += 100) {
+                var at = from.AddMilliseconds(ms);
+                schedule.InWorld(at, "currencies");
+                if (!automatic || ms < automaticFrom * 1000) continue;
+                schedule.Observe(at, "currencies", revision + (ms >= 5000 ? 1 : 0));
+                if (schedule.Due(at) is { } due) sends.Add($"{due} {ms / 1000d:0.0}");
+            }
+            return sends;
+        }
+        var after = new EventSendSchedule();
+        after.Observe(t0, "currencies", 1);
+        after.Restart();
+        var outs = Sends(after, world, 600, true);
+        Check(outs.SequenceEqual(["currencies 17.0"]), "the currencies go out once, 2 s after the quiet time, with a change during the login folded in: " + string.Join(",", outs));
+        after.Restart();
+        outs = Sends(after, world.AddHours(1), 600, true, 2);
+        Check(outs.SequenceEqual(["currencies 17.0"]), "the next character: once again: " + string.Join(",", outs));
+        var switchedOn = new EventSendSchedule();
+        switchedOn.Restart();
+        outs = Sends(switchedOn, world, 600, true, automaticFrom: 300);
+        Check(outs.SequenceEqual(["currencies 302.0"]), "automatic sync off at the login and on later: once, then: " + string.Join(",", outs));
+        var stays = new EventSendSchedule();
+        stays.Restart();
+        Check(Sends(stays, world, 600, false).Count == 0 && !stays.Quiet(world.AddSeconds(15)), "automatic sync off: nothing goes out by itself");
+        var unknown = new EventSendSchedule();
+        unknown.Restart(); unknown.InWorld(world, "unknown_section");
+        Check(unknown.Due(world.AddMinutes(1)) is null, "a section with no send of its own is not queued after the login");
+
         // 6. The unlock journal: which sheets raised the event, never a row id; the login fill as one line; 30 lines a minute.
         var unlocks = new UnlockJournal();
         Check(unlocks.Drain(t0, false, []).Count == 0, "no event, no line");

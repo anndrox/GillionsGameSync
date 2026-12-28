@@ -139,6 +139,9 @@ internal static class Journal {
     private static readonly Regex IdPattern = new("^[a-z][0-9a-f]{1,15}$", RegexOptions.CultureInvariant);
 
     internal static string? SafeCode(string? code) => code is not null && CodePattern.IsMatch(code) ? code : null;
+    // Forgejo #1884: one accepted FATE or location upload: its kind, how many rows Gillions took and the time. Never which FATE,
+    // where, or the character.
+    internal static JournalEntry Upload(DateTime now, SyncCategory category, int count) => new(now, category, JournalEvent.Acked) { Queue = Math.Max(0, count) };
     internal static string? SafeId(string? id) => id is not null && IdPattern.IsMatch(id) ? id : null;
     // 0.0.128.1: a GrandCompany* addon name or the Timers detail popup; anything else is "other".
     private static readonly Regex AddonPattern = new("^(GrandCompany[A-Za-z0-9]{0,40}|ContentsInfoDetail)$", RegexOptions.CultureInvariant);

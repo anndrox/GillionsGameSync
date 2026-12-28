@@ -987,8 +987,9 @@ public sealed partial class Plugin : IDalamudPlugin {
             return;
         }
 #if GILLIONS_TEST_BUILD
-        // Forgejo #1847: the login's quiet time ends with automatic sync off as well; until then Sync now leaves the scrips out.
-        if (!configuration.AutomaticSync) eventSends.InWorld(now);
+        // Forgejo #1847, #1884: the login's quiet time ends with automatic sync off as well; until then Sync now leaves the scrips
+        // out. The currencies are read once as soon as it ends, not on their next turn; unchanged amounts are not sent.
+        eventSends.InWorld(now, "currencies");
 #endif
         if (!configuration.AutomaticSync) return;
         if (!presenceInFlight && now >= nextRetainerPresenceUtc)
@@ -2335,9 +2336,13 @@ public sealed partial class Plugin : IDalamudPlugin {
         var readStamp = ReadTimeStamp(state.InventoryContainerReadTimes);
         var loginSettled = !eventSends.Quiet(DateTime.UtcNow);
 #if GILLIONS_TEST_BUILD
-        // Forgejo #1847: a read during the login goes without scrips and the like. Counted as a currency change, it becomes one more
-        // send when the quiet time ends, instead of waiting for the rotation.
-        if (!loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) Interlocked.Increment(ref currencyEventRevision);
+        // Forgejo #1847, #1884: the scrips can't be read during the login. An automatic sync leaves the currencies out until then: one
+        // send follows when the quiet time ends, so no upload goes out only because the scrips are missing from it.
+        if (background && !loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) {
+            withheld.Add("currencies:" + NativeAvailability.NotLoaded);
+            scopes = [.. scopes.Where(scope => scope != "currencies")];
+            if (scopes.Length == 0) return [];
+        }
 #endif
         var withheldBefore = withheld.Count;
         var snapshots = DirectGameSnapshotCollector.Collect(pluginInterface, clientState, objects, dataManager, unlockState,
@@ -2873,7 +2878,10 @@ public sealed partial class Plugin : IDalamudPlugin {
             using(var body=JsonDocument.Parse(batch.Body)) count=body.RootElement.GetProperty("observations").GetArrayLength();
             bool receipt=responseStatus is 200 or 201 && FateTransportPolicy.Receipt(text,batch,count,DateTime.UtcNow);
             int accepted=0;
-            if(receipt) { using var r=JsonDocument.Parse(text); accepted=r.RootElement.GetProperty("acceptedCount").GetInt32(); }
+            if(receipt) {
+                using var r=JsonDocument.Parse(text); accepted=r.RootElement.GetProperty("acceptedCount").GetInt32();
+                JournalAdd(Journal.Upload(DateTime.UtcNow,SyncCategory.Fate,accepted));
+            }
             var named=FateDiscovery.Error(text,out var code,out var retry);
             var outcome=FateTransportPolicy.Response(responseStatus,receipt,code:code);
             var header=response.Headers.RetryAfter;
@@ -3097,6 +3105,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (await ReadPersonalUploadFailureAsync(response, token) is { } refusal) throw refusal;
             if (status is not (200 or 201) || !TravelSyncPolicy.Receipt(status, await SyncResponsePolicy.ReadAsync(response.Content, token)))
                 throw new InvalidOperationException("Invalid travel receipt.");
+            JournalAdd(Journal.Upload(DateTime.UtcNow, SyncCategory.Travel, 1));
             await framework.RunOnFrameworkThread(() => {
                 if (!PermitIsCurrent(permit) || token.IsCancellationRequested || !TravelAdmitted()
                     || !ReferenceEquals(travelSync.Pending, prepared)) return;

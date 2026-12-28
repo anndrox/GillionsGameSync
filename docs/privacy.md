@@ -121,7 +121,7 @@ The Testing version is for people who help try out new things. It does everythin
 - **Never share the plugin's settings file.** It holds your history and names, like those of your characters, retainers and submarines.
 - **Never share a pairing code.** It connects a game to your account.
 - **Copy support summary** (under **Support**) has versions, states and the times of your last syncs, but no character name.
-- **Export sync log** (also under **Support**) saves a file on your desktop. It has no names, but it does show when you played, your hunt targets and kills, the teleport prices you saw and your Grand Company missions. It goes nowhere until you send it to someone.
+- **Export sync log** (also under **Support**) saves a file on your desktop. It has no names, but it does show when you played, your hunt targets and kills, the teleport prices you saw, your Grand Company missions, and when FATEs or your location were sent (never which FATE or where). It goes nowhere until you send it to someone.
 - Issues on GitHub are public. For a security problem, use the [security policy](../SECURITY.md) instead.
 
 You can check all of this yourself: the [source code](https://github.com/anndrox/GillionsGameSync) is public. Developers find the older, detailed notes in the [privacy history](privacy-history.md).
