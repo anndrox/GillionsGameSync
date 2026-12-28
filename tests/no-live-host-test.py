@@ -10,7 +10,7 @@ Refusing shims for ssh, scp, sftp, docker, gh, curl and wget catch calls made in
 is one folder of this run with the shims and links to git, dotnet and pwsh, and nothing else: a missing shim is "command not
 found", never the real program. On Windows the shims are .cmd files, first on the usual PATH: they catch only calls made inside
 pwsh, for git and a .NET program look for an .exe and pass over them. A real ssh further on in PATH stays within reach there,
-so on Windows this guard starts only on a GitHub Actions machine, which has no key to a server; on any other Windows PC it
+so on Windows this guard starts only on a machine that GitHub itself runs, which has no key to a server; on any other Windows PC it
 starts nothing. Network use inside a git, dotnet or pwsh child is not seen. No .ps1 or .mjs test is run by this guard.
 It fails if any test calls one of these; if a tests/live file does not exit 3 with its own REFUSED line; if a test
 outside tests/live exits non-zero (except those in EXIT_EXCEPTIONS, each with its reason); or if a test times out.
@@ -158,8 +158,11 @@ def child_env(base, shims, log):
 
 
 def may_start(system, environment):
-    """Whether the guard may run here: not on a person's Windows PC, whose own ssh would stay on PATH behind the shims."""
-    return system != 'nt' or environment.get('GITHUB_ACTIONS') == 'true'
+    """Whether the guard may run here: not on a person's Windows PC, whose own ssh would stay on PATH behind the shims.
+    One variable could be left over from another tool, so all four of a machine that GitHub itself runs must be there; a
+    runner installed on a PC says self-hosted."""
+    return system != 'nt' or (environment.get('GITHUB_ACTIONS') == 'true' and environment.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+                              and environment.get('GITHUB_RUN_ID', '').isdigit() and environment.get('RUNNER_OS') == 'Windows')
 
 
 def asks_first(source):
@@ -319,8 +322,10 @@ def self_checks(work, shims):
             failed.append('without its shim, ssh is still found on PATH')
         if not link_tools(bare, bare):
             failed.append('a missing git, dotnet or pwsh is not named')
-    if [may_start(*case) for case in (('posix', {}), ('nt', {'GITHUB_ACTIONS': 'true'}), ('nt', {}), ('nt', {'GITHUB_ACTIONS': ''}), ('nt', {'GITHUB_ACTIONS': 'false'}))] != [
-            True, True, False, False, False]:
+    github = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_RUN_ID': '1234567890', 'RUNNER_OS': 'Windows'}
+    almost = [{}, dict(github, RUNNER_ENVIRONMENT='self-hosted'), dict(github, GITHUB_ACTIONS='false'), dict(github, GITHUB_RUN_ID='')]
+    almost += [{key: value for key, value in github.items() if key != name} for name in github] + [{name: github[name]} for name in github]
+    if not may_start('posix', {}) or not may_start('nt', github) or any(may_start('nt', environment) for environment in almost):
         failed.append('the guard would start on a Windows PC outside GitHub Actions, or not start elsewhere')
     if not asks_first(open(SELF, encoding='utf-8').read()) or asks_first('def main():\n    with tempfile.T() as work:\n    if not may_start(os.name, os.environ):\n        return 6\n'):
         failed.append('the guard does not ask whether it may start before anything else')
