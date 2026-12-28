@@ -39,6 +39,7 @@ internal static class GilLedgerCauseTests {
         Check(Split([-300, -100], board, board, other) == "one row", "three market purchases of two kinds in two changes");
         Check(Split([-300, 36, -50], board, board, sold, other) == "market_purchase:4551x/734 vendor_sale:5057x2/1688 market_purchase:4555x5/734", "a purchase that stands alone keeps its number");
 
+        var repair0 = Log(1385, 0);
         // One change, one row: the number of pieces only when one market purchase was seen since the last row.
         string Single(long change, GilLedgerLogEvidence log, params GilLedgerLogEvidence[] since) => GilLedgerCause.Single(change, log, null, since) is var cause ? $"{cause.Kind}:{cause.ItemId}x{cause.ItemQuantity}" : "";
         Check(Single(-300, board, board) == "market_purchase:4551x99", "one market purchase in one change");
@@ -47,6 +48,15 @@ internal static class GilLedgerCauseTests {
         Check(Single(-600, other, board, other) == "market_purchase:x" && Single(-900, board, board, other, board) == "market_purchase:x", "different items for one change: no item either");
         Check(Single(-300, board) == "market_purchase:4551x", "nor from a message that belongs to the row before");
         Check(Single(-120, potion) == "vendor_purchase:4551x3" && Single(-120, potion, board, other) == "vendor_purchase:4551x3", "a merchant's message proves its own number");
+        // The market board's other message, for a single piece: only the item.
+        var one = Log(735, 4551);
+        Check(Single(-94490, one, one) == "market_purchase:4551x1" && GilLedgerCause.Single(-94490, one, null, [one]).Confidence == "confirmed", "a single piece from the market board");
+        Check(Single(-300, Log(735, 1_004_551), Log(735, 1_004_551)) == "market_purchase:4551x1", "a single piece of high quality");
+        Check(Single(-300, Log(735, 4551, 1), Log(735, 4551, 1)) == "market_purchase:4551x1" && Single(-300, Log(735, 4551, 3), Log(735, 4551, 3)) == "market_purchase:4551x", "a second value that isn't one piece: no number");
+        Check(Single(300, one, one) == "unclassified:x" && Single(-300, Log(735, 0), Log(735, 0)) == "unclassified:x", "Gil received, or no item");
+        Check(Single(-600, one, one, one) == "market_purchase:4551x" && Single(-600, one, board, one) == "market_purchase:4551x" && Single(-600, one, other, one) == "market_purchase:x", "with a second purchase in the same change");
+        Check(Single(-700, one, one, repair0) == "unclassified:x" && Single(-700, repair0, one, repair0) == "unclassified:x", "with a repair in the same change");
+        Check(Split([-300, -100], one, other) == "market_purchase:4551x1/735 market_purchase:4555x5/734" && Split([-300, -100], one, one) == "market_purchase:4551x1/735 market_purchase:4551x1/735", "two purchases in a row");
         // Several causes in one change: the newest message doesn't name it alone.
         var port = Log(733, 0, 0, 0); var repair = Log(1385, 0); var quest = Log(952, 1); var paid = Log(1605, 500);
         Check(Single(-700, port, repair, port) == "unclassified:x" && Single(-700, repair, port, repair) == "unclassified:x", "a repair and a teleport in one change");
@@ -91,6 +101,7 @@ internal static class GilLedgerCauseTests {
         Check(burst.MessageCounts(logs) == (2, 3, 2), "each of the three teleport messages, no other: " + burst.MessageCounts(logs));
         burst.Clear(At(1.95)); burst.Note(500, 400, At(1.96)); Check(burst.MessageCounts(logs) is null, "a change without such a message: no line");
         logs.Add(Log(732, 0, 0, 0) with { ObservedAtUtc = At(1.97) }); Check(burst.MessageCounts(logs) == (1, 1, 0), "one teleport with one message");
+        logs.Add(Log(735, 4551) with { ObservedAtUtc = At(1.98) }); Check(burst.MessageCounts(logs) == (1, 1, 1), "a single piece counts as a market purchase: " + burst.MessageCounts(logs));
         burst.Clear(At(2)); logs.Clear();
         for (var i = 1; i <= 12; i++) { burst.Note(10000, 10000 - 120 * i, At(2 + i / 10.0)); logs.Add(potion with { ObservedAtUtc = At(2 + i / 10.0) }); }
         Check(Rows(10000) == "one row", "more changes than can be separated");

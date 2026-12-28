@@ -1654,7 +1654,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void OnLogMessage(ILogMessage message) {
         if (!CanCaptureLedgerEvidence() || message.ParameterCount > 8
-            || message.LogMessageId is not (1605 or 952 or 1603 or 1606 or 1607 or 3231 or 10452 or 533 or 732 or 733 or 1385 or 734 or 1687 or 1688 or 736 or 737 or 550)) return;
+            || message.LogMessageId is not (1605 or 952 or 1603 or 1606 or 1607 or 3231 or 10452 or 533 or 732 or 733 or 1385 or 734 or 735 or 1687 or 1688 or 736 or 737 or 550)) return;
         // Never retain raw message text, entity names, or string parameters.
         // IDs and integer arguments are sufficient to map known transaction
         // contracts during beta validation without collecting chat content.

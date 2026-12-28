@@ -104,6 +104,10 @@ counted = '''        var separate = SeparateGilChanges(lastObservedGil.Value);
 '''
 assert plugin.count(counted) == 1 and plugin.count('GilLedgerCause.Single(delta, recent, recentChatSale, logsSinceRow);') == 1
 assert 'GilLedgerCause.Classify(' not in plugin
+# Each message that names a cause is also kept when it arrives (the market board's second one, 735, wasn't).
+named = body(read('GilLedgerCause.cs'), 'internal static string? NamedKind(', '_ => null')
+kept = body(plugin, 'message.LogMessageId is not (', ')')
+assert (named_ids := {int(n) for n in re.findall(r'\b\d+\b', named)}) >= {734, 735} and named_ids <= {int(n) for n in kept.split(' or ')}
 # Testing only: the sync log counts the messages that came with a Gil change, once per flush and before the burst is cleared.
 messages = '''        if (!gilLedgerDirty || DateTime.UtcNow < nextGilLedgerFlushUtc) return;
         gilLedgerDirty = false;

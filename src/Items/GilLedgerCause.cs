@@ -41,6 +41,9 @@ internal static class GilLedgerCause {
                 return new GilLedgerClassification("teleport", "confirmed", null, null);
             if (evidence.LogMessageId == 1385 && gilDelta < 0)
                 return new GilLedgerClassification("repair", "confirmed", null, null);
+            // The market board has two messages: 734 names the item and the number of pieces, 735 only the item, for a single piece.
+            if (evidence.LogMessageId == 735 && gilDelta < 0 && NormalizeLedgerItemId(values[0]) is > 0 and var single)
+                return new GilLedgerClassification("market_purchase", "confirmed", single, values.Length < 2 || values[1] is 0 or 1 ? 1 : null);
             if (values.Length < 2) return new GilLedgerClassification("unclassified", "inferred", null, null);
             var normalizedItemId = NormalizeLedgerItemId(values[0]);
             var itemId = normalizedItemId > 0 ? normalizedItemId : (int?)null;
@@ -77,7 +80,7 @@ internal static class GilLedgerCause {
         bool amountProven = cause is { Confidence: "confirmed", Kind: "vendor_purchase" or "vendor_sale" or "retainer_sale" }
             || evidence?.LogMessageId == 1605 && cause.Confidence == "confirmed";
         if (!amountProven && logs.Any(log => NamedKind(log.LogMessageId) is { } kind && kind != cause.Kind)) return new("unclassified", "inferred", null, null);
-        var marketPurchases = logs.Where(log => log.LogMessageId == 734).ToArray();
+        var marketPurchases = logs.Where(log => NamedKind(log.LogMessageId) == "market_purchase").ToArray();
         if (cause.Kind != "market_purchase" || marketPurchases.Length == 1) return cause;
         return cause with { ItemId = marketPurchases.All(log => Classify(-1, log, null).ItemId == cause.ItemId) ? cause.ItemId : null, ItemQuantity = null };
     }
@@ -118,7 +121,7 @@ internal static class GilLedgerCause {
     // The messages by which Classify can confirm a cause, and which one.
     private static bool NamesCause(uint logMessageId) => NamedKind(logMessageId) is not null;
     internal static string? NamedKind(uint logMessageId) => logMessageId switch {
-        1605 or 952 => "quest_or_leve_reward", 533 or 732 or 733 => "teleport", 1385 => "repair", 734 => "market_purchase",
+        1605 or 952 => "quest_or_leve_reward", 533 or 732 or 733 => "teleport", 1385 => "repair", 734 or 735 => "market_purchase",
         1687 => "vendor_purchase", 1688 => "vendor_sale", _ => null,
     };
 }
