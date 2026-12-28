@@ -118,7 +118,7 @@ internal static class AuditRegressionTests {
             if (save.ShouldSave(instant)) { freshnessSaves++; save.Saved(instant); }
         }
         Check(ObservationSavePolicy.FreshnessInterval >= TimeSpan.FromMinutes(5), "Freshness-only checkpoints stay rare.");
-        // PP 12-14 (#1349): at unload a pending timestamp-only checkpoint is saved even inside the freshness interval.
+        // #1349: at unload a pending timestamp-only checkpoint is saved even inside the freshness interval.
         var unload = new ObservationSavePolicy(); unload.RequestDurable(); unload.Saved(Now);
         Check(!unload.ShouldSaveAtUnload(), "Unload has nothing to save when no change is pending.");
         unload.Refresh();

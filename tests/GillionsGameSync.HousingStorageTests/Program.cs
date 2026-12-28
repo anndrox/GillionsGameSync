@@ -26,7 +26,7 @@ Check(Reads(HousingWhere.Inside, true).Length == 8 && Reads(HousingWhere.Inside,
     "inside: every Housing container and nothing else (no bags, saddlebags, retainers, armoury, crystals, currency)");
 // No permission (someone else's house): nothing is read, inside or out.
 Check(Reads(HousingWhere.Inside, false).Length == 0 && Reads(HousingWhere.Outside, false).Length == 0, "no permission: no container is read");
-// 0.0.129.5 (PP 12-13): the owner check showed no permission in the character's own yard. Outside an own estate the yard is
+// 0.0.129.5: a check in the game showed no permission in the character's own yard. Outside an own estate the yard is
 // read on ownership; inside, the permission is still needed; someone else's house (own "none") still reads nothing.
 string[] exterior = ["HousingExteriorAppearance", "HousingExteriorPlacedItems", "HousingExteriorStoreroom", "HousingExteriorStoreroom2"];
 foreach (var word in HousingStoragePolicy.OwnWords)

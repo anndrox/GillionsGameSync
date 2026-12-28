@@ -6,7 +6,7 @@ using System.Threading;
 
 namespace GillionsGameSync;
 
-// Release B (12-06), design points 6 and 9 (handoffs\plugin\DESIGN-RELEASE-B-20261206.md, Reviewer PASS d771127d).
+// Release B, design points 6 and 9.
 // Point 6: a feature that keeps failing pauses itself for this session; core components never pause.
 // Point 9: each component's time per call is measured; slow deferrable components run every other frame.
 // Counting and timing happen on the framework thread only: a core call from another thread (a permission answer)
@@ -27,7 +27,7 @@ internal static class FeatureRegistry {
     // Every Observe("…") and backgroundObservation.Run("…") literal in the source (tests/release-b-contract-test.ps1 checks both ways).
     internal static readonly ComponentSpec[] All = [
         Core("sync reliability"), Core("observation recovery"), Core("session context"),
-        // Testing 0.0.129.8 (PP 12-24): core, never paused: a paused measure would miss a character switch and give wrong facts.
+        // Testing 0.0.129.8: core, never paused: a paused measure would miss a character switch and give wrong facts.
         Core("login load measure"),
         // #1781: core, never paused: a paused watch would miss that the saddlebag was opened or unloaded.
         Core("saddlebag pages"),
@@ -73,8 +73,8 @@ internal static class FeatureRegistry {
 
     // 0.0.121 item 4, the stagger: the first frame after the load hold on which a component may run (1 for every other name).
     // Frame 2: Hunt observation and every component that reads it, in today's order, so no Hunt reader runs before the
-    // session's first observation (Reviewer condition). Frame 3: everything that can send presence, including private uploads
-    // (TickPersonalSync sends presence itself; Reviewer D1, 12-06). The contract test holds every presence call site to frame 3.
+    // session's first observation. Frame 3: everything that can send presence, including private uploads
+    // (TickPersonalSync sends presence itself). The contract test holds every presence call site to frame 3.
     // Session context and sharing permissions are in no group: they always run on frame 1 (condition d; a test locks it).
     internal const int StaggerFrames = 3;
     internal static readonly IReadOnlyDictionary<string, int> StaggerFrame = new Dictionary<string, int>(StringComparer.Ordinal) {
@@ -98,10 +98,10 @@ internal sealed class FeatureIsolation {
     internal const int EpisodesToPause = 3;
     internal const long StreakMilliseconds = 10_000;
     internal const int StreakFailures = 3;
-    // Reviewer carry-forward: a failure within 1 s of the previous episode's end continues that episode (load flicker).
+    // A failure within 1 s of the previous episode's end continues that episode (load flicker).
     internal const long EpisodeJoinMilliseconds = 1_000;
     internal const int RefusalsToPause = 3;
-    // Site codes meaning "this build can't send it" (checked against Site 57079154 by the Reviewer).
+    // Site codes meaning "this build can't send it" (checked against Site 57079154).
     internal static readonly HashSet<string> BuildRefusalCodes = new(StringComparer.Ordinal) {
         "CLIENT_VERSION_UNSUPPORTED", "UNSUPPORTED_CLIENT", "VERSION_UNSUPPORTED",
         "TRAVEL_CLIENT_UNSUPPORTED", "HUNT_COVERAGE_CAPABILITY_REQUIRED", "FATE_SCHEMA_UNSUPPORTED",
@@ -383,7 +383,7 @@ internal sealed class FeatureIsolation {
         .Select(slot => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{slot.Spec.Name} {Histogram.Milliseconds(slot.FrameCost):0.0} ms")));
 }
 
-// 0.0.121 item 4, the load hold (handoffs\plugin\DESIGN-TESTING-0121-20261206.md, Reviewer PASS 418119f8 with conditions).
+// 0.0.121 item 4, the load hold.
 // From StartPreJit until the worker's pre-JIT and sheet warm-up finish, or CapMilliseconds, no component runs; local consent
 // is still noted every frame (condition c, in Plugin.OnFrameworkUpdate). The worker and the frame race only at the cap; the
 // state word settles it, so exactly one side writes the outcome line.

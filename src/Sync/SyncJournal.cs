@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace GillionsGameSync;
 
-// Hunt sync hotfix (12-05): a light local sync journal for support.
+// Hunt sync hotfix: a light local sync journal for support.
 // Safe by construction: entries hold only enums, numbers, times, local ids, a salted
 // 8-hex character hash and Site refusal codes that match ^[A-Z][A-Z0-9_]{0,63}$.
 // There is no free-text field, so no token, cookie, header, URL, host, name, world,
@@ -21,12 +21,12 @@ namespace GillionsGameSync;
 internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload, Housing, HousingContainer, HousingWindow, InventoryLocations, ItemOrderWhere,
     // 0.0.129.6: Hunt uploads wait for the PC clock ("wait" = seconds ahead), are held 15 s or more, then no longer wait ("ms").
     ClockWait, ClockHeld, ClockOk,
-    // PP 12-22: a section a sync covered that was read and matched what Gillions has ("unchanged"), was not read because nothing
+    // A section a sync covered that was read and matched what Gillions has ("unchanged"), was not read because nothing
     // changed and its audit is not due ("notdue"), or was left out with a reason ("skipped"). "sent" is the existing Sent.
     Unchanged, Skipped, NotDue,
-    // PP 12-22: Dalamud's Unlock event, as the sheet names only (UnlockJournal).
+    // Dalamud's Unlock event, as the sheet names only (UnlockJournal).
     Unlock,
-    // Testing 0.0.129.8 (PP 12-24): the loaded flags at a character's first frame (JournalLoginFlags).
+    // Testing 0.0.129.8: the loaded flags at a character's first frame (JournalLoginFlags).
     LoginFlags }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
@@ -44,19 +44,19 @@ internal sealed record JournalRouteReport(long Revision, RouteChangeWord Reason)
 // #1382: one point of an acknowledged report the website did not use: the target key, its place in the order, and why (another
 // map, else out of range). Never a position.
 internal sealed record JournalRoutePoint(long Revision, string Key, int Index, bool OtherMap) : JournalRouteFact;
-// Testing 0.0.128.0 (PP 12-09): one read of the GC supply agent's missions block. Fixed words, item row ids and
+// Testing 0.0.128.0: one read of the GC supply agent's missions block. Fixed words, item row ids and
 // requested quantities only (slot order; 8 supply then 3 provisioning); an exception type name, never its message.
 // 0.0.129.0: Popup marks a read of the Timers popup's values (not the agent); Jobs are its rows' ClassJob ids.
 internal sealed record JournalGcMissions(string Window, string Moment, bool Agent, bool Block, bool Kept, uint[] Items, int[] Quantities, string? Error, bool Active = true,
     bool Popup = false, int[]? Jobs = null, int[]? Bonus = null, uint[]? Done = null) : JournalFact;
-// Testing 0.0.128.1 (PP 12-10): a GrandCompany* window set up or closing (its addon name only), and the Timers Supply &
+// Testing 0.0.128.1: a GrandCompany* window set up or closing (its addon name only), and the Timers Supply &
 // Provisioning popup's values as fixed tokens (GcTimersDump): numbers, "i<item id>", "s/w/c<length>" (0.0.128.2: by text type), "t<type>".
 internal sealed record JournalGcAddon(string Addon, string When) : JournalFact;
-// 0.0.129.1 (PP 12-12): a gc_missions send Gillions answered: accepted, or refused (the entry's Status and Code). Counts only:
+// 0.0.129.1: a gc_missions send Gillions answered: accepted, or refused (the entry's Status and Code). Counts only:
 // the rows sent per section and how many of them were turned in.
 internal sealed record JournalGcUpload(bool Accepted, int Supply, int Provisioning, int TurnedIn) : JournalFact;
 internal sealed record JournalGcValues(string Addon, int Count, string[] Tokens) : JournalFact;
-// Testing 0.0.129.3 (Forgejo #1350, owner 12-12 "Test build first"): housing storage diagnostics, local only. The house as
+// Testing 0.0.129.3 (Forgejo #1350, in a Testing build first): housing storage diagnostics, local only. The house as
 // fixed words and an 8-hex session token (never a world, ward, plot or room number); one container's counts and a sample
 // of its item ids; a Housing* window set up or closing (its addon name only).
 internal sealed record JournalHousing(string Where, string Own, bool Permission, bool Apartment, bool Room, string? House, int Containers, string? Error) : JournalFact;
@@ -65,9 +65,9 @@ internal sealed record JournalHousingContainer(string Container, bool Loaded, in
     internal bool Absent { get; init; }
 }
 internal sealed record JournalHousingWindow(string Addon, string When) : JournalFact;
-// Testing 0.0.129.4 (PP 12-13, saddlebags #1349): one inventory upload Gillions accepted, as the container names it marked
+// Testing 0.0.129.4 (saddlebags #1349): one inventory upload Gillions accepted, as the container names it marked
 // read now (observed), carried from an earlier read (carried) and not read (unobserved). Names only, never counts or items.
-// 0.0.129.5 (PP 12-13, relic tracker #1349): with each carried container's last read time, as the payload sent it.
+// 0.0.129.5 (relic tracker #1349): with each carried container's last read time, as the payload sent it.
 internal sealed record JournalInventoryLocations(string[] Observed, string[] Carried, string[] Unobserved) : JournalFact {
     internal System.Collections.Generic.IReadOnlyList<(string Name, DateTime At)> CarriedAt { get; init; } = [];
 }
@@ -76,14 +76,14 @@ internal sealed record JournalInventoryLocations(string[] Observed, string[] Car
 // column (from 1), or none.
 internal sealed record JournalItemOrderWhere(uint[] ItemIds, (string Section, string Reason)[] Sections,
     (string Section, string Container, int Slot, int? Tab, int? Row, int? Column)[] Stacks) : JournalFact;
-// PP 12-22 (category sections): one section of one sync. Resource is a section name, Reason a fixed reason code, Lists the
+// One section of one sync. Resource is a section name, Reason a fixed reason code, Lists the
 // Collections list keys left out and Sources the game sheet or native state each waited for (or, for "unlock", the sheets). Fixed names only: never an id,
 // an item, a count, a name or a payload. Manual marks Sync now.
 internal sealed record JournalSection(string Resource, string Reason, string[] Lists, string[] Sources, bool Manual) : JournalFact {
     // How many lines like this one were folded since the last one kept (SectionJournalThinning, UnlockJournal); written as "rep".
     internal int Repeats { get; init; }
 }
-// Testing 0.0.129.8 (PP 12-24, PC audit 3): which loaded flags of game memory with no owner are on at a character's first frame,
+// Testing 0.0.129.8: which loaded flags of game memory with no owner are on at a character's first frame,
 // and what the login load measure sees (plates, each Shared FATE tab, each saddlebag page). Fixed flag names only (LoginFlagNames), never an id, item or name.
 internal sealed record JournalLoginFlags(string[] On, string[] Off) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
@@ -127,7 +127,7 @@ internal readonly record struct JournalEntry(DateTime At, SyncCategory? Category
     internal string? ErrorType { get; init; }
     internal int? LowMicroseconds { get; init; }
     internal int? HighMicroseconds { get; init; }
-    // Hunt routing (12-06): a Teleport-list price against the formula, or a change of the followed target.
+    // Hunt routing: a Teleport-list price against the formula, or a change of the followed target.
     // The one typed-fact slot: a route fact, or (0.0.128.0) a GC missions read.
     internal JournalFact? Route { get; init; }
     // Testing 0.0.128.0: a GC missions read (event gcmissions), kept in the same slot so the entry doesn't grow.
@@ -139,6 +139,9 @@ internal static class Journal {
     private static readonly Regex IdPattern = new("^[a-z][0-9a-f]{1,15}$", RegexOptions.CultureInvariant);
 
     internal static string? SafeCode(string? code) => code is not null && CodePattern.IsMatch(code) ? code : null;
+    // Forgejo #1884: one accepted FATE or location upload: its kind, how many rows Gillions took and the time. Never which FATE,
+    // where, or the character.
+    internal static JournalEntry Upload(DateTime now, SyncCategory category, int count) => new(now, category, JournalEvent.Acked) { Queue = Math.Max(0, count) };
     internal static string? SafeId(string? id) => id is not null && IdPattern.IsMatch(id) ? id : null;
     // 0.0.128.1: a GrandCompany* addon name or the Timers detail popup; anything else is "other".
     private static readonly Regex AddonPattern = new("^(GrandCompany[A-Za-z0-9]{0,40}|ContentsInfoDetail)$", RegexOptions.CultureInvariant);
@@ -152,12 +155,12 @@ internal static class Journal {
     // 0.0.129.4: an inventory container name (a game InventoryType name: letters and digits); anything else is "other".
     private static readonly Regex LocationNamePattern = new("^[A-Z][A-Za-z0-9]{1,40}$", RegexOptions.CultureInvariant);
     internal const int LocationsMax = 64;
-    // Testing 0.0.129.8 (PP 12-24): the only names a login flags entry writes; any other is dropped.
+    // Testing 0.0.129.8: the only names a login flags entry writes; any other is dropped.
     internal static readonly System.Collections.Generic.HashSet<string> LoginFlagNames = new(StringComparer.Ordinal) {
         "saddlebag1", "saddlebag2", "premiumsaddlebag1", "premiumsaddlebag2", "retainerpage1", "retainers_ready", "retainer_selected",
         "dresser_requested", "dresser_loaded", "plates_requested", "plates_loaded", "armoire_loaded", "achievements_loaded", "titles_loaded",
         "fate_tabs_filled",
-        // PP 12-24 ruling: the login load measure's facts, the same list as its Names() (the item-link tests check that they are equal).
+        // The login load measure's facts, the same list as its Names() (the item-link tests check that they are equal).
         "login_first", "login_switch", "login_relog", "login_plugin_load", "change_before_opening", "change_after_first_opening", "change_after_later_opening",
         "fate_set_start_sendable", "fate_set_now_sendable", "login_measure_off_runtime",
         "plates_start_empty", "plates_now_empty", "plates_start_equal", "plates_now_equal", "plates_start_different", "plates_now_different", "plates_start_unknown", "plates_now_unknown", "plates_previous_data", "plates_previous_none", "plates_change_1", "plates_change_2", "plates_change_3",
@@ -193,7 +196,7 @@ internal static class Journal {
         } catch (JsonException) { return null; }
     }
     internal static string? SafeToken(string? token) => token is not null && Regex.IsMatch(token, "^[0-9a-f]{8}$") ? token : null;
-    // PP 12-22 (sections): a section name or reason code (lower case and underscores), a Collections list key (camelCase
+    // A section name or reason code (lower case and underscores), a Collections list key (camelCase
     // letters), a game sheet or native state name (letters and digits). Anything else is dropped; "res" becomes "other".
     internal const int SectionListsMax = 32;
     private static readonly Regex SectionNamePattern = new("^[a-z][a-z_]{1,39}$", RegexOptions.CultureInvariant);
@@ -333,7 +336,7 @@ internal static class Journal {
                 w.WriteStartArray("jobs");
                 foreach (var job in (gc.Jobs ?? []).Take(11)) w.WriteNumberValue(Math.Clamp(job, 0, 99));
                 w.WriteEndArray();
-                // 0.0.129.1 (PP 12-12): each slot's star bonus (the bonus-experience turn-in, not HQ), 1, 0 or -1 (not
+                // 0.0.129.1: each slot's star bonus (the bonus-experience turn-in, not HQ), 1, 0 or -1 (not
                 // known), and the turned-in item ids. Usually 2 starred rows a day; more is written as "bonus_rows" (and still
                 // sent), never refused.
                 w.WriteStartArray("bonus");

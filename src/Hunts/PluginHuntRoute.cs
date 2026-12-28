@@ -32,7 +32,7 @@ internal sealed record HuntRouteGeography(TeleportFares Fares, RouteAetheryte[] 
 internal sealed record HuntRouteCapture(HuntTabBillRow[] Rows, uint Territory, uint Map, Vector3? Position, uint FreeAetheryte,
     uint[] Favoured, Dictionary<(uint From, uint Aetheryte), uint> Quotes, bool Local, string? Follow, string[] Skipped,
     bool SkipFate = false);
-internal sealed record HuntRouteResult(HuntRoutePlan Fresh, HuntRoutePlan? Kept, RouteStop[] Skipped);
+internal sealed record HuntRouteResult(HuntRoutePlan Fresh, HuntRoutePlan? Kept, RouteStop[] Skipped, bool SkipFate = false);
 
 public sealed partial class Plugin {
     internal const int HuntRouteQuoteLimit = 4096;
@@ -53,7 +53,7 @@ public sealed partial class Plugin {
     private string? huntRouteFlaggedKey; // the target the last automatic or pinned flag was for
     private string? huntRouteArrivalKey; // the target whose arrival flag was placed
     private readonly HuntRouteShownFlag huntRouteShown = new(); // #1382: the current target's point, as the report names it
-    // 0.0.129.6 (owner 12-16, PP ruling 12-19; replaces the 0.0.128.1 owner latch): automatic flags only in the target's
+    // 0.0.129.6 (replaces the 0.0.128.1 latch): automatic flags only in the target's
     // zone (after something happened since load or login) or with a hunts page open (HuntFlagGate).
     private readonly HuntFlagGate huntFlagGate = new();
     private bool huntRouteSiteChoice;     // a Site pin, skip or defer after the first presence, until the plan applies it
@@ -95,8 +95,8 @@ public sealed partial class Plugin {
     private bool HuntRoutePlanCurrent => huntRoutePlanBills == huntRouteWantBills;
     private static string HuntRouteBillsPart(string signature) => signature[(signature.IndexOf('|') + 1)..];
 
-    // The game routes, follows and flags its route from its own data (0.0.127.1, owner 12-08: "It is not supposed to depend
-    // on the site"). Only a route error this session (huntRouteBroken) or an isolation pause of "Hunt route" stops it.
+    // The game routes, follows and flags its route from its own data (0.0.127.1: it doesn't depend
+    // on the website). Only a route error this session (huntRouteBroken) or an isolation pause of "Hunt route" stops it.
     private bool HuntRouteActive => !huntRouteBroken && !Isolation.IsPaused("Hunt route");
     // The route report to the Site (and its hand-back) also stops while the Site's last successful presence said planner
     // "website" (its off switch, A3) or it refused a report as HUNT_ROUTE_DISABLED. That switch stops the report only.
@@ -179,7 +179,7 @@ public sealed partial class Plugin {
             local ? [.. huntRouteFollower.Skipped] : [], configuration.SkipHuntFateTargets);
     }
 
-    // Open targets only: a kill that does not finish a target does not re-plan (Reviewer N1; design section 3).
+    // Open targets only: a kill that does not finish a target does not re-plan (design section 3).
     private static string HuntRouteRows(HuntRouteCapture capture) {
         var text = new StringBuilder();
         foreach (var row in capture.Rows.OrderBy(row => row.Target.Key, StringComparer.Ordinal))
@@ -188,7 +188,7 @@ public sealed partial class Plugin {
     }
 
     // A failed sheet read or plan stops the route for this session instead of throwing every tick, so isolation
-    // does not pause "Hunt route" and routing hands back to the website (Reviewer N3).
+    // does not pause "Hunt route" and routing hands back to the website.
     private void StopHuntRoute() {
         if (huntRouteBroken) return;
         huntRouteBroken = true;
@@ -227,7 +227,7 @@ public sealed partial class Plugin {
         var half = HuntRoutePlanner.Budget / 2;
         var fresh = HuntRoutePlanner.Plan(input, half);
         var kept = capture.Follow is { } key ? HuntRoutePlanner.PlanFrom(input, key, half) : null;
-        return new(fresh, kept, skipped);
+        return new(fresh, kept, skipped, capture.SkipFate);
     }
 
     // Framework thread.
@@ -237,6 +237,7 @@ public sealed partial class Plugin {
         var plan = huntRouteFollower.Choose(result.Fresh, result.Kept, trigger, out var change);
         huntRoutePlan = plan;
         huntRoutePlanned = true;
+        huntRoutePlanSkipFate = result.SkipFate;
         var target = plan.Legs.FirstOrDefault();
         huntRouteShown.Planned(target?.Stop.Key, target is null ? null : HuntRouteReportPoint(target));
         // 0.0.127: a skipped row's click waits for this, the first plan applied after it; it flags before FollowHuntRoute runs.
@@ -292,10 +293,10 @@ public sealed partial class Plugin {
         }
         if (current is null || !HuntRouteAutoFlags) return;
         bool arrived = map == current.Stop.MapId;
-        // Once per target and once on arrival, even if the map did not open. 0.0.127.1 (owner 12-08; PP ruling 12-08): the
+        // Once per target and once on arrival, even if the map did not open. 0.0.127.1: the
         // game flags both itself, in contact or not, with the Site's switch on or off, and never waits for a website flag.
         // Supersedes the 0.0.123 Site agreement (the website flagged a new target in contact; the arrival waited up to 15 s).
-        // 0.0.129.6 (owner 12-16, PP 12-19): only in its zone or with a hunts page open (HuntFlagGate); otherwise it waits.
+        // 0.0.129.6: only in its zone or with a hunts page open (HuntFlagGate); otherwise it waits.
         bool allowed = huntFlagGate.Allows(arrived, HuntsPageOpen || huntRouteSiteChosen == current.Stop.Key);
         var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, allowed, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);
         if (flag == HuntFollowFlag.None) return;
@@ -319,7 +320,7 @@ public sealed partial class Plugin {
 
     // One map and one chat line for one click, from the first source that exists (FlagHuntTarget). The flagged and arrival
     // keys are set, so the follower's own new-target and arrival flags never repeat it; arm: the click changed the pin.
-    // Reviewer 1 D1: the latch is armed only when the click's map really opened; when it did not (no point, or the map
+    // The latch is armed only when the click's map really opened; when it did not (no point, or the map
     // couldn't open) the website's plan command for that stop is shown as usual, so the player still gets a map.
     private void FlagClickedTarget(RouteLeg leg, bool arm) {
         huntRouteFlaggedKey = leg.Stop.Key;
@@ -455,7 +456,7 @@ public sealed partial class Plugin {
         huntRouteNextCheck = 0;
     }
 
-    // Framework thread, from a successful presence response only (Reviewer A3: a failed or missing response changes
+    // Framework thread, from a successful presence response only (a failed or missing response changes
     // nothing, so routing carries on through a connection drop). With hunt_route_follow_v1 alone, a response without
     // huntRoute keeps the member's own setting: Sites before the route interface do not send it.
     private void ApplyHuntRoutePresence(string json) {
@@ -470,6 +471,7 @@ public sealed partial class Plugin {
         if (website != huntRouteSiteWebsite) {
             huntRouteSiteWebsite = website; // 0.0.127.1: the switch stops the report only; following carries on as it is
         }
+        NoteHuntRouteFields(state.SkipFateField);
         if (state.Preferences is not { } preferences) return;
         var change = huntRouteFollower.ApplySite(preferences);
         if (huntFlagGate.Site(change)) huntRouteSiteChoice = true; // the first presence brings back the saved /hunts state
@@ -676,13 +678,13 @@ public sealed partial class Plugin {
 
     // Framework thread: the follower's own automatic flags (new target while contact is lost, and arrival). 0.0.127: three
     // results, so a map that did not open is told apart from a target with no point.
-    // 0.0.127.1 (PP ruling 12-08): a live sighting of the target (an exact point, read on this PC or from chat) is the better point for
+    // 0.0.127.1: a live sighting of the target (an exact point, read on this PC or from chat) is the better point for
     // this one flag; otherwise the leg's own point. Still the game's flag, never a second one.
     private HuntFlagResult FlagHuntRouteLeg(RouteLeg leg) {
         var sighting = CurrentHuntTabPoint() is { Exact: true } point && point.Matches(leg.Stop.TargetId, leg.Stop.MapId) ? point.Link : null;
         string noPoint = "";
         if ((sighting ?? HuntRouteLegLink(leg, out noPoint)) is not { } link) {
-            // Reviewer C1: never do nothing silently. Only a target with no points in a zone with no aetheryte gets here.
+            // Never do nothing silently. Only a target with no points in a zone with no aetheryte gets here.
             if (clientState.IsLoggedIn) chatGui.Print(noPoint, "Gillions");
             return HuntFlagResult.NoPoint;
         }

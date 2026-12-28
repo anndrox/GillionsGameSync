@@ -35,16 +35,20 @@ mutations = [
      'update window first opening, second monitor on the right, scale 1:'),
     ('the size is not counted in', ',new Vector2(0.5f,0.5f));', ');',
      'update window first opening, main monitor, scale 1:'),
-    ('the window is held in the center', 'placing=false; placed=', 'placed=',
+    ('the window is held in the center', 'placing=false; placed=true;', 'placed=true;',
      'update window stays where the player moved it, main monitor, scale 1:'),
     ('the window is centered again after a cutscene',
      [('if(!placing) return;', ''), (condition, condition.replace('Always', 'Appearing'))], None,
      'update window stays after a cutscene, main monitor, scale 1:'),
     ('a window opened collapsed is held in the center',
-     [('placing=false; placed=', 'placed='), ('                placed=false;', '                placing=placed=false;')], None,
+     [('placing=false; placed=true;', 'placed=true;'), ('                placed=false;', '                placing=placed=false;')], None,
      'update window moved while collapsed, main monitor, scale 1:'),
-    ('a window larger than the screen loses its title bar', 'if(visible!=place) ImGui.SetWindowPos(visible);', '',
+    ('a window larger than the screen loses its title bar', 'if(visible!=place && fromCenter.X<=1 && fromCenter.Y<=1) ImGui.SetWindowPos(visible);', '',
      'update window larger than the screen keeps its title bar in view:'),
+    ('only the update window keeps its title bar', 'placed=true;', 'placed=opensAt==OpensAt.CenterEveryTime;',
+     'main window larger than the screen keeps its title bar in view:'),
+    ('any window above the screen is moved', ' && fromCenter.X<=1 && fromCenter.Y<=1', '',
+     'main window larger than the screen opened again stays where the player left it:'),
 ]
 
 def run(folder):

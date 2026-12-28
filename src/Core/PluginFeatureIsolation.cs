@@ -8,8 +8,8 @@ using Dalamud.Plugin.Services;
 
 namespace GillionsGameSync;
 
-// Release B (12-06): the plugin side of points 6 and 9 (FeatureIsolation.cs) and the item 2 pre-JIT worker and
-// first-frame line (handoffs\plugin\DESIGN-RELEASE-B-20261206.md). Framework thread unless stated.
+// Release B: the plugin side of points 6 and 9 (FeatureIsolation.cs) and the item 2 pre-JIT worker and
+// first-frame line. Framework thread unless stated.
 public sealed partial class Plugin {
     // A pause may be noticed off the framework thread (a refusal); its note is written on the next frame.
     private readonly ConcurrentQueue<(ComponentSpec Spec, PausedLane Lane, string Cause)> pauseNotes = new();
@@ -132,7 +132,7 @@ public sealed partial class Plugin {
         preJit = Task.Run(() => {
             var jit = PreJit.Run(assembly, token);
             var sheets = jit.Canceled ? default : PreJit.WarmUp(steps, token);
-            // Reviewer (item 4): once Dispose has canceled the token, the worker logs nothing and touches no plugin state.
+            // Once Dispose has canceled the token, the worker logs nothing and touches no plugin state.
             if (token.IsCancellationRequested) return;
             var summary = new WarmUpSummary(jit, sheets);
             warmUpSummary = summary;

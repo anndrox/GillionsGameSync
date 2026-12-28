@@ -28,6 +28,9 @@ public sealed partial class Plugin {
     private bool huntRouteReportWithheld;
     private bool huntRouteLocatedSent;                 // the last report sent was made with location sharing on
     private bool huntRoutePointsRefused;               // #1382: the Site refused a report with points; without them until contact returns
+    private bool huntRoutePlanSkipFate;                // #1479: the "Skip FATE targets" setting the plan held was made with
+    private bool huntRouteSkipFateNamed;               // the last presence named the field, so this Site takes it
+    private bool huntRouteSkipFateRefused;             // refused all the same: without it until presence stops naming it or contact returns
     private string huntRoutePointsReplaced = "";       // the replaced points last logged, so the same ones are not logged again
     internal const int HuntRouteLocationSeconds = 60; // C1: the location cadence while reports flow (otherwise 15 s)
 
@@ -46,6 +49,17 @@ public sealed partial class Plugin {
     private bool HuntRouteReportsFlowing => HuntRouteReporting && HuntRouteSharing != false && !contact.Lost && !huntRouteHandBack.AwaitingAck
         && huntRouteHandBack.Acked is { } acked && acked == huntRouteRevision;
 
+    // #1479: the setting as the website may have it, null for one that does not take the field: it would refuse the whole report.
+    private bool? HuntRouteSentSkipFate => huntRouteSkipFateNamed && !huntRouteSkipFateRefused ? huntRoutePlanSkipFate : null;
+
+    // From a successful presence. The first one that names the field gets the setting at once, with the plan held now.
+    private void NoteHuntRouteFields(bool skipFate) {
+        bool first = skipFate && !huntRouteSkipFateNamed;
+        huntRouteSkipFateNamed = skipFate;
+        if (!skipFate) huntRouteSkipFateRefused = false;
+        if (first) QueueHuntRouteReport(HuntRouteReason.Start);
+    }
+
     private string HuntRouteGameVersion() =>
         dataManager.GameData.Repositories.TryGetValue("ffxiv", out var game) ? game.Version : "";
 
@@ -61,7 +75,7 @@ public sealed partial class Plugin {
         }
         if (contact.Lost) huntRouteHandBack.Lost();
         else if (huntRouteHandBack.Back()) {
-            huntRoutePointsRefused = false; // the Site may be another version now
+            huntRoutePointsRefused = huntRouteSkipFateRefused = false; // the Site may be another version now
             QueueHuntRouteReport(HuntRouteReason.Contact, force: true); // sent first (C2)
         }
     }
@@ -69,7 +83,7 @@ public sealed partial class Plugin {
     // Off: the Site's switch, 403 HUNT_ROUTE_DISABLED, a route error or isolation. The website's flow as today.
     private void LeaveHuntRouteFlow() {
         huntRouteHandBack.Leave();
-        ForgetSyncCategory(SyncCategory.HuntRoute); // nothing more is sent, so nothing may stay "behind" or red (Reviewer D1)
+        ForgetSyncCategory(SyncCategory.HuntRoute); // nothing more is sent, so nothing may stay "behind" or red
         huntRouteReportSlot = null;
         huntRouteReportSignature = "";
         huntRouteReportFailures = 0;
@@ -87,7 +101,8 @@ public sealed partial class Plugin {
         long revision = HuntRouteReport.NextRevision(huntRouteRevision, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         var body = HuntRouteReport.Build(revision, reason, HuntRouteGameVersion(), plan,
             first is not null && huntRouteFollower.ReportedPinned(first.Stop.Key, TravelEnabled), huntRouteFollower.Skipped,
-            [.. plan.Legs.Select((leg, index) => HuntRouteSentPoint(leg, index == 0))], !huntRoutePointsRefused, TravelEnabled);
+            [.. plan.Legs.Select((leg, index) => HuntRouteSentPoint(leg, index == 0))], !huntRoutePointsRefused, TravelEnabled,
+            HuntRouteSentSkipFate);
         if (body is null) {
             if (reason == HuntRouteReason.Contact) huntRouteHandBack.NoPlan();
             if (!huntRouteReportShapeLogged) {
@@ -155,9 +170,9 @@ public sealed partial class Plugin {
         // While contact is lost the slot waits: only the newest plan goes out once contact returns (latest wins).
         if (sharing is null || contact.Lost || Environment.TickCount64 < huntRouteReportNotBefore || !clientState.IsLoggedIn
             || !HasPairedSession || activeOwnedState is null || !NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin)) return;
-        if (body.Located != TravelEnabled) {
-            // Location sharing was switched since it was made, or its permission had run out while contact was lost: the same
-            // plan again, by what holds now.
+        if (body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {
+            // Location sharing was switched since it was made, its permission had run out while contact was lost, or the website
+            // takes other fields now: the same plan again, by what holds now.
             huntRouteReportSlot = null;
             QueueHuntRouteReport(body.Reason, force: true);
             if (huntRouteReportSlot is not { } current) return;
@@ -244,7 +259,7 @@ public sealed partial class Plugin {
         var code = http?.ServerCode;
         if (http?.Status == 403 && code == "HUNT_ROUTE_DISABLED") {
             // The Site's switch (or this build is not admitted): leave the flow until a presence says "game" again. A switch,
-            // not a failure: journalled, never a refusal in sync health (Reviewer D1).
+            // not a failure: journalled, never a refusal in sync health.
             HuntRouteReportOutcome(reply, JournalEvent.Dropped);
             huntRouteSiteWebsite = true; // 0.0.127.1: the report stops; the game's following carries on as it is
             LeaveHuntRouteFlow();
@@ -252,9 +267,16 @@ public sealed partial class Plugin {
         }
         if (http?.Status == 409 && code == "HUNT_ROUTE_STALE") {
             // The Site holds a fresher revision: resend this plan with a higher one (latest wins over it if newer). An
-            // expected outcome, not a failure: health stays as it is until the resend's ack (Reviewer D1).
+            // expected outcome, not a failure: health stays as it is until the resend's ack.
             HuntRouteReportOutcome(reply, JournalEvent.Retry);
             if (huntRouteReportSlot is null) QueueHuntRouteReport(body.Reason, force: true);
+            return;
+        }
+        if (http is { Status: 400, SiteAnswer: true } && body.SkipFate is not null && !huntRouteSkipFateRefused) {
+            // A Site that names the field and refuses it, or was replaced since: the same plan again, once, without the setting.
+            huntRouteSkipFateRefused = true;
+            HuntRouteReportOutcome(reply, JournalEvent.Retry);
+            QueueHuntRouteReport(body.Reason, force: true);
             return;
         }
         if (http is { Status: 400, SiteAnswer: true } && body.Points && !huntRoutePointsRefused) {

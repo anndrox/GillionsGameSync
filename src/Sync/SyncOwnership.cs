@@ -65,7 +65,7 @@ public sealed partial class OwnedCharacterState {
     // #1781: the empty copies kept before that fix have been dropped (KeptSaddlebagPolicy).
     public bool KeptSaddlebagEmptiesProven { get; set; }
 #if GILLIONS_TEST_BUILD
-    // Portrait lists never shrink (PP 12-22): the portrait lists Gillions last accepted for this character, by game version.
+    // Portrait lists never shrink: the portrait lists Gillions last accepted for this character, by game version.
     // Replaced whole after each accepted send, never changed in place, so a checkpoint may share it.
     public PortraitKeptLists? PortraitKeptLists { get; set; }
 #endif

@@ -1,4 +1,4 @@
-"""Portrait never-shrink wiring in the Testing build (PP 12-22; R1's nit on #121: the Plugin.cs wiring had no test).
+"""Portrait never-shrink wiring in the Testing build (the Plugin.cs wiring had no test).
 Source only: no network, game state or build. PortraitShrinkGuardTests covers the guard itself; this covers where Plugin.cs
 calls it:
   - CollectScopes runs the guard on every read, after the collector and before the snapshots go anywhere; the payload is
@@ -6,7 +6,7 @@ calls it:
   - "every list loaded" counts only Collections lists left out by this read, and the guard's own names join the withheld
     list that the not-ready diagnostic and the section status are built from;
   - the shorter-list log line, compared whole, names the key and the rule, never an id;
-  - nothing but the commit writes the kept lists (R1 W5);
+  - nothing but the commit writes the kept lists;
   - the kept lists change only after Gillions accepted a send (a valid receipt, in the commit), from the bytes sent;
   - a new session clears the shorter-list candidates; the kept lists persist with the character;
   - all of it is in the Testing build only.
@@ -69,7 +69,7 @@ def check(files):
     need(testing_only(plugin, 'private void GuardPortraitLists('), 'G1 GuardPortraitLists is Testing only')
     need('if (snapshot.ResourceType != CollectibleSnapshotPolicy.Resource || snapshot.Payload is not Dictionary<string, object> payload) continue;' in guard,
          'G2 only the Collections payload is guarded')
-    # PC review 12-24 finding 5: titles waiting for their window don't count against it (PortraitShrinkGuard.EveryListLoaded, tested in PcReview123Tests).
+    # Titles waiting for their window don't count against it (PortraitShrinkGuard.EveryListLoaded, tested in PcReview123Tests).
     need('var allLoaded = PortraitShrinkGuard.EveryListLoaded(withheld.Skip(withheldBefore));' in guard,
          'G3 every list loaded means no Collections list was left out by this read')
     need('PortraitShrinkGuard.Apply(payload, state.PortraitKeptLists, state.CharacterContentId, GameBuildVersion ?? "", allLoaded,\n                DateTime.UtcNow, portraitShrinkSession);' in guard,
@@ -123,8 +123,8 @@ def main():
         'guard counts from after the read': ('Plugin.cs', '        var withheldBefore = withheld.Count;\n        var snapshots = DirectGameSnapshotCollector.Collect(',
                                              '        var snapshots = DirectGameSnapshotCollector.Collect(', 'C1'),
         'guard call in every build': ('Plugin.cs', '#if GILLIONS_TEST_BUILD\n' + call + '#endif\n', '#if GILLIONS_TEST_BUILD\n#endif\n' + call, 'C2'),
-        'guard in every build': ('Plugin.cs', '#if GILLIONS_TEST_BUILD\n    // Portrait lists never shrink (PP 12-22): a portrait list lacking',
-                                 '#if GILLIONS_TEST_BUILD || true\n    // Portrait lists never shrink (PP 12-22): a portrait list lacking', 'G1'),
+        'guard in every build': ('Plugin.cs', '#if GILLIONS_TEST_BUILD\n    // Portrait lists never shrink: a portrait list lacking',
+                                 '#if GILLIONS_TEST_BUILD || true\n    // Portrait lists never shrink: a portrait list lacking', 'G1'),
         'every resource guarded': ('Plugin.cs', 'if (snapshot.ResourceType != CollectibleSnapshotPolicy.Resource || snapshot.Payload is not',
                                    'if (snapshot.Payload is not', 'G2'),
         'always every list loaded': ('Plugin.cs', 'var allLoaded = PortraitShrinkGuard.EveryListLoaded(', 'var allLoaded = true || PortraitShrinkGuard.EveryListLoaded(', 'G3'),
@@ -158,11 +158,11 @@ def main():
                                                '    internal static readonly string[] Keys = ["portraitBackgrounds"', 'A4'),
         'any resource kept': ('Plugin.cs', 'if (snapshot.ResourceType == CollectibleSnapshotPolicy.Resource && GameBuildVersion is { Length: > 0 } acceptedVersion)',
                               'if (GameBuildVersion is { Length: > 0 } acceptedVersion)', 'A2'),
-        'kept in every build': ('Plugin.cs', '#if GILLIONS_TEST_BUILD\n                    // Portrait lists never shrink (PP 12-22): what Gillions accepted',
-                                '#if GILLIONS_TEST_BUILD\n#else\n                    // Portrait lists never shrink (PP 12-22): what Gillions accepted', 'A3'),
+        'kept in every build': ('Plugin.cs', '#if GILLIONS_TEST_BUILD\n                    // Portrait lists never shrink: what Gillions accepted',
+                                '#if GILLIONS_TEST_BUILD\n#else\n                    // Portrait lists never shrink: what Gillions accepted', 'A3'),
         'candidates kept across sessions': ('Plugin.cs', '        portraitShrinkSession.Reset();\n', '', 'R1'),
-        'session field in every build': ('Plugin.cs', '#if GILLIONS_TEST_BUILD\n    // Portrait lists never shrink (PP 12-22): the shorter lists seen this session',
-                                         '#if !GILLIONS_STABLE\n    // Portrait lists never shrink (PP 12-22): the shorter lists seen this session', 'R2'),
+        'session field in every build': ('Plugin.cs', '#if GILLIONS_TEST_BUILD\n    // Portrait lists never shrink: the shorter lists seen this session',
+                                         '#if !GILLIONS_STABLE\n    // Portrait lists never shrink: the shorter lists seen this session', 'R2'),
         'kept lists not persisted': ('SyncOwnership.cs', 'public PortraitKeptLists? PortraitKeptLists { get; set; }',
                                      'public PortraitKeptLists? PortraitKeptLists { get; private set; }', 'R3'),
     }

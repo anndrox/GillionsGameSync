@@ -34,8 +34,17 @@ UPLOAD = '''#if GILLIONS_TEST_BUILD
 #endif
 '''
 SETTLED = 'var loginSettled = !eventSends.Quiet(DateTime.UtcNow);'
-AGAIN = 'if (!loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) Interlocked.Increment(ref currencyEventRevision);'
-OFF = '        if (!configuration.AutomaticSync) eventSends.InWorld(now);\n#endif\n        if (!configuration.AutomaticSync) return;\n'
+WAIT = ('        if (background && !loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) {\n'
+        '            withheld.Add("currencies:" + NativeAvailability.NotLoaded);\n'
+        '            scopes = [.. scopes.Where(scope => scope != "currencies")];\n'
+        '            if (scopes.Length == 0) return [];\n        }\n')
+AFTER = '        eventSends.InWorld(now, "currencies");\n#endif\n        if (!configuration.AutomaticSync) return;\n'
+IN_WORLD = ('    internal void InWorld(DateTime now, string? after = null) {\n        Arm(now);\n'
+            '        if (after is not null && Quiet(now) && schedules.ContainsKey(after)) duringQuiet.Add(after);\n    }\n')
+# An automatic sync sends a section only when its contents differ from what Gillions took last.
+UNCHANGED = ('                if (!force && snapshot.SentResultFingerprints.Count == 0 && captured.PayloadHashes.TryGetValue(snapshot.ResourceType, out var previousHash)\n'
+             '                    && previousHash == snapshot.PayloadHash) continue;\n')
+AUTOMATIC = 'await SyncAsync(force: false, background: true, scopes: scopes, mode: mode);'
 COMMAND = 'else if (arguments.Trim().Equals("currencies", StringComparison.OrdinalIgnoreCase)) SpecialCurrencyCheck();'
 
 
@@ -80,11 +89,14 @@ def problems(s):
     need('[[.. scrips], [.. others]], [.. area],' in local and policy.count('area.') == 2 and '[.. area.Where(entry => entry.Count > 0).Select(entry => entry.ItemId)]);' in policy
          and not re.search(r'foreach \(var \w+ in area\)', policy), 'C4 the area list is only counted')
     need('id => items.GetRowOrDefault(id)?.ItemUICategory.RowId == CurrencyCategory);' in local and 'CurrencyCategory = 100;' in local, 'C4 only items of the Currency category')
-    need(s['plugin'].count(SETTLED) == 1 and -1 < s['plugin'].find(SETTLED) < s['plugin'].find(AGAIN) < s['plugin'].find('DirectGameSnapshotCollector.Collect(') and 'state.InventoryContainerReadTimes, loginSettled).ToArray();' in s['plugin']
+    need(s['plugin'].count(SETTLED) == 1 and -1 < s['plugin'].find(SETTLED) < s['plugin'].find(WAIT) < s['plugin'].find('DirectGameSnapshotCollector.Collect(') and 'state.InventoryContainerReadTimes, loginSettled).ToArray();' in s['plugin']
          and s['collector'].count('bool loginSettled = false)') == 1, 'C6 the quiet time is asked before the read and passed on')
-    need(s['plugin'].count(AGAIN) == 1 and in_testing_block(s['plugin'], AGAIN), 'C6 one more send after the login')
-    need(s['plugin'].count(OFF) == 1 and in_testing_block(s['plugin'], OFF) and s['plugin'].count('eventSends.InWorld(') == 1
-         and s['sends'].count('internal void InWorld(DateTime now) => Arm(now);') == 1, 'C6 the quiet time ends with automatic sync off as well')
+    need(s['plugin'].count(WAIT) == 1 and in_testing_block(s['plugin'], WAIT), 'C6 an automatic sync leaves the currencies out during the login')
+    need(s['plugin'].count(AFTER) == 1 and in_testing_block(s['plugin'], AFTER) and s['plugin'].count('eventSends.InWorld(') == 1
+         and s['sends'].count(IN_WORLD) == 1, 'C6 the quiet time ends with automatic sync off as well, and the currencies follow it')
+    send = s['plugin'][s['plugin'].index('foreach (var snapshot in preparedSnapshots) {'):]
+    need(-1 < send.find(UNCHANGED) < send.find('SnapshotRequest(') and s['plugin'].count(AUTOMATIC) == 1
+         and s['plugin'].count('state.LastPayloadHashes[snapshot.ResourceType] = snapshot.PayloadHash;') == 1, 'C8 unchanged amounts are not uploaded')
     need('SpecialCurrencyLocal.Read(dataManager, currencies, !eventSends.Quiet(DateTime.UtcNow));' in check, 'C6 the chat check waits as well')
     need(not re.search(r'JournalAdd|RecordDiagnostic|GameSnapshot|SyncAsync|log\.|http', check), 'C5 the chat check only prints')
     need('SpecialCurrency' not in s['sets'] and "'SpecialCurrencyLocal.cs'" in s['outside'], 'C7 outside the fingerprint sets, and listed as such')
@@ -107,10 +119,15 @@ FAULTS = [
     ('the login is ignored', 'plugin', 'state.InventoryContainerReadTimes, loginSettled).ToArray();', 'state.InventoryContainerReadTimes, true).ToArray();', 'C6'),
     ('settled by default', 'collector', 'bool loginSettled = false)', 'bool loginSettled = true)', 'C6'),
     ('read during the login', 'local', '        if (!settled) return SpecialCurrencyPolicy.Unread(currencies, "login");\n', '', 'C3'),
-    ('no send after the login', 'plugin', '        ' + AGAIN + '\n', '', 'C6'),
-    ('automatic sync off never settles', 'plugin', '        if (!configuration.AutomaticSync) eventSends.InWorld(now);\n', '', 'C6'),
-    ('the wait starts after the return', 'plugin', OFF, '#endif\n        if (!configuration.AutomaticSync) return;\n        eventSends.InWorld(now);\n', 'C6'),
-    ('InWorld starts nothing', 'sends', 'InWorld(DateTime now) => Arm(now);', 'InWorld(DateTime now) { }', 'C6'),
+    ('currencies sent without scrips during the login', 'plugin', WAIT, '', 'C6'),
+    ('Sync now leaves the currencies out', 'plugin', 'if (background && !loginSettled && scopes', 'if (!loginSettled && scopes', 'C6'),
+    ('no send after the login', 'plugin', 'eventSends.InWorld(now, "currencies");', 'eventSends.InWorld(now);', 'C6'),
+    ('automatic sync off never settles', 'plugin', '        eventSends.InWorld(now, "currencies");\n', '', 'C6'),
+    ('the wait starts after the return', 'plugin', AFTER, '#endif\n        if (!configuration.AutomaticSync) return;\n        eventSends.InWorld(now, "currencies");\n', 'C6'),
+    ('InWorld starts nothing', 'sends', IN_WORLD, IN_WORLD.replace('        Arm(now);\n', ''), 'C6'),
+    ('a send after the quiet time as well, on every frame', 'sends', 'after is not null && Quiet(now) && ', 'after is not null && ', 'C6'),
+    ('unchanged amounts are sent', 'plugin', UNCHANGED, '', 'C8'),
+    ('unchanged amounts are sent by automatic sync', 'plugin', AUTOMATIC, AUTOMATIC.replace('force: false', 'force: true'), 'C8'),
     ('an empty list is walked', 'local', 'if (manager->ItemBucket.LongCount > 0) foreach', 'foreach', 'C3'),
     ('a count unchecked', 'local', '                || manager->ItemBucket.LongCount is < 0 or > SpecialCurrencyPolicy.MaxEntries\n', '', 'C3'),
     ('an endless walk', 'local', '                if (others.Count >= SpecialCurrencyPolicy.MaxEntries) return SpecialCurrencyPolicy.Unread(currencies, "count");\n', '', 'C3'),

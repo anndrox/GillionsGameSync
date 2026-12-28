@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace GillionsGameSync;
 
-// PP 12-22 (the owner's Master Carpenter: Demimateria stayed "Need" on the tome guide for minutes): a section the game says
+// A section the game says has
 // changed goes out within seconds instead of on its turn in the 30 s rotation (about every 4.5 minutes on Stable).
 // Which game event queues which section:
 //   collectibles               Dalamud's Unlock event (a master book, a folklore tome, a portrait kit, a mount, a card, a title);
@@ -20,7 +20,7 @@ namespace GillionsGameSync;
 internal sealed class EventSendSchedule {
     internal static readonly TimeSpan LoginQuiet = TimeSpan.FromSeconds(15);
     internal static readonly string[] Resources = ["collectibles", "character", "reputation", "quest_journal", "currencies"];
-    // PC review 12-24 finding 6: Dalamud's Unlock also reports kinds that Collections doesn't hold. These no longer start a
+    // Dalamud's Unlock also reports kinds that Collections doesn't hold. These no longer start a
     // Collections read; any other kind, or an unknown one, still does. A quest still queues the quest journal and allied societies.
     internal static readonly string[] NotCollections = ["Quest", "Action", "Trait", "Recipe", "CraftAction", "GeneralAction",
         "InstanceContent", "ContentFinderCondition", "PublicContent", "HowTo", "NotebookDivision"];
@@ -28,7 +28,7 @@ internal sealed class EventSendSchedule {
     private readonly Dictionary<string, UnlockUploadSchedule> schedules = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> seen = new(StringComparer.Ordinal);
     private readonly HashSet<string> duringQuiet = new(StringComparer.Ordinal);
-    // PC review 12-24 finding 3: the event sends Due handed out that have not gone out yet, and how often each was tried again.
+    // The event sends Due handed out that have not gone out yet, and how often each was tried again.
     private readonly HashSet<string> dispatched = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> retries = new(StringComparer.Ordinal);
     private DateTime quietUntil = DateTime.MinValue;
@@ -58,8 +58,12 @@ internal sealed class EventSendSchedule {
         quietUntil = now + LoginQuiet;
     }
 
-    // Every frame with automatic sync off: nothing is observed or due then, but Sync now still asks whether the login is over.
-    internal void InWorld(DateTime now) => Arm(now);
+    // Every frame, with automatic sync off as well: Sync now still asks whether the login is over. after: a section to send once
+    // when the quiet time ends, whether or not an event raised it (a section that can't be read whole before).
+    internal void InWorld(DateTime now, string? after = null) {
+        Arm(now);
+        if (after is not null && Quiet(now) && schedules.ContainsKey(after)) duringQuiet.Add(after);
+    }
 
     // Every frame, for each section: its event counter. The first value seen is the baseline; a change queues a send, or is
     // noted while quiet. A section not in Resources is ignored.
@@ -93,13 +97,13 @@ internal sealed class EventSendSchedule {
         if (schedules.TryGetValue(resource, out var schedule)) schedule.Requeue(now, delay);
     }
 
-    // PC review 12-24 finding 3: the section went out, or was found unchanged, so an event send waiting for it is done.
+    // The section went out, or was found unchanged, so an event send waiting for it is done.
     internal void Sent(string resource) {
         dispatched.Remove(resource);
         retries.Remove(resource);
     }
 
-    // PC review 12-24 finding 3: a section sync sent nothing (a loading screen, the data changed during the read, not loaded,
+    // A section sync sent nothing (a loading screen, the data changed during the read, not loaded,
     // a failed connection). If an event send handed out by Due is waiting for it, it is tried again after delay, at most
     // UnlockUploadSchedule.Retries times for one event; after that the rotation sends it. A rotation turn that sent nothing
     // queues nothing. True when it was queued again.
@@ -117,7 +121,7 @@ internal sealed class EventSendSchedule {
     internal bool Waiting(string resource) => dispatched.Contains(resource);
 }
 
-// PC review 12-24 findings 1, 2 and 8: one place decides whether Sync now can be pressed, when a queued press starts and which
+// One place decides whether Sync now can be pressed, when a queued press starts and which
 // line the window shows, so the window and the frame loop can't disagree.
 //   - Sync now can be pressed while a sync runs (it is then queued); it is off only once a press is already queued.
 //   - A queued press starts when no sync is in flight and no loading screen is up; the mark stays until it really starts.
@@ -138,7 +142,7 @@ internal sealed class SyncNowQueue {
     // The queued sync has really started (it holds the sync), or can never start (logged out, unpaired, shutting down).
     internal void Clear() => Queued = false;
 
-    // PC review of f1faae27, finding 7: a queued press that can never start (logout, session reset) is dropped together with its
+    // A queued press that can never start (logout, session reset) is dropped together with its
     // window line; any other line stays. Returns the line to keep.
     internal string Drop(string? message) {
         var keep = Queued && message is WaitingForSync or WaitingForLoadingScreen ? "" : message ?? "";
@@ -153,7 +157,7 @@ internal sealed class SyncNowQueue {
     internal static bool CanPress(bool paired, bool loggedIn, bool queued) => paired && loggedIn && !queued;
 }
 
-// PP 12-22: which game sheets raised Dalamud's Unlock event, so a Testing check can show that a book, a kit and a mount each do
+// Which game sheets raised Dalamud's Unlock event, so a Testing check can show that a book, a kit and a mount each do
 // (category sections, event "unlock", the sheet names only: never a row id). During the login quiet time the events are
 // counted into one line when it ends; after that, at most PerMinute lines a minute, the rest counted into the next line ("rep").
 internal sealed class UnlockJournal {

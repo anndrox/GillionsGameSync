@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace GillionsGameSync;
 
-// PP 12-22 (the owner's sync log of 12-22 had no line saying when the learned books last went out): one sync journal line per
+// One sync journal line per
 // section of every sync (category "sections"), built from the same status the Sync now message, the /xllog line and the Site's
 // section report come from. Fixed names only (SyncJournal's JournalSection): never an id, an item, a count or a payload.
 internal static class SectionJournal {
@@ -28,7 +28,7 @@ internal static class SectionJournal {
 
 }
 
-// PP 12-22: the journal keeps its 1 MB cap, and the section lines must not push out a day's history. Sync now keeps every line.
+// The journal keeps its 1 MB cap, and the section lines must not push out a day's history. Sync now keeps every line.
 // In the background, a line that repeats one already kept for its section (the same step and reason; a section's turns
 // alternate "notdue" and "unchanged", so each is thinned on its own) is folded into a count: inside SendRepeat after a send
 // (inventory and currencies can send every 3 s while gathering or vendoring), inside SkipRepeat after a skip (the lines with

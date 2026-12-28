@@ -116,7 +116,7 @@ internal static class AppearanceRenderPackagedTests {
             Check(row.GetProperty("stain0Id").GetByte() == slot.First && row.GetProperty("stain1Id").GetByte() == slot.Second,
                 slot.Key + " rendered dyes reach the wire");
         }
-        // The owner had undyed weapons. Also vary the two weapon objects to
+        // Undyed weapons were seen. Also vary the two weapon objects to
         // distinguish their two rendered dye fields from zero cache values.
         main[0xA26] = 51;
         main[0xA27] = 52;

@@ -1,6 +1,6 @@
 param()
 
-# PP 12-26 (#1666): scripts/check-stable-notes.ps1 refuses a Stable version without notes of its own. One fixture
+# #1666: scripts/check-stable-notes.ps1 refuses a Stable version without notes of its own. One fixture
 # folder per case under the ignored artifacts/ folder; each run rewrites the same files and deletes nothing.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot

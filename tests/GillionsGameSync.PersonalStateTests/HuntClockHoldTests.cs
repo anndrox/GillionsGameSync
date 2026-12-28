@@ -1,6 +1,6 @@
 using GillionsGameSync;
 
-// 0.0.129.6 (owner 12-16, cause confirmed; PP 12-19): the Hunt lane holds the PREPARED sample for the PC clock
+// 0.0.129.6 (cause confirmed): the Hunt lane holds the PREPARED sample for the PC clock
 // (HuntSplitUpload.PrepareHeld with the real ClockSkew), so a new read every 3 s no longer restarts the wait.
 // Synthetic clocks only. Each case throws with its own name.
 internal static class HuntClockHoldTests {

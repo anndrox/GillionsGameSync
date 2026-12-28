@@ -60,7 +60,7 @@ internal sealed class HuntSplitUpload {
         return pending = new(new(revision, sample.ObservedAtUtc), body, history, reconciliation, changedBills.Length > 0);
     }
 
-    // 0.0.129.6 (owner 12-16; PP 12-19): prepare first, then hold the PREPARED sample until `hold` (ClockSkew.Hold) says
+    // 0.0.129.6: prepare first, then hold the PREPARED sample until `hold` (ClockSkew.Hold) says
     // Site's clock has passed it. Prepare returns the same preparation while it is current and fresh, so a newer read every
     // 3 s no longer restarts the wait; one that ages past UploadFresh is dropped and a fresh one prepared, never sent stale.
     // 0.0.129.5 held the newest read instead and never sent once offset + 0.25 s reached 3 s (the HTTP Date header's whole

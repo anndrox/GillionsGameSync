@@ -147,11 +147,11 @@ internal sealed class HuntBillRetentionPolicy(HuntBillRetention store) {
     internal Func<bool> SiteRetentionAuthorized { get; set; } = () => false;
     internal bool RetentionEnabled => store.LocalRetentionEnabled || SiteRetentionAuthorized();
     internal bool LastSemanticChange { get; private set; }
-    // 0.0.126 (lost kills, PP 12-07): with local retention off, kills read while the lease has lapsed are held here, in
+    // 0.0.126 (lost kills): with local retention off, kills read while the lease has lapsed are held here, in
     // memory only, and never written to the store or to disk while held. SiteRetentionCustody is the custody of the last
     // explicit ON decision (PermissionAuthority.HeldCustody), or null. It changes only on events: an answer from Gillions
     // (Invalidate), another decision (Apply), or a new pairing or character (Bind). It never
-    // reads the clock or contact.Lost (Reviewer B1: a presence request can hang past the lease before contact is lost).
+    // reads the clock or contact.Lost (a presence request can hang past the lease before contact is lost).
     // The held reads join the store once retention is on again with the same custody (the decision confirmed, or local
     // retention turned on), and are dropped unwritten when the custody changes. A restart while offline loses them, by design.
     internal Func<string?> SiteRetentionCustody { get; set; } = () => null;

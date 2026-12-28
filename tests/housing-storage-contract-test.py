@@ -1,4 +1,4 @@
-"""Testing 0.0.129.3 (Forgejo #1350 items 1-5, owner 12-12 "Test build first"): housing storage diagnostics source boundaries.
+"""Testing 0.0.129.3 (Forgejo #1350 items 1-5, in a Testing build first): housing storage diagnostics source boundaries.
 
 Read-only, local only, no address, Testing only, no colours:
   1. The three housing files compile only into Testing (and the policy into its own test project), never into Stable.

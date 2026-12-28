@@ -45,7 +45,7 @@ internal sealed class PermissionAuthority {
     // Forgejo #1615: true from an accepted answer until Gillions refuses, sends an unusable answer, or the pairing or character
     // changes. A lapse, a lost connection and a server error leave it.
     private bool kept;
-    // 0.0.126 (lost kills, Reviewer B1): the custody of an explicit ON decision whose lease may have lapsed. It is the
+    // 0.0.126 (lost kills): the custody of an explicit ON decision whose lease may have lapsed. It is the
     // decision's identity, valid or not, plus a count that every Invalidate (an answer from Gillions, a refusal or a
     // rejected response) and every new pairing or character (Bind) moves. It never reads the clock or contact.Lost, so a
     // lapse while a presence request still hangs keeps it; only those events and an Apply with another decision change it.

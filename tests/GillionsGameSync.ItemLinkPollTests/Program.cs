@@ -2,7 +2,7 @@ using System.Net.Http;
 using System.Text.Json;
 using GillionsGameSync;
 
-// 0.0.126.1 item 1 (PP 12-07): after an outage that caught an item-link poll, "Behind: Item links" and the amber dot stayed
+// 0.0.126.1 item 1: after an outage that caught an item-link poll, "Behind: Item links" and the amber dot stayed
 // until a restart: nothing called SyncSucceeded(ItemLink). These replays run the real poll and the real reliability glue.
 var results = new List<object>(); int assertions = 0, passed = 0, failed = 0;
 void Check(bool value, string message) { assertions++; if (!value) throw new Exception(message); }
@@ -72,7 +72,7 @@ await Case("IL4 an answered poll with nothing behind writes no caughtup line", a
     Check(p.Level(Later) == SyncHealthLevel.Green, "a plain answered poll changed the dot");
 });
 
-// PC audit 12-24 finding 3: only a refusal Gillions itself gave pauses links and map flags; Sync now and a returning connection end it.
+// Only a refusal Gillions itself gave pauses links and map flags; Sync now and a returning connection end it.
 await Case("IL5 a 404, 405, 501, 401 or 403 from a proxy or login page is a connection failure, not a pause", async () => {
     foreach (var status in new[] { 404, 405, 501, 401, 403 })
     foreach (var body in new[] { "<html>hotel login</html>", """{"message":"not found"}""", """{"ok":false,"code":"UPSTREAM_UNAVAILABLE","error":"down"}""" }) {

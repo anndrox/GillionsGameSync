@@ -57,6 +57,23 @@ internal static class WireContractPackagedTests {
             await File.WriteAllBytesAsync(Path.Combine(directory, "hunt-wire.json"), bytes);
         }
 
+        // #1884: the read after each login is uploaded only when an amount changed: the plugin compares this hash with the last
+        // one Gillions took. The time of the read is no part of it.
+        if (!baseline) {
+            var prepare = T("Plugin").GetMethod("PrepareSnapshot", Instance)!;
+            string Hash(int scrips, string state) {
+                var items = Array.CreateInstance(T("CurrencyRow"), 2);
+                items.SetValue(New("CurrencyRow", 1U, 1234, "native_client_state"), 0);
+                items.SetValue(New("CurrencyRow", 25199U, scrips, "native_currency_manager"), 1);
+                var prepared = prepare.Invoke(plugin, [New("GameSnapshot", "currencies", new { character = new { name = "Synthetic" }, items, specialCurrencies = state }, null), false])!;
+                return (string)T("PreparedSnapshot").GetProperty("PayloadHash")!.GetValue(prepared)!;
+            }
+            var first = Hash(120, "read");
+            await Task.Delay(20);
+            Check(first.Length == 64 && first == Hash(120, "read"), "Unchanged currencies would be uploaded again.");
+            Check(first != Hash(121, "read") && first != Hash(120, "not_read"), "Changed currencies would not be uploaded.");
+        }
+
         var source = New("FateSource", "dalamud-fate-table", version, game, 15, "15.0.4.1",
             "d0e93484f99fdb7d58b3a2f22152cf108f3486ff", sdk, "80cb4a7b7e11a6702e2eb8839afd301a918c638e",
             "7.7.0", "7.5.1", game);

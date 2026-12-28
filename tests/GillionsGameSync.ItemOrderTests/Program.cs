@@ -2,8 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using GillionsGameSync;
 
-// Testing 0.0.129.5 (Forgejo #1321 item 1): the item order policy. Synthetic entries, not the game's lists: the owner
-// check proves the reading in game. Each check is named; a failure prints its name.
+// Testing 0.0.129.5 (Forgejo #1321 item 1): the item order policy. Synthetic entries, not the game's lists: a
+// check in the game proves the reading. Each check is named; a failure prints its name.
 var passed = 0;
 var failed = new List<string>();
 void Check(bool condition, string name) { if (condition) passed++; else failed.Add(name); }
@@ -101,7 +101,7 @@ Check(pairs.All(row => (row["displayTab"] is null) == (row["displaySlot"] is nul
 Check(ItemOrderPolicy.With(payload, [0], maps, "100")["items"]![1]!["displayTab"] is null, "rows past the slot list are left alone");
 foreach (var key in before.Select(p => p.Key)) Check(after.ContainsKey(key), "every existing key kept: " + key);
 
-// The words the owner reads: tab, row and column counted from 1, 5 columns a row.
+// The words the chat check shows: tab, row and column counted from 1, 5 columns a row.
 Check(ItemOrderPolicy.Words((1, 12)) == "tab 2, row 3, column 3" && ItemOrderPolicy.Words((0, 0)) == "tab 1, row 1, column 1" && ItemOrderPolicy.Words((4, 34)) == "tab 5, row 7, column 5", "words: tab, row, column from 1");
 
 Console.WriteLine($"Item order policy: {passed} passed, {failed.Count} failed.");

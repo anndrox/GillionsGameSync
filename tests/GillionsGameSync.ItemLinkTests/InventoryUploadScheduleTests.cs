@@ -2,7 +2,7 @@ using GillionsGameSync;
 
 // Synthetic event timing: inventory bursts while gathering are coalesced to at
 // most one upload per 3 s, and no change waits longer than 3 s to upload
-// (#1360, PP 12-13: the window was 10 s; the 1.5 s settle stays).
+// (#1360: the window was 10 s; the 1.5 s settle stays).
 internal static class InventoryUploadScheduleTests {
     internal static void Run() {
         var checks = 0;

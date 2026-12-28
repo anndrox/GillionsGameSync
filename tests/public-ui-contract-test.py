@@ -39,7 +39,7 @@ assert draw.count('QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));') ==
 click=ui.replace('\r\n','\n').split('private void ClickHuntRow(',1)[1].split('\n    }\n',1)[0]
 assert ui.index('private void ClickHuntRow(') < ui.index('private void DrawHuntProgress()')
 assert not re.search(r'MapLink|OpenMap',click) and 'ClickHuntTarget(targetId,mapId,name,fateId);' in click
-# #1668 (owner 12-24): Settings holds only what concerns privacy: Skip FATE targets, Map flags, FATE alerts (Off, On, On with
+# #1668: Settings holds only what concerns privacy: Skip FATE targets, Map flags, FATE alerts (Off, On, On with
 # sound) and Sonar. The overlay button is on the Hunts page; the overlay's lock icon keeps Lock position; alerts go to Echo.
 settings=ui.replace('\r\n','\n').split('    private void DrawSettingsPage() {',1)[1].split('    // ---- Support page',1)[0]
 assert re.findall(r'ImGui\.Checkbox\(([^,]+),',settings)==['"Skip FATE targets"','MapFlagPolicy.Label','"Use Sonar\'s chat messages"']

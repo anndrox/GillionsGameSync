@@ -1,4 +1,4 @@
-"""Testing 0.0.129.5 (Forgejo #1321 item 1, PP 12-13): item order (display tab and slot) source boundaries.
+"""Testing 0.0.129.5 (Forgejo #1321 item 1): item order (display tab and slot) source boundaries.
 
   1. Testing only: the policy compiles into Testing and its test project, the reader and the command into Testing only;
      the payload block and the command branch sit in Testing-only blocks.

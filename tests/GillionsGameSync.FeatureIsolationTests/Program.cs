@@ -1,4 +1,4 @@
-// Release B (12-06): design v2 tests for point 6 (the breaker) and point 9 (frame-time budgets), plus the pre-JIT skips.
+// Release B: design v2 tests for point 6 (the breaker) and point 9 (frame-time budgets), plus the pre-JIT skips.
 // A fake monotonic clock and synthetic costs; no game, Dalamud, sockets or live settings.
 using System.Diagnostics;
 using System.Reflection;
@@ -61,7 +61,7 @@ Case("F6 a 10 s episode of only 2 failing ticks: not paused", () => {
     Check(!g.Iso.IsPaused("Retainer ventures"), "2 ticks over 10 s paused");
 });
 
-Case("F7 load flicker (Reviewer): fail/ok/fail/ok/fail inside 100 ms is one episode, so no pause", () => {
+Case("F7 load flicker: fail/ok/fail/ok/fail inside 100 ms is one episode, so no pause", () => {
     var h = new Harness();
     h.Fail("Hunt bills", 0); h.Ok("Hunt bills", 20); h.Fail("Hunt bills", 40); h.Ok("Hunt bills", 60); h.Fail("Hunt bills", 80); h.Ok("Hunt bills", 100);
     Check(!h.Iso.IsPaused("Hunt bills"), "flicker inside 100 ms paused");
@@ -464,7 +464,7 @@ Case("L4 the stagger: frame 1 runs all but the Hunt and presence groups; Hunt an
 
 Case("L5 the stagger groups: session context and sharing permissions are never staggered; no other core is; every name is registered", () => {
     Check(!FeatureRegistry.StaggerFrame.ContainsKey("session context") && !FeatureRegistry.StaggerFrame.ContainsKey("sharing permissions"),
-        "session context and sharing permissions must run on frame 1 (Reviewer condition d)");
+        "session context and sharing permissions must run on frame 1");
     foreach (var (name, frame) in FeatureRegistry.StaggerFrame) {
         Check(FeatureRegistry.IsRegistered(name), name + " is not a registered component");
         Check(frame is >= 2 and <= FeatureRegistry.StaggerFrames, name + " has frame " + frame);

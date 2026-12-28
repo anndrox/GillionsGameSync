@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace GillionsGameSync;
 
-// Testing 0.0.129.5 (Forgejo #1321 item 2, the owner check): /gillionssynctest where <item name> prints where the game
+// Testing 0.0.129.5 (Forgejo #1321 item 2): /gillionssynctest where <item name> prints where the game
 // shows each stack of that item (bags, saddlebags, the active retainer's bag) and writes the same to the sync log, as item
 // ids, section words and numbers (never the name typed). Read-only; on the framework thread (commands run there).
 public sealed partial class Plugin {

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using GillionsGameSync;
 
-// Testing 0.0.129.8 (PP 12-24 ruling): the login load measure only measures. These checks run its facts through the sequences the
+// Testing 0.0.129.8: the login load measure only measures. These checks run its facts through the sequences the
 // two readers used for the guard (the PC's cases F1-F5, A, B, A, a relog, a plugin load, the equal pair) and pin the fixed names.
 // LoginLoadReadModelTests checks the keys against the reads.
 // Nothing in the plugin reads these facts back: tests/login-load-wiring-test.py pins that the reads and sends are 1.0.31.25's.
@@ -27,7 +27,7 @@ internal static class LoginLoadMeasureTests {
         m = new LoginLoadMeasure(); m.Observe(0, false, N); m.Observe(A, false, K1);
         Check(m.Start == LoginStart.First && m.AtStart == LoginLikeness.Unknown, "first login after a start logged out");
 
-        // A switch: equal, different, empty; an empty part is never "equal" (PP 12-24).
+        // A switch: equal, different, empty; an empty part is never "equal".
         m = Login(A, K1); m.Observe(0, false, K1); m.Observe(B, false, K1);
         Check(m.Start == LoginStart.Switch && m.AtStart == LoginLikeness.Equal, "switch: the previous character's data is equal");
         m = Login(A, K1); m.Observe(0, false, N); m.Observe(B, false, K2);
@@ -52,7 +52,7 @@ internal static class LoginLoadMeasureTests {
         Check(m.Observe(A, false, K2) && m.Changed && m.Change == 1 && m.OpeningsBeforeChange == 0, "a change before any opening");
         Check(m.Observe(A, true, K3) && m.Change == 2 && m.OpeningsBeforeChange == 1, "the second change of a login, after an opening");
         Check(m.Observe(A, true, K2) && m.Change == 3, "the third change of a login");
-        Check(!m.Observe(A, true, K1) && m.Change == 3, "only the first three changes of a login are reported (REVIEW-3 5)");
+        Check(!m.Observe(A, true, K1) && m.Change == 3, "only the first three changes of a login are reported");
         m = Login(A, K1); m.Observe(0, false, K1); m.Observe(B, false, K1);
         Check(m.Observe(B, false, N) && m.Now == LoginLikeness.Empty && m.Observe(B, true, K2) && m.Change == 2 && m.Now == LoginLikeness.Different,
             "cleared, then filled: both changes are there");
@@ -90,7 +90,7 @@ internal static class LoginLoadMeasureTests {
         m = Login(A, K3); m.Observe(0, false, K3); m.Observe(B, false, K3); m.Observe(B, true, K3); m.Observe(B, false, K3);
         Check(m.AtStart == LoginLikeness.Equal && !m.Changed && m.Now == LoginLikeness.Equal, "equal pair: equal, unchanged, after an opening");
 
-        // What the previous login left (REVIEW-3 5), and a saddlebag page loaded and empty (REVIEW-3 S2).
+        // What the previous login left, and a saddlebag page loaded and empty.
         m = Login(A, K1); m.Observe(0, false, K1); m.Observe(B, false, N);
         Check(m.PreviousKnown && m.PreviousLeftData, "A left data");
         m = Login(A, N); m.Observe(0, false, N); m.Observe(B, false, K1);

@@ -53,6 +53,9 @@ Check(JsonSerializer.Serialize(new { items = both.Rows, specialCurrencies = both
     "{\"items\":[{\"itemId\":1,\"quantity\":1234,\"source\":\"native_client_state\"},{\"itemId\":28,\"quantity\":900,\"source\":\"native_client_state\"},"
     + "{\"itemId\":25199,\"quantity\":120,\"source\":\"native_currency_manager\"},{\"itemId\":25200,\"quantity\":0,\"source\":\"native_currency_manager\"},"
     + "{\"itemId\":26807,\"quantity\":700,\"source\":\"native_currency_manager\"},{\"itemId\":21072,\"quantity\":0,\"source\":\"native_currency_manager\"}],\"specialCurrencies\":\"read\"}", "the agreed JSON");
+// #1884: the read after every login must give the same contents for the same amounts, or it would be sent again each time.
+string Contents(int scrips) { var read = Build([E(25199, scrips), E(25200, 0)], [E(26807, 700, 1500), E(21072, 0, 65000, true)]); return JsonSerializer.Serialize(new { items = read.Rows, specialCurrencies = read.State }); }
+Check(Contents(120) == Contents(120) && Contents(120) != Contents(121), "the same amounts give the same contents, another amount does not");
 Check(SpecialCurrencyPolicy.MaxEntries == 256, "the size limit of a list");
 
 Console.WriteLine($"Special currency fixtures: {passed} passed, {failed} failed.");

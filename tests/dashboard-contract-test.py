@@ -69,7 +69,7 @@ assert "not-authorized-by-this-experimental-export" in model and "local-only-no-
 assert "MaximumBytes = 384 * 1024" in model and "MaximumCharacters = 16" in model
 assert "JsonExtensionData" in model and "UnsupportedMembers" in model
 fixture = root / "artifacts/verification/dashboard/dashboard-facts-v1.json"
-if not fixture.is_file():  # PP 12-26: a red test names its cause
+if not fixture.is_file():  # A red test names its cause
     raise SystemExit("dashboard contract: " + str(fixture) + " is missing. scripts/verify.ps1 writes it first with: dotnet run --project "
                      "tests/GillionsGameSync.DashboardTests/GillionsGameSync.DashboardTests.csproj -c Release -- --fixture "
                      "artifacts/verification/dashboard/dashboard-facts-v1.json")

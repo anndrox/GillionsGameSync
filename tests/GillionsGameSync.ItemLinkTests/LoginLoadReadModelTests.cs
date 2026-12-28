@@ -4,7 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using GillionsGameSync;
 
-// PP 12-24 (REVIEW-3 4): the read and the measure get the same made-up memory, and the key changes exactly when the sent data
+// The read and the measure get the same made-up memory, and the key changes exactly when the sent data
 // changes, for all three parts. Each "READ COPY" block below is the read's own text from DirectGameSnapshotCollector.cs, with "->"
 // written as "." for the made-up memory; tests/login-load-wiring-test.py checks that the copies equal the reads, so a change to a
 // read fails until its copy here changes too. The memory-to-key steps (Plates, Fate, Bag below) are the probes' copy loops.
@@ -281,7 +281,7 @@ internal static class LoginLoadReadModelTests {
         Check(platesEmptyBad == 0, $"plates: nothing sent exactly when the key is nothing ({platesEmptyBad} wrong)");
         Check(Plates(null) == LoginPartKey.Nothing && ReadPlates(null) is null, "plates: no manager, nothing");
 
-        // Plates as facts: the game's flag off with the plates still in memory is "equal" (REVIEW-3 S1); the dyes of an empty slot don't count.
+        // Plates as facts: the game's flag off with the plates still in memory is "equal"; the dyes of an empty slot don't count.
         var a = RandomPlates(new Random(7)); a.GlamourPlates[0].ItemIds[0] = 1;
         var b = Copy(a); b.GlamourPlatesLoaded = false;
         var m = Switch(Plates(a), Plates(b));

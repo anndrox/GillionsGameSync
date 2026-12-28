@@ -20,7 +20,7 @@ internal sealed class FaultServer : HttpMessageHandler {
     internal const string Secret = "Authorization: Bearer fixture-token-at-least-twenty-four from 203.0.113.45";
     internal Func<HttpRequestMessage, int, Fault> Plan = (_, _) => Fault.None;
     internal int Calls;
-    // Site SITE_BUSY (PP 12-05): a deadlock retried out answers 503 with Retry-After 2-5 s.
+    // Site SITE_BUSY: a deadlock retried out answers 503 with Retry-After 2-5 s.
     internal Func<int> SiteBusyRetryAfter = () => 3;
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
@@ -85,7 +85,7 @@ internal sealed class OutageSim : IDisposable {
     private SyncCategory current;
     private long attemptCall;
 
-    // Slow uplink (PP 12-05: the owner's PC link saturated by a PC-to-NAS copy, 10:46-10:57Z):
+    // Slow uplink (a PC's link saturated by a large copy for 11 minutes):
     // each request spends Transit ms on the way out. Past the category's own deadline it is a
     // local timeout; a hunt sample that reaches Gillions 15 s or more after it was read is
     // answered "not current", as Site does (hunt-bill-coverage.mjs:43). 0 = answered at once.
@@ -196,7 +196,7 @@ internal sealed class OutageSim : IDisposable {
         }
     }
 
-    // Contact is back on any Gillions JSON answer (PP 12-05), with a random 0-3 s flush start.
+    // Contact is back on any Gillions JSON answer, with a random 0-3 s flush start.
     private void ContactProven() {
         if (Contact.Succeed(Now) is not { } down) return;
         LostSpans[^1] = (LostSpans[^1].From, Now);

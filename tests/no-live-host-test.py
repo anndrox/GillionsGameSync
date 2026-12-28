@@ -1,4 +1,4 @@
-"""PP 12-22: no test reaches a live host unless a reviewed line opts in. Runs every tests/*.py and tests/live/*.py
+"""No test reaches a live host unless a reviewed line opts in. Runs every tests/*.py and tests/live/*.py
 without GILLIONS_LIVE_HOST_TARGET and without proxy variables, each in its own Python process under a Python audit hook
 that records, and blocks:
   - starting any program other than git, dotnet and pwsh (the only programs the tests start): subprocess, os.system,
@@ -40,7 +40,7 @@ ALLOWED = ('git', 'dotnet', 'pwsh')
 SHIMMED = ('ssh', 'scp', 'sftp', 'docker', 'gh', 'curl', 'wget')
 SELF = os.path.abspath(__file__)
 MIN_LIVE = 4
-# Tests outside tests/live whose non-zero exit is expected; it is not run by verify.ps1. (PP 12-26: public-ui-polish-test.py,
+# Tests outside tests/live whose non-zero exit is expected; it is not run by verify.ps1. (public-ui-polish-test.py,
 # a one-time presentation audit against 8ebbab69 that no longer held, is retired; it is in Git history before this commit.)
 EXIT_EXCEPTIONS = {
     'render-public-ui.py': 'a rendering tool, not a test: it needs a draw-data folder argument and numpy',
@@ -380,7 +380,7 @@ def run_plants(work, shims):
     reals = sorted(glob.glob(os.path.join(ROOT, 'tests', 'live', '*.py')))
     for real in reals:
         text = open(real, encoding='utf-8').read()
-        block = text[text.index("import os, sys  # PP 12-22"):text.index('sys.exit(3)\n') + len('sys.exit(3)\n')]
+        block = text[text.index("import os, sys  #"):text.index('sys.exit(3)\n') + len('sys.exit(3)\n')]
         plant(live, os.path.basename(real), text.replace(block, ''), True, timeout=300)
     removed = sum(1 for real in reals if os.path.join(live, os.path.basename(real)) in judged)
     if removed < MIN_LIVE:

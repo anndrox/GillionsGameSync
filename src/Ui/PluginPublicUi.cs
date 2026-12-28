@@ -9,7 +9,7 @@ using Dalamud.Utility;
 
 namespace GillionsGameSync;
 
-// 0.0.127 (design v9.1, handoffs/plugin-ui/DESIGN-20261206.md): one Gillions window with a page nav (Hunts, Status,
+// 0.0.127 (design v9.1): one Gillions window with a page nav (Hunts, Status,
 // Settings, Support), a one-row page header with status pills, and one row style everywhere. The player's Dalamud style
 // is kept; Gillions pushes only accents, inside its own windows. Icons are drawn with the draw list (no icon font).
 public sealed partial class Plugin {
@@ -519,13 +519,13 @@ public sealed partial class Plugin {
                     _ when full.StartsWith("This Gillions account is disabled",StringComparison.Ordinal) => new("This Gillions account is disabled. Check it on Gillions. "+PluginWindowModel.ActiveAgainPressSync,full,2,"Open Gillions",null,UiOrigin),
                     _ when full.StartsWith("Offline storage is full",StringComparison.Ordinal) => new("Offline storage is full. Recording is paused.",full,1,null,null,null),
                     _ when full.StartsWith("Pair this device to continue",StringComparison.Ordinal) => new("Pair this device to continue.",full,1,"Connect to Gillions",() => { pairingRepair=HasPairedSession; publicUi.ShowPairing(); },null),
-                    // PC audit 12-24 finding 1: automatic sync off, with the way to turn it on.
+                    // Automatic sync off, with the way to turn it on.
                     PluginWindowModel.AutomaticOff => new("Automatic sync is off.",full,1,"Turn on automatic sync",() => QueueUiAction(() => { configuration.AutomaticSync = true; RequestConfigurationSave(); }),null),
                     _ when full.StartsWith("Recording resumed after an offline-storage gap",StringComparison.Ordinal) => new("Recording resumed after an offline-storage gap.",full,1,null,null,null),
                     _ => new(full,full,1,null,null,null),
                 });
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        // 0.0.129.6 (owner 12-16): Hunt uploads waiting for the PC clock.
+        // 0.0.129.6: Hunt uploads waiting for the PC clock.
         if(HuntClockText() is { } clock) list.Add(new(clock.Short,clock.Full,1,null,null,null));
 #endif
         return list;
@@ -643,7 +643,7 @@ public sealed partial class Plugin {
         ImGui.Unindent(ImGui.GetFrameHeight()+ImGui.GetStyle().ItemInnerSpacing.X);
     }
 
-    // #1668 (owner 12-24, PC review 12-26): the overlay's only control outside the overlay, at the right edge under "Targets".
+    // #1668: the overlay's only control outside the overlay, at the right edge under "Targets".
     // Off: Show overlay turns the setting on and opens it once the overlay has taken the new setting (turning the setting on
     // resets an earlier open). Closed by its X: the line says it comes back in the next zone; Show overlay opens it now and
     // Turn off turns the setting off. On: Hide overlay turns the setting off.
@@ -685,7 +685,7 @@ public sealed partial class Plugin {
     }
     private bool huntOverlayOpenPending; // Show pressed with the setting off: open once the overlay has taken it. Framework thread.
 
-    // #1668 (owner 12-24): only what concerns the player's privacy. The overlay button moved to the Hunts page, the overlay's
+    // #1668: only what concerns the player's privacy. The overlay button moved to the Hunts page, the overlay's
     // own lock icon keeps Lock position, sound is part of the FATE alert choice and alerts always go to Echo.
     private void DrawSettingsPage() {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD

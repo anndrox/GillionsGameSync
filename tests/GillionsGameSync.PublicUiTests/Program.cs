@@ -10,7 +10,7 @@ using Dalamud.Interface.Windowing;
 
 // Offline actual candidate Draw methods; no plugin constructor/services,
 // Windows input, browser, game or network. 0.0.127 (design v9.1 sections 3 and 7): one Gillions window whose page comes
-// from the GillionsPage enum (no tabs to click), and the Hunt overlay fits its rows (up to 8, then scrolls; owner ruling B). C# is needed for the typed .NET
+// from the GillionsPage enum (no tabs to click), and the Hunt overlay fits its rows (up to 8, then scrolls). C# is needed for the typed .NET
 // ImGui API; Python rasterizes its actual triangles, not a second UI design.
 if(args.Length is not (3 or 4) || (args.Length==4 && args[3] is not ("final" or "hunts" or "polish" or "fates"))) throw new ArgumentException("Exact DLL, Dalamud library directory, output directory, optional final, hunts, polish or fates subset required.");
 string binary=Path.GetFullPath(args[0]),libs=Path.GetFullPath(args[1]),output=Path.GetFullPath(args[2]);
@@ -21,7 +21,7 @@ var assembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(binary);
 using(var asset=assembly.GetManifestResourceStream("GillionsGameSync.Branding.png") ?? throw new InvalidOperationException("Exact packaged approved icon missing.")) {
     using var destination=File.Create(Path.Combine(output,"branding.png"));asset.CopyTo(destination);
 }
-// #1666: the update window's three link icons, each its own texture, drawn from the packaged PNGs (PP 12-26: the real icons).
+// #1666: the update window's three link icons, each its own texture, drawn from the packaged PNGs (the real icons).
 string[] linkIcons=["discord","github","patreon"];
 foreach(var icon in linkIcons) {
     using var asset=assembly.GetManifestResourceStream("GillionsGameSync.Icons."+icon+".png") ?? throw new InvalidOperationException("Packaged link icon missing: "+icon);
@@ -213,7 +213,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
         ? "Location: not accepted by the site (game version)" : "Location: sent", bills, markRows, MapPoint(100u, 50u)));
     if (testing && name.Contains("hunts-route")) {
         // TEST routing: a current plan over the fixture bills (zone headings, numbers and fares; design v9.1 section 3.1).
-        // 0.0.127 (PP 12-08): the planner's region groups are named unlike any zone, and the route comes back to Azys Lla
+        // 0.0.127: the planner's region groups are named unlike any zone, and the route comes back to Azys Lla
         // on another map, so the render shows zone headings (Azys Lla, The Fringes, Azys Lla), never the group labels.
         object Stop(string key, uint target, string stopName, string zone, uint map) => New("RouteStop", key, target, stopName, zone, map, map,
             MakePoints(map), false, null);
@@ -322,7 +322,7 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
             if(hunt&&frame==5) displayProperty.SetValue(progressModel,originalDisplay);
             ImGui.SetNextWindowPos(new Vector2(24,24),ImGuiCond.Always);
             ImGui.SetNextWindowSizeConstraints(constraints.MinimumSize*scale,constraints.MaximumSize);
-            // One synthetic player resize, including the owner's 180px saved
+            // One synthetic player resize, including a 180px saved
             // width. Do not force size on subsequent frames or reopenings.
             ImGui.SetNextWindowSize(frame==2?chosenSize:actualWindow.Size!.Value*scale,
                 frame==2?ImGuiCond.Always:actualWindow.SizeCondition);
@@ -335,7 +335,7 @@ unsafe void Render(string name,object plugin,MethodInfo draw,float width,float s
             }
             if(frame>=5) {
                 var size=ImGui.GetWindowSize();
-                // The overlay keeps the player's width and fits its rows (owner ruling B); other windows keep the chosen size.
+                // The overlay keeps the player's width and fits its rows; other windows keep the chosen size.
                 if(hunt ? Math.Abs(size.X-chosenSize.X)>1 : Vector2.Distance(size,chosenSize)>1)
                     throw new InvalidOperationException("Content/reopen reset the constrained user's chosen size: "+name);
                 if(hunt) {

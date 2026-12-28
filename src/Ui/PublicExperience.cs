@@ -71,7 +71,7 @@ internal static class PublicConnectionPresentation {
     internal const string DisconnectedLocally = "Disconnected on this PC. Gillions could not confirm revocation. Disconnect this device in Gillions settings.";
     internal static string PairingOrigin(string value) => SyncOrigin.TryNormalize(value,out var origin) ? origin : "";
     internal static string PairingUrl(string value) => PairingOrigin(value) is { Length: > 0 } origin ? origin+"/gillions-sync#pairing" : "";
-    // PC audit 12-24 finding 5: /gillionssync sync answers in chat with the line the window shows, or says it didn't finish.
+    // /gillionssync sync answers in chat with the line the window shows, or says it didn't finish.
     internal const string ChatFallback = "Sync now did not complete. Please try again.";
     internal static string ChatLine(string value) => ActionMessage(value) is { Length: > 0 } shown ? shown : ChatFallback;
     internal static string ActionMessage(string value, bool pairing = false) => value switch {
@@ -82,12 +82,12 @@ internal static class PublicConnectionPresentation {
             ? "Pairing did not complete. Check the destination and connection, then create a fresh one-time code there and try again."
             : value,
         _ when SyncSectionReport.IsMessage(value) => value,
-        // PP 12-22: a Sync now pressed during another sync is queued, and its result says when it finished.
-        // PC review 12-24 findings 2 and 8: the queued line names a loading screen it waits for, and changes when the sync starts;
+        // A Sync now pressed during another sync is queued, and its result says when it finished.
+        // The queued line names a loading screen it waits for, and changes when the sync starts;
         // a Sync now refused by a loading screen says so.
         SyncNowQueue.WaitingForSync or SyncNowQueue.WaitingForLoadingScreen or SyncNowQueue.StartedLine
             or "Wait for the loading screen to finish, then sync again." => value,
-        // PC audit 12-24 finding 5: the other two refusals of a sync that never started are shown too.
+        // The other two refusals of a sync that never started are shown too.
         "A sync is already in progress. Please wait." or "Pair and log into a character before syncing." => value,
         _ when SyncSectionReport.TryUnstamp(value, out var message)
             && (message is "Sync completed." or "Your supported data is already current." || SyncSectionReport.IsMessage(message)) => value,

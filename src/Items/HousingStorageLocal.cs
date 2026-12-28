@@ -15,7 +15,7 @@ namespace GillionsGameSync;
 // on the framework thread and only while the character is at a house, it reads what the client already holds:
 // HousingManager's current territory and house id, and the Housing* inventory containers (loaded, slots, used, a sample
 // of item ids). No game request, hook, callback, window action or furniture change. Each change is reported (sync log and
-// diagnostics) so the owner's in-game check answers the feasibility note's four questions: when the containers fill, what
+// diagnostics) so a check in the game answers the feasibility note's four questions: when the containers fill, what
 // a slot holds, whether each kind of house can be told apart, and what a visit to someone else's house looks like.
 // Every Housing* window set up or closing is reported by name too, so the log shows which window filled what.
 // Nothing is uploaded: there is no sync scope, snapshot section or Site route for housing.

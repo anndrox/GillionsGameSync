@@ -6,7 +6,7 @@ param(
   [string]$Root = (Split-Path -Parent $PSScriptRoot)
 )
 
-# PP 12-26 (#1666): a Stable release needs its own update notes. The build embeds docs/releases/notes/*.md and the
+# #1666: a Stable release needs its own update notes. The build embeds docs/releases/notes/*.md and the
 # update window shows only the notes of its own channel, so Testing notes open nothing in a Stable build. Refuse a
 # Stable version unless exactly one notes file is for it: "<version>.md" or "next.md" (next takes the version being
 # built), with "Channel: Stable" on line 2. Two such files would stop the plugin's notes ("two notes files for").

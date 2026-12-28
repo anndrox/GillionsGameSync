@@ -17,7 +17,7 @@ internal sealed class HuntRouteClickLatch {
     internal string? FlagWhenPlanned { get; private set; }
 
     // A click that changed the pin arms the latch; re-clicking the pinned row (no new report goes out) never does.
-    // Reviewer 1 D1: only when the click's own map opened (shown); a failed flag disarms, so the website's map still shows.
+    // Only when the click's own map opened (shown); a failed flag disarms, so the website's map still shows.
     internal void Arm(string key, bool shown) => ClickKey = shown ? key : null;
 
     internal void AwaitPlan(string key) => FlagWhenPlanned = key;
@@ -46,7 +46,7 @@ internal sealed class HuntRouteClickLatch {
     internal void Reset() => ClickKey = FlagWhenPlanned = null;
 }
 
-// 0.0.127.1 (owner 12-08: "It is not supposed to depend on the site"; PP ruling 12-08): the game owns its route's flags.
+// 0.0.127.1 (the route doesn't depend on the website): the game owns its route's flags.
 // Supersedes the 0.0.123 Site agreement on next-target flags (the website flagged a new target while in contact, and the
 // arrival flag waited up to 15 s for the website's). Nothing here reads contact, the Site's switch or a website flag.
 internal enum HuntFollowFlag : byte { None, NewTarget, Arrival }
@@ -69,26 +69,26 @@ internal static class HuntRouteOwnFlags {
     }
 
     // While the game follows its route, a website hunt_map is not shown, so there is only ever one flag, the game's
-    // (PP ruling 12-08 on Reviewer 1's F1: a plan flag, and the Site's own picker, which sends no PlanRevision and looks like a
+    // (a plan flag, and the Site's own picker, which sends no PlanRevision and looks like a
     // website click on the wire). A live sighting (an exact point) is shown, as the better point, and so is a flag the Site
     // marks as an explicit click ("source":"click"). Until the Site sends that marker, a "Show in FFXIV" click is not shown
     // while following. Everything while the game does not follow is as before.
     internal static bool DropsWebsiteFlag(bool following, bool explicitClick, bool sighting) =>
         following && !explicitClick && !sighting;
 
-    // 0.0.129.6 (owner 12-16, PP ruling 12-19): a website flag the member did not click ("source":"click") is an automatic
+    // 0.0.129.6: a website flag the member did not click ("source":"click") is an automatic
     // flag: shown only when HuntFlagGate allows one (`allowed`: the target's zone, or a hunts page open). A live sighting
     // keeps its own rules (DropsUnaskedSighting).
     internal static bool DropsUnaskedWebsiteFlag(bool explicitClick, bool sighting, bool allowed) =>
         !explicitClick && !sighting && !allowed;
 
-    // 0.0.129.6 (PP 12-19): a live sighting the member did not click is an automatic flag too: shown only while the automatic
+    // 0.0.129.6: a live sighting the member did not click is an automatic flag too: shown only while the automatic
     // Hunt maps permission (automaticHuntMaps, the Hunt awareness opt-in) allows one. Fail closed. A clicked sighting
     // ("source":"click") is shown; manual clicks still arrive with automatic OFF (PermissionAuthority.HuntReceiving).
     internal static bool DropsUnaskedSighting(bool explicitClick, bool sighting, bool automaticAllowed) =>
         sighting && !explicitClick && !automaticAllowed;
 
-    // "Following" for the drop above (Reviewer 1 F2; PP ruling 12-08): only while the game itself flags, that is automatic
+    // "Following" for the drop above: only while the game itself flags, that is automatic
     // flags are allowed (HuntRouteAutoFlags) and there is a pinned or current stop. Otherwise website flags show as before.
     internal static bool Following(bool autoFlags, string? pinned, string? current) =>
         autoFlags && (pinned ?? current) is not null;
@@ -98,17 +98,17 @@ internal static class HuntRouteOwnFlags {
     internal static bool HeldConsent(bool contactLost, bool handBackLocal) => contactLost || handBackLocal;
 }
 
-// 0.0.129.6 (owner 12-16: "The hunt marker map feature should only work when in the area of the mob or on the hunts page.";
-// PP ruling 12-19, replacing the 0.0.128.1 owner latch). An automatic Hunt flag (the follower's own, or a website flag the
+// 0.0.129.6 (the map marker works only in the target's zone or on the hunts page;
+// it replaces the 0.0.128.1 latch). An automatic Hunt flag (the follower's own, or a website flag the
 // member did not click) needs one of:
 //  - a hunts page open: the Game Sync Hunts page, or the Hunt overlay the player turned on this session, drawn in the last
 //    second (later also the Site's hunts page, by a presence field);
 //  - the player on the target's map, once something happened since load or login: a zone change, a hunts page opening, a
 //    click or Skip/Mark only/Restore in game, or a Site pin, skip or defer after the first presence (the member acting on
-//    the site's hunts page). Kept from 12-09: load and login place nothing, even standing on the target's map.
+//    the site's hunts page). Load and login place nothing, even standing on the target's map.
 // Otherwise the player's map is left alone: picking up bills, load, login and a new plan place nothing. Clicks flag
 // anywhere. Local only: zone and Game Sync parts never need the Site.
-// 0.0.129.6 (PP 12-19, option A): the last website flag dropped because it was not clicked and HuntFlagGate did not allow
+// 0.0.129.6 (option A): the last website flag dropped because it was not clicked and HuntFlagGate did not allow
 // it (for example the next target after an automatic defer). It is flagged once, as soon as the gate allows its map (a
 // zone change into it, or a hunts page opening), if it is still current. A newer command replaces it; a click, logout or
 // reset clears it. T is the plugin's command with its response clock; the plugin checks it is still current.

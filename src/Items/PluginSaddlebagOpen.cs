@@ -6,7 +6,7 @@ using Dalamud.Plugin.Services;
 
 namespace GillionsGameSync;
 
-// Testing 0.0.129.5 (PP 12-13, Forgejo #1349): opening the saddlebag window asks for one ordinary inventory capture after
+// Testing 0.0.129.5 (Forgejo #1349): opening the saddlebag window asks for one ordinary inventory capture after
 // the usual inventory debounce, so a re-opened saddlebag whose contents the client already holds still gets a true read
 // time (carriedObservedAt). Before this, a read was recorded only when some inventory change happened while it was loaded.
 // A UI event only: nothing native is read here; the capture is the ordinary inventory upload (InventoryUploadSchedule

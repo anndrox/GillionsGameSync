@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace GillionsGameSync;
 
-// Hunt sync hotfix (12-05). Pure policy: no I/O, no game reads, no clock of its own.
+// Hunt sync hotfix. Pure policy: no I/O, no game reads, no clock of its own.
 // Callers pass Environment.TickCount64 (milliseconds) so tests can drive time.
 
 internal enum SyncFailureKind { Transport, ServerWait, Refusal, Local }
@@ -21,7 +21,7 @@ internal enum SyncFailureKind { Transport, ServerWait, Refusal, Local }
 internal enum SyncCategory { Hunt, Submarine, Travel, Retainer, Gil, Inventory, Sections, Fate, Presence, HuntMap, ItemLink, HuntRoute }
 
 internal static class TransportRetryPolicy {
-    // Owner rule: transport failures retry at 5, 15, 30 and 60 s, then the category's
+    // Transport failures retry at 5, 15, 30 and 60 s, then the category's
     // existing schedule, never sooner than the last short step.
     internal static readonly int[] ShortSeconds = [5, 15, 30, 60];
     internal const int AfterShortFloorSeconds = 60;
@@ -30,19 +30,19 @@ internal static class TransportRetryPolicy {
         transportFailureIndex >= 0 && transportFailureIndex < ShortSeconds.Length ? ShortSeconds[transportFailureIndex]
             : Math.Max(AfterShortFloorSeconds, double.IsFinite(existingSeconds) ? existingSeconds : AfterShortFloorSeconds);
 
-    // Spread (PP 12-05, Reviewer defect 2): +0-20% so players cut off by one Site outage
+    // Spread: +0-20% so players cut off by one Site outage
     // don't retry in lockstep; never shortens a step.
     internal const double JitterFraction = 0.2;
     internal static TimeSpan Jittered(double seconds) => TimeSpan.FromSeconds(seconds * (1 + Random.Shared.NextDouble() * JitterFraction));
 
     // Hunt "not current" after the three 1 s re-samples (tries counts from 0): the short steps,
     // capped at the last one (60 s), never the long schedule. A slow uplink can make every sample
-    // arrive late for minutes (PP 12-05: the owner's PC link, 10:46-10:57Z); hunts must resume
+    // arrive late for minutes; hunts must resume
     // within about a minute of it recovering.
     // The one Gillions refusal the plugin re-samples on a timer (hunt "not current", P6): the journal
     // writes "retry", never "dropped" (point 8's clean journal), and the health dot stays amber at most.
     // Every other refusal that reaches SyncFailed is parked or blocked (PersonalSync.TerminalStatus,
-    // ResourceRetry's per-revision park), so it stays "dropped" and red (Reviewer 12-05, round 3).
+    // ResourceRetry's per-revision park), so it stays "dropped" and red (round 3).
     internal static bool Resampled(Exception? error) => error is GillionsHttpException { HuntCoverageNotCurrent: true };
 
     // The journal event for a failure: "dropped" only for a refusal the category parks.
@@ -52,7 +52,7 @@ internal static class TransportRetryPolicy {
     internal static TimeSpan NotCurrentWait(int tries) =>
         Jittered(ShortSeconds[Math.Clamp(tries - 3, 0, ShortSeconds.Length - 1)]);
 
-    // A short server wait (PP 12-05, Site SITE_BUSY: a deadlock retried out gives 503 with
+    // A short server wait (Site SITE_BUSY: a deadlock retried out gives 503 with
     // Retry-After 2-5 s): a Gillions 5xx or 429 naming a Retry-After of at most 60 s waits
     // max(Retry-After, the 5, 15, 30, 60 s step +0-20%): the step is capped at the last one and
     // jittered, the server's own wait is kept exact; never the long schedule. The caller's counter resets on success. A longer Retry-After keeps the
@@ -66,7 +66,7 @@ internal static class TransportRetryPolicy {
         return retryAfter > step ? retryAfter : step;
     }
 
-    // Release A defect 1 (Reviewer, PP 12-05): a Gillions JSON answer is never transport,
+    // Release A defect 1: a Gillions JSON answer is never transport,
     // whatever its status: Retry-After, 429 and a busy 5xx (PERSONAL_CAPACITY) are server
     // waits; other answers are refusals (hunt "not current" included: it re-samples).
     // No answer, or anything that isn't Gillions JSON (proxy or captive-portal page, a
@@ -89,7 +89,7 @@ internal static class TransportRetryPolicy {
     // Gillions answered, but only that it can't right now: no decision about this PC or its permissions.
     internal static bool ServerError(Exception? error) => error is GillionsHttpException { Status: >= 500 or 408 or 429 };
 
-    // Any Gillions JSON answer, success or failure, proves contact (PP 12-05).
+    // Any Gillions JSON answer, success or failure, proves contact.
     internal static bool SiteAnswer(Exception? error) => error is GillionsHttpException { SiteAnswer: true };
 
     internal static JournalReason Reason(Exception? error) => error switch {
@@ -126,7 +126,7 @@ internal sealed class ContactMonitor {
         return true;
     }
 
-    // A random 0-3 s start before the flush (PP 12-05) so clients cut off together don't
+    // A random 0-3 s start before the flush so clients cut off together don't
     // return together; the 250 ms release order runs from that start.
     internal const long FlushSpreadMilliseconds = 3000;
 
@@ -181,7 +181,7 @@ internal sealed class ClockSkew {
     internal TimeSpan Offset => count == 0 ? TimeSpan.Zero
         : TimeSpan.FromSeconds(Math.Clamp(samples.Take(count).Min(), 0, MaximumSeconds));
 
-    // Reviewer condition (P6): past the 5 s clamp Hunt samples keep being refused, so the
+    // Past the 5 s clamp Hunt samples keep being refused, so the
     // self-check and the health tooltip name it. Whole seconds, or null when within reach.
     internal int? TooFarAheadSeconds => count > 0 && samples.Take(count).Min() is var ahead && ahead > MaximumSeconds
         ? (int)Math.Round(ahead) : null;
@@ -199,7 +199,7 @@ internal sealed class ClockSkew {
     internal void Clear() { count = 0; next = 0; }
 }
 
-// 0.0.129.6 (owner 12-16, PP 12-19): Hunt uploads waiting for the PC clock are said, never silent. On 12-16 a PC
+// 0.0.129.6: Hunt uploads waiting for the PC clock are said, never silent. A PC
 // 3.58 s fast held every Hunt sample and nothing said so for hours. The notice shows while the PC is NoticeAheadSeconds
 // or more ahead of Gillions, or while Hunt uploads have waited for the clock HeldMilliseconds or more. The journal gets
 // one line when it starts, one when uploads have been held 15 s, and one when it ends.
@@ -217,7 +217,7 @@ internal sealed class HuntClockNotice {
     internal void Held(long clock) => heldSince ??= clock;
     // A Hunt upload left: it no longer waits for the clock.
     internal void Sent(DateTime nowUtc) { heldSince = null; LastSentUtc = nowUtc; }
-    // R1 F1(b): the lane returned for any reason but the clock (the hold released its preparation, a pacer wait, contact
+    // The lane returned for any reason but the clock (the hold released its preparation, a pacer wait, contact
     // lost, no sample): that time is not clock time, so the 15 s count starts again at the next clock hold.
     internal void Released() => heldSince = null;
     internal bool Stalled(long clock) => heldSince is { } since && clock - since >= HeldMilliseconds;
@@ -225,7 +225,7 @@ internal sealed class HuntClockNotice {
     internal long ShownMilliseconds(long clock) => shownSince is { } since ? clock - since : 0;
 
     // Once a second. `ahead` is ClockSkew.AheadSeconds; `enabled` is the Hunt lane; `refused` is ClockSkew.TooFarAheadSeconds
-    // set (R1 F1(a): past the 5 s clamp uploads still leave, and Site refuses each one). Started: the notice shows (the PC is
+    // set (past the 5 s clamp uploads still leave, and Site refuses each one). Started: the notice shows (the PC is
     // 2 s or more ahead); Stalled: uploads have waited 15 s or more, or are refused (once per episode, also when it starts
     // that way); Ended: the notice goes. The caller reads ShownMilliseconds before Update for Ended.
     internal HuntClockChange Update(double? ahead, bool enabled, long clock, bool refused = false) {
@@ -247,7 +247,7 @@ internal sealed class HuntClockNotice {
 
     internal static string Seconds(double ahead) => Math.Max(0, ahead).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
 
-    // PP 12-19 wording. Delayed: 2 s or more ahead, uploads still going. Held: none sent for 15 s or more, or (R1 F1(a))
+    // Delayed: 2 s or more ahead, uploads still going. Held: none sent for 15 s or more, or
     // refused past the 5 s clamp. The help page (Site, public) has the w32tm steps.
     internal const string HelpUrl = "https://gillions.app/help/pc-clock";
     internal const string FixText = "Settings > Time & language > Date & time: turn on Set time automatically, then press Sync now."

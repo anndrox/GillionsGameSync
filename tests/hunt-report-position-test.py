@@ -23,6 +23,7 @@ ROUTE, TAB, AWARE, PLUGIN = ('src/Hunts/PluginHuntRoute.cs', 'src/Hunts/PluginHu
 NOTE = 'huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));'
 FLAGGED = 'huntRouteShown.Flagged(leg.Stop.Key, {} is {{ }} at ? new(new(Math.Round(at.XCoord, 1), Math.Round(at.YCoord, 1)), RoutePointWhy.Area) : HuntRouteReportPoint(leg));'
 AREA = "the target's coordinates are its own area's"
+OLD = 'if (body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {'
 faults = [
     ("a monster's position is reported", ROUTE, NOTE, FLAGGED.format('(CurrentHuntTabPoint() is { Exact: true, RelayUntil: null } point ? point.Link : null)'), 'M1 ', AREA),
     ("a monster's position is reported after a click", ROUTE, 'if (shown) NoteHuntRouteFlag(leg);',
@@ -37,8 +38,8 @@ faults = [
     ('location sharing off still says that a price was seen', MODEL, '!located && reason is HuntRouteReason.Zone or HuntRouteReason.Quote', '!located && reason is HuntRouteReason.Zone', 'S1 ', 'no reason names the zone'),
     ('the zone is never named', MODEL, '!located && reason is', 'reason is', 'S2 ', 'the reason as it is'),
     ('location sharing off still sends the estimate', MODEL, 'if (first is not null && located) {', 'if (first is not null) {', 'S1 ', 'no estimate'),
-    ('a report made before location sharing went off is sent as it is', REPORT, 'if (body.Located != TravelEnabled) {', 'if (!body.Located && TravelEnabled) {', 'S3 ', 'made again without the location'),
-    ('a report made without the permission stays so after contact', REPORT, 'if (body.Located != TravelEnabled) {', 'if (body.Located && !TravelEnabled) {', 'S4 ', 'made again with the location'),
+    ('a report made before location sharing went off is sent as it is', REPORT, OLD, OLD.replace('body.Located != TravelEnabled', '!body.Located && TravelEnabled'), 'S3 ', 'made again without the location'),
+    ('a report made without the permission stays so after contact', REPORT, OLD, OLD.replace('body.Located != TravelEnabled', 'body.Located && !TravelEnabled'), 'S4 ', 'made again with the location'),
     ('the end of a pin says that the player left the zone', REPORT, 'ReportedPinned(first.Stop.Key, TravelEnabled)', 'ReportedPinned(first.Stop.Key, true)', 'P1 ', 'no report about it'),
     ('the end of a pin is never reported', MODEL, 'Pinned == key || !located && leftPin == key', 'Pinned == key || leftPin == key', 'P2 ', 'the end is reported'),
     ('switching off brings the pin back', REPORT, '            if (body is { Located: true, Pinned: false }) huntRouteFollower.LeftPinReported();\n', '', 'P2 ', 'still not pinned'),
@@ -48,7 +49,7 @@ faults = [
     ('the pin outlives the character', MODEL, 'Current = Pinned = leftPin = null;', 'Current = Pinned = null;', 'P5 ', 'the next character has no pin'),
     ('an end that was not sent counts as reported', REPORT, '        huntRouteReportSlot = body;\n    }', '        huntRouteReportSlot = body;\n        if (body is { Located: true, Pinned: false }) huntRouteFollower.LeftPinReported();\n    }', 'P6 ', 'the next report still says pinned'),
     ('switching off sends nothing', REPORT, 'if (sharing == true && !TravelEnabled && huntRouteLocatedSent) {', 'if (sharing == null && !TravelEnabled && huntRouteLocatedSent) {', 'W1 ', 'one report at the switch'),
-    ('a waiting report keeps the location after the switch', REPORT, 'if (body.Located != TravelEnabled) {', 'if (!body.Located && TravelEnabled) {', 'W2 ', 'the next one holds no location'),
+    ('a waiting report keeps the location after the switch', REPORT, OLD, OLD.replace('body.Located != TravelEnabled', '!body.Located && TravelEnabled'), 'W2 ', 'the next one holds no location'),
     ('a plan too long to send leaves the old report standing', REPORT, '            huntRouteReportSignature = "";\n            if (huntRouteReportSlot is null) Queue', '            if (huntRouteReportSlot is null) Queue', 'W6 ', 'the next one without the location'),
     ('an aetheryte near the player is named with sharing off', REPORT, '!TravelEnabled && leg.Stop.Points.Length == 0 ? null', 'false ? null', 'N1 ', 'no point for either target'),
     ('a target without points never has one', REPORT, '!TravelEnabled && leg.Stop.Points.Length == 0 ? null', 'leg.Stop.Points.Length == 0 ? null', 'N1 ', 'with sharing on the aetheryte'),
@@ -66,6 +67,17 @@ faults = [
     ('a clicked row takes the arrival flag away', ROUTE, '        if (clientState.MapId == stop.MapId) huntRouteArrivalKey', '        huntRouteArrivalKey', 'K1 ', "reaching the followed target's zone still flags it"),
     ('a click without a map point counts too', ROUTE, 'else if (FlagHuntTarget(targetId, mapId, name, fateId, following: false)) KeepClickedHuntFlag();', 'else { FlagHuntTarget(targetId, mapId, name, fateId, following: false); KeepClickedHuntFlag(); }', 'K4 ', 'the followed target is flagged'),
     ('a contact report is awaited from a plan that is gone', REPORT, '        huntRouteHandBack.NoPlan(); // a hand-back has no plan', '        // a hand-back has no plan', 'L4 ', 'no plan to wait for'),
+    ('a website that does not name the setting gets it', REPORT, 'huntRouteSkipFateNamed && !huntRouteSkipFateRefused ?', '!huntRouteSkipFateRefused ?', 'F1 ', 'the field is left out'),
+    ('the first naming is not answered', REPORT, '        if (first) QueueHuntRouteReport(HuntRouteReason.Start);\n', '', 'F2 ', 'one report with the setting'),
+    ('a changed setting alone is not sent', MODEL, '\n            + (skipFate is { } setting ? $"|{setting}" : "");', ';', 'F3 ', 'one report for each change'),
+    ('a waiting report keeps a field the website no longer names', REPORT, OLD, 'if (body.Located != TravelEnabled) {', 'F4 ', 'sent without it'),
+    ('a refusal takes the points instead', REPORT, 'body.SkipFate is not null && !huntRouteSkipFateRefused', 'body.SkipFate is not null && huntRouteSkipFateRefused', 'F5 ', 'once more, the points stay'),
+    ('every presence brings a refused setting back', REPORT, 'if (!skipFate) huntRouteSkipFateRefused = false;', 'huntRouteSkipFateRefused = false;', 'F5 ', 'still without it while presence goes on naming it'),
+    ('a refused setting never comes back', REPORT, '        if (!skipFate) huntRouteSkipFateRefused = false;\n', '', 'F5 ', 'back when a website names it anew'),
+    ('nor when contact returns', REPORT, 'huntRoutePointsRefused = huntRouteSkipFateRefused = false;', 'huntRoutePointsRefused = false;', 'F7 ', 'the contact report has it'),
+    ('any 400 switches the setting off', REPORT, 'http is { Status: 400, SiteAnswer: true } && body.SkipFate', 'http is { Status: 400 } && body.SkipFate', 'F8 ', 'the same report again'),
+    ('the report says what was clicked since', REPORT, '? huntRoutePlanSkipFate : null;', '? configuration.SkipHuntFateTargets : null;', 'F9 ', 'the plan still holds its FATE targets'),
+    ('the plan forgets the setting it was made with', ROUTE, '        huntRoutePlanSkipFate = result.SkipFate;\n', '', 'F10 ', 'an empty plan with the setting'),
 ]
 
 
@@ -82,7 +94,7 @@ def generated(read):
         'void ApplyHuntRoute', 'void FollowHuntRoute', 'void FollowHuntRouteClick', 'void FlagClickedTarget', 'bool HuntRouteClickTakes',
         'bool HuntRouteStopIs', 'void MarkHuntRouteLeg', 'void ReportMovedHuntFlag', 'MapLinkPayload? HuntRouteLegLink',
         'RouteShownPoint? HuntRouteLegShown', 'MapLinkPayload? HuntBillSpawnLink', 'HuntFlagResult FlagHuntRouteLeg',
-        'void RecordHuntRouteQuotes', 'void ResetHuntRouteFollower', 'void ClickHuntTarget', 'void KeepClickedHuntFlag', 'void MarkHuntTarget')]
+        'void RecordHuntRouteQuotes', 'void ResetHuntRouteFollower', 'void ApplyHuntRoutePresence', 'void ClickHuntTarget', 'void KeepClickedHuntFlag', 'void MarkHuntTarget')]
     parts += [line(route, '    private ' + name) for name in (
         'bool IsCurrentHuntRouteLeg(', 'RoutePoint? HuntRouteLegPoint(', 'RouteShownPoint? HuntRouteReportPoint(', 'void NoteHuntRouteFlag(',
         'bool HuntWebsiteFlagAllowed(', 'sealed record HeldWebsiteFlag(', 'RouteLeg? HuntRouteLegFor(')]
@@ -106,7 +118,7 @@ def generated(read):
     records = tab[tab.index('internal sealed record HuntTabBillRow('):tab.index('internal sealed record HuntTabMark(')]
     return ('// Copied from the plugin\'s source by tests/hunt-report-position-test.py; do not edit.\n'
             'using System.Numerics;\nusing Dalamud.Game.ClientState.Conditions;\nusing Dalamud.Game.Text.SeStringHandling.Payloads;\n'
-            'using Dalamud.Utility;\nusing Lumina.Excel.Sheets;\nnamespace GillionsGameSync;\n'
+            'using Dalamud.Utility;\nusing System.Text.Json;\nusing Lumina.Excel.Sheets;\nnamespace GillionsGameSync;\n'
             + capture + records + 'public sealed partial class Plugin {\n' + '\n'.join(parts) + '}\n')
 
 

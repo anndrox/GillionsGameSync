@@ -1,4 +1,4 @@
-"""Testing 0.0.129.5 (PP 12-13, Forgejo #1349): opening the saddlebag window asks for one ordinary inventory capture.
+"""Testing 0.0.129.5 (Forgejo #1349): opening the saddlebag window asks for one ordinary inventory capture.
 
   1. Testing only: PluginSaddlebagOpen.cs is wholly Testing-gated, and Plugin.cs wires it only inside Testing blocks.
   2. The window is the game's saddlebag addon, InventoryBuddy, on PostSetup and PostShow; both listeners are removed

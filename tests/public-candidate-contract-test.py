@@ -1,6 +1,6 @@
 """Promoted release boundaries and unchanged runtime, not live acceptance.
 
-The owner-authorized live sizing/status correction intentionally supersedes
+The live sizing/status correction intentionally supersedes
 historical pixel equality. public-ui-contract-test.py and compiled renders cover
 its UI; the original recommendation ledger, branding and transport stay frozen.
 """

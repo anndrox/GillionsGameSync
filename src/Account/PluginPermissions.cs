@@ -108,7 +108,7 @@ public sealed partial class Plugin {
         Observe("Party Finder permission", now, static (plugin, _) => plugin.partyFinderContributor.SetEnabled(plugin.PartyFinderContributionEnabled));
     }
 
-    // Reviewer 12-05 (consent): a kept fresh-from (P3) must never outlive a local consent change.
+    // A kept fresh-from (P3) must never outlive a local consent change.
     // While the lease has lapsed the identity reads "unavailable" whatever the local toggle, so a
     // local OFF -> ON then makes no transition, and the re-grant would match the old entry and
     // reopen the old floor. Every frame, before the 250 ms gate, a change in a key's local toggles
@@ -145,7 +145,7 @@ public sealed partial class Plugin {
 
     private void LocalConsentChanged(string key, int consent) {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        // 0.0.126.1 (PP 12-07, consent): under an explicit Site decision for Hunts, the retention box and the local Hunts
+        // 0.0.126.1 (consent): under an explicit Site decision for Hunts, the retention box and the local Hunts
         // flag are not consent (uploads read the Site's decision alone), so a change keeps the grant and its floor. A box
         // changed during an outage no longer pushes the floor past kills held or kept meanwhile. The Site's own decisions
         // still move the floor (another identity), and a legacy decision keeps the rule below (T7b).

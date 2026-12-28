@@ -80,7 +80,7 @@ public static class DirectGameSnapshotCollector {
                     // Additive, ignored by older Sites: which player containers were
                     // read now, carried from their last loaded read, or never seen.
                     observedLocations = inventory.ObservedLocations, carriedLocations = inventory.CarriedLocations, unobservedLocations = inventory.UnobservedLocations,
-                    // 0.0.129.5 (PP 12-13, relic tracker #1349), additive: when each carried container was last read (UTC), so the
+                    // 0.0.129.5 (relic tracker #1349), additive: when each carried container was last read (UTC), so the
                     // Site dates carried saddlebags by their real last read, not by this upload. Carried containers only.
                     carriedObservedAt = inventory.CarriedObservedAt,
                     retainerBagRetainerIds = inventory.RetainerBagRetainerIds,
@@ -219,7 +219,7 @@ public static class DirectGameSnapshotCollector {
             else withheld?.Add("glamour_plates:" + NativeAvailability.NotLoaded);
         }
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        // Testing 0.0.128.0 (PP 12-09): today's GC missions as last read for this character, sent on change (the payload
+        // Testing 0.0.128.0: today's GC missions as last read for this character, sent on change (the payload
         // hash). 0.0.129.0: selected, since gc_missions is in the Testing SyncScopes (the Site registered it in #1268).
         if (selected.Contains(GcMissionsPolicy.Resource)) {
             var missions = GcMissionsStore.For(GcMissionsLocal.ContentId());
@@ -364,7 +364,7 @@ internal static class ReputationCollector {
 internal static class SharedFateCollector {
     public static string LastAttemptDiagnostic { get; private set; } = "Shared FATE collector has not run.";
 
-    // Testing 0.0.129.8 (PP 12-24, PC audit 3, diagnostics only): the loaded flags of game memory that has no owner, at a character's
+    // Testing 0.0.129.8 (diagnostics only): the loaded flags of game memory that has no owner, at a character's
     // first frame, so one two-character check shows which survive a switch. Fixed names (SyncJournal.LoginFlagNames), on or off.
     internal static unsafe (string Name, bool On)[] LoginFlags(IUnlockState unlockState) {
         var flags = new List<(string Name, bool On)>();
@@ -392,7 +392,7 @@ internal static class SharedFateCollector {
         return flags.ToArray();
     }
 
-    // PP 12-24 (REVIEW-3 S3): the login load measure's view of the Shared FATE window: whether it is open, one key per tab as
+    // The login load measure's view of the Shared FATE window: whether it is open, one key per tab as
     // ReadComplete builds it (LoginLoadKeys.FateKeys), and whether the whole set would be sent (its result). The zones are
     // copied from memory every frame without allocating; the keys are made again only when that copy changed.
     private static readonly List<FateZoneRaw[]> FateMemory = [];
@@ -560,7 +560,7 @@ internal static class GlamourPlateCollector {
         return result.Count > 0 ? result.ToArray() : null;
     }
 
-    // PP 12-24 (PC audit 3, REVIEW-3 S1): the login load measure's view of the plates: whether the glamour plate window is open (the
+    // The login load measure's view of the plates: whether the glamour plate window is open (the
     // player's "open your glamour plates"), the game's loaded flag (logged only: Read doesn't look at it), and the key of what Read
     // would send (LoginLoadKeys.PlatesKey). Every frame: no allocation.
     internal static unsafe LoginPartKey Probe(out bool shown, out bool loadedFlag) {
@@ -661,7 +661,7 @@ internal static class NativeInventoryCollector {
         return player != null && player->IsLoaded ? player->ContentId : 0;
     }
 
-    // PP 12-24 (PC finding 1, REVIEW-3 S2): the login load measure's key of a carried container (NativeLoginLoads.SaddlebagLocations),
+    // The login load measure's key of a carried container (NativeLoginLoads.SaddlebagLocations),
     // by ReadAllContainers' rules (LoginLoadKeys.BagKey): not loaded, loaded and empty, or the rows the read takes. Every frame: no
     // allocation.
     internal static unsafe LoginPartKey CarriedKey(int index) {

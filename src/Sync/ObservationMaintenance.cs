@@ -14,7 +14,7 @@ public sealed class ObservationSavePolicy {
     public void RequestDurable() => durable = true;
     public void Refresh() => freshness = true;
     public bool ShouldSave(DateTime now, bool ignoreBackoff = false) => (ignoreBackoff || now >= retryAfter) && (durable || freshness && now >= nextFreshnessSave);
-    // Unload (PP 12-14, #1349): any pending change is saved, a timestamp-only checkpoint too, whatever the freshness
+    // Unload (#1349): any pending change is saved, a timestamp-only checkpoint too, whatever the freshness
     // spacing and the failure backoff say; otherwise a saddlebag read in the last five minutes before quitting is lost.
     public bool ShouldSaveAtUnload() => durable || freshness;
     public void Saved(DateTime now) { durable = false; freshness = false; failures = 0; retryAfter = DateTime.MinValue; nextFreshnessSave = now.Add(FreshnessInterval); }
@@ -26,14 +26,14 @@ public sealed class ObservationSavePolicy {
 // Inventory changes arrive in bursts while gathering or crafting. Upload at
 // most once per window, and never later than one window after the first unsent
 // change, so the website stays within about three seconds of the game
-// (#1360, PP 12-13: 10 s became 3 s; the 1.5 s settle stays).
+// (#1360: 10 s became 3 s; the 1.5 s settle stays).
 public sealed class InventoryUploadSchedule() : ChangeUploadSchedule(Window) {
     public static readonly TimeSpan Window = TimeSpan.FromSeconds(3);
 }
 
 // An unlock (a learned master book or folklore tome, a portrait kit, a mount, a card, a title) goes out within seconds
-// instead of on Collections' turn in the 30 s rotation, about every 4.5 minutes on Stable (PP 12-22: the owner's
-// Master Carpenter: Demimateria stayed "Need" on the tome guide while the inventory was already fresh). A burst of
+// instead of on Collections' turn in the 30 s rotation, about every 4.5 minutes on Stable (seen:
+// "Master Carpenter: Demimateria" stayed "Need" on the tome guide while the inventory was already fresh). A burst of
 // unlocks (a quest reward, a set of cards) settles for 2 s and is one Collections send, at most one every 10 s.
 public sealed class UnlockUploadSchedule() : ChangeUploadSchedule(Window) {
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);

@@ -1,6 +1,6 @@
 // Make tests/GillionsGameSync.HuntRouteTests/hunt-area-vectors-v1.json: the Site's own spawn areas for every target in
 // data/hunt-spawn-points-v1.json, so HuntSpawnArea (HuntRoute.cs) is tested against the Site's code, not a copy of it.
-// #1382 (PP 12-14). Read-only on its inputs. Stable 1.0.31.25 (PP 12-24): the spawn points are two files, joined as the plugin
+// #1382. Read-only on its inputs. Stable 1.0.31.25: the spawn points are two files, joined as the plugin
 // joins them (HuntSpawnFile.Join: a target in both stops).
 // Usage: node scripts/make-hunt-area-vectors.mjs <Site checkout at SITE_COMMIT> <data/hunt-spawn-points-v1.json>
 //        <data/hunt-spawn-points-wiki-v1.json> <output>

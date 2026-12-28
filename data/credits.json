@@ -1,5 +1,5 @@
 {
-  "about": "The update window's Credits tab (#1666). Names and wording approved by the owner on 2026-12-24 via the PP (handoffs/plugin/update-window-20261224/mockup-1/CREDITS-LIST.md); the owner sees the finished list once more before the first release. Links open only on a click.",
+  "about": "The update window's Credits tab (#1666). Names and wording are approved; a change needs a new approval. Links open only on a click.",
   "groups": [
     {
       "title": "Gillions",

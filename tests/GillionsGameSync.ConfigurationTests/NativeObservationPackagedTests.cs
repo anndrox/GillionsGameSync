@@ -46,7 +46,7 @@ internal static class NativeObservationPackagedTests {
             && (uint)itemType.GetProperty("ItemId")!.GetValue(restartedItem)! == 12345u && (int)itemType.GetProperty("Quantity")!.GetValue(restartedItem)! == 7
             && (int)itemType.GetProperty("HqQuantity")!.GetValue(restartedItem)! == 1, "actual serializer preserves remembered saddlebag contents across restart");
 
-        // PP 12-14 (#1349): a saddlebag's read time goes through the plugin's own save path (a Checkpoint copy, then the
+        // #1349: a saddlebag's read time goes through the plugin's own save path (a Checkpoint copy, then the
         // real Dalamud serializer) and a restart. After it, the carried bag is dated by that read, not by its older contents.
         var readAt = observedAt.AddMinutes(30);
         var readTimes = (IDictionary)ownedType.GetProperty("InventoryContainerReadTimes")!.GetValue(owned)!;

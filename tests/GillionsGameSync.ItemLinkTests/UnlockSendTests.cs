@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using GillionsGameSync;
 
-// PP 12-22 (the owner's Master Carpenter: Demimateria stayed "Need" while the inventory was fresh): a game event queues its
+// A game event queues its
 // section within seconds (UnlockUploadSchedule, EventSendSchedule), and every section's read, send and skip is a journal line
 // (SectionJournal, SectionJournalThinning, UnlockJournal, JournalSection) with fixed names only.
 internal static class UnlockSendTests {
@@ -30,7 +30,7 @@ internal static class UnlockSendTests {
         Check(sends.Zip(sends.Skip(1)).All(pair => pair.Second - pair.First >= UnlockUploadSchedule.Window), "at most one Collections send per 10 s");
         Check(worst <= UnlockUploadSchedule.Window + TimeSpan.FromMilliseconds(100), "no unlock waits longer than 10 s (" + worst + ")");
         Check(sends.Count is >= 3 and <= 5 && sends[^1] >= t0.AddSeconds(30), "61 unlocks in 30 s are about 4 sends, the last after the final unlock (" + sends.Count + ")");
-        // R1 #124 E06: a steady stream waits for the whole window, never less: the first send is 10 s after the first unlock.
+        // A steady stream waits for the whole window, never less: the first send is 10 s after the first unlock.
         Check(sends.Count > 0 && sends[0] == t0.AddSeconds(10), "a steady stream sends first at 10 s, not sooner (" + (sends.Count > 0 ? (sends[0] - t0).ToString() : "none") + ")");
         // A send that could not go out is tried again after the settle time.
         var retry = new UnlockUploadSchedule();
@@ -100,7 +100,7 @@ internal static class UnlockSendTests {
         Check(Kept(thin, unchangedWithout, false, t0.AddMinutes(-4)) is not null, "a new reason is kept");
         thin.Clear();
         Check(Kept(thin, notDue, false, t0.AddMinutes(-4)) is not null, "a character change starts afresh");
-        // R1 #124 E13: the thinning keeps at most 256 keys; the 257th distinct key starts afresh, so an older key is kept again.
+        // The thinning keeps at most 256 keys; the 257th distinct key starts afresh, so an older key is kept again.
         var capped = new SectionJournalThinning();
         SyncSectionStatus Key(int i) => Status("section_" + i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture), SyncSectionOutcome.Sent);
         var firstKey = SectionJournal.Entry(Key(0), false, 20, false, t0);
@@ -174,6 +174,37 @@ internal static class UnlockSendTests {
         off.Restart(); off.InWorld(world.AddHours(2));
         Check(off.Quiet(world.AddHours(2).AddSeconds(14)) && !off.Quiet(world.AddHours(2).AddSeconds(15)), "automatic sync off: a character change waits again");
 
+        // #1884: a section to send once when the quiet time ends, although no event raised it (the currencies with their scrips).
+        List<string> Sends(EventSendSchedule schedule, DateTime from, double seconds, bool automatic, long revision = 1, double automaticFrom = 0) {
+            var sends = new List<string>();
+            for (var ms = 0; ms <= seconds * 1000; ms += 100) {
+                var at = from.AddMilliseconds(ms);
+                schedule.InWorld(at, "currencies");
+                if (!automatic || ms < automaticFrom * 1000) continue;
+                schedule.Observe(at, "currencies", revision + (ms >= 5000 ? 1 : 0));
+                if (schedule.Due(at) is { } due) sends.Add($"{due} {ms / 1000d:0.0}");
+            }
+            return sends;
+        }
+        var after = new EventSendSchedule();
+        after.Observe(t0, "currencies", 1);
+        after.Restart();
+        var outs = Sends(after, world, 600, true);
+        Check(outs.SequenceEqual(["currencies 17.0"]), "the currencies go out once, 2 s after the quiet time, with a change during the login folded in: " + string.Join(",", outs));
+        after.Restart();
+        outs = Sends(after, world.AddHours(1), 600, true, 2);
+        Check(outs.SequenceEqual(["currencies 17.0"]), "the next character: once again: " + string.Join(",", outs));
+        var switchedOn = new EventSendSchedule();
+        switchedOn.Restart();
+        outs = Sends(switchedOn, world, 600, true, automaticFrom: 300);
+        Check(outs.SequenceEqual(["currencies 302.0"]), "automatic sync off at the login and on later: once, then: " + string.Join(",", outs));
+        var stays = new EventSendSchedule();
+        stays.Restart();
+        Check(Sends(stays, world, 600, false).Count == 0 && !stays.Quiet(world.AddSeconds(15)), "automatic sync off: nothing goes out by itself");
+        var unknown = new EventSendSchedule();
+        unknown.Restart(); unknown.InWorld(world, "unknown_section");
+        Check(unknown.Due(world.AddMinutes(1)) is null, "a section with no send of its own is not queued after the login");
+
         // 6. The unlock journal: which sheets raised the event, never a row id; the login fill as one line; 30 lines a minute.
         var unlocks = new UnlockJournal();
         Check(unlocks.Drain(t0, false, []).Count == 0, "no event, no line");
@@ -187,7 +218,7 @@ internal static class UnlockSendTests {
         Check(flood.Count == UnlockJournal.PerMinute - 1, "at most 30 lines a minute: " + flood.Count);
         var nextMinute = unlocks.Drain(t0.AddSeconds(81), false, ["Mount"]);
         Check(nextMinute.Count == 1 && Line(nextMinute[0]).Contains("\"rep\":11"), "the next line counts the folded ones: " + (nextMinute.Count == 1 ? Line(nextMinute[0]) : nextMinute.Count + " lines"));
-        // R1 #124 E14: the quiet time remembers the first 32 sheet names that arrive, not the first 32 in order.
+        // The quiet time remembers the first 32 sheet names that arrive, not the first 32 in order.
         var crowd = new UnlockJournal();
         string[] late = [.. Enumerable.Range(0, 40).Reverse().Select(i => "Sheet" + i.ToString("D2", System.Globalization.CultureInfo.InvariantCulture))];
         Check(crowd.Drain(t0, true, late).Count == 0, "quiet: 40 sheet names counted");

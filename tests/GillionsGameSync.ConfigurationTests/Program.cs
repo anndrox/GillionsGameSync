@@ -62,14 +62,14 @@ Assert(configurationType.GetProperty("HuntRouteInGame") is null, "No build expos
     Assert(upgraded is not null && !JsonConvert.SerializeObject(upgraded).Contains("HuntRouteInGame"),
         "A saved 0.0.122 Route planner value loads and is dropped on the next save.");
 }
-// Both builds since Stable 1.0.31.23 (PP 12-12): watched FATE alerts and the Sonar relay.
+// Both builds since Stable 1.0.31.23: watched FATE alerts and the Sonar relay.
 foreach (var (name, defaultValue) in awarenessSettings) {
     var property = configurationType.GetProperty(name);
     Assert(property is not null && Equals(property.GetValue(Activator.CreateInstance(configurationType)), defaultValue)
         && Equals(property.GetValue(JsonConvert.DeserializeObject("{\"AutomaticSync\":true}", configurationType)), defaultValue),
         $"Hunt awareness setting {name} defaults for new and existing configurations.");
 }
-// #1479 (owner 12-21): "Skip FATE targets" is off for new and existing configurations, and a saved choice loads back.
+// #1479: "Skip FATE targets" is off for new and existing configurations, and a saved choice loads back.
 {
     var skipFate = configurationType.GetProperty("SkipHuntFateTargets");
     Assert(skipFate is not null && Equals(skipFate.GetValue(Activator.CreateInstance(configurationType)), false)
@@ -87,7 +87,7 @@ var testingProduct = pluginAssembly.GetName().Name == "GillionsGameSyncTest";
 CollectibleReadinessPackagedTests.Run(pluginAssembly);
 PublicCandidatePackagedTests.Run(pluginAssembly);
 NativeCompatibilityPackagedTests.Run(pluginAssembly,libraryPath);
-// Stable 1.0.31.23 (PP 12-12): appearance and desynthesis ship in both builds, so both products run these.
+// Stable 1.0.31.23: appearance and desynthesis ship in both builds, so both products run these.
 AppearanceRenderPackagedTests.Run(pluginAssembly);
 DesynthesisPackagedTests.Run(pluginAssembly);
 AppearanceBackgroundPackagedTests.Run(pluginAssembly);
@@ -326,7 +326,7 @@ if (nativeCapabilities) {
     Assert(marketSetting is not null && (bool)marketSetting.GetValue(Activator.CreateInstance(configurationType))!,
         "New Testing configuration must default market contribution ON.");
     var olderTesting = JsonConvert.DeserializeObject("{\"AutomaticSync\":false}", configurationType)!;
-    Assert((bool)marketSetting!.GetValue(olderTesting)!, "Older config missing market choice must get the owner-selected ON default.");
+    Assert((bool)marketSetting!.GetValue(olderTesting)!, "Older config missing market choice must get the ON default.");
     marketSetting.SetValue(olderTesting, false);
     configurationType.GetMethod("Save")!.Invoke(olderTesting, [savedViaPlugin]);
     var marketReload = load.Invoke(configurations, [product])!;

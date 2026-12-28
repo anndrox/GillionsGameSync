@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Release B (12-06): points 6 (feature isolation) and 9 (frame-time budgets), design v2 tests; no game or Dalamud types. -->
+  <!-- Release B: points 6 (feature isolation) and 9 (frame-time budgets), design v2 tests; no game or Dalamud types. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>

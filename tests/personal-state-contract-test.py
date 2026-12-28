@@ -62,7 +62,7 @@ assert "state.Plugin.TickPersonalSync(at, prompt: state.HuntChanged)" in plugin
 manual = plugin.split("private async Task SyncAsync",1)[1].split("var snapshots = captured.Snapshots",1)[0]
 assert "PersonalEnabled(\"hunt_bills\")" in manual and "huntLocal.Tick(DateTime.UtcNow, force: true)" in manual
 assert "TickPersonalSync(DateTime.UtcNow, prompt: true)" in manual
-# Hunt sync hotfix (2026-12-05): Hunt coverage gives up at 12 s (Site refuses older samples); others keep 30 s.
+# Hunt sync hotfix: Hunt coverage gives up at 12 s (Site refuses older samples); others keep 30 s.
 assert "cancellation.CancelAfter(TimeSpan.FromSeconds(coverage ? 12 : 30))" in plugin
 disposition = plugin.split("var disposition = PersonalSyncPolicy.Disposition",1)[1].split("RequestConfigurationSave();",1)[0]
 assert "featureToken.IsCancellationRequested" in disposition and "permit.Cancellation.IsCancellationRequested" in disposition
@@ -82,7 +82,7 @@ assert 'PersonalEnabled(prepared.Resource)' in plugin and 'token.ThrowIfCancella
 assert 'var durable = FlushConfigurationSave(force: true);' in plugin
 assert 'await durable.ConfigureAwait(false)' in plugin
 assert '!force && !savePolicy.ShouldSave(now, ignoreBackoff:' in plugin
-# PP 12-14 (#1349): unload saves any pending change, timestamp-only checkpoints included.
+# #1349: unload saves any pending change, timestamp-only checkpoints included.
 unload = plugin.split('Unload drains the latest checkpoint', 1)[1].split('disposed = true;', 1)[0]
 assert 'FlushConfigurationSave(force: savePolicy.ShouldSaveAtUnload(), urgent: true)' in unload
 assert 'public bool ShouldSaveAtUnload() => durable || freshness;' in (root / "src/Sync/ObservationMaintenance.cs").read_text(encoding="utf-8")
@@ -105,7 +105,7 @@ for example, fixture, array in [
     ("submarine-personal-v1.json", "submarine-policy/submarine-personal-v1.json", "slots"),
 ]:
     document = json.loads((root / "docs/examples" / example).read_text())
-    if not (root / "artifacts/verification" / fixture).is_file():  # PP 12-26: a red test names its cause
+    if not (root / "artifacts/verification" / fixture).is_file():  # A red test names its cause
         maker = WRITERS[fixture]
         raise SystemExit("personal-state contract: artifacts/verification/" + fixture + " is missing. scripts/verify.ps1 writes it first "
                          "with: dotnet run --project tests/GillionsGameSync." + maker[0] + "Tests/GillionsGameSync." + maker[0]

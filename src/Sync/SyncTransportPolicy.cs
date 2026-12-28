@@ -111,7 +111,7 @@ public static class SyncResponsePolicy {
     };
 }
 
-// PC audit 12-24 finding 3: the website link poll (item links, Party Finder links, map flags) pauses only when Gillions itself
+// The website link poll (item links, Party Finder links, map flags) pauses only when Gillions itself
 // refused it: 15 minutes for an endpoint it doesn't offer (404, 405, 501), 5 for a refused device (401, 403). The same status from a
 // proxy, captive portal or login page is no answer from Gillions; it is a connection failure, shown and retried like one.
 internal static class WebsitePollRefusal {
@@ -300,7 +300,7 @@ internal sealed class ResourceRetry {
     }
 
     // Hunt "not current" (P6): re-sample after 1 s up to 3 times, then the short steps capped at
-    // 60 s, never the long schedule. A slow uplink (owner's PC link, 12-05 10:46-10:57Z) can make
+    // 60 s, never the long schedule. A slow uplink can make
     // every sample arrive late for minutes; the wait never climbs past the last short step.
     internal void NotCurrent(long now) {
         refusedRevision = null; serverUntil = 0; TransportWait = false;

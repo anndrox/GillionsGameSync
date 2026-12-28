@@ -196,10 +196,11 @@ namespace GillionsGameSync {
         internal bool CommandArrives(HuntMapRequest command, WebsiteResponseClock clock) => PresentHuntMap(command, clock, new());
         internal void AwarenessTick(HuntMapRequest command) => SeeBRank(command, true, DateTime.UtcNow);
         internal void ChatPosition(MapLinkPayload link) => huntSonar = (DateTime.UtcNow.AddSeconds(60), 0, link);
-        internal void Planned(HuntRoutePlan plan) => ApplyHuntRoute(new(plan, null, []), RouteChange.Start, local: true);
+        internal void Planned(HuntRoutePlan plan, bool skipFate = false) => ApplyHuntRoute(new(plan, null, [], skipFate), RouteChange.Start, local: true);
+        internal void Presence(string json) => ApplyHuntRoutePresence(json);
         // A later plan as the planner makes it: fresh, and kept when the followed target can still be routed.
-        internal void Replanned(HuntRoutePlan plan, RouteChange trigger) =>
-            ApplyHuntRoute(new(plan, plan.Legs.FirstOrDefault()?.Stop.Key == (huntRouteFollower.Pinned ?? huntRouteFollower.Current) ? plan : null, []), trigger, local: true);
+        internal void Replanned(HuntRoutePlan plan, RouteChange trigger, bool skipFate = false) =>
+            ApplyHuntRoute(new(plan, plan.Legs.FirstOrDefault()?.Stop.Key == (huntRouteFollower.Pinned ?? huntRouteFollower.Current) ? plan : null, [], skipFate), trigger, local: true);
         internal void Pin(HuntRoutePlan plan) { huntRouteFollower.Pin(plan.Legs[0].Stop.Key); Replanned(plan, RouteChange.Pin); }
         internal bool GamePinned => huntRouteFollower.Pinned is not null;
         // The player's choice on /hunts, as presence brings it.

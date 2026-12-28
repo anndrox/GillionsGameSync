@@ -1,6 +1,6 @@
-"""Release B (12-06), design v2: the feature isolation suite must catch a broken breaker or broken budgets.
+"""Release B, design v2: the feature isolation suite must catch a broken breaker or broken budgets.
 
-Point 6: a threshold of 2, the 60 s window dropped, episodes replaced by raw throws, the Reviewer's 1 s join removed.
+Point 6: a threshold of 2, the 60 s window dropped, episodes replaced by raw throws, the 1 s join removed.
 Point 9: a budget off by 10x, a p95 read from the upper edge, hysteresis removed (1 minute, or 100% instead of 80%),
 and a deferred feature counted at zero in the frame total (D4).
 
@@ -27,7 +27,7 @@ mutations = [
      'if (now - slot.Starts[slot.StartCursor] <= EpisodeWindowMilliseconds)', 'if (true)', ['F4']),
     ('episodes replaced by raw throws', F,
      'if (!slot.InEpisode) {', 'if (true) {', ['F1']),
-    ("Reviewer's 1 s join removed", F,
+    ("1 s join removed", F,
      'internal const long EpisodeJoinMilliseconds = 1_000;', 'internal const long EpisodeJoinMilliseconds = 0;', ['F7']),
     ('budget off by 10x', F,
      'internal const int FeatureBudgetMicroseconds = 512;', 'internal const int FeatureBudgetMicroseconds = 5120;', ['B1', 'B4']),
@@ -52,13 +52,13 @@ mutations = [
      'frame - staggerFirst + 1 < slot.StaggerFrame) return Gate.Deferred;', 'slot.StaggerFrame < 0) return Gate.Deferred;', ['L4', 'L6']),
     ('0.0.121: the stagger never ends', F,
      '        if (staggerFirst > 0 && frame - staggerFirst >= FeatureRegistry.StaggerFrames) staggerFirst = 0;\n', '', ['L4']),
-    ('0.0.121: session context staggered (Reviewer condition d)', F,
+    ('0.0.121: session context staggered (condition d)', F,
      '["Hunt observation"] = 2, ["Hunt bills"] = 2,', '["session context"] = 2, ["Hunt observation"] = 2, ["Hunt bills"] = 2,', ['L4', 'L5']),
     ('0.0.121: a Hunt reader before the first observation', F,
      '["Hunt observation"] = 2, ["Hunt bills"] = 2,', '["Hunt observation"] = 2, ["Hunt bills"] = 1,', ['L4']),
     ('0.0.121: the warm-up ignores cancel', 'PreJit.cs',
      '            if (token.IsCancellationRequested) return new("", Elapsed(started), failed, true);\n', '', ['L7']),
-    # Reviewer D1 (12-06): private uploads sends presence itself, so it starts on frame 3 with the other senders.
+    # Private uploads sends presence itself, so it starts on frame 3 with the other senders.
     ('0.0.121 D1: private uploads back on frame 2', F,
      '["travel upload"] = 3, ["private uploads"] = 3,', '["travel upload"] = 3, ["private uploads"] = 2,', ['L4']),
 ]
@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix='gillions-isolation-mutation-') as temp:
             raise SystemExit(f'Feature isolation suite missed the mutation "{label}" ({summary}; failed: {failed}).')
         print(f'Mutation caught: {label} -> {", ".join(caught)} ({summary}; all failed: {", ".join(failed)}).')
 
-# Reviewer D1/D2 (12-06): plugin wiring the fixtures can't compile is held by the release B contract test instead.
+# Plugin wiring the fixtures can't compile is held by the release B contract test instead.
 contract_mutations = [
     ('D1: the travel refusal call dropped', 'Plugin.cs',
      '                Isolation.Refused(SyncCategory.Travel, (error as GillionsHttpException)?.ServerCode);\n', '',
@@ -110,7 +110,7 @@ contract_mutations = [
     ('D2: Sync now runs a paused Hunt read', 'Plugin.cs',
      'if (PersonalEnabled("hunt_bills") && !Isolation.IsPaused("Hunt observation")) {', 'if (PersonalEnabled("hunt_bills")) {',
      'Sync now must not run a paused Hunt read.'),
-    # 0.0.121 wiring (Reviewer conditions on items 3 and 4).
+    # 0.0.121 wiring (items 3 and 4).
     ('0.0.121 (c): local consent skipped on held frames', 'Plugin.cs',
      '        try { NoteLocalConsent(); } catch (Exception error) { backgroundObservation.Report("sharing permissions", error); }\n', '',
      'Local consent must be noted on every frame, before the load hold'),
@@ -124,7 +124,7 @@ contract_mutations = [
     ('0.0.121: the presence worker reads frame state', 'Plugin.cs',
      'var requestFocus = frame.RequestFocus;', 'var requestFocus = HuntFocusEligible();',
      'must not read HuntFocusEligible('),
-    # Reviewer D1 (12-06): every presence call site belongs to a component on stagger frame 3.
+    # Every presence call site belongs to a component on stagger frame 3.
     ('0.0.121 D1: private uploads back on frame 2', 'FeatureIsolation.cs',
      '["travel upload"] = 3, ["private uploads"] = 3,', '["travel upload"] = 3, ["private uploads"] = 2,',
      'Presence can be sent by "private uploads" before stagger frame 3'),
@@ -140,7 +140,7 @@ contract_mutations = [
 
 
 def unwrapped(text):
-    """PP 12-26: pwsh's error view wraps a thrown message at the console width (narrower on Linux than in CI) and puts a
+    """Pwsh's error view wraps a thrown message at the console width (narrower on Linux than in CI) and puts a
     '     | ' gutter and colour codes on each wrapped line. Join it back to the message itself, so a mutation is judged by
     what the contract said, never by where pwsh broke the line."""
     text = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', text)

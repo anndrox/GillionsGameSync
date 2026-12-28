@@ -37,7 +37,7 @@ public sealed record AutoRetainerPresenceDocument(
 // The plugin's own switch value for each Site permission key, as it applies while
 // the member has never chosen on the website (Site "legacy"). Site displays these
 // only in that state; they are never a website decision, consent or grant.
-// Owner-approved 2026-10-25. Nothing here is read from the game.
+// Nothing here is read from the game.
 public sealed record PresenceLocalPreferences(
     [property: JsonPropertyName("marketContribution")] bool MarketContribution,
     [property: JsonPropertyName("partyFinderContribution")] bool PartyFinderContribution,

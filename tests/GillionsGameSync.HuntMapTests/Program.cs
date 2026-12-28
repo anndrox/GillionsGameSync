@@ -222,7 +222,7 @@ foreach (var bad in new JsonNode?[] { 0, -1, 9007199254740992L, 1.5, "1765051200
     Check(Parse(WithPlan(Fixture(), bad?.DeepClone())) is null && Parse2(WithPlan(V2(), bad?.DeepClone())) is null,
         "planRevision refused: " + (bad?.ToJsonString() ?? "null"));
 }
-// 0.0.127.1 (PP ruling 12-08): the Site may mark a flag's source. "click" (a website "Show in FFXIV" click) is shown even while
+// 0.0.127.1: the Site may mark a flag's source. "click" (a website "Show in FFXIV" click) is shown even while
 // the game follows its route; "automatic" (the Site's picker) or no source is not. Any other value refuses the request.
 JsonObject WithSource(JsonObject x, JsonNode? value) { x["request"]!["source"] = value; return x; }
 Check(!Parse(Fixture())!.ExplicitClick && !Parse2(V2())!.ExplicitClick, "source absent: not a marked click");
