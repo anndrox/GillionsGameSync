@@ -34,7 +34,7 @@ internal static class MarketContributor {internal static bool Compatible(string 
 internal static class MapFlagPolicy {internal const string PermissionKey="mapFlags";}
 internal static class FateIdleDiscovery {internal static bool PresenceAuthorized(string s)=>false;}
 internal static class TravelSyncPolicy {internal const string Capability="travel_context_v1";internal static bool Compatible(string s,string o)=>false;}
-// Stable 1.0.31.23 (PP 12-12): the presence path's capability headers and hooks compile in Stable too; inert stubs.
+// Stable 1.0.31.23: the presence path's capability headers and hooks compile in Stable too; inert stubs.
 internal static class AppearancePolicy {internal const string Capability="appearance_v1";}
 internal sealed class DesynthesisResultSource; // reads the game's result windows; the cases call the capture themselves
 internal sealed class FixtureClient {internal bool IsLoggedIn=true;}
@@ -47,7 +47,7 @@ internal sealed record RetainerPresenceDocument();
 public sealed record RetainerClientProfile(string ProductName,bool RequiresExplicitServerProductAcceptance);
 internal static class RetainerClientPolicy {internal const int ContractVersion=1;}
 internal static class RetainerPresencePolicy {internal static TimeSpan NextSuccessDelay(int n)=>TimeSpan.FromSeconds(15);internal static TimeSpan NextFailureDelay(int n,int j)=>TimeSpan.FromSeconds(30);internal static TimeSpan FailureDelay(int n,int j,TimeSpan? s)=>TimeSpan.FromSeconds(30);internal static string LostLine(string t,int? s)=>"";internal static string RecoveredLine(int n)=>"";}
-// 0.0.126.1 A (PP 12-07): SyncPersonalHunts is false, as pairing leaves it in Testing (no local switch is shown). It was
+// 0.0.126.1 A: SyncPersonalHunts is false, as pairing leaves it in Testing (no local switch is shown). It was
 // true here, which hid that the 0.0.126.0 hold required it. Legacy-decision cases turn it on themselves.
 internal sealed class FixtureConfiguration {
     internal PairedSession? ActiveSession;

@@ -54,7 +54,7 @@ def check(files):
          'no Route planner setting')
     # 0.0.127 (design v9.1 section 3.1): the route status is the Hunts page notice line, Testing only.
     need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        if (HuntRouteNotice() is { } notice) {' in page, 'the route notice is drawn in both builds')
-    # 0.0.127 (PP 12-08): the route view is headed by zone, one heading per run of rows (a returning zone is headed again),
+    # 0.0.127: the route view is headed by zone, one heading per run of rows (a returning zone is headed again),
     # with the run's first row's fare line as its tooltip; never the planner's region groups. Display only.
     need('live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,' in page and 'Groups' not in page,
          'route headings are the stop zones with the fare line, never plan.Groups')
@@ -66,7 +66,7 @@ def check(files):
     need('HuntListHeadings' not in route + glue + report and 'HuntListHeadings' not in plugin, 'the headings are display only')
     settings = between(glue, 'private (string Short, string Full)? HuntRouteNotice() {', '\n    }\n')
     need('Combo' not in settings and 'configuration.' not in settings and 'QueueUiAction' not in settings, 'the notice only shows a status')
-    # 0.0.127.1 (owner 12-08: "It is not supposed to depend on the site"): routing (following and its flags) stops only on a
+    # 0.0.127.1 ("It is not supposed to depend on the site"): routing (following and its flags) stops only on a
     # route error or an isolation pause. The Site's switch (N3, A3) stops the route report and its hand-back only.
     need('private bool HuntRouteActive => !huntRouteBroken && !Isolation.IsPaused("Hunt route");' in glue,
          'routing stops only on a route error or an isolation pause')
@@ -97,7 +97,7 @@ def check(files):
     tick = between(glue, 'private void TickHuntRoute(DateTime now) {', '\n    }\n')
     need('GetAwaiter().GetResult()' not in tick and tick.count('StopHuntRoute();') == 2, 'a failed sheet read or plan stops the route instead of throwing')
     need('TickHuntRouteContact(HuntRouteReporting);' in tick and 'TickHuntRouteReport();' in tick, 'contact and the report slot are ticked with the route')
-    # A kill that does not finish a target does not re-plan (Reviewer N1).
+    # A kill that does not finish a target does not re-plan.
     rows = between(glue, 'private static string HuntRouteRows(HuntRouteCapture capture) {', '\n    }\n')
     need('Current' not in rows and 'Required' not in rows and 'Complete' in rows, 'the signature holds open/finished, not kill counts')
     need(re.search(r'#if GILLIONS_TEST_BUILD \|\| GILLIONS_PUBLIC_BUILD\n        if \(HuntRouteActive\) huntLocal\.ProgressRequested = true;', plugin) is not None, 'bills are read for routing, both builds')
@@ -116,12 +116,12 @@ def check(files):
     need('AllowsHeld("automaticHuntMaps", historicalAutomatic, held, clock);' in authority
          and 'internal bool AllowsHeld(string key, bool historical, bool held, long clock) => (held ? valid : Fresh(clock)) && Decided(key, historical);' in authority,
          'held means received and not revoked')
-    need('ExplicitHeld' not in authority, 'no held explicit decision (Reviewer C2 withdrawn: retention keeps the lease)')
+    need('ExplicitHeld' not in authority, 'no held explicit decision (retention keeps the lease)')
     need('internal bool Allows(string key, bool historical, long clock) => Fresh(clock) && Decided(key, historical);' in authority, 'other permissions keep the lease')
     need('internal bool Explicit(string key, long clock) => Fresh(clock) && decisions.TryGetValue(key, out var p) && p.State == "explicit";' in authority,
          'uploads keep the lease')
-    # 0.0.125 (PP ruling 2): the Hunt journal's queued line is the only held personal gate, and every other hunt_bills read
-    # (forced read, uploads) is not. 0.0.126 (lost kills, Reviewer B1): its permission half holds while the decision is
+    # 0.0.125: the Hunt journal's queued line is the only held personal gate, and every other hunt_bills read
+    # (forced read, uploads) is not. 0.0.126 (lost kills): its permission half holds while the decision is
     # valid (not only once contact is lost), and its retention half admits the kills held in memory with retention off.
     reliability = files['PluginSyncReliability.cs']
     journal_gate = between(reliability, 'private bool HuntJournalEnabled => ', ';\n')
@@ -132,7 +132,7 @@ def check(files):
          'the journal gate is PersonalEnabled with the held permission and the held kills')
     need('plugin.JournalHuntQueued(plugin.huntLocal.CoveragePayload(key, at) ?? plugin.huntLocal.HeldExport(key));' in plugin,
          'the queued line reads the held kills while retention is off')
-    # 0.0.126 (lost kills, PP 12-07; Reviewer design PASS with B1): with local retention off, kills read while the lease
+    # 0.0.126 (lost kills): with local retention off, kills read while the lease
     # has lapsed are held in memory under the custody of the last explicit ON decision, never persisted while held, joined
     # to the store before any store read once retention is on under the same custody, and dropped unwritten when it changes.
     # The custody never reads the clock or contact.Lost (a presence request can hang past the lease before contact is lost).
@@ -140,7 +140,7 @@ def check(files):
     need('internal string? HeldCustody(string key) => valid && decisions.TryGetValue(key, out var p) && p.State == "explicit" && p.Enabled == true' in authority,
          'the custody is a valid explicit ON decision, never the lease')
     custody = between(plugin, 'private string? HuntHeldCustody() {', '\n    }')
-    # 0.0.126.1 A (PP 12-07): the Site's explicit ON decision alone; the local Hunts flag (false after pairing) is not read.
+    # 0.0.126.1 A: the Site's explicit ON decision alone; the local Hunts flag (false after pairing) is not read.
     need(custody.strip() == 'return SitePermissionOrigin && HasPairedSession ? permissionAuthority.HeldCustody("personalHunts") : null;'
          and 'SyncPersonalHunts' not in custody, 'the plugin custody: the Site decision only, no local flag, clock or contact.Lost')
     need('huntLocal.SiteRetentionCustody = HuntHeldCustody;' in plugin and 'SiteRetentionCustody=HuntHeldCustody' in files['tests/GillionsGameSync.HuntRecoveryTests/Harness.cs'],
@@ -162,7 +162,7 @@ def check(files):
          and reliability.count('HuntJournalEnabled') == 1, 'the held gate is used for the queued line only')
     need('var forced = huntReadForced && PersonalEnabled("hunt_bills");' in plugin, 'the forced read keeps the lease')
     need('AllowsHeld' not in plugin and reliability.count('AllowsHeld') == 1, 'no other held personal gate')
-    # 0.0.125 (owner 12-06): the targets on the player's map first, from where the player stands; the rest from the last
+    # 0.0.125: the targets on the player's map first, from where the player stands; the rest from the last
     # of them; PlanFrom's rest goes through Plan, so after a pin that map is finished first. Another floor is not here.
     plan = between(route, 'internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {', '\n    }\n')
     need('var here = input.Stops.Where(stop => OnPlayerMap(stop, input.Start))' in plan
@@ -170,20 +170,20 @@ def check(files):
          and 'var head = PlanAll(input with { Stops = input.Stops.Where(stop => here.Contains(stop.Key)).ToArray() }, budget);' in plan
          and 'Stops = input.Stops.Where(stop => !here.Contains(stop.Key)).ToArray() }, left > TimeSpan.Zero ? left : TimeSpan.Zero);' in plan
          and plan.rstrip().endswith('return Join(head, rest);'), 'own map first, then the rest')
-    # CI 12-06 (P2 not exact on a cold runner): one budget for the whole plan, never two halves; the rest gets what is left.
+    # One budget for the whole plan, never two halves; the rest gets what is left.
     need(0 <= plan.find('var started = Stopwatch.GetTimestamp();') < plan.find('var head = PlanAll(')
          < plan.find('var left = budget - Stopwatch.GetElapsedTime(started);') < plan.find('var rest = PlanAll(')
          and 'budget / 2' not in plan, 'one budget for the plan: the head takes what it needs, the rest what is left')
     need('stop.TerritoryId != 0 && stop.TerritoryId == start.TerritoryId && stop.MapId == start.MapId;' in route, 'another floor is not here')
     plan_from = between(route, 'internal static HuntRoutePlan? PlanFrom(', '\n    }\n')
-    # 0.0.128.3 (Reviewer 1, #107): the rest is planned twice through Plan, as travelled (from the target) for the gil and
+    # 0.0.128.3 (#107): the rest is planned twice through Plan, as travelled (from the target) for the gil and
     # score, and from where the player stands for the rows shown.
     need('var head = Plan(input with { Stops = [first] }, budget / 2);' in plan_from
          and 'var travelled = Plan(input with { Start = new(first.TerritoryId, first.MapId, after), Stops = others }, budget / 4);' in plan_from
          and 'var shown = Plan(input with { Stops = others }, budget / 4);' in plan_from
          and plan_from.rstrip().endswith('return Join(head, shown) with { Gil = head.Gil + travelled.Gil, Score = head.Score + travelled.Score };'),
          'PlanFrom plans its rest through Plan')
-    # 0.0.125 (PP ruling 3) -> 0.0.127 (design v9.1 sections 2 and 7): every actionable overlay row is clickable. Routing
+    # 0.0.125 -> 0.0.127 (design v9.1 sections 2 and 7): every actionable overlay row is clickable. Routing
     # actions are Testing only and for open rows; the click is queued, never a map call in Draw.
     progress = between(ui, 'private void DrawHuntOverlay() {', '\n    }\n')
     need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        bool following=HuntRouteActive;' in progress and 'if(!row.Complete && row.TargetId!=0) {' in progress,
@@ -191,7 +191,7 @@ def check(files):
     need('ImGui.PushID(row.Key);' in progress and 'ImGui.PopID();' in progress, 'an id per row key (R2)')
     need('if(hit.Clicked && overlayHold.Click(row.Key,now)) {' in progress and 'QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));' in progress
          and 'OpenMapWithMapLink' not in ui and 'IsMouseClicked' not in progress, 'the click is queued, on release, once per second (R1, repeat clicks)')
-    # Reviewer D1: the row's Selectable claims the press (no window drag by a row); the click is its release, and only when
+    # The row's Selectable claims the press (no window drag by a row); the click is its release, and only when
     # the mouse moved less than 4 px x scale since the press (a drag never clicks).
     row = between(ui, 'private HuntRowHit HuntRow(bool clickable) {', '\n    }\n')
     need('clicked=ImGui.Selectable("##row",false,ImGuiSelectableFlags.AllowItemOverlap,size);' in row
@@ -215,7 +215,7 @@ def check(files):
     need('HuntRouteAutoFlags' not in flag_clicked and 0 <= flag_clicked.find('huntRouteFlaggedKey = leg.Stop.Key;')
          < flag_clicked.find('huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;') < flag_clicked.find('FlagHuntTarget('),
          "a click is the player's request, not an automatic flag; the follower's own flags never repeat it")
-    # Reviewer 1 D1: the latch is armed only when the click's own map opened, so a failed flag never hides the website's map.
+    # The latch is armed only when the click's own map opened, so a failed flag never hides the website's map.
     need(0 <= flag_clicked.find('bool shown = FlagHuntTarget(') < flag_clicked.find('if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);')
          and glue.count('huntRouteClick.Arm(') == 1 and 'internal void Arm(string key, bool shown) => ClickKey = shown ? key : null;' in latch,
          'the click latch arms only after a shown flag (D1)')
@@ -224,7 +224,7 @@ def check(files):
     need(0 <= follow.find('huntRouteClick.Follow(huntRouteFollower.Pinned, huntRouteFollower.Current);')
          < follow.find('if (huntRouteFollower.Pinned is { } pinned && pinned != huntRouteFollower.Current) return;') < follow.find('huntRouteFollower.Observe('),
          'a pin waits for its plan; the latch clears first')
-    # The website does not repeat the clicked flag, and (0.0.127.1, PP rulings 12-08) shows no website flag at all while the
+    # The website does not repeat the clicked flag, and (0.0.127.1) shows no website flag at all while the
     # game follows (a plan flag, or the Site's own picker, which looks like a click on the wire): one flag, the game's. An exact
     # sighting is still shown, and so is a flag the Site marks "source":"click". Awareness still runs and the command's point
     # is kept for the Hunts page; the command counts as shown, so it is not retried. One log line says so.
@@ -242,7 +242,7 @@ def check(files):
          'one log line when a website flag is ignored while following')
     need('internal static bool DropsWebsiteFlag(bool following, bool explicitClick, bool sighting) =>\n        following && !explicitClick && !sighting;' in latch,
          'every website flag while the game follows, never a sighting or a marked click')
-    # Reviewer 1 F2 (PP ruling 12-08): "following" is the game flagging a stop itself, not HuntRouteActive (true all session).
+    # "following" is the game flagging a stop itself, not HuntRouteActive (true all session).
     need('internal static bool Following(bool autoFlags, string? pinned, string? current) =>\n        autoFlags && (pinned ?? current) is not null;' in latch
          and 'DropsWebsiteFlag(HuntRouteActive' not in plugin,
          'website flags are dropped only while automatic flags are on and there is a stop')
@@ -256,8 +256,8 @@ def check(files):
     follow = between(glue, 'private void FollowHuntRoute() {', '\n    }\n')
     gated = follow.find('if (current is null || !HuntRouteAutoFlags) return;')
     need(follow.count('FlagHuntRouteLeg(') == 1 and 0 <= gated < follow.find('FlagHuntRouteLeg('), 'the automatic flag is behind the gate')
-    # 0.0.127.1 (owner 12-08; PP ruling 12-08): the game flags a new target and the arrival itself, in contact or not, with
-    # the Site's switch on or off, and never waits for a website flag (supersedes the 0.0.123 Site agreement and Reviewer D3).
+    # 0.0.127.1: the game flags a new target and the arrival itself, in contact or not, with
+    # the Site's switch on or off, and never waits for a website flag (supersedes the 0.0.123 agreement with the Site).
     need('var flag = HuntRouteOwnFlags.Next(current.Stop.Key, arrived, allowed, ref huntRouteFlaggedKey, ref huntRouteArrivalKey);' in follow
          and not any(word in '\n'.join(line.split('//')[0] for line in follow.split('\n'))
                      for word in ('LocalFlags', 'contact', 'huntRouteSiteWebsite', 'Sharing', 'HandBack', 'Website')),
@@ -266,8 +266,8 @@ def check(files):
     need(0 <= own.find('if (!allowed) return HuntFollowFlag.None;') < own.find('if (onMap) {')
          and 'if (arrivalKey == current) return HuntFollowFlag.None;' in own and 'if (flaggedKey == current) return HuntFollowFlag.None;' in own,
          'once per target off its map, once on it, and nothing while the gate says no (keys kept, so it waits)')
-    # 0.0.129.6 (owner 12-16: "should only work when in the area of the mob or on the hunts page"; PP ruling 12-19, replacing
-    # the 0.0.128.1 owner latch): an automatic flag needs the target's zone (after something happened since load or login) or
+    # 0.0.129.6 (the map marker works only in the target's zone or on the hunts page, replacing
+    # the 0.0.128.1 latch): an automatic flag needs the target's zone (after something happened since load or login) or
     # a hunts page open. Load and login place nothing, even standing on the target's map.
     gate_class = between(latch, 'internal sealed class HuntFlagGate {', '\n}\n')
     need('internal bool Allows(bool onMap, bool pageOpen) => pageOpen || (onMap && !Quiet);' in gate_class
@@ -301,7 +301,7 @@ def check(files):
     presence = between(glue, 'private void ApplyHuntRoutePresence(string json) {', '\n    }\n')
     need(0 <= presence.find('if (huntFlagGate.Site(change)) huntRouteSiteChoice = true;') < presence.find('if (change == RouteChange.None) return;'),
          'every presence with preferences reaches the gate, so the first one (the saved state) is not an action')
-    # 0.0.129.6 (PP 12-19, option A): a click acts and clears a held website flag (NoteHuntClick); Skip, Mark and Restore act.
+    # 0.0.129.6 (option A): a click acts and clears a held website flag (NoteHuntClick); Skip, Mark and Restore act.
     need('private void NoteHuntClick() { huntFlagGate.Act(); huntHeldWebsiteFlag.Clear(); }' in glue
          and glue.count('huntFlagGate.Act();') == 5 and glue.count('NoteHuntClick();') == 2 and all(
         'huntFlagGate.Act();' in between(glue, f'private void {name}(', '\n    }\n')
@@ -328,7 +328,7 @@ def check(files):
     need('&& HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(r.ExplicitClick, sighting: exact is not null, HuntWebsiteFlagAllowed(r.MapId));' in plugin
          and 'if (exact is null && (clickTaken || whileFollowing || unasked)) {' in plugin
          and '!explicitClick && !sighting && !allowed;' in latch, 'a website flag the member did not click passes the same gate')
-    # 0.0.129.6 (PP 12-19): a sighting the member did not click needs the automatic Hunt maps permission, on both paths.
+    # 0.0.129.6: a sighting the member did not click needs the automatic Hunt maps permission, on both paths.
     aware = files['PluginHuntAwareness.cs']
     need('private bool HuntSightingAllowed(HuntMapRequest command) => !HuntRouteOwnFlags.DropsUnaskedSighting(command.ExplicitClick, sighting: true,\n'
          '        permissionAuthority.Allows("automaticHuntMaps", configuration.AutomaticallyShowHuntMap, Environment.TickCount64));' in aware
@@ -371,14 +371,14 @@ def check(files):
     reply = between(report, 'private void ApplyHuntRouteReportReply(HuntRouteReportReply reply) {', '\n    }\n')
     need('huntRouteHandBack.Acknowledged(acked);' in reply and reply.find('huntRouteHandBack.Acknowledged(acked);') < reply.find('var http = '), 'only an ack acknowledges')
     need('code == "HUNT_ROUTE_DISABLED"' in reply and 'LeaveHuntRouteFlow();' in reply, '403 HUNT_ROUTE_DISABLED leaves the flow')
-    # Reviewer D1: the Site's switch and a 409 are outcomes, not failures; leaving the flow or the consent forgets the category.
+    # The Site's switch and a 409 are outcomes, not failures; leaving the flow or the consent forgets the category.
     disabled = between(reply, 'code == "HUNT_ROUTE_DISABLED") {', 'return;') if 'code == "HUNT_ROUTE_DISABLED") {' in reply else ''
     stale = between(reply, 'code == "HUNT_ROUTE_STALE") {', 'return;') if 'code == "HUNT_ROUTE_STALE") {' in reply else ''
     need('SyncFailed(' not in disabled and 'HuntRouteReportOutcome(reply, JournalEvent.Dropped);' in disabled, 'the switch is never a refusal')
     need('SyncFailed(' not in stale and 'HuntRouteReportOutcome(reply, JournalEvent.Retry);' in stale, 'a 409 is never a failure')
     outcome = between(report, 'private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null) {', '\n    }\n')
     need('health.' not in outcome and 'Isolation.' not in outcome and 'behind.Forget' not in outcome, 'outcomes are never a refusal')
-    need('if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);' in reply, 'another 403 (owner unavailable) is a wait')
+    need('if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);' in reply, 'another 403 (for example an account that is not active now) is a wait')
     need('ForgetSyncCategory(SyncCategory.HuntRoute);' in between(report, 'private void LeaveHuntRouteFlow() {', '\n    }\n'), 'leaving forgets the category')
     need('if (!huntRouteReportWithheld) ForgetSyncCategory(SyncCategory.HuntRoute);' in send, 'consent off forgets the category')
     # C1: the 60 s location cadence only while reports flow; it ends at once when they stop.
@@ -390,7 +390,7 @@ def check(files):
          and travel.find('travelSync.Dispatched(now);') < travel.find('travelRouteNextUtc = now'), 'the gate starts at each upload')
     flowing = between(report, 'private bool HuntRouteReportsFlowing => ', ';\n')
     need('HuntRouteSharing != false' in flowing and '!contact.Lost' in flowing and '!huntRouteHandBack.AwaitingAck' in flowing and 'acked == huntRouteRevision' in flowing, 'flowing means the Site holds the newest plan')
-    # The spawn file ships in both builds (Stable 1.0.31.23, PP 12-12).
+    # The spawn file ships in both builds (Stable 1.0.31.23).
     need('<EmbeddedResource Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />' in project, 'the spawn file ships in both builds')
     need('<EmbeddedResource Include="data/hunt-fate-only-v1.json" LogicalName="GillionsGameSync.HuntFateOnly.json" />' in project, 'the list of FATE-only targets ships in both builds')
     # The journal's route lines hold numbers and a reason word only.
@@ -402,7 +402,7 @@ def check(files):
     need(re.findall(r'w\.Write\w+\("(\w+)"', sent) == ['rev', 'why'], 'report line fields')
     unused = between(journal, 'if (e.Route is JournalRoutePoint replaced) {', '\n        }\n')
     need(re.findall(r'w\.Write\w+\("(\w+)"', unused) == ['rev', 'key', 'at', 'point'], 'replaced point line fields, never a position')
-    # 0.0.127.1 (owner 12-08): a bill row's flag flags. Its own spawn point is FlagHuntTarget's last source (HuntFlagChoice),
+    # 0.0.127.1: a bill row's flag flags. Its own spawn point is FlagHuntTarget's last source (HuntFlagChoice),
     # in Testing only (the spawn file ships there only), from the same points a route stop gets; a row draws a flag only when
     # some point exists; a click that finds none says so (never silent). No new map call: FlagHuntTarget's is the one used.
     tab, choice = files['PluginHuntsTab.cs'], files['HuntFlagChoice.cs']
@@ -419,7 +419,7 @@ def check(files):
     need('var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, row.FateId);' in glue,
          'a route stop and a bill row flag the same points')
     need('return point is { } chosen && HuntSpawnFile.MapCoordinate(chosen) ? chosen : null;' in route, 'a bill spawn point is a map coordinate')
-    # #1382 (owner 12-14, PP 12-14): one point for the game's flag and the website: a Site spawn area's anchor, nearest the
+    # #1382: one point for the game's flag and the website: a Site spawn area's anchor, nearest the
     # player on the map, else the Site's first area; the route report sends the point the game flags; each map's own range.
     input_from_all = between(glue, 'private HuntRouteInput HuntRouteInputFrom(', '\n    }\n')
     need('return HuntSpawnArea.Choose(Stop.Points, playerMap == Stop.MapId ? player : null);' in route
@@ -469,7 +469,7 @@ def check(files):
     need('AllowWhenDisabled' not in page + tab + glue and ui.count('AllowWhenDisabled') == 1
          and 'if(uiState.Model.SyncTooltip(uiState.Paired) is { } syncTip && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) Tooltip(syncTip);' in ui,
          'no disabled control shows a live tooltip: the one left is Sync now\'s (why it is off, or what a press does while a sync runs)')
-    # #1479 (owner 12-21): "Skip FATE targets", off by default, leaves FATE-linked targets out of the route, its counts and Skip.
+    # #1479: "Skip FATE targets", off by default, leaves FATE-linked targets out of the route, its counts and Skip.
     need('    public bool SkipHuntFateTargets { get; set; }\n' in plugin, 'Skip FATE targets is a saved setting, off by default')
     need('local ? [.. huntRouteFollower.Skipped] : [], configuration.SkipHuntFateTargets);' in glue, 'the route capture carries the setting')
     need(".Append(capture.SkipFate ? 'F' : 'f').Append('|')" in between(glue, 'private string HuntRouteSignature(', 'private RouteChange HuntRouteTrigger('),
@@ -487,7 +487,7 @@ def check(files):
     need('if (!known || open.Length == 0 && done.Length == 0 && fateLeftOut.Length == 0) { DimLine(NoBillsLine); return; }' in page,
          'a list of only FATE targets still says what was left out')
     need('HuntDimRow("Left out, FATE targets: "' in page, 'the page names the targets left out')
-    # R1 #116 FULL PASS nits (12-21): three UI mutants survived; each now has its check.
+    # Three UI mutants survived; each now has its check.
     need('if (fateLeftOut.Length > 0) {\n            HuntDimRow("Left out, FATE targets: "' in page, 'the left-out line shows for one FATE target too')
     need('fateLeftOut.GroupBy(row => (row.TargetId, row.MapId)).Select(group => group.First().Target.Name)' in page,
          'the left-out names are one per target and map, as the page counts them')
@@ -567,13 +567,13 @@ mutants = {
     'armed before the flag (0.0.127 D1)': ('PluginHuntRoute.cs', '        var link = HuntRouteLegLink(leg, out var noPoint);\n        bool shown',
                                             '        huntRouteClick.Arm(leg.Stop.Key, true);\n        var link = HuntRouteLegLink(leg, out var noPoint);\n        bool shown'),
     'latch ignores the flag result (0.0.127 D1)': ('HuntRouteClick.cs', 'ClickKey = shown ? key : null;', 'ClickKey = key;'),
-    'region groups head the route (0.0.127 PP 12-08)': ('PluginHuntsPage.cs', 'live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,',
+    'region groups head the route (0.0.127)': ('PluginHuntsPage.cs', 'live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,',
                                                        'live.Add(new(stop.Key, plan.Groups[leg.Group].Label, HuntRouteFareTip(leg), true, number,'),
-    'heading tooltip is the fare column (0.0.127 PP 12-08)': ('PluginHuntsPage.cs', 'live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,',
+    'heading tooltip is the fare column (0.0.127)': ('PluginHuntsPage.cs', 'live.Add(new(stop.Key, stop.Zone, HuntRouteFareTip(leg), true, number,',
                                                              'live.Add(new(stop.Key, stop.Zone, HuntRouteFareText(leg), true, number,'),
-    'a returning zone merged (0.0.127 PP 12-08)': ('HuntListHeadings.cs', 'labels[row] != labels[row - 1]', 'System.Array.IndexOf(labels, labels[row]) == row'),
-    'tooltip from the run\'s last row (0.0.127 PP 12-08)': ('HuntListHeadings.cs', 'headings.Add(new(row, labels[row], tooltips[row]));', 'headings.Add(new(row, labels[row], tooltips[^1]));'),
-    'headings drawn per row label again (0.0.127 PP 12-08)': ('PluginHuntsPage.cs', 'var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group)], [.. shown.Select(row => row.GroupTip)]);',
+    'a returning zone merged (0.0.127)': ('HuntListHeadings.cs', 'labels[row] != labels[row - 1]', 'System.Array.IndexOf(labels, labels[row]) == row'),
+    'tooltip from the run\'s last row (0.0.127)': ('HuntListHeadings.cs', 'headings.Add(new(row, labels[row], tooltips[row]));', 'headings.Add(new(row, labels[row], tooltips[^1]));'),
+    'headings drawn per row label again (0.0.127)': ('PluginHuntsPage.cs', 'var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group)], [.. shown.Select(row => row.GroupTip)]);',
                                                              'var headings = HuntListHeadings.Runs([.. shown.Select(row => row.Group).Distinct()], [.. shown.Select(row => row.GroupTip)]);'),
     'follower repeats the click (0.0.127)': ('PluginHuntRoute.cs', '        huntRouteFlaggedKey = leg.Stop.Key;\n        huntRouteArrivalKey = clientState.MapId == leg.Stop.MapId ? leg.Stop.Key : null;\n', ''),
     'held for every permission (0.0.124)': ('PermissionAuthority.cs', '=> Fresh(clock) && Decided(key, historical);', '=> valid && Decided(key, historical);'),

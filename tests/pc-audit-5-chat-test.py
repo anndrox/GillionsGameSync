@@ -1,4 +1,4 @@
-"""PC audit 1 (2026-12-24) finding 5, Testing 0.0.129.8 only: /gillionssync sync answers in chat, after the sync, with the line the
+"""Testing 0.0.129.8 only: /gillionssync sync answers in chat, after the sync, with the line the
 window shows. Source only. The check has mutants below that must make it fail on it.
 """
 from pathlib import Path
@@ -27,7 +27,7 @@ def main():
     files = {'Plugin.cs': (ROOT / 'src/Core/Plugin.cs').read_text(encoding='utf-8').replace('\r\n', '\n')}
     failed = check(files)
     if failed:
-        raise SystemExit('PC audit 5 chat FAILED: ' + '; '.join(failed))
+        raise SystemExit('Sync in chat FAILED: ' + '; '.join(failed))
     mutants = {
         'chat says nothing': ('Plugin.cs', CHAT_COMMAND, 'else if (arguments.Trim().Equals("sync", StringComparison.OrdinalIgnoreCase)) _ = SyncAsync();', 'C1'),
         'chat answers before the sync': ('Plugin.cs', '        await SyncAsync();\n        await framework.RunOnFrameworkThread(() => { if (!disposed) chatGui.Print(',
@@ -36,11 +36,11 @@ def main():
     }
     for label, (name, old, new, expect) in mutants.items():
         if files[name].count(old) != 1:
-            raise SystemExit(f'PC audit 5 chat: mutant "{label}" does not apply')
+            raise SystemExit(f'Sync in chat: mutant "{label}" does not apply')
         hit = check(dict(files, **{name: files[name].replace(old, new)}))
         if not any(line.startswith(expect + ' ') for line in hit):
-            raise SystemExit(f'PC audit 5 chat: mutant "{label}" survived {expect} (failed: {hit})')
-    print(f'PC audit 5 chat PASS: 1 check; {len(mutants)} mutants caught, each on its named check.')
+            raise SystemExit(f'Sync in chat: mutant "{label}" survived {expect} (failed: {hit})')
+    print(f'Sync in chat PASS: 1 check; {len(mutants)} mutants caught, each on its named check.')
 
 
 if __name__ == '__main__':

@@ -34,8 +34,8 @@ if (-not [Uri]::TryCreate($PublicBaseUrl, [UriKind]::Absolute, [ref]$parsedOrigi
 if ($Channel -eq 'testing' -and $PublicBaseUrl -cne 'https://test.gillions.app') {
   throw 'Testing packages must use the established exact HTTPS TEST default.'
 }
-# PP 12-24 (Forgejo #1615 item 14): a Stable package needs every fix of the last Stable and its license files in this source,
-# by contents (tests/stable-carry-test.py; git history cannot prove it after a landing). Windows has python, claude-vm python3.
+# Forgejo #1615 item 14: a Stable package needs every fix of the last Stable and its license files in this source,
+# by contents (tests/stable-carry-test.py; git history cannot prove it after a landing). Windows has python, Linux python3.
 if ($Channel -eq 'stable') {
   $python = @(Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
   if (-not $python.Count) { throw 'A Stable package checks the last Stable fixes with Python, and no python or python3 was found.' }
@@ -108,7 +108,7 @@ $packageFiles = @(
   (Join-Path $output "$internalName.deps.json"),
   (Join-Path $output "$internalName.json")
 )
-# PC credits review 12-24 (PP 12-24): data from others ships with its license. Teamcraft's notice always. The Console Games
+# Data from others ships with its license. Teamcraft's notice always. The Console Games
 # Wiki points are a file of their own with their license beside it, both or neither, as the source tree has them; a copy
 # left in the build folder by an earlier build is never packed.
 $packageFiles += (Join-Path $output 'THIRD-PARTY-NOTICES.txt')

@@ -1,13 +1,13 @@
-"""0.0.129.6 (owner 12-16, Forgejo #1274 "Cheapest from here"): HuntRouteTests H14 and H15 must catch a follower that
+"""0.0.129.6 (Forgejo #1274 "Cheapest from here"): HuntRouteTests H14 and H15 must catch a follower that
 keeps a target dearer to reach than the fresh plan's first, and each condition of HuntRouteFollower.CheaperFromHere.
-PP 12-19: W8 must catch each condition of HuntRouteOwnFlags.DropsUnaskedSighting (an unclicked live sighting needs the
+W8 must catch each condition of HuntRouteOwnFlags.DropsUnaskedSighting (an unclicked live sighting needs the
 automatic Hunt maps permission; a clicked one always shows), and W9 each rule of HuntHeldWebsiteFlag (option A: held,
 flagged once when the gate allows its map, replaced by a newer command, cleared).
 #1479: H16 must catch each rule of HuntFateSkip ("Skip FATE targets": the setting and a listed target with its own FATE are
 both needed; kept and left-out lists not swapped).
 
 Copies HuntRouteTests, the sources it links and the data it reads to a temp folder, runs a CONTROL first (H14 and H15
-must pass, and no other case may fail: 12-22, the route cases no longer depend on the runner's speed), then applies one mutation at a time, builds
+must pass, and no other case may fail: the route cases no longer depend on the runner's speed), then applies one mutation at a time, builds
 and runs it there. A mutant counts as caught only when the named case fails with the expected message (the line
 "FAIL <case>: <message>"). A build error, a pass, or a different failure is not a catch. The working tree is never
 modified.
@@ -133,7 +133,7 @@ with tempfile.TemporaryDirectory(prefix='gillions-cheapest-first-mutation-') as 
         shutil.copy2(root / at(name), base / at(name))
     (base / 'data').mkdir()
     shutil.copy2(root / 'data' / 'hunt-spawn-points-v1.json', base / 'data' / 'hunt-spawn-points-v1.json')
-    shutil.copy2(root / 'data' / 'hunt-spawn-points-wiki-v1.json', base / 'data' / 'hunt-spawn-points-wiki-v1.json')  # read with it (PP 12-24)
+    shutil.copy2(root / 'data' / 'hunt-spawn-points-wiki-v1.json', base / 'data' / 'hunt-spawn-points-wiki-v1.json')  # read with it
     shutil.copy2(root / 'data' / 'hunt-fate-only-v1.json', base / 'data' / 'hunt-fate-only-v1.json')
     shutil.copy2(root / 'GillionsGameSync.csproj', base / 'GillionsGameSync.csproj')  # FindRoot's marker; not built
     fails, passes = run(tests)

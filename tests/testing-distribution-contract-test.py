@@ -6,7 +6,7 @@ import subprocess
 
 r=Path(__file__).resolve().parents[1]
 public='43a86941f8f8e60c583c961b1502345df76c7e64'
-# PublicHealth is covered by the owner-directed status correction and its own tests.
+# PublicHealth is covered by the status correction and its own tests.
 def outside_status(text):
     head, rest = text.split('internal sealed record PublicHealth(', 1)
     return head + rest.split('\n}\n', 1)[1]
@@ -22,7 +22,7 @@ accepted=subprocess.check_output(['git','show',public+':PublicExperience.cs'],cw
 # Require review for any further change to the LF-normalized class text.
 # Only substitute the frozen baseline after verifying the approved replacement.
 reviewed_hunt_state = hunt_progress_state(experience)
-# #1668 r3 (PC review 12-26, Plugin lane read the class difference c03b60d9 to 026b56b6): the only change is a read-only
+# #1668: the only change is a read-only
 # getter, internal bool Suppressed => suppressed, with its comment; the Hunts page reads it to say the overlay is
 # closed until the next zone. No field, state change or behaviour in the class changes.
 assert sha256(reviewed_hunt_state.encode('utf-8')).hexdigest() == (
@@ -41,31 +41,31 @@ experience = experience.replace(row_target, '')
 row_merge = experience[experience.index('\n// 0.0.127 (design v9.1 sections 2 and 7): one overlay row per target.'):experience.index('internal sealed record HuntProgressSnapshot(')]
 assert experience.count(row_merge) == 1 and 'internal sealed class HuntRowHold<T> where T : class {' in row_merge and 'internal static class HuntProgressMerge {' in row_merge
 experience = experience.replace(row_merge, '')
-# Owner-approved with the per-list Collections send (Partner, 2026-11-17): the window also shows the Sync now results
+# With the per-list Collections send, the window also shows the Sync now results
 # that name sections ("not ready", "paused"), in the exact shape SyncSectionReport.Message builds. Only that one switch arm
 # differs from the accepted file outside the PublicHealth record.
 sync_result_arm="        _ when SyncSectionReport.IsMessage(value) => value,\n"
 assert experience.count(sync_result_arm)==1
 experience=experience.replace(sync_result_arm,'')
-# PP 12-22 (the owner's learned book): a Sync now pressed during another sync is queued with a visible line, and its result
+# A Sync now pressed during another sync is queued with a visible line, and its result
 # says when it finished. Exactly these two arms, each reading only SyncSectionReport's fixed shapes.
-# PC review 12-24 findings 2 and 8 and PC audit 12-24 finding 5 (PP 12-24): the queued line names the loading screen it waits for and
+# The queued line names the loading screen it waits for and
 # changes when the sync starts; the refusals of a sync that never started are shown; the chat command answers with the window's line.
-# Exactly these lines, each a fixed text or SyncNowQueue's fixed lines; reversed to the PP 12-22 arm below.
-queue_arms=("        // PC review 12-24 findings 2 and 8: the queued line names a loading screen it waits for, and changes when the sync starts;\n"
+# Exactly these lines, each a fixed text or SyncNowQueue's fixed lines; reversed to the arm below.
+queue_arms=("        // The queued line names a loading screen it waits for, and changes when the sync starts;\n"
             "        // a Sync now refused by a loading screen says so.\n"
             "        SyncNowQueue.WaitingForSync or SyncNowQueue.WaitingForLoadingScreen or SyncNowQueue.StartedLine\n"
             "            or \"Wait for the loading screen to finish, then sync again.\" => value,\n"
-            "        // PC audit 12-24 finding 5: the other two refusals of a sync that never started are shown too.\n"
+            "        // The other two refusals of a sync that never started are shown too.\n"
             "        \"A sync is already in progress. Please wait.\" or \"Pair and log into a character before syncing.\" => value,\n")
 assert experience.count(queue_arms)==1
 experience=experience.replace(queue_arms,"        SyncSectionReport.Queued => value,\n")
-chat_line=("    // PC audit 12-24 finding 5: /gillionssync sync answers in chat with the line the window shows, or says it didn't finish.\n"
+chat_line=("    // /gillionssync sync answers in chat with the line the window shows, or says it didn't finish.\n"
            "    internal const string ChatFallback = \"Sync now did not complete. Please try again.\";\n"
            "    internal static string ChatLine(string value) => ActionMessage(value) is { Length: > 0 } shown ? shown : ChatFallback;\n")
 assert experience.count(chat_line)==1
 experience=experience.replace(chat_line,'')
-sync_now_arms=("        // PP 12-22: a Sync now pressed during another sync is queued, and its result says when it finished.\n"
+sync_now_arms=("        // A Sync now pressed during another sync is queued, and its result says when it finished.\n"
                "        SyncSectionReport.Queued => value,\n"
                "        _ when SyncSectionReport.TryUnstamp(value, out var message)\n"
                "            && (message is \"Sync completed.\" or \"Your supported data is already current.\" || SyncSectionReport.IsMessage(message)) => value,\n")
@@ -85,7 +85,7 @@ experience = experience.replace(' or PluginWindowModel.PairingInterrupted', '')
 experience = experience.replace('or Disconnected or DisconnectedLocally', 'or "Disconnected. Saved history remains on this PC."')
 assert outside_status(experience) == outside_status(accepted)
 hunt=(r/'src/Hunts/HuntBillLocalView.cs').read_text(encoding='utf-8').replace('    internal bool Reading => ReadEnabled;\n','')
-# Hunt sync hotfix P4 (PP 2026-12-05): the consent floor re-stamps unchanged bills through one pass-through property.
+# Hunt sync hotfix P4: the consent floor re-stamps unchanged bills through one pass-through property.
 restamp = '    internal DateTime RestampBelowUtc { get => policy.RestampBelowUtc; set => policy.RestampBelowUtc = value; }\n'
 assert hunt.count(restamp) == 1
 hunt = hunt.replace(restamp, '')
@@ -98,14 +98,14 @@ hunt_fault = '''        } catch (Exception) {
         }'''
 assert hunt.count(hunt_fault) == 1
 hunt = hunt.replace(hunt_fault, '        } catch (Exception) { itemCoverage.Clear(); Publish("Hunt read/save failed; history preserved. New data may be memory-only. No live correctness claim."); }')
-# Stale Hunt bills Fix B (2026-11-27): after the read's Observe, the current complete Key Items snapshot marks ended
+# Stale Hunt bills Fix B: after the read's Observe, the current complete Key Items snapshot marks ended
 # bill types (HuntBillRetentionPolicy.MarkEnded). The collector's reads are otherwise unchanged.
 hunt_mark_ended = '''            // After this read's bills: a type this complete snapshot confirms ended starts fresh on its next held bill.
             if (policy.MarkEnded(characterKey, itemCoverage.Current(characterKey, now, Stopwatch.GetTimestamp()))) persist();
 '''
 assert hunt.count(hunt_mark_ended) == 1
 hunt = hunt.replace(hunt_mark_ended, '')
-# Lost kills (0.0.126, PP 12-07; Reviewer design PASS with B1): kills read after the lease lapses are held in memory under an
+# Lost kills (0.0.126): kills read after the lease lapses are held in memory under an
 # explicit ON decision (HuntBills.cs). The collector keeps reading while held, saves held reads that join the store, and passes
 # the hold through; how it reads the game is unchanged. Each addition is removed exactly once before the comparison.
 for held_line in ['    internal Func<string?> SiteRetentionCustody { set => policy.SiteRetentionCustody = value; }',
@@ -142,15 +142,17 @@ def without_tab_projection(text):
     return head+start+territory_lookup+progress_end+tail
 assert without_tab_projection(hunt).replace('NativeCompatibility.SupportsRuntime(NativeFamily.Hunt, GameVersion())',
                     'PersonalObservationCompatibility.Supports(GameVersion(), typeof(MobHunt).Assembly.GetName().Version?.ToString())')==without_tab_projection(accepted_hunt)
-# 0.0.127 (design v9.1 section 3, owner-approved build 2026-12-07): one Gillions window with a page nav replaces Main and
-# Settings, and the Hunt overlay fits its rows (owner ruling B). The window file is rewritten and reviewed whole
-# (Reviewer 1), so it is pinned by its LF-normalized hash instead of the 43a86941 projection; any change needs review.
-# #1666 (owner 12-24, Plugin lane read the difference f9ef3013 to 7f53db57): one more Surface window, the update
+# 0.0.127 (design v9.1 section 3): one Gillions window with a page nav replaces Main and
+# Settings, and the Hunt overlay fits its rows. The window file is rewritten and reviewed whole
+# and pinned by its LF-normalized hash instead of the 43a86941 projection; any change needs review.
+# #1666: one more Surface window, the update
 # window, added once by AddUpdateNotes with ShowUpdateNotes and CloseUpdateNotes; Dispose removes it with the others.
 # #1666, after 0.0.129.8 (7f53db57 to 62693929): the update window opens in the center of the game screen every time, the main
 # and the welcome window only without a saved place; the Hunt overlay is unchanged (tests/GillionsGameSync.WindowPlacementTests).
+# #1884 (62693929 to bc350c3f): the main and the welcome window keep their title bar in view too, only while they still stand in
+# the center; a saved or chosen place stays. One comment reworded.
 windows=(r/'src/Ui/PublicGameSyncUi.cs').read_bytes().replace(b'\r\n',b'\n')
-assert sha256(windows).hexdigest()=='62693929fc33afd090263ae36ea1222df1407d4a2644d6fe4613272bb7cd1233', \
+assert sha256(windows).hexdigest()=='bc350c3fd00daa6947ec7a572a95031e7db76c65602c4cb8ad59ecb12171efa5', \
     'PublicGameSyncUi.cs changed; review the window file and update its pin.'
 ui=(r/'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 # "Window placement and resizing follow Dalamud... shorter windows scroll" is removed by design v9.1 section 3.3.
@@ -160,7 +162,7 @@ assert 'shorter windows scroll' not in ui
 plugin=(r/'src/Core/Plugin.cs').read_text(encoding='utf-8')
 pair=plugin.split('private async Task PairAsync()',1)[1].split('private ',1)[0]
 assert pair.index('!NativeProduct.RequestOrigin(origin)') < pair.index('pairingInFlight = true;')
-# PC audit 12-24 finding 2: a working pairing is kept until Gillions accepts the new code (a wrong, used or expired code, or a failed
+# A working pairing is kept until Gillions accepts the new code (a wrong, used or expired code, or a failed
 # connection, leaves it); only the accepted answer replaces it, and the new generation resets the session context.
 assert 'configuration.PairingRequired = true;' not in pair and 'ResetSessionContext(' not in pair and 'ActiveSession = null' not in pair
 accepted=pair.split('var session = PairedSession.Create(',1)[1]
@@ -168,7 +170,7 @@ assert accepted.index('RequirePermit(permit);') < accepted.index('configuration.
 permit=plugin.split('private bool PermitIsCurrent(',1)[1].split('private ',1)[0]
 assert 'NativeProduct.RequestOrigin(permit.Origin)' in permit
 assert 'configuration.PairingRequired, configuration.DeviceId, configuration.DeviceToken, NativeProduct.RequestOrigin)' in plugin
-# Hunt sync hotfix (PP 2026-12-05): Gillions calls use a pooled client that drops stale keep-alive connections;
+# Hunt sync hotfix: Gillions calls use a pooled client that drops stale keep-alive connections;
 # like the Party Finder client it never follows redirects or keeps cookies.
 assert '    private readonly HttpClient http = GillionsHttp.CreateClient();' in plugin
 reliability=(r/'src/Sync/SyncReliability.cs').read_text(encoding='utf-8')

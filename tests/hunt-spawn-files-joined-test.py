@@ -1,7 +1,7 @@
-"""Stable 1.0.31.25 / Testing 0.0.129.8 (PC credits review 12-24, 3.1 and 3.2; PP 12-24): the hunt spawn points ship as two files,
+"""Stable 1.0.31.25 / Testing 0.0.129.8 (3.1 and 3.2): the hunt spawn points ship as two files,
 each with its own sources and license. Source only: no network, game or build.
   J1 Joined, the two files are 1.0.31.24's single file (sha256 4b389e34) except exactly the 27 targets in CHANGED, each as
-     listed before and after (PC hunt points 12-24, PP 12-24: the 25 live map targets take wiki points; 573 and 579 gain a row).
+     listed before and after (the 25 live map targets take wiki points; 573 and 579 gain a row).
   J2 The wiki file names a Console Games Wiki page revision for each of its targets and FATEs, and nothing else: the Site's
      tables with their sha256, and the 25 replacement pages.
   J3 The Teamcraft file names Teamcraft's two published files and nothing else: no live map data in either file.
@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ('data/hunt-spawn-points-v1.json', 'data/hunt-spawn-points-wiki-v1.json', 'GillionsGameSync.csproj', 'scripts/package.ps1',
          'scripts/verify-public-stable-release.ps1', 'THIRD-PARTY-NOTICES.txt', 'PluginHuntRoute.cs', 'HuntRoute.cs', 'HUNT-POINTS-WIKI-LICENSE.txt')
-# handoffs/plugin/pc-hunt-points-20261224/HUNT-POINTS-WIKI-LICENSE.txt (the PC, 12-24), LF, UTF-8
+# HUNT-POINTS-WIKI-LICENSE.txt, LF, UTF-8
 WIKI_LICENSE_SHA256 = '86cc299b7c4edb8605ba297138a2678b97946e77ff4800e3e27aafa9cb517212'
 REPLACED = [6, 18, 21, 38, 43, 47, 51, 56, 68, 93, 106, 111, 117, 136, 143, 148, 153, 158, 162, 168, 181, 186, 202, 212, 243]
 SINGLE_FILE = '4b389e3458423ca759aaef70f8039614d5bd92ff0adef13d6334ef83adce3a9a'  # data/hunt-spawn-points-v1.json in 1.0.31.24
@@ -32,7 +32,7 @@ LIVE_MAP = 'https://us-central1-ffxivteamcraft.cloudfunctions.net/getMappyData'
 WIKI = 'https://ffxiv.consolegameswiki.com/mediawiki/index.php?title='
 MIT_TEXT_SHA256 = '554788ad7daa43165289212641a3ee29b4c8dd14f51e73a77e1ba40ecf86db0b'  # LICENSE at acc77d4, 1072 bytes
 MIT_TEXT_LENGTH = 1072
-CHANGED = {  # the 27 targets 1.0.31.25 changes (PC hunt points 12-24): [map, points] in 1.0.31.24, then now
+CHANGED = {  # the 27 targets 1.0.31.25 changes: [map, points] in 1.0.31.24, then now
     '6': ([4,[10.0,17.1,10.0,18.7,11.8,16.8]],
            [4,[10.0,17.8,9.0,16.0]]),
     '18': ([5,[27.2,15.7,27.3,18.9,28.2,13.1,28.3,11.7,29.3,13.2,29.9,11.8,30.4,13.6,30.6,12.7,31.5,15.1,32.5,14.5,32.6,13.9]],

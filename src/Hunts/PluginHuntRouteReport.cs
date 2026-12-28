@@ -83,7 +83,7 @@ public sealed partial class Plugin {
     // Off: the Site's switch, 403 HUNT_ROUTE_DISABLED, a route error or isolation. The website's flow as today.
     private void LeaveHuntRouteFlow() {
         huntRouteHandBack.Leave();
-        ForgetSyncCategory(SyncCategory.HuntRoute); // nothing more is sent, so nothing may stay "behind" or red (Reviewer D1)
+        ForgetSyncCategory(SyncCategory.HuntRoute); // nothing more is sent, so nothing may stay "behind" or red
         huntRouteReportSlot = null;
         huntRouteReportSignature = "";
         huntRouteReportFailures = 0;
@@ -259,7 +259,7 @@ public sealed partial class Plugin {
         var code = http?.ServerCode;
         if (http?.Status == 403 && code == "HUNT_ROUTE_DISABLED") {
             // The Site's switch (or this build is not admitted): leave the flow until a presence says "game" again. A switch,
-            // not a failure: journalled, never a refusal in sync health (Reviewer D1).
+            // not a failure: journalled, never a refusal in sync health.
             HuntRouteReportOutcome(reply, JournalEvent.Dropped);
             huntRouteSiteWebsite = true; // 0.0.127.1: the report stops; the game's following carries on as it is
             LeaveHuntRouteFlow();
@@ -267,7 +267,7 @@ public sealed partial class Plugin {
         }
         if (http?.Status == 409 && code == "HUNT_ROUTE_STALE") {
             // The Site holds a fresher revision: resend this plan with a higher one (latest wins over it if newer). An
-            // expected outcome, not a failure: health stays as it is until the resend's ack (Reviewer D1).
+            // expected outcome, not a failure: health stays as it is until the resend's ack.
             HuntRouteReportOutcome(reply, JournalEvent.Retry);
             if (huntRouteReportSlot is null) QueueHuntRouteReport(body.Reason, force: true);
             return;

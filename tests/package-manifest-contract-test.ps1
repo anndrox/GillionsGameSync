@@ -53,7 +53,7 @@ foreach ($field in @('DownloadLink', 'DownloadLinkInstall', 'DownloadLinkUpdate'
 
 $fixedTestingFeed = 'https://github.com/anndrox/GillionsGameSync/releases/download/v0.0.64-testing/GillionsGameSyncTesting.json'
 $feedEvidence = [IO.File]::ReadAllText((Join-Path $root 'data/releases/testing-update-feed.json')) | ConvertFrom-Json -AsHashtable
-Assert-Condition ($feedEvidence.feed -ceq $fixedTestingFeed) 'Testing update URL must remain the owner-selected existing repository URL.'
+Assert-Condition ($feedEvidence.feed -ceq $fixedTestingFeed) 'Testing update URL must remain the existing repository URL.'
 $publishedVersion = $feedEvidence.version -replace '\.0$', ''
 $publishedZip = "https://github.com/anndrox/GillionsGameSync/releases/download/v$publishedVersion-testing/GillionsGameSyncTesting-$publishedVersion.zip"
 $publishedRecord = [IO.File]::ReadAllText((Join-Path $root 'data/releases/testing-0.0.87.json')) | ConvertFrom-Json -AsHashtable

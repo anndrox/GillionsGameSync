@@ -3,15 +3,15 @@
 Usage: python -I -X utf8 scripts/make-hunt-spawn-points.py <personal-community-reference-v1.json> <personal-reference-v1.json>
        <personal-hunt-coverage-v1.json> <replacement-points.json> <teamcraft output> <wiki output>
 
-Hunt routing phase 1 (12-06). The input must be the Site file at the pinned commit (SITE_COMMIT below;
-apps/shared/src/data/personal-community-reference-v1.json). Its sha256 is checked first. 0.0.129.6 (#1382, PP 12-19):
+Hunt routing phase 1. The input must be the Site file at the pinned commit (SITE_COMMIT below;
+apps/shared/src/data/personal-community-reference-v1.json). Its sha256 is checked first. 0.0.129.6 (#1382):
 the pin moves from release 492702fe to Site fe9ea3cd2, whose file has the map-centre strays removed by the Site itself,
 on X and Y about each map's own centre (183 at x 21.5, as below, and 13 at x 22.6 on The Dravanian Forelands, map 212). The output keeps only what the plugin cannot read from game files: each
 MobHuntTarget's map and spawn points, and each hunt FATE's area point. Names,
 coverage notes and every other key are dropped. The output is deterministic:
 ids in ascending order, points in the Site's order, numbers as the Site wrote them.
 
-0.0.126.1 item 3 (PP 12-07): the Site's rule for map-centre strays (Site lane, source commit 7a84ffb9), so the plugin
+0.0.126.1 item 3: the Site's rule for map-centre strays (source commit 7a84ffb9), so the plugin
 and the website drop the same points. Teamcraft records whose position is unknown carry x = 21.5, the map centre. A point
 with x exactly 21.5 is left out when its target has other points on the same map with x != 21.5 and none of them lies
 within 3.0 map units (the arrival flag picks the nearest point, so one stray drew the flag across the map). Kept:
@@ -19,7 +19,7 @@ targets whose only points are at x 21.5, and the B-rank tables the Site marks as
 On the 492702fe input this left out 183 points from 108 targets, the Site's list exactly; on fe9ea3cd2 it leaves out
 none (the Site's file no longer has them) and stays as a guard. Every point left out is printed.
 
-0.0.129.7 (#1382 items 5 and 11, PP 12-22): the guard is the Site's own rule (scripts/refresh-hunt-reference.py at fe9ea3cd2,
+0.0.129.7 (#1382 items 5 and 11): the guard is the Site's own rule (scripts/refresh-hunt-reference.py at fe9ea3cd2,
 map_centres, map_centre_strays and drop_map_centre_strays), so a later regeneration cannot bring strays back unnoticed. Each
 map's centre is round(1 + 20.5 x 100 / SizeFactor, 1) (21.5 at scale 100, 22.6 at scale 95), read from the Site's map catalog
 (personal-reference-v1.json; a map with an offset is refused). It applies on X and on Y: a point at its map's centre on an axis
@@ -27,7 +27,7 @@ is a stray when its target has other points on the same map off that centre on t
 Exempt, as on the Site: the published discrete B-rank tables and the wiki gaps (personal-hunt-coverage-v1.json). A filter
 never empties a target. All three inputs are the Site files at SITE_COMMIT, each checked by its sha256 first.
 
-Stable 1.0.31.25 and Testing 0.0.129.8 (PC credits review 12-24, 3.1 and 3.2; PP 12-24): two files, each with its own sources,
+Stable 1.0.31.25 and Testing 0.0.129.8 (3.1 and 3.2): two files, each with its own sources,
 so each can carry its own license. The Site's coverage file marks every target that is not from Teamcraft's published files:
   - bRanks and wikiGaps: tables from Console Games Wiki pages (GFDL), each with its page revision. A target whose kept points are
     all in its page's table goes to the wiki file, with that page; so does a FATE area that is a wiki gap's FATE and in its table.
@@ -38,7 +38,7 @@ one this script knows (KNOWN_SOURCES), with its pinned sha256, or the maker stop
 points are not from its mark stops the maker unless it is listed in MARKED_BUT_TEAMCRAFT with the reason. The plugin joins the
 two files (HuntSpawnFile.Join); the wiki file may be left out.
 
-Stable 1.0.31.25 (PC hunt points 12-24, PP 12-24): nothing from the live map data ships. The 25 targets it gave (maps 4 and 5)
+Stable 1.0.31.25: nothing from the live map data ships. The 25 targets it gave (maps 4 and 5)
 take their points from Console Games Wiki pages instead, from the PC's replacement-points.json (REPLACEMENT_SHA256; points from
 each page's location table, for the target's own map only, in the page's order). The targets must be exactly the coverage
 file's ordinarySupplement, each on the same map, or the maker stops; the coverage file's live map source is still checked
@@ -56,7 +56,7 @@ import urllib.parse
 INPUT_SHA256 = "a57ed9bf0e9596c3bb5477fc9da5327357f518e346c456f3bd951c45543665a8"
 REFERENCE_SHA256 = "ab622835e41933c7c5ce9a0997654efb0635f931581f412aed9676570d8ae6b9"  # personal-reference-v1.json (maps)
 COVERAGE_SHA256 = "9e08d5755177dddc8f75925b5e687e76d0803b8a6591ed7f644bbc7ff4d694a0"  # personal-hunt-coverage-v1.json
-# handoffs/plugin/pc-hunt-points-20261224/replacement-points.json (the PC, 12-24): wiki points for the 25, and two missed rows.
+# Wiki points for the 25, and two missed rows.
 REPLACEMENT_SHA256 = "36944f49d0f3968507068232aac8c7f1f106520f418ae41de8e2593707aa87de"
 TEAMCRAFT = "https://raw.githubusercontent.com/ffxiv-teamcraft/ffxiv-teamcraft/acc77d406cc50a78caf0210f805ec7b069607af0/"
 LIVE_MAP = "https://us-central1-ffxivteamcraft.cloudfunctions.net/getMappyData"
@@ -72,7 +72,7 @@ KNOWN_SOURCES = {
 }
 WIKI_PAGE = "https://ffxiv.consolegameswiki.com/mediawiki/index.php?title="
 WIKI_ATTRIBUTION = "Final Fantasy XIV Online Wiki / ConsoleGamesWiki contributors"
-# A B rank the Site marks with a wiki table whose kept points are all in Teamcraft's published monsters.json (PC credits 3.2:
+# A B rank the Site marks with a wiki table whose kept points are all in Teamcraft's published monsters.json (3.2:
 # monster 13150, same map), so it is Teamcraft's.
 MARKED_BUT_TEAMCRAFT = {801}
 SITE_COMMIT = "fe9ea3cd23b6c3d703a06f4bae5d5bb6fec8f5a0"
@@ -166,7 +166,7 @@ def pinned(path, want, name):
 
 
 def known(url, sha256, what):
-    """A source the Site names: one this script knows, with its pinned sha256 (PC credits 3.2: never dropped unseen)."""
+    """A source the Site names: one this script knows, with its pinned sha256 (never dropped unseen)."""
     if url not in KNOWN_SOURCES:
         fail("%s names a source this script does not know: %r" % (what, url))
     if sha256 != KNOWN_SOURCES[url][0]:
@@ -366,7 +366,7 @@ def main():
     wiki = {
         "schemaVersion": 1, "meaning": meaning + " From Console Games Wiki tables; licensed apart from the plugin (HUNT-POINTS-WIKI-LICENSE.txt).",
         "source": dict(site, coverage={"path": "apps/shared/src/data/personal-hunt-coverage-v1.json", "sha256": COVERAGE_SHA256},
-                       replacement={"path": "handoffs/plugin/pc-hunt-points-20261224/replacement-points.json", "sha256": REPLACEMENT_SHA256}),
+                       replacement={"path": "replacement-points.json", "sha256": REPLACEMENT_SHA256}),
         "provenance": pages,
         "targets": {str(key): targets[key][:2] for key in sorted(wiki_targets)},
         "fates": {str(key): fates[key][:3] for key in sorted(wiki_fates)},

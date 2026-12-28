@@ -36,10 +36,10 @@ public sealed partial class Plugin {
         huntClock.Clear();
     }
 
-    // 0.0.129.6 (owner 12-16): the Hunt clock notice for the Hunts page, Status and the health dot, or null.
+    // 0.0.129.6: the Hunt clock notice for the Hunts page, Status and the health dot, or null.
     private (string Short, string Full)? HuntClockText() => huntClock.Showing && siteClock.AheadSeconds is { } ahead
         ? HuntClockNotice.Text(ahead, huntClock.Stalled(Environment.TickCount64), huntClock.LastSentUtc?.ToLocalTime(), HuntClockRefused) : null;
-    // R1 F1(a): past the 5 s clamp Site refuses every Hunt upload until the clock is corrected.
+    // Past the 5 s clamp Site refuses every Hunt upload until the clock is corrected.
     private bool HuntClockRefused => siteClock.TooFarAheadSeconds is not null;
 
     // Once a second, from TickReliability: journal the notice starting, uploads held 15 s, and the notice ending.
@@ -59,7 +59,7 @@ public sealed partial class Plugin {
         }
     }
 
-    // R1 F1(b): only a clock hold keeps the notice's 15 s count going; every other return releases it.
+    // Only a clock hold keeps the notice's 15 s count going; every other return releases it.
     private void TickHuntSplit(DateTime now) {
         if (!TickHuntSplitHeld(now)) huntClock.Released();
     }

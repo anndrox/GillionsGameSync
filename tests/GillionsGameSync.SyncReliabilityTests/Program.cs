@@ -1,4 +1,4 @@
-// Hunt sync hotfix (12-05): outage, retry, pacing, outbox and journal policy fixtures.
+// Hunt sync hotfix: outage, retry, pacing, outbox and journal policy fixtures.
 // Synthetic in-process I/O only: no sockets, game, Dalamud or live settings.
 // T1, T5, T6 and T7 run the actual extracted Plugin methods in HuntRecoveryTests;
 // the FATE schedule (T19) is also checked in FateTests.
@@ -239,7 +239,7 @@ await Case("T18 no secrets in the journal or the export", async () => {
                 [7], [1], null, true, true, [8], [1, 1, 1, 0], [.. Enumerable.Range(1, 12).Select(i => (uint)i)]) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) { GcMissions = new("timers", "open", false, true, true,
                 [6], [1], null, true, true, [9], [1, 1, 0], []) });
-            // 0.0.129.1 (PP 12-12): a gc_missions send Gillions accepted or refused, counts only.
+            // 0.0.129.1: a gc_missions send Gillions accepted or refused, counts only.
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcUpload) { Route = new JournalGcUpload(true, 7, 0, 3) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcUpload) { Status = 400, Code = "INVALID_GC_MISSIONS", Route = new JournalGcUpload(false, 8, 3, 0) });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcUpload) { Status = 503, Code = "bad code", Route = new JournalGcUpload(false, 99, -1, 50) });
@@ -272,7 +272,7 @@ await Case("T18 no secrets in the journal or the export", async () => {
                 Route = new JournalHousingContainer("Housing ward 12", true, 99999, -1, 3, [], "ward-12") });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingWindow) { Route = new JournalHousingWindow("HousingGoods", "setup") });
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingWindow) { Route = new JournalHousingWindow("player@example.com", "Bearer zz9xy8wv7") });
-            // Testing 0.0.129.8 (PP 12-24): the login flags, fixed names only; an unknown name or a repeat is dropped.
+            // Testing 0.0.129.8: the login flags, fixed names only; an unknown name or a repeat is dropped.
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
                 Route = new JournalLoginFlags(["saddlebag1", "plates_start_equal", "player@example.com", "saddlebag1"], ["titles_loaded", "Bearer zz9xy8wv7", "17592186044416"]) });
             // Testing 0.0.129.4 (saddlebags #1349): an accepted inventory send's location names, from the payload bytes.
@@ -325,7 +325,7 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(text.Contains("\"c\":\"gc\",\"e\":\"gcmissions\",\"win\":\"timers\",\"when\":\"open\",\"agent\":false,\"block\":true,\"kept\":true,\"items\":[43277,44005],\"qty\":[1,20],\"src\":\"popup\",\"jobs\":[8,16],\"bonus\":[1,-1],\"done\":[12631,5414]}"),
             "GC missions popup line missing (src popup, jobs; 0.0.129.1: star bonus, turned-in done)");
         Check(text.Contains("\"items\":[5],\"qty\":[1],\"src\":\"popup\",\"jobs\":[0,99],\"bonus\":[-1,1,0]}"),
-            "GC missions popup jobs are clamped to 0-99 (Reviewer 1 nit); stars to -1..1, no done when none (0.0.129.1)");
+            "GC missions popup jobs are clamped to 0-99; stars to -1..1, no done when none (0.0.129.1)");
         Check(text.Contains("\"items\":[7],\"qty\":[1],\"src\":\"popup\",\"jobs\":[8],\"bonus\":[1,1,1,0],\"bonus_rows\":3,\"done\":[1,2,3,4,5,6,7,8,9,10,11]}"),
             "GC missions turned-in ids: supply and provisioning, at most 11; more than 2 star bonus rows named (0.0.129.1)");
         Check(text.Split('\n').Count(l => l.Contains("\"bonus_rows\"")) == 1 && text.Contains("\"items\":[6],\"qty\":[1],\"src\":\"popup\",\"jobs\":[9],\"bonus\":[1,1,0]}"), "GC missions: bonus_rows only when more than 2 rows are starred (2 is the usual day)");
@@ -472,7 +472,7 @@ await Case("T22 self-check line: supported, unsupported, unpaired, contact faile
     } finally { Directory.Delete(dir, true); }
 });
 
-await Case("T23 what counts as Gillions (Reviewer defect 1): busy 503, captive portal, redirect, nginx pages", async () => {
+await Case("T23 what counts as Gillions: busy 503, captive portal, redirect, nginx pages", async () => {
     static async Task<GillionsHttpException> Read(int status, string body, string type, int? retryAfter = null) {
         using var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, type) };
         if (retryAfter is { } seconds) response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
@@ -490,8 +490,8 @@ await Case("T23 what counts as Gillions (Reviewer defect 1): busy 503, captive p
     var timeConflict = await Read(409, """{"ok":false,"code":"OBSERVATION_TIME_CONFLICT","error":"x"}""", "application/json");
     Check(TransportRetryPolicy.Resampled(notCurrent) && !TransportRetryPolicy.Resampled(badBody) && !TransportRetryPolicy.Resampled(timeConflict)
         && !TransportRetryPolicy.Resampled(refusal) && !TransportRetryPolicy.Resampled(capacity) && !TransportRetryPolicy.Resampled(null), "re-sampled refusals");
-    // The event SyncFailed journals (shared helper): a retried "not current" is never "dropped" (PP/Reviewer 12-05).
-    // Bad body and time conflict are blocked or parked where SyncFailed runs, so they stay "dropped" (Reviewer round 3).
+    // The event SyncFailed journals (shared helper): a retried "not current" is never "dropped".
+    // Bad body and time conflict are blocked or parked where SyncFailed runs, so they stay "dropped".
     Check(TransportRetryPolicy.FailureEvent(notCurrent) == JournalEvent.Retry && TransportRetryPolicy.FailureEvent(badBody) == JournalEvent.Dropped
         && TransportRetryPolicy.FailureEvent(timeConflict) == JournalEvent.Dropped && TransportRetryPolicy.FailureEvent(capacity) == JournalEvent.Retry
         && TransportRetryPolicy.FailureEvent(new TaskCanceledException()) == JournalEvent.Retry
@@ -511,7 +511,7 @@ await Case("T23 what counts as Gillions (Reviewer defect 1): busy 503, captive p
     foreach (var portal in new Exception[] { new InvalidOperationException("Invalid presence response."), new JsonException("not json") })
         Check(TransportRetryPolicy.Classify(portal) == SyncFailureKind.Transport && TransportRetryPolicy.IsNetwork(portal) && !TransportRetryPolicy.SiteAnswer(portal), "captive portal 200");
     Check(TransportRetryPolicy.Reason(html) == JournalReason.NotGillions && TransportRetryPolicy.Reason(capacity) == JournalReason.ServerError, "journal reasons");
-    // Site SITE_BUSY (PP 12-05): 503 + Retry-After 2-5 s is contact plus a short wait, never a pause or a drop.
+    // Site SITE_BUSY: 503 + Retry-After 2-5 s is contact plus a short wait, never a pause or a drop.
     var siteBusy = await Read(503, """{"ok":false,"code":"SITE_BUSY","error":"Gillions is busy. Try again shortly."}""", "application/json", 3);
     Check(siteBusy.SiteAnswer && TransportRetryPolicy.SiteAnswer(siteBusy) && TransportRetryPolicy.Classify(siteBusy) == SyncFailureKind.ServerWait
         && !TransportRetryPolicy.IsNetwork(siteBusy) && TransportRetryPolicy.FailureEvent(siteBusy) == JournalEvent.Retry
@@ -546,7 +546,7 @@ await Case("T23 what counts as Gillions (Reviewer defect 1): busy 503, captive p
     Check(retry.Remaining(clock, 1).TotalSeconds >= 61, "a Retry-After over 60 s was cut short");
 });
 
-await Case("T24 spread (Reviewer defect 2, PP 12-05): +0-20% on each transport retry, 0-3 s before the flush", async () => {
+await Case("T24 spread: +0-20% on each transport retry, 0-3 s before the flush", async () => {
     var waits = Enumerable.Range(0, 2000).Select(_ => Sec(TransportRetryPolicy.Jittered(60))).ToArray();
     Check(waits.Min() >= 60 && waits.Max() <= 72 && waits.Max() - waits.Min() > 10, $"60 s step spread {waits.Min():F1}-{waits.Max():F1}");
     var starts = Enumerable.Range(0, 2000).Select(_ => { var c = new ContactMonitor(); c.Fail(0, JournalReason.Timeout); c.Succeed(10_000); return c.BackAt - 10_000; }).ToArray();
@@ -619,7 +619,7 @@ await Case("O2 Gillions server waits: Retry-After 30, 429 60 and a busy 503 keep
     await Task.CompletedTask;
 });
 
-await Case("O7 Gillions busy for 2 minutes (Reviewer defect 1): no lost/back flapping, no retry storm, nothing lost", async () => {
+await Case("O7 Gillions busy for 2 minutes: no lost/back flapping, no retry storm, nothing lost", async () => {
     using var sim = new OutageSim();
     sim.Run(5_000);
     long until = 125_000;
@@ -636,7 +636,7 @@ await Case("O7 Gillions busy for 2 minutes (Reviewer defect 1): no lost/back fla
     await Task.CompletedTask;
 });
 
-await Case("O8 slow uplink for 11 minutes (PP 12-05: PC link saturated 10:46-10:57Z): nothing lost, no backoff spiral, no retry storm", async () => {
+await Case("O8 slow uplink for 11 minutes (link saturated for 11 minutes): nothing lost, no backoff spiral, no retry storm", async () => {
     // (a) every request 10-30 s in transit: past the 12 s hunt deadline it is a local timeout.
     // (b) requests 10-11.9 s in transit with samples 4-12 s old at dispatch: they reach Gillions
     //     15 s or more after the read and are answered "not current" (the re-sample path).
@@ -674,7 +674,7 @@ await Case("O8 slow uplink for 11 minutes (PP 12-05: PC link saturated 10:46-10:
         NoPacingBreach(sim, tag);
         var text = sim.JournalText();
         if (variant == "not current") Check(text.Contains("\"reason\":\"not_current\""), tag + ": the not-current path never ran");
-        // Point 8's clean journal: a re-sampled refusal is a retry line, never "dropped" (Reviewer 12-05).
+        // Point 8's clean journal: a re-sampled refusal is a retry line, never "dropped".
         Check(Count(text, "\"e\":\"dropped\"") == 0, tag + ": the journal shows dropped lines for retried uploads");
         Console.WriteLine($"  O8 {tag}: Hunt attempts {attempts.Count(a => Slow(a))} in 11 min (busiest minute {busiest}), longest wait {longest.TotalSeconds:F0} s, "
             + $"contact lost {sim.LostSpans.Count}x, Hunts caught up {(sim.CaughtUpAt(SyncCategory.Hunt) - to) / 1000.0:F1} s after the link cleared");
@@ -682,7 +682,7 @@ await Case("O8 slow uplink for 11 minutes (PP 12-05: PC link saturated 10:46-10:
     await Task.CompletedTask;
 });
 
-await Case("O8b Site SITE_BUSY for 11 minutes (PP 12-05: deadlocks answer 503, Retry-After 2-5 s): contact held, short waits only, nothing lost", async () => {
+await Case("O8b Site SITE_BUSY for 11 minutes (deadlocks answer 503, Retry-After 2-5 s): contact held, short waits only, nothing lost", async () => {
     // 4 minutes of every upload answered SITE_BUSY (a deadlock storm), then 7 minutes at about half.
     // Each busy answer waits max(Retry-After, 5/15/30/60 s) +0-20%: never the 80 s+ doubling, never a pause.
     foreach (var seed in new[] { 1205, 1057 }) {
@@ -794,7 +794,7 @@ await Case("O6 client clock 2 s ahead: held samples never reach Gillions from it
     await Task.CompletedTask;
 });
 
-// 0.0.129.6 (owner 12-16, cause confirmed): a PC 3.58 s fast held every Hunt sample, silently. The notice says so.
+// 0.0.129.6 (cause confirmed): a PC 3.58 s fast held every Hunt sample, silently. The notice says so.
 static ClockSkew SkewAt(double ahead, int seed) {
     var random = new Random(seed);
     var skew = new ClockSkew();
@@ -824,12 +824,12 @@ static (int Ready, List<(long At, HuntClockChange Change)> Changes) NewestSample
     return (ready, changes);
 }
 
-await Case("HC1 0.0.129.6: the owner's 12-16 PC, 3.58 s fast with 3 s reads, is held and the notice says so", async () => {
+await Case("HC1 0.0.129.6: a PC 3.58 s fast with 3 s reads, is held and the notice says so", async () => {
     var skew = SkewAt(3.58, 11);
     Check(skew.AheadSeconds is >= 3.5 and < 4.6, $"ahead {skew.AheadSeconds}");
     var notice = new HuntClockNotice();
     var (ready, changes) = NewestSampleLane(skew, notice, 10);
-    Check(ready == 0, $"0.0.129.5 lane sent {ready} times in 10 minutes; the owner's PC sent none");
+    Check(ready == 0, $"0.0.129.5 lane sent {ready} times in 10 minutes; that PC sent none");
     Check(changes.Count == 2 && changes[0] == (0, HuntClockChange.Started), "starts at once (3.6 s is 2 s or more): " + string.Join(",", changes));
     Check(changes[1].Change == HuntClockChange.Stalled && changes[1].At == HuntClockNotice.HeldMilliseconds, "held after 15 s: " + string.Join(",", changes));
     Check(notice.Showing && notice.Stalled(600_000), "still showing and held after 10 minutes");
@@ -894,7 +894,7 @@ await Case("HC3 0.0.129.6: correcting the clock ends the notice with one journal
     await Task.CompletedTask;
 });
 
-await Case("HC4 R1 F1(a): 6 s fast, past the 5 s clamp, uploads still leave and Site refuses each one: the notice says held and refused at once", async () => {
+await Case("HC4 6 s fast, past the 5 s clamp, uploads still leave and Site refuses each one: the notice says held and refused at once", async () => {
     var skew = SkewAt(6, 5);
     Check(skew.TooFarAheadSeconds == 6, $"the setup: past the clamp ({skew.TooFarAheadSeconds})");
     var notice = new HuntClockNotice();
@@ -912,11 +912,11 @@ await Case("HC4 R1 F1(a): 6 s fast, past the 5 s clamp, uploads still leave and 
         + HuntClockNotice.FixText) && text.Full.EndsWith("you don't need to take bills again."), "full: " + text.Full);
     Check(!text.Full.Contains("remove the delay"), "never the delayed wording past the clamp");
     Check(HuntClockNotice.FixText.EndsWith("see the Gillions help page: gillions.app/help/pc-clock") && HuntClockNotice.HelpUrl == "https://gillions.app/help/pc-clock",
-        "the help page is named (Site, PP 12-19)");
+        "the help page is named (Site)");
     await Task.CompletedTask;
 });
 
-await Case("HC5 R1 F1(b): a PC 0.5 s fast, a short clock hold, then 20 s of lost contact: no notice (that wait is not clock time)", async () => {
+await Case("HC5 a PC 0.5 s fast, a short clock hold, then 20 s of lost contact: no notice (that wait is not clock time)", async () => {
     var notice = new HuntClockNotice();
     var changes = new List<HuntClockChange>();
     for (long ms = 0; ms <= 60_000; ms += 100) {
@@ -936,7 +936,7 @@ await Case("T24 0.0.121 item 2: a refusal's Site text is logged only in the safe
         using var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, type) };
         return await SyncResponsePolicy.ReadFailureAsync(response, CancellationToken.None);
     }
-    // The owner's 12-06 refusal (TEST c498e03a, reproduced offline): the line names the cause.
+    // A real refusal, reproduced offline: the line names the cause.
     var catalog = await Read(400, """{"ok":false,"code":"INVALID_PERSONAL_OBSERVATION","error":"Hunt target/order catalog differs."}""", "application/json");
     Check(RefusalLineGate.Line(catalog) == "Gillions did not accept an upload: HTTP 400 INVALID_PERSONAL_OBSERVATION: Hunt target/order catalog differs.",
         "line: " + RefusalLineGate.Line(catalog));

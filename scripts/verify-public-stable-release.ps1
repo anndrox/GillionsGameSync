@@ -53,7 +53,7 @@ try {
   try {
     $names = @($archive.Entries | ForEach-Object FullName | Sort-Object)
     $expectedNames = @('GillionsGameSync.deps.json', 'GillionsGameSync.dll', 'GillionsGameSync.json')
-    # From 1.0.31.25 (PC credits review 12-24): Teamcraft's notice always, and the wiki points with their license, both or neither.
+    # From 1.0.31.25: Teamcraft's notice always, and the wiki points with their license, both or neither.
     # Assigned inside each branch: a list of one list that leaves an "if" as its value comes out as its three names.
     if ([version]$assemblyVersion -lt [version]'1.0.31.25') { $allowed = @(, $expectedNames) } else {
       $allowed = @((@($expectedNames + 'THIRD-PARTY-NOTICES.txt') | Sort-Object),

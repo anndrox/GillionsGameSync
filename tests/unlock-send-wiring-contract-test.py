@@ -1,5 +1,5 @@
 """A game event's section goes out within seconds, Sync now is never lost, and every section's read, send and skip is journaled
-(PP 12-22: the owner's Master Carpenter: Demimateria stayed "Need" on the tome guide; Collections waited for its turn in the 30 s
+("Master Carpenter: Demimateria" stayed "Need" on the tome guide: Collections waited for its turn in the 30 s
 rotation, and a Sync now pressed during the start-up syncs did nothing). Source only: no network, game state or build.
 UnlockSendTests covers UnlockUploadSchedule, EventSendSchedule, SectionJournalThinning and UnlockJournal; this covers where
 Plugin.cs uses them:
@@ -7,11 +7,11 @@ Plugin.cs uses them:
     (character) and a currency-container inventory event (currencies) bump counters that every frame observes, even while a
     sync is in flight; the queued section goes out alone ahead of the rotation; the unlock sheet names are journaled;
   - an event's send that was withheld whole, could not start, or failed is tried again (a few times for one event), for every
-    event section (PC review 12-24 finding 3); only an unlock of a kind Collections holds queues Collections (finding 6);
+    event section; only an unlock of a kind Collections holds queues Collections;
   - a login, character change, pairing or recovery drops what is pending and starts the login quiet time;
   - Sync now pressed during another sync is queued with a visible line, starts as soon as that sync ends and no loading screen
     is up, before any automatic sync, keeps its mark until it really starts, changes its line then, does not run its private
-    refresh twice, and ends with the time it finished (PC review 12-24 findings 1, 2 and 8; the button is SyncNowQueue's);
+    refresh twice, and ends with the time it finished (the button is SyncNowQueue's);
   - each section status of every sync becomes a journal line, with what was not read and each read's time; background repeats
     are thinned, Sync now keeps everything.
 Every check has a mutant below that must make it fail.
@@ -53,15 +53,15 @@ DISPATCH = ('        if (eventSends.Due(now) is { } changed) {\n            _ = 
 UNLOCK = ('    private void OnProgressionUnlock(Lumina.Excel.RowRef unlock) {\n'
           '        Interlocked.Increment(ref unlockRevision);\n'
           '        var sheet = unlock.RowType?.Name;\n'
-          '        // PC review 12-24 finding 6: a recipe, trait, action, quest or duty is not in Collections and no longer reads it again.\n'
+          '        // A recipe, trait, action, quest or duty is not in Collections and no longer reads it again.\n'
           '        if (EventSendSchedule.CountsForCollections(sheet)) Interlocked.Increment(ref collectibleEventRevision);\n'
-          '        // PP 12-22: a completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.\n'
+          '        // A completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.\n'
           '        if (unlock.Is<Lumina.Excel.Sheets.Quest>()) Interlocked.Increment(ref questRevision);\n'
           '        if (unlockSheets.Count < 256) unlockSheets.Enqueue(sheet ?? "other");\n    }\n')
 LEVELS = ('    private void OnLevelChanged(uint classJobId, uint level) => Interlocked.Increment(ref characterEventRevision);\n'
           '    private void OnClassJobChanged(uint classJobId) => Interlocked.Increment(ref characterEventRevision);\n')
 CURRENCY = ('        if (activeOwnedState is null) return;\n'
-            '        // PP 12-22: a change in a currency container queues the Currencies section (EventSendSchedule).\n'
+            '        // A change in a currency container queues the Currencies section (EventSendSchedule).\n'
             '        if (changes.Any(change => change.Item.ContainerType == GameInventoryType.Currency)) Interlocked.Increment(ref currencyEventRevision);\n'
             '        inventoryRevision++;\n')
 SUBSCRIBE = ('        unlockState.Unlock += OnProgressionUnlock;\n        clientState.LevelChanged += OnLevelChanged;\n'
@@ -76,11 +76,11 @@ RUN_QUEUED = ('        var betweenAreas = BetweenAreas();\n'
 START_QUEUED = ('                if (BetweenAreas())\n'
                 '                    throw new SyncNotStartedException(queued ? SyncNowQueue.WaitingForLoadingScreen : "Wait for the loading screen to finish, then sync again.");\n'
                 '                var permit = CapturePermit(mode);\n                operationPermit = permit;\n                syncInFlight = true; ownsSync = true;\n'
-                '                // PC review 12-24 findings 2 and 8: the queued press is used only now that its sync holds the sync, and the line says so.\n'
+                '                // The queued press is used only now that its sync holds the sync, and the line says so.\n'
                 '                if (queued) { syncNowQueue.Clear(); settingsMessage = SyncNowQueue.StartedLine; }\n')
 NOT_STARTED = ('                if (background && scopes is not null)\n'
                '                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);\n'
-               '                // PC review 12-24 finding 2: a queued press that can never start (logged out, unpaired, shutting down) is dropped\n'
+               '                // A queued press that can never start (logged out, unpaired, shutting down) is dropped\n'
                '                // with its reason shown; one that waits for a loading screen stays queued.\n'
                '                if (queued && notStarted.Message != SyncNowQueue.WaitingForLoadingScreen) syncNowQueue.Clear();\n')
 WITHHELD = ('                if (background && scopes is not null)\n'
@@ -90,7 +90,7 @@ WITHHELD = ('                if (background && scopes is not null)\n'
 FAILED = ('                    if (scopes is not null)\n'
           '                        foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, now, delay);\n')
 IN_FLIGHT = ('                if (syncInFlight) {\n'
-             '                    // PP 12-22: Sync now is never lost to a sync already in flight (the start-up syncs, a rotation turn).\n'
+             '                    // Sync now is never lost to a sync already in flight (the start-up syncs, a rotation turn).\n'
              '                    if (force && mode == SyncRequestMode.Manual) {\n                        syncNowQueue.Press();\n'
              '                        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Sections, JournalEvent.Queued));\n'
              '                        throw new SyncNotStartedException(SyncNowQueue.WaitingForSync);\n'

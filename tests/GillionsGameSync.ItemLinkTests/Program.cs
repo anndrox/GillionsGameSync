@@ -317,7 +317,7 @@ foreach (var client in new[] { RetainerClientPolicy.Stable, RetainerClientPolicy
         && wire.RootElement.GetProperty("appliedPlans").GetArrayLength() == 0,
         "native presence must preserve the inert v1 envelope without planner claims");
 }
-// Owner-approved local switch values and game version: exactly the eight Site
+// Local switch values and game version: exactly the eight Site
 // permission keys, plain booleans, omitted entirely when not supplied, and no new capability.
 {
     var plain = JsonSerializer.Serialize(RetainerPresencePolicy.CreateNative(new("111", "Fixture", "Test"), ventureNow, RetainerClientPolicy.Stable, "0.0.0"));

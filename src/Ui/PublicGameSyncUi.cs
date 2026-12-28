@@ -13,7 +13,7 @@ internal enum GillionsPage { Status, Hunts, Settings, Support }
 // No custom persistence, UI framework, focus requests or network work in Draw.
 // 0.0.127 (design v9.1 sections 2 and 3): one Gillions window with a page nav replaces Main and Settings (the Main ID is
 // kept, so saved sizes carry over); the Hunt overlay is titled "Hunts · {zone}" (same ID) and has one title-bar button,
-// Lock. Its height fits its rows (owner ruling B, 12-07): the overlay's draw sets it each frame, the width stays the
+// Lock. Its height fits its rows: the overlay's draw sets it each frame, the width stays the
 // player's.
 internal sealed class PublicGameSyncUi : IDisposable {
     private readonly WindowSystem windows = new("GillionsGameSync");

@@ -1,8 +1,8 @@
-"""Write data/stable-carry/<tag>.json: every line a Stable release added outside its release files (Plugin lane 12-24).
+"""Write data/stable-carry/<tag>.json: every line a Stable release added outside its release files.
 
   python -I -B scripts/make-stable-carry.py <tag> <base commit> <release head> <output>
 
-PP 12-24 (Forgejo #1615 item 14): Stable 1.0.31.25 carried fixes that `main` did not have yet. Until a Testing version that has
+Forgejo #1615 item 14: Stable 1.0.31.25 carried fixes that `main` did not have yet. Until a Testing version that has
 them is on `main`, a Stable cut from this source must not lose them, and git history cannot prove it: after the landing, git
 counts the release commits as already on `main`. So this pins contents. tests/stable-carry-test.py checks that every pinned line
 is in its file. The list is made once per Stable from `git diff <base> <release head>`, in the release's own repository.

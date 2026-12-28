@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using GillionsGameSync;
 
-// Portrait lists never shrink (PP 12-22). Ids are public BannerCondition rows from the 2026.11.25 game data (767 is the
+// Portrait lists never shrink. Ids are public BannerCondition rows from the 2026.11.25 game data (767 is the
 // Pelupelu Framer's Kit's condition); they are catalog examples, never a real character's ownership.
 internal static class PortraitShrinkGuardTests {
     internal static void Run() {

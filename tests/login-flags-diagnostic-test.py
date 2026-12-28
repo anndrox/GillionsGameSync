@@ -1,4 +1,4 @@
-"""Testing 0.0.129.8, diagnostics only (PP 12-24 ruling, REVIEW-3): the sync log export answers the owner's two-character check
+"""Testing 0.0.129.8, diagnostics only: the sync log export answers a check with two characters
 with fixed names, on or off, never content, names or ids (the export's writer drops any name outside SyncJournal.LoginFlagNames;
 SyncReliabilityTests checks it). Source only. Every check has a mutant below that must fail it.
   L1 At each character's first frame (a switch, a relog, the first login, or a plugin load while logged in) one "loginflags" entry,
@@ -14,7 +14,7 @@ SyncReliabilityTests checks it). Source only. Every check has a mutant below tha
      Shared FATE tabs with the set, the saddlebag pages) one entry to the export: which parts changed in that frame (did the tabs
      come together) and which change that is, after how many openings, and each part now.
   L6 The words match the measure's states in order, so a fact is never written under another fact's name: an empty part is never
-     "equal", a saddlebag page not loaded and one loaded and empty have their own words (REVIEW-3 S2), and "previous none" is
+     "equal", a saddlebag page not loaded and one loaded and empty have their own words, and "previous none" is
      only said when a previous login was seen.
 """
 from pathlib import Path

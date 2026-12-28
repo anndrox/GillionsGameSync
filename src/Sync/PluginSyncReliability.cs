@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace GillionsGameSync;
 
-// Hunt sync hotfix (12-05): contact, transport retries, pacing, the behind marker,
+// Hunt sync hotfix: contact, transport retries, pacing, the behind marker,
 // the hunt outbox and the sync journal. Framework thread unless stated.
 public sealed partial class Plugin {
     private readonly ContactMonitor contact = new();
@@ -58,10 +58,10 @@ public sealed partial class Plugin {
         var now = Environment.TickCount64;
         if (kind == SyncFailureKind.Transport && contact.Fail(now, reason))
             JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Lost) { Reason = reason });
-        // Any Gillions JSON answer, even a refusal or "busy", proves contact (PP 12-05).
+        // Any Gillions JSON answer, even a refusal or "busy", proves contact.
         if (TransportRetryPolicy.SiteAnswer(error)) ContactProven(now);
         if (kind != SyncFailureKind.Local) behind.Pending(category, now, reason);
-        // A refusal the category re-samples (hunt "not current" and the like) is a retry, not a drop (Reviewer 12-05).
+        // A refusal the category re-samples (hunt "not current" and the like) is a retry, not a drop.
         var dropped = TransportRetryPolicy.FailureEvent(error) == JournalEvent.Dropped;
         if (dropped) health.Refused(category, (error as GillionsHttpException)?.ServerCode);
         // Release B point 6: "this build can't send it" 3 times pauses only the matching lane (any thread).
@@ -120,7 +120,7 @@ public sealed partial class Plugin {
         nextPersonalUtc = DateTime.MinValue;
 #endif
         if (itemLinkBackoff.Failures > 0) { BackoffItemLinkPoll(TimeSpan.Zero); itemLinkBackoff.Clear(); skipped.Add(SyncCategory.ItemLink); }
-        // PC audit 12-24 finding 3: a refused link poll is one cheap request; Sync now and a returning connection ask again, and a
+        // A refused link poll is one cheap request; Sync now and a returning connection ask again, and a
         // refusal that still holds pauses it again.
         else if (itemLinkRefusalPause) { BackoffItemLinkPoll(TimeSpan.Zero); skipped.Add(SyncCategory.ItemLink); }
         itemLinkRefusalPause = false;
@@ -137,7 +137,7 @@ public sealed partial class Plugin {
         return [.. skipped.Distinct()];
     }
 
-    // Sync now (owner rule 3): skips transport waits only, and asks presence first
+    // Sync now: skips transport waits only, and asks presence first
     // when contact or the permission lease needs it.
     private void SyncNowSkipWaits() {
         var skipped = ClearTransportWaits();
@@ -241,7 +241,7 @@ public sealed partial class Plugin {
         }
     }
 
-    // Reviewer defect 3: every switch to off (explicit, legacy or the local toggle) drops
+    // Every switch to off (explicit, legacy or the local toggle) drops
     // this character's pending counts, so off-then-on can't send rows from before the off.
     // A lease lapse ("unavailable") is the outage case and keeps them.
     private void DropHuntOutboxAtOff(string identity) {
@@ -261,10 +261,10 @@ public sealed partial class Plugin {
 
     // ---- Hunt journal and log lines (P10) ----
 
-    // 0.0.125 (PP ruling 2): the gate for the queued line below only, a line in this PC's journal. PersonalEnabled("hunt_bills")
+    // 0.0.125: the gate for the queued line below only, a line in this PC's journal. PersonalEnabled("hunt_bills")
     // with the held rule on its permission half: the last decision received still counts after its 30 s lease lapses, so a
     // kill made offline is journalled. An answer from Gillions (Invalidate) or a new pairing (Bind) ends it.
-    // 0.0.126 (lost kills, Reviewer B1): the same gate as the held kills. The permission half holds while the decision is
+    // 0.0.126 (lost kills): the same gate as the held kills. The permission half holds while the decision is
     // valid, not only once contact is lost (a presence request can hang past the lease first), and the retention half also
     // admits kills held in memory with local retention off (HuntBills.cs HoldAdmitted). Uploads and the forced read keep
     // PersonalEnabled: a lapsed lease sends nothing.
@@ -335,10 +335,10 @@ public sealed partial class Plugin {
 
     // Hunt coverage failure schedule (replaces the 120-900 s wait for transport):
     //  - "not current": re-sample and resend after 1 s, up to 3 times, then 5, 15, 30, 60 s and
-    //    60 s from then on, never the long schedule (a slow uplink, PP 12-05);
+    //    60 s from then on, never the long schedule (a slow uplink);
     //  - transport: 5, 15, 30, 60 s, then the existing 60·2^n schedule;
     //  - a Gillions 5xx or 429 with Retry-After of at most 60 s (SITE_BUSY): max(Retry-After, the
-    //    5, 15, 30, 60 s step +0-20%), the step capped at 60 s (PP 12-05);
+    //    5, 15, 30, 60 s step +0-20%), the step capped at 60 s;
     //  - a longer Retry-After and other answers: unchanged.
     private TimeSpan HuntRetryDelay(Exception? error) {
         if (error is GillionsHttpException { HuntCoverageNotCurrent: true }) {

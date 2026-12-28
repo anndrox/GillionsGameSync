@@ -1,4 +1,4 @@
-"""Every fix of the last Stable is still in this source, by contents (PP 12-24, Forgejo #1615 item 14).
+"""Every fix of the last Stable is still in this source, by contents (Forgejo #1615 item 14).
 
   python -I -B tests/stable-carry-test.py            check this source against every data/stable-carry/*.json
   python -I -B tests/stable-carry-test.py --self-test the same, then firing cases on a scratch copy of the pinned files

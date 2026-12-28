@@ -57,7 +57,7 @@ internal static class SyncSectionReportTests {
         var loadedLater = SyncSectionReport.Build(["inventory", "currencies"], new HashSet<string> { "inventory" }, ["currencies:NotLoaded"], noParks, now, none);
         Check(SyncSectionReport.Message(loadedLater, anySent: true) == "Not ready yet, kept unchanged on Gillions: Currencies. Try again in a moment.",
             "a section the game loads on its own: no Sync completed., try again");
-        // Reviewer 1 (c0c3448): a section that loads only with its window open is reported, but an ordinary sync still completes.
+        // A section that loads only with its window open is reported, but an ordinary sync still completes.
         foreach (var resource in new[] { "glamour_plates", "shared_fates", "quest_journal", "reputation" }) {
             var ordinary = SyncSectionReport.Build(["inventory", resource], new HashSet<string> { "inventory" }, [resource + ":NotLoaded"], noParks, now, none);
             var skipped = ordinary.Single(status => status.Resource == resource);

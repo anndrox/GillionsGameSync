@@ -1,6 +1,6 @@
 namespace GillionsGameSync;
 
-// 0.0.127 (PP 12-08, agreed with the design lane): the headings of the Hunts page's Targets list. The route view (TEST) heads
+// 0.0.127: the headings of the Hunts page's Targets list. The route view (TEST) heads
 // its rows by zone, never by the planner's region groups (HuntRoutePlan.Groups, whose labels can join regions), and the bill
 // view by bill. A heading opens each run of consecutive rows with one label, so a zone the route comes back to later is
 // headed again, in route order, never merged with its first visit. The heading's tooltip is the run's first row's (in the

@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 
 namespace GillionsGameSync;
 
-// Testing 0.0.129.3 (Forgejo #1350 items 1-5, owner 12-12 "Test build first"): housing storage diagnostics. Read-only and
+// Testing 0.0.129.3 (Forgejo #1350 items 1-5, in a Testing build first): housing storage diagnostics. Read-only and
 // local only: what the client holds for the house the character is at goes to the sync log (Support > Export sync log)
 // and the diagnostics, never to the Site. No world, ward, plot, room or apartment number, house name or item text is
 // kept or written; a house is an 8-hex token keyed by a random per-session key that is never stored. This file has no
@@ -42,7 +42,7 @@ internal static class HousingStoragePolicy {
     // Which containers a read looks at. Nowhere and the workshop: none (no house storage is in reach; a container left over
     // from an earlier house must not be read as this one). Outside at a plot: the exterior containers. Inside: all of them.
     // A house the character has no permission on: none (item 3, someone else's furniture is not read), except outside one of
-    // the character's own estates (0.0.129.5, PP 12-13): the owner check showed the client reports no permission in the
+    // the character's own estates (0.0.129.5): a check in the game showed that the client reports no permission in the
     // character's own yard, so the yard of an own house is read on ownership. Inside still needs the permission.
     internal static bool ReadsContainer(HousingWhere where, bool permission, string own, string name) =>
         name.StartsWith(ContainerPrefix, StringComparison.Ordinal) && where switch {

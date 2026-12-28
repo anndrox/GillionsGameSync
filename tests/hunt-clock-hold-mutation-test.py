@@ -1,4 +1,4 @@
-"""0.0.129.6 (owner 12-16; PP 12-19): HuntClockHoldTests must catch a lane that holds the newest read, ignores the hold,
+"""0.0.129.6: HuntClockHoldTests must catch a lane that holds the newest read, ignores the hold,
 sends a stale pinned sample, or sends one sample twice.
 
 Copies PersonalStateTests and the sources it links to a temp folder, runs a CONTROL first (it must pass), then applies

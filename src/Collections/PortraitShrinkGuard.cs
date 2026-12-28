@@ -7,9 +7,9 @@ using System.Text.Json;
 
 namespace GillionsGameSync;
 
-// Portrait lists never shrink (PP 2026-12-22, Testing after 0.0.129.7). Game unlocks are never taken away, so a portrait list
-// that lacks an id Gillions already accepted for this character is a read the game was not ready for (the owner's Pelupelu
-// Framer's Kit showed "Not obtained yet" on 12-22). The Site believes a short list and keeps the last one when a list is left
+// Portrait lists never shrink (Testing after 0.0.129.7). Game unlocks are never taken away, so a portrait list
+// that lacks an id Gillions already accepted for this character is a read the game was not ready for (a player's Pelupelu
+// Framer's Kit showed "Not obtained yet"). The Site believes a short list and keeps the last one when a list is left
 // out, so such a list is left out, named "collectibles.<key>:NotLoaded:PortraitShrunk:", until a read is whole again.
 // The kept lists are the last ones Gillions accepted for this character, kept locally (per device) and keyed by game version:
 // a new game version starts fresh. Way out: the same shorter list read AcceptReads times, each at least AcceptSpacing after
@@ -47,7 +47,7 @@ internal static class PortraitShrinkGuard {
 
     internal static string Withheld(string key) => $"{CollectibleSnapshotPolicy.PartResource(key)}:{NativeAvailability.NotLoaded}:{Source}:";
 
-    // "Every Collections list loaded" for the way out: no Collections list was left out of this read. PC review 12-24 finding 4:
+    // "Every Collections list loaded" for the way out: no Collections list was left out of this read. One exception:
     // the titles list waits for its window (Acquired Titles), not for the game to load, so it doesn't count; a player who never
     // opens that window can still have a shorter portrait list accepted.
     internal static bool EveryListLoaded(IEnumerable<string> withheldThisRead) {

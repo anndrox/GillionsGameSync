@@ -59,7 +59,7 @@ internal static class PreJit {
     }
 
     // 0.0.121 item 4: after the pre-JIT, the same worker loads the sheets the first Hunt read needs. Lumina's sheet cache and
-    // dat reads are safe for concurrent readers on any thread (handoffs\plugin\LUMINA-THREAD-SAFETY-0121.md, from the IL).
+    // dat reads are safe for concurrent readers on any thread (from the IL).
     // Never throws. The token is checked before each step; a canceled run returns at once and reports nothing.
     internal readonly record struct WarmStep(string Name, Action Load);
     internal readonly record struct WarmResult(string Steps, long ElapsedMilliseconds, int Failed, bool Canceled);

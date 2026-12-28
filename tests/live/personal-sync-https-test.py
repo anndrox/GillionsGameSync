@@ -4,7 +4,7 @@ Uses the existing protected synthetic TEST member through normal login/pairing.
 Credentials/cookies/codes/device tokens remain exclusively in remote memory.
 Fixture reads are deliberately synthetic, NEVER live gameplay evidence.
 """
-import os, sys  # PP 12-22: a live-host test runs only on an explicit opt-in naming its target, set by a reviewed line
+import os, sys  # A live-host test runs only on an explicit opt-in naming its target, set by a reviewed line
 if os.environ.get('GILLIONS_LIVE_HOST_TARGET') != 'gillions-codex+test.gillions.app':
     print('REFUSED live-host test %s: GILLIONS_LIVE_HOST_TARGET is not gillions-codex+test.gillions.app; nothing was run' % os.path.basename(__file__), file=sys.stderr); sys.exit(3)
 import argparse

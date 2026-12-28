@@ -94,7 +94,7 @@ internal static class PersonalUploadAndPairingPackagedTests {
         Check(messages.Count == 5 && messages[4].EndsWith(": (no text)", StringComparison.Ordinal) && !messages[4].Contains("nginx", StringComparison.Ordinal),
             "a non-Gillions answer logs no text: " + messages[^1]);
 
-        // 0.0.121 item 1 (Reviewer): the version a bill must carry to upload is exactly the version the User-Agent sends,
+        // 0.0.121 item 1: the version a bill must carry to upload is exactly the version the User-Agent sends,
         // which is the device version Gillions checks bills against. The stamp uses Version.ToString(), the User-Agent
         // ToString(4); in the packaged plugin they must be the same string.
         var running = (string)TypeOf("HuntBillRetentionPolicy").GetField("RunningCollectorVersion", methods)!.GetValue(null)!;

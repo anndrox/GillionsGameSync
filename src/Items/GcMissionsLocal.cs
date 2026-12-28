@@ -17,11 +17,11 @@ using Lumina.Text.ReadOnly;
 
 namespace GillionsGameSync;
 
-// Testing 0.0.128.0 (PP 12-09): reads today's GC supply and provisioning missions when the officer's supply
+// Testing 0.0.128.0: reads today's GC supply and provisioning missions when the officer's supply
 // window or the Timers window's Supply & Provisioning detail opens, refreshes or closes. No game requests, hooks or
 // callbacks: the agent's block is read as it is, and only while the agent is active (its window is using the block).
 // An inactive agent's block pointer may be stale, so it is never followed, and there is no read after the window has
-// gone (PP 12-09, Reviewer 1 note 3). Each read is reported (sync log and diagnostics) so the owner's in-game check
+// gone. Each read is reported (sync log and diagnostics) so a check in the game
 // answers the spike question: which window makes the agent active and fills it.
 internal sealed class GcMissionsLocal : IDisposable {
     private const string SupplyWindow = "GrandCompanySupplyList";
@@ -35,7 +35,7 @@ internal sealed class GcMissionsLocal : IDisposable {
     private readonly Action<GcMissionsWindow, GcMissionsMoment, GcMissionsRead, bool> report;
     private readonly GcMissionsLogGate logGate = new(); // 0.0.128.1: log a read only when it changed
     private readonly GcMissionsLogGate popupGate = new(); // 0.0.129.0: the popup reads' own gate (it alternates with the agent's)
-    // 0.0.128.1 (PP 12-10): local diagnostics only. Every GrandCompany* window set up or closing (its name), and the
+    // 0.0.128.1: local diagnostics only. Every GrandCompany* window set up or closing (its name), and the
     // Timers popup's values as fixed tokens (GcTimersDump), logged only when they change.
     private const string GrandCompanyPrefix = "GrandCompany";
     private readonly Action<string, string> reportAddon;
@@ -102,9 +102,9 @@ internal sealed class GcMissionsLocal : IDisposable {
         }
     }
 
-    // 0.0.129.0 (PP 12-12): today's rows from the popup's own values (GcTimersPopup), kept and reported like an agent read.
+    // 0.0.129.0: today's rows from the popup's own values (GcTimersPopup), kept and reported like an agent read.
     // A layout that isn't recognised keeps the last capture and is reported once until something changes.
-    // 0.0.129.1 (PP 12-12): a recognised read carries the day's turned-in rows (GcMissionsDay).
+    // 0.0.129.1: a recognised read carries the day's turned-in rows (GcMissionsDay).
     private void TakePopup(int count, GcAtkValue[] values) {
         var contentId = ContentId();
         if (contentId == 0) return;

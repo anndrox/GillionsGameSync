@@ -5,9 +5,9 @@ using System.Text.Json;
 
 namespace GillionsGameSync;
 
-// Hunt sync hotfix (12-05), P5. Durable record of what Gillions has acknowledged,
+// Hunt sync hotfix, P5. Durable record of what Gillions has acknowledged,
 // so a final count is not lost when a bill is turned in, the player relogs or the
-// plugin restarts before the ack. Per the PP's conditions it stores only:
+// plugin restarts before the ack. It stores only:
 //   - the grant hash (pairing generation, device, Site decision, local toggle,
 //     character key) and the time that grant was first seen;
 //   - acknowledged kill counts per bill, order and target.

@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace GillionsGameSync;
 
-// #1666 (owner 12-24): the update window. One notes file per version, docs/releases/notes/<version>.md, is the source of
+// #1666: the update window. One notes file per version, docs/releases/notes/<version>.md, is the source of
 // the window's text; next.md holds the version being built until the release step gives it its number. The build embeds
 // every file. No Dalamud here, so the tests link this file as it is.
 //
@@ -105,7 +105,7 @@ public static class UpdateNotes {
 
     // What opens at load. fresh: no saved configuration (a new install). lastSeen: the saved version, "" before #1666.
     // Returns the notes to show (newest first; none = no window) and the version to save. The saved version never goes
-    // down (R1 and PP 12-26): a rollback or a 0.0.0.0 development run keeps it, so the same notes never show twice.
+    // down: a rollback or a 0.0.0.0 development run keeps it, so the same notes never show twice.
     public static (ReleaseNote[] Shown, string Save) AtLoad(bool fresh, string? lastSeen, Version running, ReleaseNote[] channelNotes) {
         bool known = TryVersion(lastSeen, out var seen);
         bool development = running == new Version(0, 0, 0, 0);
@@ -126,13 +126,13 @@ public static class UpdateNotes {
     public static string UpdatesBadge(int count) => count switch { <= 1 => "", >= MaximumShown => MaximumShown + " or more new updates", _ => count + " new updates" };
 }
 
-// The Credits tab and the header links, from data/credits.json. The names live in that one file (owner 12-24).
+// The Credits tab and the header links, from data/credits.json. The names live in that one file.
 public sealed record CreditRow(string Name, string Detail, string Url);
 public sealed record CreditGroup(string Title, CreditRow[] Rows);
 public sealed record CreditLink(string Url, string Tooltip);
 public sealed record Credits(CreditGroup[] Groups, string Thanks, string Disclaimer, CreditLink Discord, CreditLink GitHub, CreditLink Support) {
     // Any fault in the file, broken JSON, a missing field, an empty file or a value of the wrong kind, is a FormatException
-    // naming the file, so the window logs it and the plugin goes on (PC review 12-26).
+    // naming the file, so the window logs it and the plugin goes on.
     public static Credits Parse(string json) {
         try { return ParseDocument(json); }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) {

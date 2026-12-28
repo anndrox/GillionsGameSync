@@ -3,7 +3,7 @@ using System.Net.Http;
 using System.Text.Json;
 namespace GillionsGameSync;
 
-// 0.0.126.1 item 1 (PP 12-07): the real item-link poll (Plugin.PollItemLinkRequestsAsync) and the real sync-reliability
+// 0.0.126.1 item 1: the real item-link poll (Plugin.PollItemLinkRequestsAsync) and the real sync-reliability
 // glue (SyncFailed, SyncSucceeded, ContactProven, ClearTransportWaits) with the real ContactMonitor, BehindTracker and
 // SyncHealth. All I/O is in-process synthetic data: no sockets, Dalamud, game or live settings.
 internal sealed class PollHandler : HttpMessageHandler {
@@ -105,7 +105,7 @@ public sealed partial class Plugin : IDisposable {
     internal void Succeeded(SyncCategory category) => SyncSucceeded(category);
     internal bool ContactLost => contact.Lost;
     internal int ItemLinkFailures => itemLinkBackoff.Failures;
-    // PC audit 12-24 finding 3: whether the link poll may go at now + after, read without taking a turn.
+    // Whether the link poll may go at now + after, read without taking a turn.
     internal bool PollDueAt(TimeSpan after) {
         var field = typeof(WebsiteCommandPollClock).GetField("nextUtc", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         return DateTime.UtcNow.Add(after) >= (DateTime)field.GetValue(websiteItemPoll)!;

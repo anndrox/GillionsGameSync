@@ -1,4 +1,4 @@
-"""Hunt sync hotfix (12-05) wiring: lanes, clear paths, presence blips, log lines and journal custody.
+"""Hunt sync hotfix wiring: lanes, clear paths, presence blips, log lines and journal custody.
 
 Source boundaries only; behaviour is in SyncReliabilityTests and HuntRecoveryTests.
 """
@@ -29,7 +29,7 @@ assert 'request.Options.Set(GillionsHttp.Resendable, true);' in send
 assert 'linked.CancelAfter(TimeSpan.FromSeconds(12));' in split and 'request.Options.Set(GillionsHttp.Resendable, true);' in split
 print('T13 PASS: Hunt uploads use their own lane, 12 s deadline and resend-safe marking.')
 
-# 0.0.129.6 (owner 12-16; PP 12-19): the Hunt lane holds the PREPARED sample for the PC clock, through PrepareHeld, and
+# 0.0.129.6: the Hunt lane holds the PREPARED sample for the PC clock, through PrepareHeld, and
 # says so (HuntClockNotice). The 0.0.129.5 order (the hold on the newest read, before Prepare) must not come back.
 split_tick = body(split, 'private bool TickHuntSplitHeld(', '\n    }\n')
 assert 'observed => siteClock.Hold(observed, now), out var held);' in split_tick, 'TickHuntSplit holds through PrepareHeld'
@@ -37,7 +37,7 @@ assert 'if (held) { huntClock.Held(clock); return true; }' in split_tick, 'a hel
 
 
 def f1_wiring(split):
-    """R1 F1: only a clock hold keeps the 15 s count; past the clamp the notice is held (refused)."""
+    """Only a clock hold keeps the 15 s count; past the clamp the notice is held (refused)."""
     tick = body(split, 'private bool TickHuntSplitHeld(', '\n    }\n')
     return ('    private void TickHuntSplit(DateTime now) {\n        if (!TickHuntSplitHeld(now)) huntClock.Released();\n    }' in split
             and tick.count('return true;') == 1 and 'return;' not in tick
@@ -46,14 +46,14 @@ def f1_wiring(split):
             and 'huntClock.LastSentUtc?.ToLocalTime(), HuntClockRefused) : null;' in split)
 
 
-assert f1_wiring(split), 'R1 F1 wiring'
+assert f1_wiring(split), 'clock notice wiring'
 for label, before, after in [
         ('the count is never released', 'if (!TickHuntSplitHeld(now)) huntClock.Released();', 'TickHuntSplitHeld(now);'),
         ('a non-clock return counts as held', 'if (preparation is null) return false;', 'if (preparation is null) return true;'),
         ('past the clamp not passed to the notice', 'huntClock.Update(ahead, HuntSplitEnabled, clock, HuntClockRefused)', 'huntClock.Update(ahead, HuntSplitEnabled, clock)'),
         ('past the clamp not in the text', 'huntClock.LastSentUtc?.ToLocalTime(), HuntClockRefused) : null;', 'huntClock.LastSentUtc?.ToLocalTime()) : null;')]:
     assert split.count(before) == 1, label
-    assert not f1_wiring(split.replace(before, after)), 'R1 F1 wiring mutant survived: ' + label
+    assert not f1_wiring(split.replace(before, after)), 'clock notice wiring mutant survived: ' + label
 assert 'siteClock.Hold(sample' not in split and 'huntSplitUpload.Prepare(' not in split_tick, 'no hold on the newest read'
 assert split_tick.index('PrepareHeld(') < split_tick.index('personalPacer.CanSend('), 'the pacer counts only a released upload'
 assert 'huntClock.Sent(DateTime.UtcNow);' in split and 'huntClock.Clear();' in split
@@ -159,7 +159,7 @@ print('Health dot PASS: cached level per frame, tooltip built only on hover, ref
 
 # Release A point 7: one self-check per session, after the first presence (again once contact returns).
 assert 'ReportSelfCheck(true, null, (int)Stopwatch.GetElapsedTime(permissionRequestStarted).TotalMilliseconds);' in presence
-# 0.0.129.4 (owner Stable check 12-13): the self-check after this presence's permissions, so its private Hunts/Submarines are real.
+# 0.0.129.4: the self-check after this presence's permissions, so its private Hunts/Submarines are real.
 assert presence.index('var permissionsAccepted = ApplyPermissions(') < presence.index('ReportSelfCheck(true, null,')
 # 0.0.129.4 (saddlebags #1349): an accepted inventory send writes its location names (Testing only, after the receipt).
 accepted = plugin[plugin.index('state.LastPayloadHashes[snapshot.ResourceType] = snapshot.PayloadHash;'):plugin.index('submitted++;')]
@@ -179,7 +179,7 @@ assert re.findall(r'(string\??|string\[\]|\(string Name, bool On\)\[\]) (\w+)', 
     ('string', 'Plugin'), ('string', 'Channel'), ('string?', 'Game'), ('string[]', 'Supported'), ('string?', 'Dalamud'), ('(string Name, bool On)[]', 'Private')]
 print('Self-check PASS: once per session after the first presence; typed facts only; export header carries it.')
 
-# Reviewer defect 1 / PP 12-05: any Gillions JSON answer is contact; only no answer or a non-Gillions page is lost.
+# Any Gillions JSON answer is contact; only no answer or a non-Gillions page is lost.
 assert 'if (TransportRetryPolicy.SiteAnswer(error)) ContactProven(now);' in failed
 assert 'ContactProven(now);' in body(reliability, 'private void SyncSucceeded(', END)
 proven = body(reliability, 'private void ContactProven(long now)', END)
@@ -187,7 +187,7 @@ assert 'contact.Succeed(now)' in proven and 'ClearTransportWaits()' in proven
 reader = read('SyncTransportPolicy.cs')
 assert 'if (code == SiteRefusalPolicy.UpstreamUnavailable) siteJson = false;' in reader and reader.count('SiteAnswer = siteJson') == 2
 assert 'SiteAnswer: true }) {' in reader  # only a Gillions 4xx parks a category
-# Reviewer defect 3: every switch to off drops pending counts; a lease lapse keeps them.
+# Every switch to off drops pending counts; a lease lapse keeps them.
 assert 'if (key == "personalHunts") DropHuntOutboxAtOff(identity);' in permissions
 drop = body(reliability, 'private void DropHuntOutboxAtOff(string identity)', END)
 assert 'identity.StartsWith("unavailable", StringComparison.Ordinal) || PersonalEnabled("hunt_bills")) return;' in drop
@@ -199,21 +199,21 @@ ack = body(reliability, 'private void HuntAcknowledged(', END)
 assert 'RequestConfigurationSave()' in ack and 'Save()' not in ack.replace('RequestConfigurationSave()', '')
 assert send.index('await framework.RunOnFrameworkThread(() => {', send.index('var receipt = await')) < send.index('HuntAcknowledged(uploadId')
 assert split.index('await framework.RunOnFrameworkThread(() => {', split.index('Invalid Hunt receipt')) < split.index('HuntAcknowledged(uploadId')
-# Reviewer 12-05 (consent, second round): every frame notices a local consent change, lease or no
+# Every frame notices a local consent change, lease or no
 # lease; the change ends the kept grant, forces the transition and drops pending hunt counts when off.
 reconcile = body(permissions, 'private void ReconcilePermissions(bool force = false) {', 'foreach (var key in PermissionAuthority.Keys)')
 assert reconcile.index('NoteLocalConsent();') < reconcile.index('if (!force && now < nextPermissionMaintenanceUtc) return;')
 changed = body(permissions, 'private void LocalConsentChanged(string key, int consent) {', 'private void ReconcilePermission(')
 assert 'permissionGranted.Remove(key);' in changed and 'permissionTransitions.Remove(key);' in changed and 'ClearHuntOutbox();' in changed
-# 0.0.126.1 consent (PP 12-07): under an explicit Site decision for Hunts, the box and the local flag are not consent and keep
+# 0.0.126.1 consent: under an explicit Site decision for Hunts, the box and the local flag are not consent and keep
 # the floor; only Hunts, only an explicit decision, and before anything is removed. Legacy decisions keep the rule (T7b).
 skip = '        if (key == "personalHunts" && permissionAuthority.KnownIdentity(key)?.StartsWith("explicit:", StringComparison.Ordinal) == true) return;'
 assert changed.count(skip) == 1 and changed.index(skip) < changed.index('permissionGranted.Remove(key);')
 assert 'NoteLocalConsent();' in body(plugin, 'private void SetPersonalSync(string resource, bool enabled) {', 'RequestConfigurationSave();')
-# Slow uplink (PP 12-05): "not current" never climbs the long schedule on either path.
+# Slow uplink: "not current" never climbs the long schedule on either path.
 assert 'huntSplitRetry.NotCurrent(clock);' in split and 'retryableRefusal' not in split
 assert 'TransportRetryPolicy.NotCurrentWait(tries)' in body(reliability, 'private TimeSpan HuntRetryDelay(', 'private void LogHuntRetry(')
-# Site SITE_BUSY (PP 12-05): a Gillions 5xx/429 with Retry-After <= 60 s takes the short steps on both paths, ahead of the old schedules.
+# Site SITE_BUSY: a Gillions 5xx/429 with Retry-After <= 60 s takes the short steps on both paths, ahead of the old schedules.
 delay = body(reliability, 'private TimeSpan HuntRetryDelay(', 'private void LogHuntRetry(')
 assert delay.index('if (TransportRetryPolicy.ShortServerWait(error)) {') < delay.index('} else if (kind is SyncFailureKind.Transport) {')
 assert 'TransportRetryPolicy.ShortServerWaitDelay(huntFailures, serverWait)' in delay
@@ -223,11 +223,11 @@ assert resource.index('refusedRevision = revision;') < resource.index('if (Trans
 # Nit: a hunt-map poll is contact only after its body validates.
 poll = body(plugin, 'var commandClock = CommandResponseClock(response, permit, headerRoundTrip);', '#if GILLIONS_TEST_BUILD')
 assert poll.index('if (!valid) {') < poll.rindex('SyncSucceeded(SyncCategory.HuntMap)')
-# Reviewer 12-05 (round 2): a re-sampled refusal journals "retry", never "dropped", and never colours the dot red.
+# A re-sampled refusal journals "retry", never "dropped", and never colours the dot red.
 failed = body(reliability, 'private SyncFailureKind SyncFailed(', 'private void SyncSucceeded(')
 assert 'var dropped = TransportRetryPolicy.FailureEvent(error) == JournalEvent.Dropped;' in failed
 assert 'if (dropped) health.Refused(' in failed and 'dropped ? JournalEvent.Dropped : JournalEvent.Retry' in failed
-# 0.0.126.1 item 1 (PP 12-07): a valid item-link poll answer is contact and clears Item links behind, only after the
+# 0.0.126.1 item 1: a valid item-link poll answer is contact and clears Item links behind, only after the
 # status and the ok field are checked (the behaviour is replayed in tests/item-link-poll-test.py).
 itempoll = body(plugin, 'private async Task PollItemLinkRequestsAsync() {', 'private void BackoffItemLinkPoll(')
 assert itempoll.count('SyncSucceeded(SyncCategory.ItemLink)') == 1

@@ -1,10 +1,10 @@
-"""PC audit 1 (2026-12-24, handoffs/plugin/pc-audit-1-20261224/AUDIT-1.md), findings 1, 2 and 3, where Plugin.cs uses them.
-The same file on Stable 1.0.31.25 and Testing 0.0.129.8 (finding 5 is Testing's, in pc-audit-5-chat-test.py).
+"""Three fixes (blocked account, new pairing, link pause) where Plugin.cs uses them.
+The same file on Stable 1.0.31.25 and Testing 0.0.129.8 (Testing's chat answer is in pc-audit-5-chat-test.py).
 Source only: no network, game state or build. PcReview123Tests covers the window's line; ItemLinkPollTests runs
-the real link poll for finding 3; testing-distribution-contract-test.py pins the pairing kept until a new code is accepted.
+the real link poll; testing-distribution-contract-test.py pins the pairing kept until a new code is accepted.
   1. Automatic sync that the plugin turned off for a blocked account (the only place it is turned off, always with the block
-     code) comes back on when Gillions accepts a sync or a new pairing, but only if it was on at the first block (PC review 12-24
-     finding 2: the block records it; a block an older plugin saved has no record and stays off); a saved "off" without the code
+     code) comes back on when Gillions accepts a sync or a new pairing, but only if it was on at the first block
+     (the block records it; a block an older plugin saved has no record and stays off); a saved "off" without the code
      is shown with a button,
      and a member's own "off" keeps its documented meaning (docs/privacy.md: recurring collection is off, so the line says that Gil
      changes and venture results aren't recorded).
@@ -34,8 +34,8 @@ LEDGER = '        if (disposed || !framework.IsInFrameworkUpdateThread || !clien
 TURNED_OFF = ('                    if (string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;\n'
               '                    configuration.AutomaticSync = false; configuration.SyncBlockedCode = rejection.Code;')
 SYNC_BACK_ON = ('                if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {\n'
-                '                    // PC audit 12-24 finding 1: an accepted sync ends the block; automatic sync comes back on only if the block turned\n'
-                '                    // it off (PC review 12-24 finding 2: a member\'s own "off", or a block an older plugin saved without a record, stays\n'
+                '                    // An accepted sync ends the block; automatic sync comes back on only if the block turned\n'
+                '                    // it off (a member\'s own "off", or a block an older plugin saved without a record, stays\n'
                 '                    // off, and the window offers the switch).\n'
                 '                    if (configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;\n'
                 '                    configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false; RequestConfigurationSave();\n'
@@ -102,15 +102,15 @@ def main():
     files = {name: next((ROOT / 'src').rglob(name), ROOT / name).read_text(encoding='utf-8').replace('\r\n', '\n') for name in NAMES}
     failed = check(files)
     if failed:
-        raise SystemExit('PC audit 1 wiring FAILED: ' + '; '.join(failed))
+        raise SystemExit('Account block and link pause wiring FAILED: ' + '; '.join(failed))
     # label: (file, old, new, the check that must fail)
     mutants = {
         'a second place turns it off': ('Plugin.cs', 'configuration.SyncBlockedAutomaticWasOn = false;\n                RefreshSessionContext();',
                                         'configuration.SyncBlockedAutomaticWasOn = false; configuration.AutomaticSync = false;\n                RefreshSessionContext();', 'A1'),
         'off without the code': ('Plugin.cs', TURNED_OFF, 'configuration.AutomaticSync = false; configuration.SyncBlockedCode = "";', 'A1'),
         'a sync leaves it off': ('Plugin.cs', '                    if (configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;\n', '', 'A2'),
-        'any sync turns it on': ('Plugin.cs', '                if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {\n                    // PC audit',
-                                 '                if (true) {\n                    // PC audit', 'A2'),
+        'any sync turns it on': ('Plugin.cs', '                if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {\n                    // An accepted sync ends the block',
+                                 '                if (true) {\n                    // An accepted sync ends the block', 'A2'),
         'pairing leaves it off': ('Plugin.cs', '                if (!string.IsNullOrEmpty(configuration.SyncBlockedCode) && configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;\n', '', 'A3'),
         'pairing undoes a member off': ('Plugin.cs', 'if (!string.IsNullOrEmpty(configuration.SyncBlockedCode) && configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;', 'configuration.AutomaticSync = true;', 'A3'),
         'pairing ignores the record': ('Plugin.cs', 'if (!string.IsNullOrEmpty(configuration.SyncBlockedCode) && configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;', 'if (!string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.AutomaticSync = true;', 'A3'),
@@ -145,11 +145,11 @@ def main():
     }
     for label, (name, old, new, expect) in mutants.items():
         if files[name].count(old) != 1:
-            raise SystemExit(f'PC audit 1 wiring: mutant "{label}" does not apply (its text is not in {name} exactly once)')
+            raise SystemExit(f'Account block and link pause wiring: mutant "{label}" does not apply (its text is not in {name} exactly once)')
         hit = check(dict(files, **{name: files[name].replace(old, new)}))
         if not any(line.startswith(expect + ' ') for line in hit):
-            raise SystemExit(f'PC audit 1 wiring: mutant "{label}" survived {expect} (failed: {hit})')
-    print(f'PC audit 1 wiring PASS: 10 checks; {len(mutants)} mutants caught, each on its named check.')
+            raise SystemExit(f'Account block and link pause wiring: mutant "{label}" survived {expect} (failed: {hit})')
+    print(f'Account block and link pause wiring PASS: 10 checks; {len(mutants)} mutants caught, each on its named check.')
 
 
 if __name__ == '__main__':

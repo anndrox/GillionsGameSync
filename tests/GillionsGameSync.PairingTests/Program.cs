@@ -2,7 +2,7 @@ using System.Net;
 using System.Text;
 using GillionsGameSync;
 
-// PC audit 12-24 findings 1 and 2 (PP 12-24): joined replays of the real PairAsync, the real account-block and block-clearing
+// Joined replays of the real PairAsync, the real account-block and block-clearing
 // lines, the real refusal reading (SyncResponsePolicy.ReadFailureAsync) and the real window model. The Site answers below
 // are the shapes Gillions sends (ok:false with a code and an error text); a proxy page is HTML.
 int assertions = 0, passed = 0, failed = 0;
@@ -22,7 +22,7 @@ static Task<GillionsHttpException> Failure(int status, string body, string type 
     SyncResponsePolicy.ReadFailureAsync(new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, type) }, default);
 static string Answer(string code, string error) => "{\"ok\":false,\"code\":\"" + code + "\",\"error\":\"" + error + "\"}";
 const string ProxyPage = "<html><head><title>403 Forbidden</title></head><body><center><h1>403 Forbidden</h1></center><hr><center>nginx</center></body></html>";
-// A plugin or PC restart (PP 12-24: no account is active again within one session): a new plugin with what was saved. Dalamud saves the
+// A plugin or PC restart (no account is active again within one session): a new plugin with what was saved. Dalamud saves the
 // whole configuration together, and the real PluginConfiguration keeps every block field across a save and load
 // (ConfigurationTests, BlockRecordRestartTests); this copies every field of the stub, and nothing that was not saved.
 Plugin Restarted(Plugin before) {
@@ -47,7 +47,7 @@ foreach (var (code, error, warning) in new[] { ("TRIAL_EXPIRED", "Trial expired.
         Check(!p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == code, "the block did not turn automatic sync off with its code");
         Check(p.Window().Warning?.Contains(warning, StringComparison.Ordinal) == true && p.Window().Warning?.Contains(PluginWindowModel.AutomaticOff, StringComparison.Ordinal) == false,
             "the window did not say why (or said the member turned it off): " + p.Window().Warning);
-        // PC review 12-24 (r2): the line says what to do once the account is active again.
+        // The line says what to do once the account is active again.
         Check(p.Window().Warning?.EndsWith("Check your account on the website. Account active again? Press Sync now.", StringComparison.Ordinal) == true,
             "the window did not say to press Sync now once the account is active again: " + p.Window().Warning);
         p.Accepted(0);
@@ -64,7 +64,7 @@ foreach (var (code, error, warning) in new[] { ("TRIAL_EXPIRED", "Trial expired.
         Check(p.configuration.ActiveSession?.DeviceId == "device-2" && p.configuration.DeviceToken == "token-2-at-least-twenty-four", "the new pairing was not taken");
         Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "" && p.Window().Warning is null, "the new pairing left automatic sync off");
     });
-    // PC review 12-24 finding 2 (PP 12-24): a block remembers whether automatic sync was on; only then does the block ending turn it on.
+    // A block remembers whether automatic sync was on; only then does the block ending turn it on.
     foreach (var ending in new[] { "an accepted sync", "a new pairing" }) {
         async Task End(Plugin p) {
             if (ending == "an accepted sync") { p.Accepted(1); return; }
@@ -170,7 +170,7 @@ await Case("a 403 from a proxy page while pairing keeps the working pairing", as
     Kept(p, "proxy 403");
     Check(p.configuration.AutomaticSync && p.configuration.SyncBlockedCode == "", "a proxy 403 while pairing changed automatic sync");
 });
-// #1668 (owner 12-24): Settings holds only what concerns privacy. FATE alerts is one choice of three over the two saved
+// #1668: Settings holds only what concerns privacy. FATE alerts is one choice of three over the two saved
 // answers, and the Hunts page's overlay button names what it will do to the overlay as it is now.
 await Case("FATE alerts: the choice read from the two saved answers", () => {
     Check(SettingsChoices.FateAlerts(false, false) == SettingsChoices.AlertsOff, "alerts off, sound off is not Off");
@@ -197,7 +197,7 @@ await Case("FATE alerts: the three labels in the order of the choices", () => {
     Check(SettingsChoices.EchoChatTab == 0, "Echo is not chat tab 0");
     return Task.CompletedTask;
 });
-// PC review 12-26: the overlay closed by its X says so in a line, with two choices; off has only Show overlay.
+// The overlay closed by its X says so in a line, with two choices; off has only Show overlay.
 await Case("Hunts page: the overlay in its three states", () => {
     var off = SettingsChoices.OverlayState(settingOn: false, closedByPlayer: false);
     var offClosed = SettingsChoices.OverlayState(settingOn: false, closedByPlayer: true);

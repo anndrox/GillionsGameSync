@@ -1,7 +1,7 @@
 using GillionsGameSync;
 
 // #1666: the update window's model. Opens only after an update, never on a new install; notes of this channel, newest
-// first, after the version last shown; the real notes files and data/credits.json parse, with the owner's approved names.
+// first, after the version last shown; the real notes files and data/credits.json parse, with the approved names.
 // Usage: dotnet run -- <repository root>
 string root = args.Length == 1 ? Path.GetFullPath(args[0]) : throw new ArgumentException("Exact repository root required.");
 int assertions = 0, passed = 0, failed = 0;
@@ -114,7 +114,7 @@ Case("every notes file in docs/releases/notes parses, one next.md at most", () =
     foreach (var channel in UpdateNotes.Channels) UpdateNotes.Channel(notes, channel);
     Check(files.Count(f => Path.GetFileName(f) == "next.md") <= 1, "more than one next.md");
 });
-Case("data/credits.json parses, with the owner's approved names (12-24)", () => {
+Case("data/credits.json parses, with the approved names", () => {
     var credits = Credits.Parse(File.ReadAllText(Path.Combine(root, "data/credits.json")));
     Check(credits.Groups.Select(g => g.Title).SequenceEqual(["Gillions", "Built on", "Resources Gillions uses"]), "groups");
     Check(credits.Groups[0].Rows.Select(r => r.Name).SequenceEqual(["Gillions Game Sync", "gillions.app"]), "the Gillions rows");

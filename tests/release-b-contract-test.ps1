@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-# Release B (12-06): the installer's Open button, one native-collection summary line per scope, and game-scoped drop-test docs.
+# Release B: the installer's Open button, one native-collection summary line per scope, and game-scoped drop-test docs.
 
 $pluginRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $pluginSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Core/Plugin.cs") -Raw
@@ -100,7 +100,7 @@ if ($report -match 'Isolation') { throw "Report must never count toward a pause.
 Assert-Contains $pluginSource 'backgroundObservation.Run("Hunt observation", this, now, static (plugin, at) => plugin.TickHuntObservation(at), false);' "Hunt observation must run through the gate."
 $reliabilitySource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Sync/PluginSyncReliability.cs") -Raw
 Assert-Count $reliabilitySource "Isolation.Refused(category, (error as GillionsHttpException)?.ServerCode);" 1 "Build refusals are counted once in SyncFailed (Hunt and Submarine)."
-# Reviewer D1: every row of Refused's mapping has a production call site. Travel and FATE don't reach SyncFailed.
+# Every row of Refused's mapping has a production call site. Travel and FATE don't reach SyncFailed.
 $huntSplitAll = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Hunts/PluginHuntSplit.cs") -Raw
 $productionSource = $pluginSource + $reliabilitySource + $huntSplitAll
 if ($productionSource -notmatch 'SyncFailed\([^;]*SyncCategory\.Hunt') { throw "Hunt refusals must reach SyncFailed." }
@@ -113,7 +113,7 @@ if ($travelCatch -notmatch '!PermitIsCurrent\(permit\)' -or $travelCatch -notmat
 $fateCurrent = $pluginSource.IndexOf("if(!FateRequestCurrent(permit,binding,batch.Epoch,feature)) return;", [StringComparison]::Ordinal)
 $fateRefused = $pluginSource.IndexOf("Isolation.Refused(SyncCategory.Fate,code);", [StringComparison]::Ordinal)
 if ($fateCurrent -lt 0 -or $fateRefused -lt $fateCurrent -or $fateRefused - $fateCurrent -gt 300) { throw "The FATE refusal count must sit inside FateRequestCurrent." }
-# Reviewer D2: Sync now doesn't run a paused Hunt read.
+# Sync now doesn't run a paused Hunt read.
 Assert-Contains $pluginSource 'if (PersonalEnabled("hunt_bills") && !Isolation.IsPaused("Hunt observation")) {' "Sync now must not run a paused Hunt read."
 
 # Frames: begin before the first component, end after the status display; the breaker reads the disposing flag first.
@@ -127,13 +127,13 @@ if ($pluginSource.IndexOf("disposing = true;", $disposeStart, [StringComparison]
 Assert-Contains $pluginSource "StopPreJit();" "Dispose must stop the pre-JIT worker."
 Assert-Contains $isolationPartial "!worker.Wait(250)" "Dispose waits at most 250 ms for the pre-JIT worker."
 
-# ---- 0.0.121 (handoffs\plugin\DESIGN-TESTING-0121-20261206.md, Reviewer PASS 418119f8 with conditions) ----
+# ---- 0.0.121 ----
 # Item 4 (c): local consent is noted on every frame, before the load hold; the hold comes before BeginFrame and every component.
 Assert-Count $pluginSource "if (HoldForWarmUp()) return;" 1 "One load hold, in OnFrameworkUpdate."
 $disposedAt = $frame.IndexOf("if (disposed) return;", [StringComparison]::Ordinal)
 $consentAt = $frame.IndexOf("try { NoteLocalConsent(); }", [StringComparison]::Ordinal)
 $holdAt = $frame.IndexOf("if (HoldForWarmUp()) return;", [StringComparison]::Ordinal)
-if ($consentAt -lt 0 -or $consentAt -lt $disposedAt -or $holdAt -lt $consentAt) { throw "Local consent must be noted on every frame, before the load hold (Reviewer condition c)." }
+if ($consentAt -lt 0 -or $consentAt -lt $disposedAt -or $holdAt -lt $consentAt) { throw "Local consent must be noted on every frame, before the load hold." }
 if ($holdAt -gt $frame.IndexOf("Isolation.BeginFrame();", [StringComparison]::Ordinal)) { throw "The load hold must come before BeginFrame and every component." }
 Assert-Count $isolationPartial "Isolation.ReleaseHold();" 1 "The stagger starts once, when the hold ends."
 # Item 4: once Dispose has canceled it, the warm-up worker logs and stores nothing.
@@ -141,7 +141,7 @@ $worker = $isolationPartial.Substring($isolationPartial.IndexOf("private void St
 $worker = $worker.Substring(0, $worker.IndexOf("private static PreJit.WarmStep[] HuntSheetWarmUp", [StringComparison]::Ordinal))
 $canceledAt = $worker.IndexOf("if (token.IsCancellationRequested) return;", [StringComparison]::Ordinal)
 if ($canceledAt -lt 0 -or $worker.IndexOf("warmUpSummary = summary;", [StringComparison]::Ordinal) -lt $canceledAt -or $worker.IndexOf("log.Information(", [StringComparison]::Ordinal) -lt $canceledAt) {
-  throw "The warm-up worker must check cancellation before it stores or logs anything (Reviewer, item 4)."
+  throw "The warm-up worker must check cancellation before it stores or logs anything (item 4)."
 }
 if ($worker -match 'log\.(Information|Warning|Error|Debug|Verbose)\(' -and $worker -notmatch '&& !token\.IsCancellationRequested\)\s*\r?\n\s*log\.Information\(') { throw "The warm-up worker's late line must be guarded by the token." }
 # Item 4: the sheets are warmed in the language the Hunt read uses (no language argument, as HuntBillLocalView calls them).
@@ -175,7 +175,7 @@ if ($presenceWorker.Length -ge $presenceAsync.Length) { throw "SendRetainerPrese
 foreach ($frameOnly in @("HuntFocusEligible(", "AwarenessWorld(", "clientState.", "objects.", "CurrentState", "dataManager.")) {
   if ($presenceWorker.IndexOf($frameOnly, [StringComparison]::Ordinal) -ge 0) { throw "SendRetainerPresenceAsync runs on a worker and must not read $frameOnly (capture it on the frame)." }
 }
-Assert-Contains $pluginSource 'Isolation.Charge("presence", Stopwatch.GetTimestamp() - started);' "Presence's frame-side dispatch must be charged to the Presence row (Reviewer item 3a)."
+Assert-Contains $pluginSource 'Isolation.Charge("presence", Stopwatch.GetTimestamp() - started);' "Presence's frame-side dispatch must be charged to the Presence row."
 # Item 3 (b): the presence document a worker reads holds no live mutable collection. Its arrays are fresh ([]) or
 # RetainerCapabilities.Client, and its fingerprints NativeFingerprints.ByFamily; nothing in the plugin writes into those.
 $allSource = (Get-ChildItem -LiteralPath (Join-Path $pluginRoot "src") -Recurse -Filter *.cs | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
@@ -183,7 +183,7 @@ if ($allSource -match 'RetainerCapabilities\.Client\s*\[|NativeFingerprints\.ByF
 $presenceDoc = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Retainers/RetainerPresence.cs") -Raw
 if ($presenceDoc -match '(?s)record RetainerPresenceDocument\(.*?\);' -and $Matches[0] -match '\b(List|Dictionary|HashSet|Queue|Stack)<') { throw "RetainerPresenceDocument must hold no mutable collection type." }
 if ($pluginSource -notmatch 'presence = presence with \{ NativeFingerprints = NativeFingerprints\.ByFamily \};') { throw "The only change to the presence document is the generated fingerprint map." }
-# Item 4, Reviewer D1 (12-06): presence never starts before stagger frame 3. Every SendCurrentRetainerPresence call is made
+# Item 4: presence never starts before stagger frame 3. Every SendCurrentRetainerPresence call is made
 # by a component on frame 3: inside its own Observe/Run line, or inside a method whose every caller is one. The one other
 # caller allowed is Sync now (user-driven), which runs the "private uploads" tick and is held to that component's frame.
 $staggerSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Core/FeatureIsolation.cs") -Raw
@@ -225,7 +225,7 @@ for ($i = 0; $i -lt $sourceLines.Length; $i++) {
     if ($components.Count -eq 0) { throw "$method sends presence but has no caller the contract can see." }
   }
   foreach ($component in $components) {
-    if ((Get-StaggerFrame $component) -ne 3) { throw "Presence can be sent by `"$component`" before stagger frame 3 (Reviewer D1)." }
+    if ((Get-StaggerFrame $component) -ne 3) { throw "Presence can be sent by `"$component`" before stagger frame 3." }
   }
   $presenceCallers++
 }

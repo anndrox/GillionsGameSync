@@ -150,7 +150,7 @@ foreach (var family in new[] { NativeFamily.Submarine, NativeFamily.Travel })
     Check(NativeAdmits(family, "2026.09.15.0000.0000", "7.56.2.9136") && NativeAdmits(family, "2026.11.03.0000.0000", "7.57.0.9480")
         && NativeAdmits(family, "2026.11.25.0000.0000", "7.58.1.9524") && NativeAdmits(family, "2026.11.25.0000.0000", "7.58.1.9564")
         && NativeAdmits(family, "2026.11.25.0000.0000", "7.58.1.9653"), "Qualified private build rejected.");
-// Dalamud 15.0.4.3 (2026-12-12) and 15.0.5.0 (2026-12-25) qualify exactly the December families, and each December Dalamud
+// Dalamud 15.0.4.3 and 15.0.5.0 qualify exactly the December families, and each December Dalamud
 // only with its own ClientStructs.
 var decemberRuntimes = new[] { NativeCompatibility.December, NativeCompatibility.DecemberDalamudUpdate, NativeCompatibility.LateDecemberDalamudUpdate };
 Check(NativeCompatibility.LateDecemberDalamudUpdate == new NativeBuild("2026.11.25.0000.0000", "15.0.5.0", "c8eef8d3a1ce7a854cec9182040ca6125fdbc69f",
@@ -304,7 +304,7 @@ foreach (var required in new[] { 1, 2, 3 }) {
     foreach (var c in unmarked.Characters) c.EndedBillTypes = null;
     Check(Marks(endedStore, key).Count == 1 && ended.PreparePrivateExport(key) == new HuntBillRetentionPolicy(unmarked).PreparePrivateExport(key)
         && !ended.PreparePrivateExport(key).Contains("Ended", StringComparison.OrdinalIgnoreCase), "Fix B: end marks changed the wire payload.");
-    // 9. Size limit: a mark never takes the store past the bytes Observe keeps free (Reviewer, 11-28).
+    // 9. Size limit: a mark never takes the store past the bytes Observe keeps free.
     var nearStore = new HuntBillRetention { LocalRetentionEnabled = true }; var near = new HuntBillRetentionPolicy(nearStore);
     var wide = new string('a', 80);
     HuntBillObservation Wide(byte type) => Held(3, 0, type) with { GameVersion = wide, CollectorVersion = wide,

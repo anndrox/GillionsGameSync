@@ -1,4 +1,4 @@
-# Release B (12-06), design D3: every type with a static constructor in the built Stable and Testing DLLs.
+# Release B, design D3: every type with a static constructor in the built Stable and Testing DLLs.
 # Each was checked: its static initializer sets constants, TimeSpans, Regex/JsonSerializerOptions, locks, empty caches/arrays
 # or the generated fingerprint table; NativeCompatibility reads loaded assemblies' version attributes. None reads a Dalamud
 # service or game memory, so pre-JIT may compile them (PreJit.ExcludedTypes is empty). Format: type<TAB>static fields or note.
@@ -29,7 +29,7 @@ GillionsGameSync.DesynthesisResults+<>c	static fields: <>c,Func`2
 GillionsGameSync.DirectGameSnapshotCollector	static fields: RetainerResultViewCache
 GillionsGameSync.DirectGameSnapshotCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.DurableEvidenceBudget+<>c	static fields: <>c,CreateValueCallback,Func`2
-GillionsGameSync.EventSendSchedule	static fields: TimeSpan,String[] (the 15 s login quiet time and the five section names; PP 12-22 event sends)
+GillionsGameSync.EventSendSchedule	static fields: TimeSpan,String[] (the 15 s login quiet time and the five section names; event sends)
 GillionsGameSync.FateDiscovery	static fields: String[],String
 GillionsGameSync.FateDiscovery+<>c	static fields: <>c,Func`2
 GillionsGameSync.FateEpochState+<>c	static fields: <>c,Func`2
@@ -98,7 +98,7 @@ GillionsGameSync.Journal	static fields: Regex
 GillionsGameSync.Journal+<>c	static fields: <>c,Func`2 (0.0.129.5 lambda cache; reads nothing)
 GillionsGameSync.JournalHeader	static fields: Regex
 GillionsGameSync.KeptSaddlebagPolicy+<>c	static fields: <>c,Func`2
-GillionsGameSync.LoginPartKey	static fields: LoginPartKey x2 (PP 12-24, REVIEW-3: the two fixed keys "nothing" and "sent empty"; no Dalamud service or game memory)
+GillionsGameSync.LoginPartKey	static fields: LoginPartKey x2 (the two fixed keys "nothing" and "sent empty"; no Dalamud service or game memory)
 GillionsGameSync.MapFlagPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.MarketContributionSource+<>c	static fields: <>c,Func`1,Func`2
 GillionsGameSync.MarketContributor+<>c	static fields: <>c,Func`1,Func`2
@@ -107,7 +107,7 @@ GillionsGameSync.NativeCompatibility	static fields: NativeBuild,RuntimeCapabilit
 GillionsGameSync.NativeFingerprints	static fields: IReadOnlyDictionary`2
 GillionsGameSync.NativeInventoryCollector	static fields: Object,Dictionary`2,RetainerContextStability,DateTime,RetainerBagRead,InventoryType[]
 GillionsGameSync.NativeInventoryCollector+<>c	static fields: <>c,Func`2
-GillionsGameSync.NativeLoginLoads	static fields: LoginLoadMeasure,LoginLoadMeasure[] x2,String[] x4,LoginWindow x3,LoginWindow[] (PP 12-24 ruling, REVIEW-3: new empty measures, fixed word and name lists and the three windows built from them; no Dalamud service or game memory)
+GillionsGameSync.NativeLoginLoads	static fields: LoginLoadMeasure,LoginLoadMeasure[] x2,String[] x4,LoginWindow x3,LoginWindow[] (new empty measures, fixed word and name lists and the three windows built from them; no Dalamud service or game memory)
 GillionsGameSync.ObservationSavePolicy	static fields: TimeSpan
 GillionsGameSync.PairedSession+<>c	static fields: <>c,Func`2
 GillionsGameSync.PartyFinderContributionListing+<>c	static fields: <>c,Func`2
@@ -127,7 +127,7 @@ GillionsGameSync.Plugin+<>c	static fields: <>c,Action`2,Func`2
 GillionsGameSync.PluginConfiguration+<>c	static fields: <>c,Func`2
 GillionsGameSync.PluginUiRefreshPolicy	static fields: TimeSpan
 GillionsGameSync.PluginUiSnapshot	static fields: PluginUiSnapshot
-GillionsGameSync.PortraitShrinkGuard	static fields: String[],TimeSpan (portrait list keys and the 10-minute spacing; PP 12-22 never-shrink)
+GillionsGameSync.PortraitShrinkGuard	static fields: String[],TimeSpan (portrait list keys and the 10-minute spacing; never-shrink)
 GillionsGameSync.PortraitShrinkGuard+<>c	static fields: <>c,Func`2
 GillionsGameSync.PreJit	release B: ExcludedTypes, an empty HashSet
 GillionsGameSync.ProgressionSnapshotPolicy	static fields: Byte[],Int32,Byte
@@ -145,12 +145,12 @@ GillionsGameSync.RetainerPresencePolicy	static fields: Regex,Int32
 GillionsGameSync.RetainerUploadPolicy	static fields: TimeSpan,HashSet`1,String
 GillionsGameSync.RetainerUploadPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.RetainerVentureSnapshotPolicy+<>c	static fields: <>c,Func`2
-GillionsGameSync.SectionJournal+<>c	static fields: <>c,Func`2 (PP 12-22 section journal lambda cache; reads nothing)
-GillionsGameSync.SectionJournalThinning	static fields: TimeSpan (the 2, 10 and 30 minute thinning windows; PP 12-22 section journal)
+GillionsGameSync.SectionJournal+<>c	static fields: <>c,Func`2 (section journal lambda cache; reads nothing)
+GillionsGameSync.SectionJournalThinning	static fields: TimeSpan (the 2, 10 and 30 minute thinning windows; section journal)
 GillionsGameSync.SelfCheckFacts	static fields: Regex
 GillionsGameSync.SelfCheckFacts+<>c	static fields: <>c,Func`2
 GillionsGameSync.SettingsChoices	static fields: String[] (the three FATE alert labels; #1668)
-GillionsGameSync.SharedFateCollector	static fields: String,List`1,LoginPartKey[],UInt64,Int32,Boolean (PP 12-24, REVIEW-3: the login load measure's empty copy of the Shared FATE zones, its keys and last result; no Dalamud service or game memory)
+GillionsGameSync.SharedFateCollector	static fields: String,List`1,LoginPartKey[],UInt64,Int32,Boolean (the login load measure's empty copy of the Shared FATE zones, its keys and last result; no Dalamud service or game memory)
 GillionsGameSync.SharedFateCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.SheetRowCache`1	static fields: Object,ObservedSheetRows`1
 GillionsGameSync.SheetRowCache`1+<>c	static fields: <>c,Func`2
@@ -170,7 +170,7 @@ GillionsGameSync.TransportRetryPolicy	static fields: Int32[],Int32,Double
 GillionsGameSync.TravelPolicy+<>c	static fields: <>c,Func`2
 GillionsGameSync.TravelRefusalBackoff	static fields: TimeSpan
 GillionsGameSync.TravelSyncPolicy+<>c	static fields: <>c,Func`2
-GillionsGameSync.UnlockUploadSchedule	static fields: TimeSpan (the 2 s settle and the 10 s window; PP 12-22 unlock send)
+GillionsGameSync.UnlockUploadSchedule	static fields: TimeSpan (the 2 s settle and the 10 s window; unlock send)
 GillionsGameSync.UpdateNotes	static fields: String[] (the three headings and the two channels; #1666)
 GillionsGameSync.UpdateNotes+<>c	static fields: <>c and its cached lambda delegates (compiler lambda cache; #1666 notes model, no Dalamud)
 GillionsGameSync.XivpfEndpointPolicy	static fields: Uri

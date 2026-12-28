@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 namespace GillionsGameSync;
 
 public sealed partial class Plugin {
-    // 0.0.129.0 (PP 12-10): the gc_missions upload. A newly kept capture is queued here and sent by the ordinary sync
+    // 0.0.129.0: the gc_missions upload. A newly kept capture is queued here and sent by the ordinary sync
     // (POST /api/game-sync/sync, the agreed payload, on change by payload hash). A shape refusal (400 INVALID_GC_MISSIONS)
     // holds that payload for the session. Framework thread only.
     private DateTime nextGcMissionsUploadUtc = DateTime.MaxValue;
@@ -27,7 +27,7 @@ public sealed partial class Plugin {
             return false;
         });
 
-    // 0.0.129.1 (PP 12-12): one sync-log line per gc_missions send Gillions answered, accepted (status null) or refused with
+    // 0.0.129.1: one sync-log line per gc_missions send Gillions answered, accepted (status null) or refused with
     // its HTTP status and code, with the counts the payload held. A payload held after a shape refusal sends nothing and
     // writes nothing.
     private void JournalGcUpload(byte[] payload, int? status, string? code) {
@@ -37,9 +37,9 @@ public sealed partial class Plugin {
         });
     }
 
-    // Testing 0.0.128.0 (PP 12-09): each GC missions read goes to the diagnostics, the Dalamud log and the sync log
+    // Testing 0.0.128.0: each GC missions read goes to the diagnostics, the Dalamud log and the sync log
     // (Support > Export sync log). 0.0.129.0: a read kept as today's missions is queued for upload.
-    // 0.0.129.1 (PP 12-12): a popup read also logs its star bonus per slot (bonus), and a kept capture its turned-in rows (done, item ids,
+    // 0.0.129.1: a popup read also logs its star bonus per slot (bonus), and a kept capture its turned-in rows (done, item ids,
     // supply then provisioning).
     private void ReportGcMissions(GcMissionsWindow window, GcMissionsMoment moment, GcMissionsRead read, bool kept) {
         var capture = kept ? GcMissionsStore.For(GcMissionsLocal.ContentId()) : null;
@@ -67,7 +67,7 @@ public sealed partial class Plugin {
         if (kept) QueueGcMissionsUpload();
     }
 
-    // 0.0.128.1 (PP 12-10): local diagnostics only. A GrandCompany* window set up or closing, by addon name.
+    // 0.0.128.1: local diagnostics only. A GrandCompany* window set up or closing, by addon name.
     private void ReportGcAddon(string addon, string when) {
 #if !GILLIONS_TEST_BUILD
         // Stable 1.0.31.23 (R1): a diagnostic, so Stable logs and journals it only while recording is on (Support).

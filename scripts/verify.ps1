@@ -36,7 +36,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Presence local preferences failed.' }
 python (Join-Path $root 'tests/unlock-send-wiring-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Unlock send, queued Sync now and section journal wiring failed.' }
 python (Join-Path $root 'tests/pc-audit-5-chat-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'PC audit 5: /gillionssync sync answers in chat failed.' }
+if ($LASTEXITCODE -ne 0) { throw '/gillionssync sync answers in chat failed.' }
 python (Join-Path $root 'tests/login-load-wiring-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Login load watch wiring (glamour plates, Shared FATEs, saddlebags) failed.' }
 python (Join-Path $root 'tests/login-flags-diagnostic-test.py')
@@ -71,7 +71,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Sync reliability wiring failed.' }
 # 0.0.126.1 item 1: the real item-link poll clears Item links behind on a valid Gillions answer.
 python (Join-Path $root 'tests/item-link-poll-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Item-link poll fixtures failed.' }
-# PC audit 12-24 findings 1 and 2: the real pairing and account block (a trial that ends and an account active again, a wrong code, a proxy 403).
+# The real pairing and account block (a trial that ends and an account active again, a wrong code, a proxy 403).
 python (Join-Path $root 'tests/pairing-joined-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Pairing joined tests failed.' }
 # Release A point 5: the outage suite must catch a broken retry schedule and contact gate.
@@ -85,7 +85,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Feature isolation mutation check failed.' }
 # Hunt routing: the fare port against the Site, the shipped spawn file, the planner and the follower.
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.HuntRouteTests/GillionsGameSync.HuntRouteTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'Hunt route fixtures failed.' }
-# 0.0.129.6 (owner 12-16, #1274): H14/H15 must catch a follower that keeps a target dearer to reach than the cheapest from here; W8 (PP 12-19) an unclicked sighting shown without automatic Hunt maps.
+# 0.0.129.6 (#1274): H14/H15 must catch a follower that keeps a target dearer to reach than the cheapest from here; W8 an unclicked sighting shown without automatic Hunt maps.
 python (Join-Path $root 'tests/hunt-cheapest-first-mutation-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt cheapest-first mutation check failed.' }
 # Testing 0.0.128.0: the GC missions capture policy (slots, change rule, the payload agreed with Crafting Lists).
@@ -122,16 +122,16 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.UpdateNotesTests/G
 if ($LASTEXITCODE -ne 0) { throw 'Update notes tests failed.' }
 python (Join-Path $root 'tests/update-notes-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Update window contract failed.' }
-# PP 12-26 (#1666): a Stable release needs its own notes; both Stable scripts refuse a version without them.
+# #1666: a Stable release needs its own notes; both Stable scripts refuse a version without them.
 & (Join-Path $root 'tests/stable-notes-check-test.ps1')
 # #1615: the check of a published Stable release accepts the older ones too.
 & (Join-Path $root 'tests/verify-public-release-test.ps1')
 # #1666: a Testing release's text is its own notes file plus fixed lines; the publisher checks it.
 & (Join-Path $root 'tests/testing-release-body-test.ps1')
-# #1382 items 5 and 11; PC credits review 12-24: the spawn-file maker guards with the Site's stray rule and splits by source.
+# #1382 items 5 and 11; The spawn-file maker guards with the Site's stray rule and splits by source.
 python (Join-Path $root 'tests/hunt-spawn-points-maker-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn points maker failed.' }
-# PC credits review 12-24 (PP 12-24): two spawn files, each with its license; joined, 1.0.31.24's file except the 27 listed targets.
+# Two spawn files, each with its license; joined, 1.0.31.24's file except the 27 listed targets.
 python (Join-Path $root 'tests/hunt-spawn-files-joined-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn files failed.' }
 
@@ -159,7 +159,7 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.MarketTests/Gillio
 if ($LASTEXITCODE -ne 0) { throw 'Passive market event/transport fixtures failed.' }
 python (Join-Path $root 'tests/market-contribution-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Passive market source boundaries failed.' }
-# PP 12-22: every tests/*.py and tests/live/*.py, run without GILLIONS_LIVE_HOST_TARGET, calls no ssh, docker, gh or
+# Every tests/*.py and tests/live/*.py, run without GILLIONS_LIVE_HOST_TARGET, calls no ssh, docker, gh or
 # non-loopback host, and each tests/live file refuses. One job: the mutation tests share dotnet build folders.
 # Its exit code says what failed, and its last line which test and that test's own error.
 python (Join-Path $root 'tests/no-live-host-test.py') --jobs 1 | Tee-Object -Variable liveHostLines
@@ -171,8 +171,8 @@ switch ($LASTEXITCODE) {
     default { throw "The live-host check could not judge the tests. $(@($liveHostLines)[-1])" }
 }
 python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'PC audit 1 wiring (automatic sync back on, pairing kept, link pause) failed.' }
-# PP 12-24 (#1615 item 14): every fix and license file of the last Stable is still here, by contents, with its firing cases.
+if ($LASTEXITCODE -ne 0) { throw 'Account block and link pause wiring (automatic sync back on, pairing kept, link pause) failed.' }
+# #1615 item 14: every fix and license file of the last Stable is still here, by contents, with its firing cases.
 python (Join-Path $root 'tests/stable-carry-test.py') --self-test
 if ($LASTEXITCODE -ne 0) { throw 'A fix or a license file of the last Stable is missing (stable carry).' }
 

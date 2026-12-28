@@ -87,7 +87,7 @@ internal static class PublicExperienceTests {
         Check(PublicConnectionPresentation.PairingUrl("http://example.invalid").Length==0,"invalid origin cannot enable plaintext pairing");
         Check(PublicConnectionPresentation.ActionMessage("Gillions could not complete the request. Pending records were kept; please try again.",true).Contains("fresh one-time code"),"pairing failure provides a safe recovery remedy");
         Check(PublicConnectionPresentation.ActionMessage("Sync completed.")=="Sync completed.","manual sync result remains visible");
-        // PP 12-22: the queued line, and the result with the time it finished, stay visible; nothing else rides on a time.
+        // The queued line, and the result with the time it finished, stay visible; nothing else rides on a time.
         var stampAt=new DateTime(2026,12,22,21,43,58);
         Check(PublicConnectionPresentation.ActionMessage(SyncSectionReport.Queued)=="Sync now is queued: sending when the current sync finishes.","a queued Sync now is shown");
         Check(SyncSectionReport.Stamped("Sync completed.",true,stampAt)=="Sync completed. Sent at 21:43:58." && SyncSectionReport.Stamped("Your supported data is already current.",false,stampAt)=="Your supported data is already current. Checked at 21:43:58.","the stamp");

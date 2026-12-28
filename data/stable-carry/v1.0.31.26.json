@@ -86,7 +86,7 @@
    "foreach (var build in new[] { NativeCompatibility.September, NativeCompatibility.November, NativeCompatibility.NovemberDalamudUpdate, NativeCompatibility.December, NativeCompatibility.DecemberDalamudUpdate, NativeCompatibility.LateDecemberDalamudUpdate })",
    "        && NativeAdmits(family, \"2026.11.25.0000.0000\", \"7.58.1.9524\") && NativeAdmits(family, \"2026.11.25.0000.0000\", \"7.58.1.9564\")",
    "        && NativeAdmits(family, \"2026.11.25.0000.0000\", \"7.58.1.9653\"), \"Qualified private build rejected.\");",
-   "// Dalamud 15.0.4.3 (2026-12-12) and 15.0.5.0 (2026-12-25) qualify exactly the December families, and each December Dalamud",
+   "// Dalamud 15.0.4.3 and 15.0.5.0 qualify exactly the December families, and each December Dalamud",
    "// only with its own ClientStructs.",
    "var decemberRuntimes = new[] { NativeCompatibility.December, NativeCompatibility.DecemberDalamudUpdate, NativeCompatibility.LateDecemberDalamudUpdate };",
    "Check(NativeCompatibility.LateDecemberDalamudUpdate == new NativeBuild(\"2026.11.25.0000.0000\", \"15.0.5.0\", \"c8eef8d3a1ce7a854cec9182040ca6125fdbc69f\",",
@@ -111,5 +111,6 @@
    "reason": "the same sentence, longer: it now says who else uses GcMissionsCompatibility",
    "lines": 2
   }
- }
+ },
+ "reworded": "Pinned comments, test messages and one data line (with that file's hash) were reworded in place when internal notes came out of the source (#1884). No line was dropped."
 }

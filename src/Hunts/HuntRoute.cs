@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace GillionsGameSync;
 
-// Hunt routing phase 1 (12-06; handoffs/plugin/DESIGN-LOCAL-HUNT-ROUTING-20261205.md, section 6).
+// Hunt routing phase 1 (section 6).
 // A suggested route for the open Hunt bills, shown in the Hunts tab. This file is pure: no game,
 // Dalamud, network or configuration types, so the tests link it directly. Nothing here acts on
 // its own. The only action in phase 1 is the player's "Flag next" click.
@@ -21,7 +21,7 @@ internal sealed record HuntSpawnTarget(uint MapId, RoutePoint[] Points);
 internal sealed record HuntSpawnFate(uint MapId, RoutePoint Area);
 
 // The community spawn points shipped with the plugin (scripts/make-hunt-spawn-points.py, from the Site's pinned copy). Points are
-// map coordinates. Stable 1.0.31.25 / Testing 0.0.129.8 (PC credits review 12-24, PP 12-24): two files, each licensed on its own.
+// map coordinates. Stable 1.0.31.25 / Testing 0.0.129.8: two files, each licensed on its own.
 // Teamcraft's points are built into the DLL (data/hunt-spawn-points-v1.json); the Console Games Wiki tables are a file of their
 // own beside the DLL in the release ZIP (data/hunt-spawn-points-wiki-v1.json, with HUNT-POINTS-WIKI-LICENSE.txt). The wiki file
 // may be left out: missing, damaged or overlapping, it is not used and every other point still is (Join).
@@ -38,7 +38,7 @@ internal sealed class HuntSpawnFile {
         Fates = fates;
     }
 
-    // 0.0.129.6 (#1382, PP 12-14): a map coordinate runs from 1 to 1 + 41 x 100 / SizeFactor of its map: 42 at scale 100,
+    // 0.0.129.6 (#1382): a map coordinate runs from 1 to 1 + 41 x 100 / SizeFactor of its map: 42 at scale 100,
     // 44.2 at scale 95 (Heavensward). Where the map is known the check uses its own SizeFactor; the file and the planner,
     // which hold no SizeFactor, use the widest game map (scale 95), and the flag is checked again against its own map.
     internal const ushort WidestSizeFactor = 95;
@@ -181,7 +181,7 @@ internal sealed record HuntRouteInput(RouteStart Start, RouteStop[] Stops, IRead
 // Fallback: the zone's best entry aetheryte, on every leg in the zone (also "Here" and later legs, whose Entry is null).
 internal sealed record RouteLeg(RouteStop Stop, int Group, RouteAetheryte? Entry, RouteFare Fare, int? Gil, double Seconds,
     RouteAetheryte? Fallback = null) {
-    // Where "Flag next" puts the flag. 0.0.129.6 (#1382, PP 12-14): the anchor of a spawn area (HuntSpawnArea, the Site's
+    // Where "Flag next" puts the flag. 0.0.129.6 (#1382): the anchor of a spawn area (HuntSpawnArea, the Site's
     // own rule), never a single raw point: on the target's map the area whose anchor is nearest the player, elsewhere the
     // area the Site picks (most points). A target with no known points gets the zone's aetheryte, or no flag when the
     // zone has none.
@@ -215,7 +215,7 @@ internal sealed class HuntRouteShownFlag {
     internal RouteShownPoint? For(string key) => key == target ? point : null;
     internal void Clear() => (target, point, flagged) = (null, null, false);
 }
-// 0.0.127.1 (owner 12-08: a bill row's flag must put a flag on the map): a bill target's own spawn points with no route leg
+// 0.0.127.1 (a bill row's flag must put a flag on the map): a bill target's own spawn points with no route leg
 // (bill order, or a target the planner left out). The same points a route stop gets (HuntRouteInputFrom): a hunt FATE
 // target's FATE area, else the target's points, each only when the file's map is the bill's map. Flagged like "Flag next"
 // without an entry aetheryte: the point nearest the player when on that map, else the middle of the points (Medoid).
@@ -235,7 +235,7 @@ internal static class HuntBillSpawn {
     }
 }
 
-// 0.0.129.6 (#1382, PP 12-14): the Site's spawn areas (apps/web/src/hunt-area-model.mjs, model hunt-primary-radius-v2,
+// 0.0.129.6 (#1382): the Site's spawn areas (apps/web/src/hunt-area-model.mjs, model hunt-primary-radius-v2,
 // Site bb65444b), so the game's flag and the website's point come from one rule. Points closer than 1.5 map units are
 // linked into areas (connected components). Each area's anchor is its medoid, a real recorded point. Areas are ordered as
 // the Site orders them: most points, then the smallest mean squared distance to the anchor, then the anchor's X, then Y.
@@ -331,7 +331,7 @@ internal static class HuntRoutePlanner {
 
     // Phase 2: the best route that starts with one given stop (the target being followed, or a pinned one).
     // The first stop is planned alone from the start; the rest from that stop's middle point. Null when it is not routable.
-    // 0.0.128.3 (Reviewer 1, #107): the page shows this plan while the target is kept, so the rows after it are ordered and
+    // 0.0.128.3 (#107): the page shows this plan while the target is kept, so the rows after it are ordered and
     // priced from where the player stands (the rest planned from the start, Plan), as the fresh plan's are. Its gil and score
     // stay the trip as travelled (the target, then the rest from that stop's middle point), so the follower still compares
     // a kept trip with a fresh one.
@@ -347,7 +347,7 @@ internal static class HuntRoutePlanner {
         return Join(head, shown) with { Gil = head.Gil + travelled.Gil, Score = head.Score + travelled.Score };
     }
 
-    // 0.0.125 (owner 12-06: "it told me to go to another zone rather than kill what is currently in the zone"): the open
+    // 0.0.125 (finish the zone the player is in before going to another): the open
     // targets on the player's own map come first, from where the player stands; the rest is planned from the last of them.
     // Until 0.0.128.3, PlanAll visited each teleport region once, as one block, and the player's zone was "Here" only when its
     // whole region went first, so a far region of its own could be put ahead of the targets the player stood among.
@@ -355,7 +355,7 @@ internal static class HuntRoutePlanner {
     internal static HuntRoutePlan Plan(HuntRouteInput input, TimeSpan budget) {
         var here = input.Stops.Where(stop => OnPlayerMap(stop, input.Start)).Select(stop => stop.Key).ToHashSet(StringComparer.Ordinal);
         if (here.Count == 0 || here.Count == input.Stops.Length) return PlanAll(input, budget);
-        // One budget for the whole plan, as before the split (CI 12-06: two 25 ms halves missed "exact" on a cold runner):
+        // One budget for the whole plan, as before the split (two 25 ms halves missed "exact" on a cold runner):
         // the head is a few stops on one map and takes what it needs; the rest gets what is left.
         var started = Stopwatch.GetTimestamp();
         var head = PlanAll(input with { Stops = input.Stops.Where(stop => here.Contains(stop.Key)).ToArray() }, budget);
@@ -447,7 +447,7 @@ internal static class HuntRoutePlanner {
             return best!;
         }
 
-        // 0.0.128.3 (owner 12-11, Forgejo #1274, "Cheapest from here"): zones in the order of their teleport fare from where
+        // 0.0.128.3 (Forgejo #1274, "Cheapest from here"): zones in the order of their teleport fare from where
         // the player stands, cheapest first. The player's own map comes first (by air), then priced zones (a free teleport
         // is 0), then zones with no fare. Equal fares go by zone name, then territory and map. Travel time and region
         // changes no longer order zones; inside a zone the targets keep the shortest flying order (ZonePath). The plugin
@@ -638,7 +638,7 @@ internal static class HuntFateSkip {
 
 internal enum RouteChange : byte { None, Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer }
 
-// 0.0.125 (PP ruling 3, Reviewer R3): what a Hunt Progress row click does. A target in the current plan: that leg, pinned
+// 0.0.125: what a Hunt Progress row click does. A target in the current plan: that leg, pinned
 // and flagged as the Hunts tab's flag does. A skipped target the planner can route: its stop key, pinned (the pin restores
 // it and the next plan starts with it). Anything else (finished, unroutable, unknown): nothing, so no pin is left behind.
 // 0.0.127 (design v9.1 section 2): a row finds its stop by (TargetId, MapId), as the route merges duplicate bill rows (a key
@@ -678,7 +678,7 @@ internal sealed class HuntRouteFollower {
     internal static bool ClearlyBetter(HuntRoutePlan fresh, HuntRoutePlan kept) =>
         fresh.Score <= kept.Score * (1 - MinimumGainShare) && kept.Score - fresh.Score >= MinimumGain;
 
-    // 0.0.129.6 (owner 12-16, Forgejo #1274 "Cheapest from here": a 1,300 gil target was first above a 199 gil one). The
+    // 0.0.129.6 (Forgejo #1274 "Cheapest from here": a 1,300 gil target was first above a 199 gil one). The
     // whole-route rule above kept a target whose teleport from here is dearer than the fresh plan's first, because on a long
     // route 1,100 gil is under 20%. While the player is not in the kept target's zone, a fresh first target with a cheaper
     // known fare from here replaces it. Fares change only on a zone change, so this does not flap; in the target's zone
@@ -701,10 +701,10 @@ internal sealed class HuntRouteFollower {
         Version++;
     }
 
-    // The Site's preferences (Reviewer R1), applied when their revision changes. Reviewer S1: only what changed on the
+    // The Site's preferences, applied when their revision changes. Only what changed on the
     // Site since the last Site state applied is applied, so a revision change with nothing new for this choice (for
     // example a defer expiring) keeps an in-game pin or skip. A /hunts change made later replaces it: latest wins.
-    // Reviewer P1 (PP ruling): a new pinStamp is a /hunts pin choice made again, even of the same target or a clear, so the
+    // A new pinStamp is a /hunts pin choice made again, even of the same target or a clear, so the
     // Site's pin is applied over an in-game pin; a new skipStamp re-skips every Site skipped and deferred key, even one
     // restored in game. An absent or unchanged stamp keeps the S1 diff rule.
     // Returns the reason for the re-plan, or None when nothing changed.
@@ -797,10 +797,10 @@ internal sealed class HuntRouteFollower {
         return chosen;
     }
 }
-// Phase 2, Reviewer R1 and A3 (DESIGN v2 section 4; REQUEST-SHAPE-v2): what a successful presence response says
+// Phase 2: what a successful presence response says
 // about routing. Planner: true = the Site forces Website, false = game, null = no huntRoute in the response.
 // Preferences: the member's /hunts pin, skips and defers, as huntTargetKeys, applied when Revision changes. PinStamp and
-// SkipStamp (Reviewer P1) change on every /hunts pin or skip choice, even one that repeats; null when the Site sends none.
+// SkipStamp change on every /hunts pin or skip choice, even one that repeats; null when the Site sends none.
 internal sealed record HuntRoutePreferences(long Revision, string? Pin, string[] Skipped, string[] Deferred,
     long? PinStamp = null, long? SkipStamp = null);
 // SkipFateField (#1479): the response names "skipFateTargets" among the optional report fields this Site accepts.
@@ -813,7 +813,7 @@ internal static class HuntRoutePresence {
     // 0.0.123 (REQUEST-SHAPE-v2 section 1.1): both values; and the plan the plugin holds now, left out when it holds none.
     internal const string Capabilities = Follow + "," + Report;
     internal const string RevisionHeader = "x-gillions-hunt-route-revision";
-    internal const int MaximumKeys = 110; // 22 bills x 5 targets (Reviewer R2)
+    internal const int MaximumKeys = 110; // 22 bills x 5 targets
     internal const long MaximumRevision = (1L << 52) - 1;
 
     // billTypeId:orderId:targetIndex:targetId, as HuntBillLocalView builds it and the Site's huntTargetKey reads it.
@@ -1058,7 +1058,7 @@ internal static class HuntRouteReport {
 // - In contact: the website flags from the reported route (hunt-map poll); the plugin does not flag on its own.
 // - Contact lost: the plugin follows its own plan and flags it.
 // - Contact back: the plugin sends its newest plan as "contact" first and keeps flagging on its own; the hunt-map poll is
-//   held and no hunt_map is applied until that report is acknowledged (Reviewer: hold the poll).
+//   held and no hunt_map is applied until that report is acknowledged (hold the poll).
 // - After the acknowledgement: a hunt_map that carries a planRevision is applied only if it is the newest acknowledged
 //   revision; one without (an explicit "Show in FFXIV" click or the Site's own picker) is applied as today.
 // - Off (the Site's planner "website", a 403 HUNT_ROUTE_DISABLED, or a route error): none of this; the website's flags as today.
@@ -1122,7 +1122,7 @@ internal sealed class HuntRouteHandBack {
 
     // A hunt_map with a planRevision is shown only when it comes from a plan of this flow no older than the newest acked
     // one: from Acked (before any ack, the first sent) up to the newest sent. The Site queues the new target's hunt_map
-    // before it answers the report, so the 1 s poll can bring it before the ack is applied (Reviewer D2); an older plan's
+    // before it answers the report, so the 1 s poll can bring it before the ack is applied; an older plan's
     // (one from before contact was lost) is never shown. No planRevision: an explicit click or the Site's picker, as today.
     internal bool Accept(long? planRevision) =>
         !On || (!ContactLost && !AwaitingAck && (planRevision is null

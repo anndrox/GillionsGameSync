@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using GillionsGameSync;
 
-// Hunt routing phase 1 (12-06). Run from the repository: dotnet run --project tests/GillionsGameSync.HuntRouteTests -c Release
+// Hunt routing phase 1. Run from the repository: dotnet run --project tests/GillionsGameSync.HuntRouteTests -c Release
 var root = FindRoot();
 int passed = 0, failed = 0;
 void Check(bool value, string name) { if (!value) throw new Exception(name); }
@@ -46,7 +46,7 @@ Case("F3 sample fares from the Site, including relay crossings", () => {
 // ---- The shipped spawn file ----
 var spawnPath = Path.Combine(root, "data", "hunt-spawn-points-v1.json");
 var spawnBytes = File.ReadAllBytes(spawnPath);
-// Stable 1.0.31.25 / Testing 0.0.129.8 (PC credits review 12-24): Teamcraft's points built in, the wiki's in a file of their own.
+// Stable 1.0.31.25 / Testing 0.0.129.8: Teamcraft's points built in, the wiki's in a file of their own.
 // Joined they are 1.0.31.24's single file except the 27 targets hunt-spawn-files-joined-test.py lists (the 25 live map targets now
 // from the wiki, and a missed row each for 573 and 579), so every case below that reads "the shipped file" reads the two joined.
 var wikiBytes = File.ReadAllBytes(Path.Combine(root, "data", HuntSpawnFile.WikiFileName));
@@ -55,7 +55,7 @@ Case("S1 the two spawn files are the generated files (one line, no CR) and parse
     Check(!spawnBytes.Contains((byte)13) && !spawnBytes.Contains((byte)10) && !wikiBytes.Contains((byte)13) && !wikiBytes.Contains((byte)10),
         "the spawn files must be one line with no line ending");
     Check(Convert.ToHexStringLower(SHA256.HashData(spawnBytes)) == "563a93f506da3543267f04e6d39dd6f907ce977b4a724f7404ea90ce34a3883b", "Teamcraft spawn file sha256 (Site fe9ea3cd2)");
-    Check(Convert.ToHexStringLower(SHA256.HashData(wikiBytes)) == "69595e9da2b6c35a2661162ba3c3c67d3df20cd775d0995369c25d927a5170fe", "wiki spawn file sha256 (Site fe9ea3cd2, PC 12-24)");
+    Check(Convert.ToHexStringLower(SHA256.HashData(wikiBytes)) == "eee9e65a20b7677e3d00500d6eab17480dd06b3161d744eb2ac6a60a15ebca17", "wiki spawn file sha256 (Site fe9ea3cd2)");
     var main = HuntSpawnFile.Parse(spawnBytes);
     var wiki = HuntSpawnFile.Parse(wikiBytes);
     Check(main is not null && wiki is not null, "parse");
@@ -75,13 +75,13 @@ Case("S1 the two spawn files are the generated files (one line, no CR) and parse
     foreach (var gap in new uint[] { 25, 31, 32, 34, 42, 63, 83, 807, 810 }) Check(!file.Targets.ContainsKey(gap), "known gap " + gap);
 });
 
-// 0.0.126.1 item 3 (PP 12-07): Teamcraft records with an unknown position carry x = 21.5, the map centre. One far from its
+// 0.0.126.1 item 3: Teamcraft records with an unknown position carry x = 21.5, the map centre. One far from its
 // target's other points drew the arrival flag across the map (Fly Agaric 742 at 21.5,18.3; Turali Morbol 723 at 21.5,23.7).
 // The Site's rule (source commit 7a84ffb9), so plugin and website drop the same 183 points: x exactly 21.5 with no other
 // x != 21.5 point of the target within 3.0. Kept: targets with only x 21.5 points (124, 236) and Yumcax's published table (680).
 // 0.0.129.6 (#1382): since Site fe9ea3cd2 the Site's file itself has none of them (the maker's rule leaves out 0), so the
 // 183 are counted against the 492702fe source.
-// Stable 1.0.31.25 (PP 12-24): the rule is for Teamcraft's points; the wiki file's points are published table rows and keep
+// Stable 1.0.31.25: the rule is for Teamcraft's points; the wiki file's points are published table rows and keep
 // their centre points (Yumcax 680 at 21.5, 5.7; Sylvan Snarl 143 at 21.5, 21.4).
 Case("S3 no Teamcraft spawn point is a stray map-centre record (the Site's rule): x 21.5 and more than 3.0 from every other point of its target", () => {
     var file = JoinedSpawns();
@@ -98,7 +98,7 @@ Case("S3 no Teamcraft spawn point is a stray map-centre record (the Site's rule)
     Check(wikiFile.Targets.Where(t => t.Value.Points.Any(p => p.X == 21.5)).Select(t => t.Key).Order().SequenceEqual([143u, 680u]), "the wiki file's centre points: 143 and 680");
 });
 
-// 0.0.129.6 (#1382, PP 12-19): Site fe9ea3cd2's filter uses each map's own centre, so on The Dravanian Forelands (map 212,
+// 0.0.129.6 (#1382): Site fe9ea3cd2's filter uses each map's own centre, so on The Dravanian Forelands (map 212,
 // a Heavensward map whose centre is x 22.6) 13 stray records at x 22.6 leave 10 targets, Syricta's (22.6, 22.4) among them.
 Case("S4 the 13 x 22.6 strays on The Dravanian Forelands are gone (#1382, Site fe9ea3cd2); real x 22.6 points stay", () => {
     var file = JoinedSpawns();
@@ -131,7 +131,7 @@ Case("S2 a malformed spawn file is refused whole", () => {
     Check(HuntSpawnFile.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion":1,"targets":{"1":[53,[13.5,25.4]]},"fates":{"5":[20,14.4,6.8]}}""")) is not null, "minimal file");
 });
 
-// PP 12-24: the wiki file may be missing, damaged or left out; the plugin then uses every other point (the built-in file).
+// The wiki file may be missing, damaged or left out; the plugin then uses every other point (the built-in file).
 Case("W1 the wiki file beside the DLL: missing, empty, too large, malformed or overlapping, it is not used and every other point is", () => {
     var main = HuntSpawnFile.Parse(spawnBytes)!;
     var folder = Directory.CreateTempSubdirectory("gillions-wiki-");
@@ -199,7 +199,7 @@ HuntRouteInput Input(RouteStart start, RouteStop[] stops, Dictionary<(uint, uint
     new(start, stops, aetherytes, world, free, (favoured ?? []).ToHashSet(), quotes ?? [], new Dictionary<uint, string> {
         [10] = "Region A", [11] = "Region A", [12] = "Region A", [20] = "Region B", [21] = "Region B", [22] = "Region B", [30] = "Region C" });
 string Order(HuntRoutePlan plan) => string.Join(" ", plan.Legs.Select(leg => leg.Stop.Key));
-// 12-22 (PP, after CI missed "small plan is exact" on a slow runner): a case that checks what a route contains passes this
+// A case that checks what a route contains passes this
 // ample budget, so the planner's search always finishes and no result depends on the runner's speed. The shipped 50 ms
 // Budget keeps its own cases: P7b (a valid, usable route at the shipped budget, and at none) and P8.
 var Ample = TimeSpan.FromMinutes(1);
@@ -251,7 +251,7 @@ Case("P5 a zone is entered at the aetheryte that makes the whole zone cheapest",
     Check(plan.Legs[0].Entry?.Id == 7 && plan.Legs[1].Fare == RouteFare.Here, "entry 7 then fly: " + plan.Legs[0].Entry?.Id);
 });
 
-// ---- 0.0.128.3 (owner 12-11, Forgejo #1274, "Cheapest from here"): zones by their teleport fare from where you stand ----
+// ---- 0.0.128.3 (Forgejo #1274, "Cheapest from here"): zones by their teleport fare from where you stand ----
 string Fares(HuntRoutePlan plan) => string.Join(" ", plan.Legs.Where(leg => leg.Entry is not null || leg.Fare != RouteFare.Here || leg == plan.Legs[0])
     .Select(leg => $"{leg.Stop.Key}:{leg.Fare}:{leg.Gil}"));
 
@@ -344,7 +344,7 @@ HuntRouteInput NinetyStops() {
         bigAetherytes.Add(new(t + 100, t, t + 100, new(random.Next(5, 38), random.Next(5, 38)), "B" + t));
     }
     var bigWorld = new TeleportFares(bigPlaces, new Dictionary<int, TelepoRelayLeg[]>());
-    // Reviewer R2: Site intake allows 22 bills of up to 5 targets, about 86 open targets at most.
+    // Site intake allows 22 bills of up to 5 targets, about 86 open targets at most.
     var stops = Enumerable.Range(0, 90).Select(i => {
         uint t = (uint)(1 + i % 25);
         return new RouteStop($"k{i:D2}", (uint)i + 1, $"Mob {i}", "Zone", t, t + 100,
@@ -408,7 +408,7 @@ Case("P9 targets with no spawn points route by zone and flag the entry aetheryte
     var first = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("pts", 12, (30, 30), (12, 12), (29, 29.5), (29.5, 30.5), (13, 12))]), Ample).Legs[0];
     Check(first.Entry?.Id == 3 && first.FlagPoint(999, new(11, 11)) == new RoutePoint(29.5, 30.5), "elsewhere: the area with the most points, not the one nearest the entry");
     Check(first.FlagPoint(112, new(11, 11)) == new RoutePoint(12, 12), "on the map: the area whose anchor is nearest the player");
-    // Reviewer C1: "Here" and later legs in a zone have no Entry; a pointless stop still flags the zone's aetheryte.
+    // "Here" and later legs in a zone have no Entry; a pointless stop still flags the zone's aetheryte.
     var here = HuntRoutePlanner.Plan(Input(new(12, 112, new(30, 30)), [Stop("none", 12)]), Ample).Legs[0];
     Check(here.Fare == RouteFare.Here && here.Entry is null && here.FlagPoint(112, new(30, 30)) == new RoutePoint(10, 10), "Here: the zone's aetheryte");
     var two = HuntRoutePlanner.Plan(Input(new(10, 110, new(10, 10)), [Stop("n1", 12), Stop("n2", 12)]), Ample);
@@ -502,7 +502,7 @@ Case("H6 leaving the target's map after reaching it releases the target; leaving
     Check(follower.Current is null && follower.Pinned is null && follower.Skipped.Count == 0, "reset");
 });
 
-Case("H8 a new bill's targets are routed while the followed target is kept (Reviewer R5: same stop set)", () => {
+Case("H8 a new bill's targets are routed while the followed target is kept (same stop set)", () => {
     var before = new[] { Stop("a11", 11, (11, 11)), Stop("a12", 12, (12, 12)) };
     var follower = new HuntRouteFollower();
     var first = HuntRoutePlanner.Plan(Input(new(11, 111, new(10, 10)), before), Ample);
@@ -542,7 +542,7 @@ Case("H7 PlanFrom starts with the given target; 0.0.128.3: the rows after it are
     var pinned = HuntRoutePlanner.PlanFrom(input, "b21", Ample)!;
     Check(pinned.Legs[0].Stop.Key == "b21" && pinned.Legs.Select(l => l.Stop.Key).Order().SequenceEqual(stops.Select(s => s.Key).Order()), "b21 first, every stop once: " + Order(pinned));
     Check(pinned.Score > fresh.Score, "a worse start costs more");
-    // 0.0.128.3 (Reviewer 1, #107): the page shows this plan while b21 is kept, so the rows after it read from 11, where the
+    // 0.0.128.3 (#107): the page shows this plan while b21 is kept, so the rows after it read from 11, where the
     // player stands (Here, then 22 104, 10 140, 12 140), not from 21. Its gil is the trip as travelled: 21, then the cheapest
     // from each zone in turn.
     Check(Order(pinned) == "b21 a11 b22 a10 a12", "after the pin, cheapest from 11: " + Order(pinned));
@@ -556,7 +556,7 @@ Case("H7 PlanFrom starts with the given target; 0.0.128.3: the rows after it are
 
 HuntRouteSiteState? Presence(string json) { using var document = System.Text.Json.JsonDocument.Parse(json); return HuntRoutePresence.Parse(document.RootElement); }
 
-Case("H9 presence huntRoute: the switch and the /hunts preferences are read strictly (Reviewer R1, A3)", () => {
+Case("H9 presence huntRoute: the switch and the /hunts preferences are read strictly (A3)", () => {
     var absent = Presence("{\"ok\":true}")!;
     Check(absent.Website is null && absent.Preferences is null, "no huntRoute: no switch (0.0.122 keeps the member's setting)");
     Check(Presence("{\"huntRoute\":{\"schemaVersion\":1,\"planner\":\"website\"}}")!.Website == true, "website");
@@ -607,7 +607,7 @@ Case("H10 the /hunts preferences reach the follower when their revision changes;
     Check(follower.ApplySite(new(10, "q", ["q"], [])) == RouteChange.None && !follower.Skipped.Contains("q"), "a pinned key is never also skipped");
 });
 
-Case("H11 a Site revision with nothing new keeps in-game choices (Reviewer S1: a defer expiring keeps an in-game pin)", () => {
+Case("H11 a Site revision with nothing new keeps in-game choices (a defer expiring keeps an in-game pin)", () => {
     var follower = new HuntRouteFollower();
     follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
     follower.ApplySite(new(1, null, [], ["f"]));
@@ -627,7 +627,7 @@ Case("H11 a Site revision with nothing new keeps in-game choices (Reviewer S1: a
     Check(follower.ApplySite(new(7, null, ["x"], [])) == RouteChange.Skip && follower.Pinned is null && follower.Skipped.Contains("x"), "skipping it on /hunts later unpins and skips it");
 });
 
-Case("H12 a new pinStamp or skipStamp applies a repeated /hunts choice over in-game choices (Reviewer P1: last action wins)", () => {
+Case("H12 a new pinStamp or skipStamp applies a repeated /hunts choice over in-game choices (last action wins)", () => {
     var follower = new HuntRouteFollower();
     follower.Choose(Scored("a", 1000), null, RouteChange.None, out _);
     Check(follower.ApplySite(new(1, "p", ["s"], ["d"], 10, 20)) == RouteChange.Pin && follower.Pinned == "p" && follower.Skipped.SetEquals(["s", "d"]), "the first Site state");
@@ -798,7 +798,7 @@ Case("T4 hand-back: lost flags locally; back holds the poll and applies no hunt_
     hand.Sent(10, contact: false);
     hand.Acknowledged(10);
     Check(!hand.LocalFlags && !hand.HoldPoll && hand.Accept(10) && hand.Accept(null) && !hand.Accept(9), "in contact: only the newest acked plan's flags, and clicks");
-    // Reviewer D2: the Site queues R2's hunt_map before answering, so the poll may bring it before the ack is applied.
+    // The Site queues R2's hunt_map before answering, so the poll may bring it before the ack is applied.
     hand.Sent(11, contact: false);
     Check(hand.Accept(11) && hand.Accept(10) && !hand.Accept(9) && !hand.Accept(12), "R2 sent, not yet acked: its flag is shown; older than acked, or never sent, is not");
     hand.Acknowledged(11);
@@ -821,7 +821,7 @@ Case("T4 hand-back: lost flags locally; back holds the poll and applies no hunt_
     Check(!hand.LocalFlags && hand.Accept(1) && hand.Acked is null, "left (403 HUNT_ROUTE_DISABLED): today's flow");
 });
 
-// 0.0.124: 0.0.123 TEST step 10 (12-06 21:32Z). The last presence answered about 13 s before the drop, and the kill came
+// 0.0.124: a connection drop seen with 0.0.123. The last presence answered about 13 s before the drop, and the kill came
 // about 45 s into it: the 30 s permission lease had lapsed, so the game placed no flag of its own. Clocks are milliseconds
 // from that presence. The game's route flags (PluginHuntRoute.cs HuntRouteFlagsAllowed) read AutomaticHuntRouteFlags with
 // held = the hand-back's LocalFlags.
@@ -874,12 +874,12 @@ Case("T6 a kill 45 s into a drop: the game still flags its route on the last dec
     var legacy = Authority(null, 0);
     Check(legacy.AutomaticHuntRouteFlags(true, true, kill) && !legacy.AutomaticHuntRouteFlags(false, true, kill)
         && !legacy.AutomaticHuntRouteFlags(true, false, kill), "legacy: the old setting decides; held only while the hand-back flags");
-    // 0.0.129.6 (PP 12-19, W8): an unclicked live sighting reads Allows("automaticHuntMaps") (PluginHuntAwareness.HuntSightingAllowed).
+    // 0.0.129.6 (W8): an unclicked live sighting reads Allows("automaticHuntMaps") (PluginHuntAwareness.HuntSightingAllowed).
     Check(!off.Allows("automaticHuntMaps", true, 1), "explicit OFF: clicks arrive (above) but no unclicked sighting");
     Check(renewed.Allows("automaticHuntMaps", false, kill + 4) && !renewed.Allows("automaticHuntMaps", false, kill + 3 + 30_000)
         && !on.Allows("automaticHuntMaps", false, drop), "explicit ON: allowed while the lease is fresh; lapsed or ended by an answer: none (fail closed)");
     Check(legacy.Allows("automaticHuntMaps", true, 1) && !legacy.Allows("automaticHuntMaps", false, 1), "legacy: the setting decides");
-    // 0.0.125 (PP ruling 2) and 0.0.126 (lost kills, Reviewer B1): the Hunt journal's queued line. Plugin.HuntJournalEnabled:
+    // 0.0.125 and 0.0.126 (lost kills): the Hunt journal's queued line. Plugin.HuntJournalEnabled:
     // AllowsHeld("personalHunts", held: true) && (LocalRetentionEnabled || Explicit("personalHunts") || HoldAdmitted), where
     // HoldAdmitted is retention off with HeldCustody("personalHunts") set (HuntBills.cs). Held while the decision is valid,
     // not only once contact is lost: a presence request can hang past the lease first. Uploads keep the fresh lease.
@@ -918,9 +918,9 @@ Case("T5 presence: acceptsReports false or not a boolean is read as website or r
     Check(HuntRoutePresence.Capabilities == "hunt_route_follow_v1,hunt_route_report_v1", "both capabilities");
 });
 
-// ---- Fixed route scenarios (PP 2026-12-06): real game geography, so the code review sees the route and the switches ----
+// ---- Fixed route scenarios: real game geography, so the code review sees the route and the switches ----
 // route-scenarios-v1.json is game data (MobHuntTarget, Map, TerritoryType, Aetheryte, MapMarker) read from client
-// 2026.11.25 by the offline replay harness (build-evidence/hunt-route-replay-20261206). Fares are the pinned Site fixture
+// 2026.11.25 by the offline replay harness. Fares are the pinned Site fixture
 // above, spawn points the shipped file. Stops are built as HuntRouteInputFrom builds them; each step re-plans and chooses
 // as PlanHuntRoute and ApplyHuntRoute do, after the follower's Observe, as FollowHuntRoute does.
 var scenarioRoot = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "tests", "GillionsGameSync.HuntRouteTests", "route-scenarios-v1.json"))).RootElement;
@@ -951,10 +951,10 @@ HuntRoutePlan Follow(HuntRouteFollower follower, HuntRouteInput input, RouteChan
 }
 string Route(HuntRoutePlan plan) => string.Join(" > ", plan.Legs.Select(leg => $"{leg.Stop.Name} ({leg.Stop.Zone}, {leg.Fare} {leg.Gil})"));
 
-Case("R1 the 12-06 19:08Z case: in Coerthas with Klythios open the route keeps Klythios; at Iq Br'aax it moves to Yak T'el and stays", () => {
-    // From the owner's screenshots (14:08-14:10 local) and journal: Klythios (a FATE target) 1 left in Coerthas Central
+Case("R1 a real case: in Coerthas with Klythios open the route keeps Klythios; at Iq Br'aax it moves to Yak T'el and stays", () => {
+    // From a player's screenshots and sync log: Klythios (a FATE target) 1 left in Coerthas Central
     // Highlands at X 19.7 Y 26.0; Yak T'el open: Vawtsaral Br'aax 0/1, Killer Piranha 0/2, Ty'aitya 0/3. In Website mode the
-    // website flagged Ty'aitya while the owner was still in Coerthas, then Vawtsaral Br'aax at the Iq Br'aax aetheryte.
+    // website flagged Ty'aitya while the player was still in Coerthas, then Vawtsaral Br'aax at the Iq Br'aax aetheryte.
     const string klythios = "0:30:4:150", piranha = "19:285:0:734", tyaitya = "19:285:1:727", vawtsaral = "20:293:1:732";
     var follower = new HuntRouteFollower();
     var plan = Follow(follower, Scenario(155, 53, (19.7, 26.0), klythios, piranha, tyaitya, vawtsaral), RouteChange.None, out var change);
@@ -963,7 +963,7 @@ Case("R1 the 12-06 19:08Z case: in Coerthas with Klythios open the route keeps K
     Check(plan.Legs.Skip(1).All(leg => leg.Stop.TerritoryId == 1189) && plan.Groups.Select(g => g.Label).SequenceEqual(["Coerthas", "Yok Tural"]),
         "then Yak T'el in one block: " + Route(plan));
     Check(!follower.Observe(53, 53), "on Klythios's map: arrived");
-    // The owner teleports to Iq Br'aax with Klythios still open (its FATE was not up).
+    // The player teleports to Iq Br'aax with Klythios still open (its FATE was not up).
     Check(follower.Observe(859, 53) && follower.Current is null, "leaving Klythios's map after arriving releases it");
     var yakTel = Scenario(1189, 859, (15.8, 12.5), klythios, piranha, tyaitya, vawtsaral);
     plan = Follow(follower, yakTel, RouteChange.Zone, out change);
@@ -980,9 +980,9 @@ Case("R1 the 12-06 19:08Z case: in Coerthas with Klythios open the route keeps K
 });
 
 Case("R2 cross-region bills from Thavnair: Thavnair first, then the cheapest teleport from there (0.0.128.3: Yanxia before Garlemald)", () => {
-    // The design's example (DESIGN-LOCAL-HUNT-ROUTING 12-05): the old picker sent the owner from Thavnair to Namai for a
+    // The design's example: the old picker sent a player from Thavnair to Namai for a
     // 617-gil teleport with hunts still open nearby. Thavnair's own targets still come first. Until 0.0.128.2 Ilsabard was
-    // then finished as a block (Garlemald); the owner's 12-11 rule ("Cheapest from here", Forgejo #1274) takes Yanxia,
+    // then finished as a block (Garlemald); the rule "Cheapest from here" (Forgejo #1274) takes Yanxia,
     // the cheaper teleport from Thavnair (1,029 against Garlemald's 1,221).
     Check(fares.Standard(957, 614) == 1029 && fares.Standard(957, 958) == 1221, "the fares from Thavnair");
     const string pisaca = "14:218:1:588", kacchapa = "14:219:1:589", almasty = "14:218:4:605", bear = "14:219:4:606";
@@ -1006,10 +1006,10 @@ Case("R2 cross-region bills from Thavnair: Thavnair first, then the cheapest tel
     Check(change == RouteChange.Finished && plan.Legs[0].Stop.TerritoryId == 614 && plan.Legs[0].Gil == 1029, "Yanxia next, the cheaper teleport: " + Route(plan));
 });
 
-Case("R3 the 12-06 23:02Z case: Lesser Apollyon finished in Kozama'uka; the next target is in Kozama'uka, not Living Memory", () => {
-    // From the owner's journal and bill cache: 16 open targets after Lesser Apollyon 3/3, Heavy Matamata and Turali Morbol in
+Case("R3 a real case: Lesser Apollyon finished in Kozama'uka; the next target is in Kozama'uka, not Living Memory", () => {
+    // From a player's sync log and bill cache: 16 open targets after Lesser Apollyon 3/3, Heavy Matamata and Turali Morbol in
     // Kozama'uka. 0.0.124 chose Brownie (Living Memory, its own region) because each region was one block and Kozama'uka
-    // was "Here" only if its whole region went first (build-evidence/hunt-route-finish-0124-20261206).
+    // was "Here" only if its whole region went first.
     const string apollyon = "20:295:0:704", matamata = "18:277:3:713", morbol = "18:277:4:723", brownie = "20:295:4:785";
     string[] open = ["20:295:1:734", "20:295:3:768", brownie, "0:30:1:147", "0:30:3:149", "0:30:4:150", "18:277:0:693", "18:277:1:703",
         "18:277:2:688", matamata, morbol, "19:283:0:732", "19:283:1:742", "19:283:3:749", "19:283:4:759", "21:311:0:801"];
@@ -1023,7 +1023,7 @@ Case("R3 the 12-06 23:02Z case: Lesser Apollyon finished in Kozama'uka; the next
         Check(plan.Legs[1].Fare == RouteFare.Here && plan.Legs[0].Fare is RouteFare.Here or RouteFare.Estimate
             && (plan.Legs[0].Fare == RouteFare.Here || plan.Legs[0].Entry?.TerritoryId == 1188), $"at {at}: by air or an in-zone aetheryte: " + Route(plan));
         Check(plan.Legs.Select(leg => leg.Stop.Key).Order().SequenceEqual(open.Order()), $"at {at}: every target once");
-        // Reviewer C3: for this fixture only; here-first is not cheaper in general.
+        // For this fixture only; here-first is not cheaper in general.
         Check(plan.Score <= before.Score + 1e-6, $"at {at}: no dearer than before ({plan.Score:F1} against {before.Score:F1})");
     }
     var old = HuntRoutePlanner.PlanAll(Scenario(1188, 858, (32.33, 25.58), open), Ample);
@@ -1044,7 +1044,7 @@ Case("R3 the 12-06 23:02Z case: Lesser Apollyon finished in Kozama'uka; the next
         "finished: the next target is in Kozama'uka: " + Route(plan2));
 });
 
-Case("O7 real game data: from The Great Work every zone's fare is at least the one before (the owner's 12-11 screenshot rule)", () => {
+Case("O7 real game data: from The Great Work every zone's fare is at least the one before", () => {
     var keys = scenarioRoot.GetProperty("targets").EnumerateObject().Select(p => p.Name).ToArray();
     foreach (var (territory, map, at) in new (uint, uint, (double, double))[] { (957, 696, (10.97, 22.22)), (155, 53, (19.7, 26.0)), (1188, 858, (32.33, 25.58)) }) {
         var plan = HuntRoutePlanner.Plan(Scenario(territory, map, at, keys), Ample);
@@ -1058,7 +1058,7 @@ Case("O7 real game data: from The Great Work every zone's fare is at least the o
     }
 });
 
-Case("H13 the follower's shown plan: no targets on your map, a kept or pinned target first, then fares from where you stand ascending (Reviewer 1, #107)", () => {
+Case("H13 the follower's shown plan: no targets on your map, a kept or pinned target first, then fares from where you stand ascending (#107)", () => {
     // Ul'dah (130, map 73) has no Hunt target in the fixture: every row is a teleport. Choose, re-plan with the target kept
     // (PlanFrom), and pin the dearest zone's target: in each the rows after the first are priced from 130 and ascend.
     var keys = scenarioRoot.GetProperty("targets").EnumerateObject().Select(p => p.Name).ToArray();
@@ -1097,8 +1097,8 @@ Case("H13 the follower's shown plan: no targets on your map, a kept or pinned ta
 HuntRoutePlan Priced(string key, uint territory, RouteFare fare, int? gil, double score) =>
     new([new(Stop(key, territory, (12, 12)), 0, null, fare, gil, 0)], [new("Region A", 0, 1)], [], gil ?? 0, 0, 0, true, score);
 
-Case("H14 cheapest from here (owner 12-16, #1274): a kept target dearer to reach than the fresh first is replaced; the owner's 1,300 vs 199", () => {
-    // The owner's numbers on a long route: 1,100 gil is under 20% of the trip, so the whole-route rule alone kept the 1,300.
+Case("H14 cheapest from here (#1274): a kept target dearer to reach than the fresh first is replaced; 1,300 against 199 gil", () => {
+    // A player's numbers on a long route: 1,100 gil is under 20% of the trip, so the whole-route rule alone kept the 1,300.
     var dear = Priced("k", 20, RouteFare.Estimate, 1300, 9000);
     var cheap = Priced("f", 21, RouteFare.Estimate, 199, 8000);
     Check(!HuntRouteFollower.ClearlyBetter(cheap, dear), "the setup: the whole-route rule keeps the 1,300 target");
@@ -1172,7 +1172,7 @@ Case("H16 Skip FATE targets (#1479): off leaves nothing out; on leaves out only 
         Check(Read(bad).Count == 0, "a damaged list leaves nothing out: " + bad);
 });
 
-Case("P12 a Hunt row click, by (TargetId, MapId): a planned target's leg; a routable skipped target pinned; anything else no pin (Reviewer R3; 0.0.127)", () => {
+Case("P12 a Hunt row click, by (TargetId, MapId): a planned target's leg; a routable skipped target pinned; anything else no pin (0.0.127)", () => {
     var places = new Dictionary<uint, TelepoPlace> { [1] = new(100, 100, 0, 0), [2] = new(200, 100, 0, 0) };
     var world = new TeleportFares(places, new Dictionary<int, TelepoRelayLeg[]>());
     RouteAetheryte[] gates = [new(11, 1, 101, new(20, 20), "One"), new(21, 2, 201, new(10, 10), "Two")];
@@ -1223,7 +1223,7 @@ Case("P11 own map first: none or all here plan as before; another floor of the s
         && HuntRoutePlanner.Plan(unrouted, Ample).Unrouted.Single().Key == "z-here", "a zone the fares can't route: as before, listed unrouted");
 });
 
-// PP 12-06 (CI P2): one budget for the whole plan; when the head on the player's map uses it all, the rest still gets a full
+// One budget for the whole plan; when the head on the player's map uses it all, the rest still gets a full
 // greedy plan, never an empty one. A zero budget is that case: the head's deadline has passed and the rest gets nothing left.
 Case("P13 own map first with the budget used up: the rest is still a full greedy route, never empty", () => {
     var random = new Random(1206);
@@ -1306,7 +1306,7 @@ Case("K3 a skipped row's click: the first plan after it flags its first leg, say
     Check(latch.FlagWhenPlanned is null, "a reset clears it");
 });
 
-Case("K5 a click whose own map did not open never arms: the website's plan command for that stop still shows (Reviewer 1 D1)", () => {
+Case("K5 a click whose own map did not open never arms: the website's plan command for that stop still shows", () => {
     var latch = new HuntRouteClickLatch();
     latch.Arm("a", shown: false);
     Check(latch.ClickKey is null && !latch.Take(5, 0, "a", true), "failed flag: the first plan command for the stop shows");
@@ -1334,7 +1334,7 @@ Case("K4 offline, one click gives one map: right after a pin the follower's Curr
     Check(follower.Current == "b" && follower.Pinned == "b", "the plan landed: b is followed");
 });
 
-// ---- 0.0.127 Hunts page headings (PP 12-08): one plain heading per zone, never the planner's region groups ----
+// ---- 0.0.127 Hunts page headings: one plain heading per zone, never the planner's region groups ----
 Case("Z1 the R2 route is headed by zone (Thavnair, Yanxia, Garlemald), not by its region groups (Ilsabard, Othard, Ilsabard)", () => {
     var plan = HuntRoutePlanner.Plan(Scenario(957, 696, (10.97, 22.22),
         "14:218:1:588", "14:219:1:589", "14:218:4:605", "14:219:4:606", "7:128:0:424", "7:129:0:425"), Ample);
@@ -1367,8 +1367,8 @@ Case("Z3 bill headings and edge cases: one heading per bill run; none for an emp
     Check(threw, "a tooltip per row is required");
 });
 
-// ---- 0.0.127.1 (owner 12-08): a bill row's flag puts a flag on the map, from the target's own spawn point when the website
-// holds no point and no FATE is up (the owner's 0.0.126.1 report: the row's button drew but did nothing).
+// ---- 0.0.127.1: a bill row's flag puts a flag on the map, from the target's own spawn point when the website
+// holds no point and no FATE is up (seen with 0.0.126.1: the row's button drew but did nothing).
 var billSpawns = HuntSpawnFile.Parse(Encoding.UTF8.GetBytes(
     """{"schemaVersion":1,"targets":{"1":[53,[10,10,20,20,30,30]],"2":[54,[5,5]]},"fates":{"7":[53,12,12]}}"""))!;
 
@@ -1396,12 +1396,12 @@ Case("B2 which spawn point: the area nearest the player on that map, else the Si
     Check(HuntBillSpawn.Point(billSpawns, 3, 53, 0, 53, new(29, 29)) is null, "no points: no flag (the row draws none)");
 });
 
-// ---- #1382 (owner 12-14, PP ruling 12-14): the game's flag and the website's point come from the Site's one rule.
+// ---- #1382: the game's flag and the website's point come from the Site's one rule.
 var areaVectors = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "tests", "GillionsGameSync.HuntRouteTests", "hunt-area-vectors-v1.json"))).RootElement;
 
 Case("A1 every target in the shipped file: the plugin's spawn areas equal the Site's own code's (hunt-area-vectors-v1.json)", () => {
     var source = areaVectors.GetProperty("source");
-    // Made from the two shipped files, joined as the plugin joins them (Stable 1.0.31.25, PP 12-24).
+    // Made from the two shipped files, joined as the plugin joins them (Stable 1.0.31.25).
     Check(source.GetProperty("spawnFileSha256").GetString() == Convert.ToHexStringLower(SHA256.HashData(spawnBytes))
         && source.GetProperty("wikiFileSha256").GetString() == Convert.ToHexStringLower(SHA256.HashData(wikiBytes)),
         "the vectors were made from other spawn files: run scripts/make-hunt-area-vectors.mjs again");
@@ -1418,7 +1418,7 @@ Case("A1 every target in the shipped file: the plugin's spawn areas equal the Si
     Check(file.Targets.Count == 722 && areaVectors.GetProperty("targets").EnumerateObject().Count() == 722 && areas == 2908, $"722 targets, {areas} areas");
 });
 
-Case("A2 the owner's cases: Gelato and Syricta flag an area anchor, the Site's point off the map", () => {
+Case("A2 real cases: Gelato and Syricta flag an area anchor, the Site's point off the map", () => {
     var file = JoinedSpawns();
     var gelato = file.Targets[283];
     Check(gelato.MapId == 211 && HuntSpawnArea.Choose(gelato.Points, null) == new RoutePoint(18.2, 9.1), "Gelato off the map: the Site's Twinpools point");
@@ -1432,13 +1432,13 @@ Case("A2 the owner's cases: Gelato and Syricta flag an area anchor, the Site's p
         "a leg flags the same area anchor");
 });
 
-Case("A5 the owner's case of 12-14: Naked Yumemi in The Ruby Sea flags the area nearest the player, the Site's point off the map", () => {
+Case("A5 a real case: Naked Yumemi in The Ruby Sea flags the area nearest the player, the Site's point off the map", () => {
     var file = JoinedSpawns();
     var yumemi = file.Targets[419];
     var areas = HuntSpawnArea.Areas(yumemi.Points).Select(a => (a.Anchor.X, a.Anchor.Y, a.Count)).ToArray();
     Check(yumemi.MapId == 371 && areas.SequenceEqual([(24.6, 26.3, 3), (21.0, 25.8, 2), (14.8, 13.8, 2)]), "three areas: south 3 points, south-west 2, north 2");
     Check(HuntSpawnArea.Choose(yumemi.Points, null) == new RoutePoint(24.6, 26.3), "off the map: the Site's point, the one My Hunts showed (X 24.6 Y 26.3)");
-    // The owner's screenshot: at X 24.3 Y 11.4, near Rasen Kaikyo. The 0.0.129.5 build flagged the nearest raw point (15.3, 14.9).
+    // A player's screenshot: at X 24.3 Y 11.4, near Rasen Kaikyo. The 0.0.129.5 build flagged the nearest raw point (15.3, 14.9).
     Check(HuntSpawnArea.Choose(yumemi.Points, new(24.3, 11.4)) == new RoutePoint(14.8, 13.8), "from Rasen Kaikyo: the north area's anchor");
     Check(HuntSpawnArea.Choose(yumemi.Points, new(21, 24)) == new RoutePoint(21, 25.8) && HuntSpawnArea.Choose(yumemi.Points, new(25, 30)) == new RoutePoint(24.6, 26.3),
         "from the south: the nearer southern area");
@@ -1447,10 +1447,10 @@ Case("A5 the owner's case of 12-14: Naked Yumemi in The Ruby Sea flags the area 
         "a leg flags the nearest area on its map, the Site's point from another map");
 });
 
-// The owner's case of 12-20 (0.0.129.5): in Avalonia Fallen at about X 21.7 Y 22.3, Bandersnatch (294) flagged, then the route
+// A real case (0.0.129.5): in Avalonia Fallen at about X 21.7 Y 22.3, Bandersnatch (294) flagged, then the route
 // moved on to Loaghtan (299); the flag stayed beside the player. 0.0.129.5 flagged the nearest raw point, an x 22.6 stray, for
-// either target, and a move on a re-plan (Bill, Quote) never re-flagged (the 0.0.128.1 owner latch).
-Case("A6 the owner's case of 12-20: Loaghtan from Avalonia Fallen flags (24.9, 30.3); a re-plan move on the same map re-flags", () => {
+// either target, and a move on a re-plan (Bill, Quote) never re-flagged (the 0.0.128.1 latch).
+Case("A6 a real case: Loaghtan from Avalonia Fallen flags (24.9, 30.3); a re-plan move on the same map re-flags", () => {
     var file = JoinedSpawns();
     RoutePoint player = new(21.7, 22.3);
     foreach (uint target in new uint[] { 294, 299 })
@@ -1524,8 +1524,8 @@ Case("B4 which source a click flags: the spawn point only when nothing else exis
         Check((chosen == HuntFlagSource.Spawn) == (spawn && !website && !fate && !leg), $"spawn only when alone, case {bits}");
         Check((chosen == HuntFlagSource.None) == !(spawn || website || fate || leg), $"none only with no source, case {bits}");
     }
-    // The owner's case: bill order, the route report OFF on TEST (no website point), no FATE up, no leg.
-    Check(HuntFlagChoice.Choose(false, false, false, false, false, true) == HuntFlagSource.Spawn, "the owner's bill row flags its spawn point");
+    // A real case: bill order, the route report OFF on TEST (no website point), no FATE up, no leg.
+    Check(HuntFlagChoice.Choose(false, false, false, false, false, true) == HuntFlagSource.Spawn, "the bill row flags its spawn point");
     Check(HuntFlagChoice.Choose(false, true, false, true, true, true) == HuntFlagSource.Website, "not following: the website's point first");
     Check(HuntFlagChoice.Choose(true, true, false, true, true, true) == HuntFlagSource.Fate, "following: a live FATE before a usual-area point");
     Check(HuntFlagChoice.Choose(true, true, true, true, true, true) == HuntFlagSource.Website, "following: a sighting first");
@@ -1533,8 +1533,8 @@ Case("B4 which source a click flags: the spawn point only when nothing else exis
     Check(HuntFlagChoice.Choose(true, false, false, false, false, false) == HuntFlagSource.None, "nothing: none (the click says so)");
 });
 
-// ---- 0.0.127.1 (owner 12-08: "It is not supposed to depend on the site"; PP ruling 12-08): the game owns its route's flags.
-// The owner's 0.0.126.1 report: blocked by the firewall on a Daily Tier 1 bill, Mythrilcap done, "it didnt go to next map spot".
+// ---- 0.0.127.1 (the route doesn't depend on the website): the game owns its route's flags.
+// Seen with 0.0.126.1: website blocked, a Daily Tier 1 bill, Mythrilcap done, and no flag for the next target.
 
 Case("W1 the follower's own flags: once per target, once on arrival; at once on arrival when already on its map", () => {
     string? flagged = null, arrival = null;
@@ -1569,7 +1569,7 @@ Case("W2 the website unreachable, the Site's switch on, a lapsed lease: the rout
     plan = follower.Choose(Plan(Leg("pephredo", 3, 54)), null, RouteChange.None, out change);
     Check(follower.Current == "pephredo" && HuntRouteOwnFlags.Next(follower.Current!, false, true, ref flagged, ref arrival) == HuntFollowFlag.NewTarget,
         "a target on another map is flagged as the next target");
-    // The automatic Hunt maps consent (kept by the PP ruling) is held through the block, though no route report hands back.
+    // The automatic Hunt maps consent is held through the block, though no route report hands back.
     var issued = new DateTime(2026, 12, 8, 21, 0, 0, DateTimeKind.Utc);
     var permissions = new System.Text.Json.Nodes.JsonObject();
     foreach (var key in PermissionAuthority.Keys) permissions[key] = new System.Text.Json.Nodes.JsonObject {
@@ -1615,8 +1615,8 @@ Case("W3 only one flag, the game's: no website flag is shown while the game foll
         "held whenever contact is lost or the hand-back flags");
 });
 
-// ---- 0.0.129.6 (owner 12-16: "The hunt marker map feature should only work when in the area of the mob or on the hunts page.";
-// PP ruling 12-19, replacing the 0.0.128.1 owner latch; kept from 12-09: load and login place nothing). An automatic flag needs
+// ---- 0.0.129.6 (the map marker works only in the target's zone or on the hunts page;
+// it replaces the 0.0.128.1 latch; load and login place nothing). An automatic flag needs
 // the target's zone (after a zone change, a page opening, a click or a Site choice since load or login) or a hunts page open.
 // The gate and the follower are local: nothing here needs the Site (site unreachable behaves the same).
 
@@ -1696,14 +1696,14 @@ Case("W7 a Site choice after the first presence counts as the site's hunts page;
     Check(!HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(explicitClick: false, sighting: false, allowed: true), "in its zone or with a page open: shown");
 });
 
-Case("W8 a live sighting the member did not click shows only with automatic Hunt maps on (PP 12-19); a clicked one always", () => {
+Case("W8 a live sighting the member did not click shows only with automatic Hunt maps on; a clicked one always", () => {
     Check(HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: true, automaticAllowed: false), "an unclicked sighting with automatic off: dropped");
     Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: true, automaticAllowed: true), "an unclicked sighting with automatic on: shown");
     Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: true, sighting: true, automaticAllowed: false), "a clicked sighting with automatic off: shown");
     Check(!HuntRouteOwnFlags.DropsUnaskedSighting(explicitClick: false, sighting: false, automaticAllowed: false), "not a sighting: the website flag rules decide");
 });
 
-Case("W9 a website flag dropped in town is held and flagged once its zone or a hunts page allows it; a newer one replaces it (PP 12-19, option A)", () => {
+Case("W9 a website flag dropped in town is held and flagged once its zone or a hunts page allows it; a newer one replaces it (option A)", () => {
     var held = new HuntHeldWebsiteFlag<string>();
     var gate = new HuntFlagGate();
     gate.Map(10); gate.Act();                          // in town (map 10), after acting: the next target is on map 20

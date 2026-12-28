@@ -1,4 +1,4 @@
-"""Testing 0.0.129.0 (PP 12-10): the gc_missions upload wiring; no network or player state.
+"""Testing 0.0.129.0: the gc_missions upload wiring; no network or player state.
 
 The policy (payload, Site intake rules, the shape refusal and the upload gate) is proven in
 tests/GillionsGameSync.GcMissionsTests and the section report in tests/GillionsGameSync.ItemLinkTests. This checks the
@@ -12,7 +12,7 @@ def read(name): return next((r / 'src').rglob(name), r / name).read_text(encodin
 plugin, retries, gc, report, collector = read('Plugin.cs'), read('PluginUploadRetries.cs'), read('PluginGcMissions.cs'), read('SyncSectionReport.cs'), read('DirectGameSnapshotCollector.cs')
 local, policy = read('GcMissionsLocal.cs'), read('GcMissions.cs')
 
-# 1. Both builds since Stable 1.0.31.23 (PP 12-12): the scope is appended to SyncScopes in Testing and Stable alike.
+# 1. Both builds since Stable 1.0.31.23: the scope is appended to SyncScopes in Testing and Stable alike.
 testing = '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n'
 scopes = re.search(r'#if GILLIONS_TEST_BUILD \|\| GILLIONS_PUBLIC_BUILD\n(?:    //[^\n]*\n)*    private static readonly string\[\] TestingOnlySyncScopes = \[GcMissionsPolicy\.Resource\];\n'
                    r'#else\n    private static readonly string\[\] TestingOnlySyncScopes = \[\];\n#endif\n'
@@ -60,7 +60,7 @@ assert listed == site, listed
 assert 'sections = statuses.Where(status => SiteStatusSections.Contains(status.Resource)).Select(status => new {' in report
 assert 'if (sendSectionReport && sectionReport is not null && !SyncSectionReport.OnlyLocalSections(sectionReport))' in plugin
 
-# 5. 0.0.129.0 (PP 12-12): the Timers popup's rows. They are read from the same values the dump just read (the addon is
+# 5. 0.0.129.0: the Timers popup's rows. They are read from the same values the dump just read (the addon is
 #    live, framework thread, exact runtime only), kept through the store like an agent read and reported through their own
 #    log gate, which every popup setup and every logout resets. The read is inside the dump's catch, so it never breaks the
 #    window, and a refused layout is reported, never kept.
@@ -78,7 +78,7 @@ assert 'if (kind == AddonEvent.PostSetup) { logGate.Reset(); valuesGate.Reset();
 assert 'popupGate.Reset();' in local.split('private void OnLogout(int _, int __) {', 1)[1].split('\n    }\n', 1)[0]
 assert 'read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null,' in gc
 
-# 6. 0.0.129.1 (PP 12-12): turned-in supply and provisioning rows. The popup capture goes through the day's rows (GcMissionsDay),
+# 6. 0.0.129.1: turned-in supply and provisioning rows. The popup capture goes through the day's rows (GcMissionsDay),
 #    whose file is in the plugin's own config folder; agent reads stay as they were.
 assert 'var capture = day.Take(contentId, read, DateTime.UtcNow);' in take, 'the popup capture must carry the day rows'
 assert local.count('day.Take(') == 1 and local.count('GcMissionsPolicy.Build(read, DateTime.UtcNow)') == 1, 'only the popup read goes through the day rows'
@@ -90,7 +90,7 @@ assert 'hqBonus = slot.Bonus, turnedIn = slot.TurnedIn,' in policy, 'the payload
 assert 'uint[] done = [.. supplyDone.Concat(provisioningDone).Select(slot => slot.ItemId)];' in gc and 'GcMissionSlot[] supplyDone = [.. (capture?.Supply ?? []).Where(slot => slot.TurnedIn == true)];' in gc \
     and 'GcMissionSlot[] provisioningDone = [.. (capture?.Provisioning ?? []).Where(slot => slot.TurnedIn == true)];' in gc, 'the sync log must name the turned-in rows of both sections'
 
-# 7. 0.0.129.1 (PP 12-12): a gc_missions send Gillions answered is journaled: accepted after the commit, refused with the
+# 7. 0.0.129.1: a gc_missions send Gillions answered is journaled: accepted after the commit, refused with the
 #    Site's status and code (the section's park). A held payload sends nothing and writes nothing.
 send = plugin.split('foreach (var snapshot in preparedSnapshots) {', 1)[1].split('foreach (var events in captured.GilEvents.Chunk(200)) {', 1)[0]
 refused = send.split('if (!await OrdinaryResponseAcceptedAsync(response, captured.Permit, snapshot.ResourceType, semanticRevision, parks)) {', 1)[1].split('continue;', 1)[0]

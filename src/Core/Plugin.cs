@@ -68,7 +68,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private readonly HousingStorageLocal housingStorageLocal;
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-    // Testing 0.0.128.0 (PP 12-09): today's GC supply and provisioning missions, local only until the Site registers gc_missions.
+    // Testing 0.0.128.0: today's GC supply and provisioning missions, local only until the Site registers gc_missions.
     private readonly GcMissionsLocal gcMissionsLocal;
 #endif
     private readonly SubmarineLocalView submarineLocal;
@@ -153,19 +153,19 @@ public sealed partial class Plugin : IDalamudPlugin {
     private DateTime nextGilLedgerPollUtc = DateTime.MinValue;
     private DateTime nextGilLedgerUploadUtc = DateTime.MaxValue;
     private readonly InventoryUploadSchedule inventoryUploads = new();
-    // PP 12-22 (the owner's Demimateria book): a section the game says changed goes out within seconds (EventSendSchedule).
+    // A section the game says has changed goes out within seconds (EventSendSchedule).
     // Framework thread only, except the event counters, which the game's events bump with Interlocked.
     private readonly EventSendSchedule eventSends = new();
     private readonly UnlockJournal unlockJournal = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> unlockSheets = new();
     private readonly List<string> unlockSheetBatch = new(64);
     private long questRevision, characterEventRevision, currencyEventRevision;
-    // PC review 12-24 finding 6: only an unlock of a kind Collections holds queues a Collections send.
+    // Only an unlock of a kind Collections holds queues a Collections send.
     private long collectibleEventRevision;
-    // PP 12-22: a Sync now pressed while another sync runs starts as soon as that one ends; framework thread only.
-    // PC review 12-24 findings 1, 2 and 8: SyncNowQueue also decides the button and the window's line.
+    // A Sync now pressed while another sync runs starts as soon as that one ends; framework thread only.
+    // SyncNowQueue also decides the button and the window's line.
     private readonly SyncNowQueue syncNowQueue = new();
-    // PP 12-22: background section lines that only repeat the last one are folded into a count; framework thread only.
+    // Background section lines that only repeat the last one are folded into a count; framework thread only.
     private readonly SectionJournalThinning sectionJournal = new();
     private readonly CharacterRefusalBackoff characterRefusals = new();
     private DateTime nextGilLedgerFlushUtc = DateTime.MinValue;
@@ -207,9 +207,9 @@ public sealed partial class Plugin : IDalamudPlugin {
     private readonly PairedClientHydrationState pairedClientHydration = new();
     private int automaticScopeIndex;
     private readonly object diagnosticsLock = new();
-    // Testing 0.0.129.8 (PP 12-24): the character the login flags line was last written for; framework thread only.
+    // Testing 0.0.129.8: the character the login flags line was last written for; framework thread only.
     private ulong loginFlagsContentId;
-    // Testing 0.0.129.8, diagnostics only (PP 12-24): the login load measure's per-frame inputs (framework thread only, no
+    // Testing 0.0.129.8, diagnostics only: the login load measure's per-frame inputs (framework thread only, no
     // allocation per frame): the FATE tab keys, and which parts changed for the first time in this frame.
     private readonly LoginPartKey[] loginFateTabKeys = new LoginPartKey[NativeLoginLoads.FateTabs];
     private readonly bool[] loginFateTabChanged = new bool[NativeLoginLoads.FateTabs];
@@ -226,7 +226,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private const string CommandName = "/gillionssync";
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-    // Testing 0.0.129.0 (PP 12-10): today's GC missions, now that the Site registers gc_missions (FFXIV-Gillions #1268).
+    // Testing 0.0.129.0: today's GC missions, now that the Site registers gc_missions (FFXIV-Gillions #1268).
     // Declared before SyncScopes, which reads it.
     private static readonly string[] TestingOnlySyncScopes = [GcMissionsPolicy.Resource];
 #else
@@ -308,7 +308,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private const int RetainerReceiptCorrelationSeconds = 5;
     private const int AutomaticFailureRetrySeconds = 10;
     private const int ItemLinkPollIntervalSeconds = 5;
-    // PC audit 12-24 finding 3: the link poll waits out a refusal from Gillions (WebsitePollRefusal) until Sync now or a returning connection.
+    // The link poll waits out a refusal from Gillions (WebsitePollRefusal) until Sync now or a returning connection.
     private bool itemLinkRefusalPause;
     private const int NormalVentureResultCaptureIntervalMilliseconds = 250;
     private const int NormalVentureRosterCaptureIntervalMilliseconds = 30000;
@@ -348,7 +348,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         configuration = savedConfiguration ?? new PluginConfiguration();
         var pairingUpgraded = configuration.UpgradeDevicePairing();
         if (configuration.CredentialStorageChanged || pairingUpgraded) RequestConfigurationSave();
-        // #1668 (owner 12-24): Settings no longer offers a chat channel; a saved other channel moves to Echo once.
+        // #1668: Settings no longer offers a chat channel; a saved other channel moves to Echo once.
         if (configuration.TrackedFateChatTab != SettingsChoices.EchoChatTab) {
             configuration.TrackedFateChatTab = SettingsChoices.EchoChatTab;
             RequestConfigurationSave();
@@ -405,7 +405,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         // legacy preferences remain unchanged and are never rewritten.
         huntLocal.SiteRetentionAuthorized = () => ExplicitPermission("personalHunts") && PersonalEnabled("hunt_bills");
         // 0.0.126 (lost kills): the custody of the last explicit ON decision, for kills held in memory while its lease has
-        // lapsed. Event-driven (PermissionAuthority.HeldCustody), never the clock or contact.Lost. 0.0.126.1 (PP 12-07): the
+        // lapsed. Event-driven (PermissionAuthority.HeldCustody), never the clock or contact.Lost. 0.0.126.1: the
         // Site's explicit ON decision alone, as for uploads; the local Hunts flag is not read (pairing sets it false).
         huntLocal.SiteRetentionCustody = HuntHeldCustody;
         submarineLocal.SiteRetentionAuthorized = () => ExplicitPermission("personalSubmarines") && PersonalEnabled("submarine_personal");
@@ -461,10 +461,10 @@ public sealed partial class Plugin : IDalamudPlugin {
             pairingRepair = HasPairedSession;
             publicUi.ShowPairing();
         }
-        // PC audit 12-24 finding 5: the chat command answers in chat with the line the window shows.
+        // The chat command answers in chat with the line the window shows.
         else if (arguments.Trim().Equals("sync", StringComparison.OrdinalIgnoreCase)) { settingsMessage = ""; _ = SyncFromChatAsync(); }
 #if GILLIONS_TEST_BUILD
-        // Testing 0.0.129.5 (Forgejo #1321 item 2, the owner check): where the game shows each stack of an item.
+        // Testing 0.0.129.5 (Forgejo #1321 item 2): where the game shows each stack of an item.
         else if (arguments.TrimStart().StartsWith("where ", StringComparison.OrdinalIgnoreCase)) ItemOrderWhere(arguments.TrimStart()[6..].Trim());
         // Forgejo #1847, the check in the game: the currencies outside the Currency container.
         else if (arguments.Trim().Equals("currencies", StringComparison.OrdinalIgnoreCase)) SpecialCurrencyCheck();
@@ -507,7 +507,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 pairingInFlight = true;
                 ownsPairAttempt = true;
                 pairingFailureMessage = "";
-                // PC audit 12-24 finding 2: a working pairing is kept until Gillions accepts the new code; a wrong or used code, or a
+                // A working pairing is kept until Gillions accepts the new code; a wrong or used code, or a
                 // failed connection, leaves it as it was. Nothing read under the old pairing goes out under the new one: every send
                 // carries its pairing's session and token (SyncRequestLifetime.Accepts), and the new pairing's generation resets
                 // the session context below.
@@ -528,8 +528,8 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 configuration.SyncPersonalHunts = false; configuration.SyncPersonalSubmarines = false;
 #endif
-                // PC audit 12-24 finding 1: automatic sync that the plugin turned off for a blocked account comes back on; PC review
-                // 12-24 finding 2: only when it was on at the block, so a member's own "off" stays off.
+                // Automatic sync that the plugin turned off for a blocked account comes back on,
+                // but only when it was on at the block, so a member's own "off" stays off.
                 if (!string.IsNullOrEmpty(configuration.SyncBlockedCode) && configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;
                 configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false;
                 RefreshSessionContext(); pairedClientHydration.PairingSucceeded();
@@ -654,7 +654,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 ObserveSyncStatusContract(responseJson);
                 ClearConnectionFailure(presence: true);
                 var permissionsAccepted = ApplyPermissions(responseJson, permit, response, Stopwatch.GetElapsedTime(permissionRequestStarted));
-                // 0.0.129.4 (owner Stable check 12-13): after this presence's permissions, so "private: Hunts/Submarines" shows them.
+                // 0.0.129.4: after this presence's permissions, so "private: Hunts/Submarines" shows them.
                 ReportSelfCheck(true, null, (int)Stopwatch.GetElapsedTime(permissionRequestStarted).TotalMilliseconds);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 marketAcceptedGeneration = NativeProduct.TransportOrigin(permit.Origin) && MarketContributor.Compatible(responseJson) ? permit.Session!.Generation : "";
@@ -809,7 +809,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void OnFrameworkUpdate(IFramework frameworkInstance) {
         if (disposed) return;
-        // 0.0.121 Reviewer condition (c): local consent is noted on every frame, held and staggered frames included
+        // 0.0.121: local consent is noted on every frame, held and staggered frames included
         // (ReconcilePermissions notes it again; a second call in the same frame sees no change).
         try { NoteLocalConsent(); } catch (Exception error) { backgroundObservation.Report("sharing permissions", error); }
         // 0.0.121 item 4: no component runs until the worker's pre-JIT and sheet warm-up finish (5 s cap).
@@ -843,7 +843,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (plugin.configuration.AutomaticSync && plugin.HasPairedSession)
                     plugin.inventoryUploads.Changed(at, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));
             });
-            // Testing 0.0.129.8, diagnostics only (PP 12-24 ruling): the login load measure, for the owner's two-character check. It
+            // Testing 0.0.129.8, diagnostics only: the login load measure, for a check with two characters. It
             // holds nothing back: plates and Shared FATEs are read and sent as in Stable 1.0.31.25, saddlebags by the rule above, and
             // nothing here is read by a read, a send or a store. It reads game memory and the saddlebag window only where both the Appearance and the
             // Fate family are supported (an unchecked runtime measures nothing, and its logins say so once), and writes only fixed
@@ -968,8 +968,8 @@ public sealed partial class Plugin : IDalamudPlugin {
             }
         });
 #endif
-        // PP 12-22: a queued Sync now starts as soon as the sync it waited for has ended, before any automatic sync.
-        // PC review 12-24 finding 2: not during a loading screen; the press stays queued, and the line says why, until it starts.
+        // A queued Sync now starts as soon as the sync it waited for has ended, before any automatic sync.
+        // Not during a loading screen; the press stays queued, and the line says why, until it starts.
         var betweenAreas = BetweenAreas();
         if (syncNowQueue.Ready(syncInFlight, betweenAreas)) {
             JournalAdd(new JournalEntry(now, SyncCategory.Sections, JournalEvent.Started));
@@ -1011,7 +1011,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.inventoryUploads.Changed(at, TimeSpan.FromMilliseconds(250));
             });
         }
-        // PP 12-22: a game event queues its section within seconds (EventSendSchedule) instead of waiting for its turn in the
+        // A game event queues its section within seconds (EventSendSchedule) instead of waiting for its turn in the
         // rotation: an unlock Collections, a completed quest the quest journal and allied societies, a level or job change the
         // character, a currency change the currencies. Observed every frame, even while a sync is in flight.
         eventSends.Observe(now, CollectibleSnapshotPolicy.Resource, Volatile.Read(ref collectibleEventRevision));
@@ -1130,7 +1130,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private DateTime nextInventoryAuditUtc;
     private long unlockRevision;
 #if GILLIONS_TEST_BUILD
-    // Portrait lists never shrink (PP 12-22): the shorter lists seen this session, for the way out.
+    // Portrait lists never shrink: the shorter lists seen this session, for the way out.
     private readonly PortraitShrinkSession portraitShrinkSession = new();
 #endif
     private long collectibleCaptureRevision = -1;
@@ -1139,14 +1139,14 @@ public sealed partial class Plugin : IDalamudPlugin {
     private void OnProgressionUnlock(Lumina.Excel.RowRef unlock) {
         Interlocked.Increment(ref unlockRevision);
         var sheet = unlock.RowType?.Name;
-        // PC review 12-24 finding 6: a recipe, trait, action, quest or duty is not in Collections and no longer reads it again.
+        // A recipe, trait, action, quest or duty is not in Collections and no longer reads it again.
         if (EventSendSchedule.CountsForCollections(sheet)) Interlocked.Increment(ref collectibleEventRevision);
-        // PP 12-22: a completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.
+        // A completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.
         if (unlock.Is<Lumina.Excel.Sheets.Quest>()) Interlocked.Increment(ref questRevision);
         if (unlockSheets.Count < 256) unlockSheets.Enqueue(sheet ?? "other");
     }
 
-    // PP 12-22: a job level or a job change queues the Character section.
+    // A job level or a job change queues the Character section.
     private void OnLevelChanged(uint classJobId, uint level) => Interlocked.Increment(ref characterEventRevision);
     private void OnClassJobChanged(uint classJobId) => Interlocked.Increment(ref characterEventRevision);
 
@@ -1154,7 +1154,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (disposed || !framework.IsInFrameworkUpdateThread || !clientState.IsLoggedIn || !configuration.AutomaticSync || !HasPairedSession) return;
         RefreshSessionContext();
         if (activeOwnedState is null) return;
-        // PP 12-22: a change in a currency container queues the Currencies section (EventSendSchedule).
+        // A change in a currency container queues the Currencies section (EventSendSchedule).
         if (changes.Any(change => change.Item.ContainerType == GameInventoryType.Currency)) Interlocked.Increment(ref currencyEventRevision);
         inventoryRevision++;
         NativeInventoryCollector.InvalidateRetainerBags();
@@ -1199,7 +1199,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #else
             using var pollResponse = await SendAsync(pollRequest, permit);
 #endif
-            // PC audit 12-24 finding 3: only a refusal from Gillions itself pauses links and map flags; a proxy or login page with the
+            // Only a refusal from Gillions itself pauses links and map flags; a proxy or login page with the
             // same status is a connection failure (the catch below). Sync now and a returning connection end the pause.
             if (WebsitePollRefusal.Pauses((int)pollResponse.StatusCode)) {
                 var refusal = await SyncResponsePolicy.ReadFailureAsync(pollResponse, permit.Cancellation);
@@ -1243,7 +1243,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
             var response = JsonSerializer.Deserialize<ItemLinkPollResponse>(pollJson, SyncResponsePolicy.Options);
             if (response?.Ok != true) throw new InvalidOperationException("Invalid item-link response.");
-            // 0.0.126.1 item 1 (PP 12-07): a valid Gillions poll answer is contact for item links. Without it the category
+            // 0.0.126.1 item 1: a valid Gillions poll answer is contact for item links. Without it the category
             // stayed behind after any outage that caught a poll ("Behind: Item links", amber dot) until a restart.
             await CommitAsync(permit, _ => { itemLinkBackoff.Clear(); SyncSucceeded(SyncCategory.ItemLink); });
             if (response.Request is null) return;
@@ -1353,7 +1353,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         huntMapStatus = "No active Hunt map request; local observations preserved.";
     }
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-    // 0.0.129.6 (PP 12-19, option A): a held website flag is shown once its map is allowed, if it is still current, the
+    // 0.0.129.6 (option A): a held website flag is shown once its map is allowed, if it is still current, the
     // Hunt map lane may present, and the game does not follow its own route (then no website flag is shown, as on arrival).
     private void TickHuntHeldWebsiteFlag() {
         if (huntHeldWebsiteFlag.Release(HuntWebsiteFlagAllowed) is not { } held) return;
@@ -1435,7 +1435,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 });
                 return;
             }
-            // Contact only once the body is a valid Gillions poll answer (Reviewer 12-05: a 200 portal page is not).
+            // Contact only once the body is a valid Gillions poll answer (a 200 portal page is not).
             _ = framework.RunOnFrameworkThread(() => { huntMapBackoff.Clear(); SyncSucceeded(SyncCategory.HuntMap); });
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             await framework.RunOnFrameworkThread(() => {
@@ -1472,20 +1472,20 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     var exact = BeginAwareHunt(r, commandClock);
                     // 0.0.127 (design v9.1 section 2): the first plan flag for a stop the player just clicked shows no second
-                    // map. 0.0.127.1 (owner 12-08; PP rulings 12-08, superseding the 0.0.123 Site agreement on next-target
+                    // map. 0.0.127.1 (superseding the 0.0.123 agreement with the Site on next-target
                     // flags): while the game follows its route, no website flag is shown (a plan flag, or the Site's own
                     // picker); the game flags its route itself. Awareness above still ran, and a live sighting is still shown (0.0.129.6: if clicked, or with automatic Hunt maps on),
                     // and so is a flag the Site marks "source":"click". Its point is kept for the Hunts page, and the command
                     // counts as shown, so it is not retried.
-                    huntHeldWebsiteFlag.Clear(); // a newer command replaces a held one (PP 12-19, option A)
+                    huntHeldWebsiteFlag.Clear(); // a newer command replaces a held one (option A)
                     bool clickTaken = HuntRouteClickTakes(r);
                     bool whileFollowing = HuntRouteOwnFlags.DropsWebsiteFlag(
                         HuntRouteOwnFlags.Following(HuntRouteAutoFlags, huntRouteFollower.Pinned, huntRouteFollower.Current), r.ExplicitClick, sighting: false);
-                    // 0.0.129.6 (owner 12-16, PP 12-19): a flag the member did not click is shown only in the target's zone or
+                    // 0.0.129.6: a flag the member did not click is shown only in the target's zone or
                     // with a hunts page open (HuntFlagGate), like the game's own.
                     bool unasked = !clickTaken && !whileFollowing
                         && HuntRouteOwnFlags.DropsUnaskedWebsiteFlag(r.ExplicitClick, sighting: exact is not null, HuntWebsiteFlagAllowed(r.MapId));
-                    // 0.0.129.6 (PP 12-19): a sighting the member did not click needs the automatic Hunt maps permission.
+                    // 0.0.129.6: a sighting the member did not click needs the automatic Hunt maps permission.
                     if (exact is not null && !HuntSightingAllowed(r)) {
                         RememberHuntTabMap(r, exact, commandClock);
                         timing.MapFinished();
@@ -1954,7 +1954,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         await SyncAsync(force: false, background: true, scopes: scopes, mode: mode);
     }
 
-    // queued (PP 12-22): a Sync now that waited for another sync; its waits were skipped and its private refresh ran when it was pressed.
+    // queued: a Sync now that waited for another sync; its waits were skipped and its private refresh ran when it was pressed.
     private async Task SyncAsync(bool force = true, bool background = false, IEnumerable<string>? scopes = null, SyncRequestMode mode = SyncRequestMode.Manual,
         bool queued = false) {
         CapturedSnapshotBatch? captured = null;
@@ -1971,12 +1971,12 @@ public sealed partial class Plugin : IDalamudPlugin {
                 var captureStopwatch = Stopwatch.StartNew();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 // Manual personal refresh is independent of ordinary-sync flight
-                // and opt-out. It skips transport waits only (owner rule 3), never
+                // and opt-out. It skips transport waits only, never
                 // Retry-After, 429, a refusal or permissions.
                 if (!disposed && force && mode == SyncRequestMode.Manual && !queued) {
                     SyncNowSkipWaits();
                     RefreshSessionContext();
-                    // Release B (Reviewer D2): Sync now does not run a paused Hunt read either.
+                    // Release B: Sync now does not run a paused Hunt read either.
                     if (PersonalEnabled("hunt_bills") && !Isolation.IsPaused("Hunt observation")) {
                         huntLocal.Tick(DateTime.UtcNow, force: true);
                         RecordDiagnostic(huntLocal.LastDiagnostic);
@@ -1989,7 +1989,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 // Local preconditions are not connection failures.
                 if (disposed) throw new SyncNotStartedException("Game Sync is shutting down.");
                 if (syncInFlight) {
-                    // PP 12-22: Sync now is never lost to a sync already in flight (the start-up syncs, a rotation turn).
+                    // Sync now is never lost to a sync already in flight (the start-up syncs, a rotation turn).
                     if (force && mode == SyncRequestMode.Manual) {
                         syncNowQueue.Press();
                         JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Sections, JournalEvent.Queued));
@@ -2004,7 +2004,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 var permit = CapturePermit(mode);
                 operationPermit = permit;
                 syncInFlight = true; ownsSync = true;
-                // PC review 12-24 findings 2 and 8: the queued press is used only now that its sync holds the sync, and the line says so.
+                // The queued press is used only now that its sync holds the sync, and the line says so.
                 if (queued) { syncNowQueue.Clear(); settingsMessage = SyncNowQueue.StartedLine; }
                 var state = CurrentState;
                 var selectedScopes = (scopes ?? RetainerClientPolicy.BuildSyncScopes(SyncScopes, retainerUploadServerSupported))
@@ -2030,7 +2030,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             });
             long? scannedInventoryRevision = null;
             long? scannedCollectibleRevision = null;
-            // PP 12-22, for the journal: the scopes a background turn did not read (nothing new, audit not due), and each read's time.
+            // For the journal: the scopes a background turn did not read (nothing new, audit not due), and each read's time.
             var notDue = new HashSet<string>(StringComparer.Ordinal);
             var readMilliseconds = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var scope in laterScopes) {
@@ -2129,7 +2129,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 failureHttpStatus = (int)response.StatusCode; failureStage = "snapshot_status";
                 if (!await OrdinaryResponseAcceptedAsync(response, captured.Permit, snapshot.ResourceType, semanticRevision, parks)) {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-                    // 0.0.129.1 (PP 12-12): a refused gc_missions send, with the Site's status and code.
+                    // 0.0.129.1: a refused gc_missions send, with the Site's status and code.
                     if (snapshot.ResourceType == GcMissionsPolicy.Resource && parks.GetValueOrDefault(GcMissionsPolicy.Resource) is { Waiting: false } gcRefusal)
                         await framework.RunOnFrameworkThread(() => JournalGcUpload(snapshot.PayloadUtf8, gcRefusal.HttpStatus, gcRefusal.Code));
 #endif
@@ -2161,18 +2161,18 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (snapshot.SemanticHash is { } accepted) { state.LastPayloadHashes[RetainerUploadPolicy.SemanticHashKey] = accepted; retainerUploadedAtUtc = DateTime.UtcNow; }
                     if (snapshot.InventoryComponentHashes is not null) state.LastInventoryComponentHashes = snapshot.InventoryComponentHashes;
 #if GILLIONS_TEST_BUILD
-                    // Portrait lists never shrink (PP 12-22): what Gillions accepted becomes the kept portrait lists.
+                    // Portrait lists never shrink: what Gillions accepted becomes the kept portrait lists.
                     if (snapshot.ResourceType == CollectibleSnapshotPolicy.Resource && GameBuildVersion is { Length: > 0 } acceptedVersion)
                         state.PortraitKeptLists = PortraitShrinkGuard.AfterAccepted(state.PortraitKeptLists, acceptedVersion, snapshot.PayloadUtf8);
 #endif
                     state.LastSyncUtc = DateTime.UtcNow;
                     AfterAcknowledgedDrain(retired);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-                    // 0.0.129.1 (PP 12-12): an accepted gc_missions send, with its counts.
+                    // 0.0.129.1: an accepted gc_missions send, with its counts.
                     if (snapshot.ResourceType == GcMissionsPolicy.Resource) JournalGcUpload(snapshot.PayloadUtf8, null, null);
 #endif
 #if GILLIONS_TEST_BUILD
-                    // 0.0.129.4 (PP 12-13, saddlebags #1349): an accepted inventory send, as its location names only.
+                    // 0.0.129.4 (saddlebags #1349): an accepted inventory send, as its location names only.
                     if (snapshot.ResourceType == "inventory" && Journal.InventoryLocations(snapshot.PayloadUtf8) is { } locations)
                         JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Inventory, JournalEvent.InventoryLocations) { Route = locations });
 #endif
@@ -2218,8 +2218,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (submitted > 0) characterRefusals.Reset();
                 if (submitted > 0) { ordinaryBackoff.Clear(); ordinaryTransportWait = false; SyncSucceeded(SyncCategory.Sections); }
                 if (submitted > 0 && !string.IsNullOrEmpty(configuration.SyncBlockedCode)) {
-                    // PC audit 12-24 finding 1: an accepted sync ends the block; automatic sync comes back on only if the block turned
-                    // it off (PC review 12-24 finding 2: a member's own "off", or a block an older plugin saved without a record, stays
+                    // An accepted sync ends the block; automatic sync comes back on only if the block turned
+                    // it off (a member's own "off", or a block an older plugin saved without a record, stays
                     // off, and the window offers the switch).
                     if (configuration.SyncBlockedAutomaticWasOn) configuration.AutomaticSync = true;
                     configuration.SyncBlockedCode = ""; configuration.SyncBlockedMessage = ""; configuration.SyncBlockedAutomaticWasOn = false; RequestConfigurationSave();
@@ -2237,8 +2237,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 }
                 var notReady = WithheldResources(withheld);
                 if (background && notReady.Contains("inventory", StringComparer.Ordinal)) inventoryUploads.Requeue(DateTime.UtcNow, TimeSpan.FromSeconds(2));
-                // PP 12-22: an event's section whose read was withheld whole (changed during the read, not loaded) is tried again
-                // shortly, a few times; PC review 12-24 finding 3: every event section, not only Collections. A section read
+                // An event's section whose read was withheld whole (changed during the read, not loaded) is tried again
+                // shortly, a few times; Every event section, not only Collections. A section read
                 // whole ends its event send.
                 if (background && scopes is not null)
                     foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains))
@@ -2249,10 +2249,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (notReady.Length > 0) RecordDiagnostic($"Not ready, not uploaded (Site keeps prior data): {string.Join("; ", withheld.Distinct(StringComparer.Ordinal))}.");
                 sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background, notDue, readMilliseconds);
                 sendSectionReport = syncStatusServerSupported;
-                // PP 12-22: Sync now's line says when it finished; anything held back is named in plain words (Message).
+                // Sync now's line says when it finished; anything held back is named in plain words (Message).
                 if (!background) settingsMessage = SyncSectionReport.Stamped(SyncSectionReport.Message(sectionReport, submitted > 0), submitted > 0, DateTime.Now);
             });
-            // Not awaited: the status never holds the sync open (Reviewer 1); it fails silently on its own.
+            // Not awaited: the status never holds the sync open; it fails silently on its own.
             if (sendSectionReport && sectionReport is not null && !SyncSectionReport.OnlyLocalSections(sectionReport))
                 _ = SendSectionStatusAsync(captured.Permit, captured.CharacterName, captured.CharacterWorld, sectionReport);
         } catch (SyncNotStartedException notStarted) {
@@ -2265,10 +2265,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (background && activeOwnedState?.PendingGilLedgerEvents.Count > 0 && nextGilLedgerUploadUtc == DateTime.MaxValue)
                     nextGilLedgerUploadUtc = DateTime.UtcNow.AddSeconds(2);
                 if (background && scopes?.Contains("inventory") == true) inventoryUploads.Requeue(DateTime.UtcNow, TimeSpan.FromSeconds(2));
-                // PC review 12-24 finding 3: every event section, not only Collections, is tried again after a loading screen.
+                // Every event section, not only Collections, is tried again after a loading screen.
                 if (background && scopes is not null)
                     foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);
-                // PC review 12-24 finding 2: a queued press that can never start (logged out, unpaired, shutting down) is dropped
+                // A queued press that can never start (logged out, unpaired, shutting down) is dropped
                 // with its reason shown; one that waits for a loading screen stays queued.
                 if (queued && notStarted.Message != SyncNowQueue.WaitingForLoadingScreen) syncNowQueue.Clear();
             });
@@ -2289,7 +2289,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (mode == SyncRequestMode.Hydration && SyncFailureDiagnostic.IsTransportStage(failureStage) && error is not GillionsSyncRejectedException)
                     pairedClientHydration.RetryCharacterSync(DateTime.UtcNow.AddSeconds(60));
                 if (error is GillionsSyncRejectedException rejection && IsAccountAccessBlocked(rejection.Code)) {
-                    // PC review 12-24 finding 2: the first block records whether automatic sync was on; a later block keeps that record.
+                    // The first block records whether automatic sync was on; a later block keeps that record.
                     if (string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;
                     configuration.AutomaticSync = false; configuration.SyncBlockedCode = rejection.Code;
                     configuration.SyncBlockedMessage = OperationFailureMessage(error); RequestConfigurationSave(); RefreshSessionContext();
@@ -2309,7 +2309,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (activeOwnedState?.RetainerState.PendingResultEvents.Count > 0 || scopes?.Contains(RetainerClientPolicy.ResourceType) == true)
                         nextRetainerUploadUtc = now.Add(delay);
                     if (scopes?.Contains("inventory") == true) inventoryUploads.Requeue(now, delay);
-                    // PC review 12-24 finding 3: an event section whose sync failed is tried again on the same delay, a few times.
+                    // An event section whose sync failed is tried again on the same delay, a few times.
                     if (scopes is not null)
                         foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, now, delay);
                 }
@@ -2357,7 +2357,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         return snapshots;
     }
 #if GILLIONS_TEST_BUILD
-    // Portrait lists never shrink (PP 12-22): a portrait list lacking an id Gillions accepted for this character is left out
+    // Portrait lists never shrink: a portrait list lacking an id Gillions accepted for this character is left out
     // and named (PortraitShrinkGuard). "Every list loaded" means no Collections list was left out of this read for another reason.
     private void GuardPortraitLists(OwnedCharacterState state, GameSnapshot[] snapshots, List<string> withheld, int withheldBefore) {
         foreach (var snapshot in snapshots) {
@@ -2400,7 +2400,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (SyncSectionReport.ShouldLog(!background, previous, status)) log.Information("{Line}", SyncSectionReport.LogLine(status));
             sectionStatuses[status.Resource] = status;
             if (status.LastSentUtc is { } last) sectionLastSent[status.Resource] = last;
-            // PP 12-22: every section's read, send and skip, with its reason, in the sync journal (SectionJournal: names only).
+            // Every section's read, send and skip, with its reason, in the sync journal (SectionJournal: names only).
             var entry = SectionJournal.Entry(status, notDue.Contains(status.Resource), readMilliseconds.TryGetValue(status.Resource, out var ms) ? ms : null,
                 !background, now);
             if (sectionJournal.Next(entry, !background, now) is { } kept) JournalAdd(kept);
@@ -2408,9 +2408,9 @@ public sealed partial class Plugin : IDalamudPlugin {
         return statuses;
     }
 
-    // Framework thread. PP 12-22: an unlock whose Collections send could not go out is tried again after the settle time, up
+    // Framework thread. An unlock whose Collections send could not go out is tried again after the settle time, up
     // to UnlockUploadSchedule.Retries times for that unlock; after that the rotation's turn sends it.
-    // PC review 12-24 finding 3: an event section that sent nothing is tried again (EventSendSchedule.NotSent: only a send an event
+    // An event section that sent nothing is tried again (EventSendSchedule.NotSent: only a send an event
     // started, at most UnlockUploadSchedule.Retries times). Collections already read since the last unlock has nothing waiting.
     private void RequeueEventSend(string resource, DateTime now, TimeSpan delay) {
         if (resource == CollectibleSnapshotPolicy.Resource && collectibleCaptureRevision == Volatile.Read(ref unlockRevision)) { eventSends.Sent(resource); return; }
@@ -2888,7 +2888,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             double? retrySeconds=header?.Delta?.TotalSeconds ?? (header?.Date is { } date ? (date-DateTimeOffset.UtcNow).TotalSeconds : retry);
             await framework.RunOnFrameworkThread(()=> {
                 if(!FateRequestCurrent(permit,binding,batch.Epoch,feature)) return;
-                // Release B point 6 (Reviewer D1): "this build can't send it" 3 times pauses FATE upload.
+                // Release B point 6: "this build can't send it" 3 times pauses FATE upload.
                 if(named && responseStatus is not (200 or 201)) Isolation.Refused(SyncCategory.Fate,code);
                 fateSender.LastRequestMilliseconds=Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 fateSender.Complete(batch,outcome,DateTime.UtcNow,Environment.TickCount64,accepted,retrySeconds);
@@ -3122,7 +3122,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 travelRetries.Failed(Environment.TickCount64, revision, error,
                     retryableRefusal: LocationUploadPresentation.Passing(error)
                         || error is GillionsHttpException { Status: 400, ServerCode: "INVALID_PERSONAL_BODY" });
-                // Release B point 6 (Reviewer D1): "this build can't send it" 3 times pauses travel upload.
+                // Release B point 6: "this build can't send it" 3 times pauses travel upload.
                 Isolation.Refused(SyncCategory.Travel, (error as GillionsHttpException)?.ServerCode);
                 lastTravelUploadStatus = LocationUploadPresentation.Refusal(error);
                 travelStatus = lastTravelUploadStatus;
@@ -3539,7 +3539,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         return addon != null && addon->IsVisible;
     }
 
-    // Testing 0.0.129.8 (PP 12-24, diagnostics only): a change of parts of one window in this login (the login load measure; each
+    // Testing 0.0.129.8 (diagnostics only): a change of parts of one window in this login (the login load measure; each
     // part's first three changes).
     private void RecordLoginChange(LoginWindow window, (string Name, bool On)[] flags) {
         RecordDiagnostic("Login load measure, a change of " + window.Title + ": " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");
@@ -3548,7 +3548,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         });
     }
 
-    // Testing 0.0.129.8 (PP 12-24, REVIEW-3 4): a login on a runtime the measure doesn't run on, once, so that its silence is no
+    // Testing 0.0.129.8: a login on a runtime the measure doesn't run on, once, so that its silence is no
     // "nothing seen".
     private void RecordLoginMeasureOff() {
         RecordDiagnostic("Login load measure: off, this game version isn't checked for the plates or Shared FATEs.");
@@ -3557,7 +3557,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         });
     }
 
-    // Testing 0.0.129.8 (PP 12-24): the login flags, in the diagnostic log and in the sync log export (fixed names, on or off).
+    // Testing 0.0.129.8: the login flags, in the diagnostic log and in the sync log export (fixed names, on or off).
     private void RecordLoginFlags((string Name, bool On)[] native, bool fateSetSendable) {
         var flags = native.Concat(NativeLoginLoads.StartFlags(fateSetSendable)).ToArray();
         RecordDiagnostic("Login flags at a character's first frame: " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");
@@ -3622,7 +3622,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
         // Unload drains the latest checkpoint before returning. Worker I/O
         // never calls back into the framework.
-        // PP 12-14 (#1349): a pending timestamp-only checkpoint is saved too; the five-minute freshness spacing does not apply.
+        // #1349: a pending timestamp-only checkpoint is saved too; the five-minute freshness spacing does not apply.
         try { FlushConfigurationSave(force: savePolicy.ShouldSaveAtUnload(), urgent: true).GetAwaiter().GetResult(); }
         catch (Exception) {
             try { FlushConfigurationSave(force: true, urgent: true).GetAwaiter().GetResult(); }
@@ -3726,7 +3726,7 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public bool TrackedFateAlertSound { get; set; } = true;
     public int TrackedFateChatTab { get; set; }
     public bool UseSonarChatMessages { get; set; }
-    // #1479 (owner 12-21): leave hunt targets that only appear in a FATE out of the route; off by default.
+    // #1479: leave hunt targets that only appear in a FATE out of the route; off by default.
     public bool SkipHuntFateTargets { get; set; }
     // 0.0.123 (design v3): no "Route planner" setting. A HuntRouteInGame value saved by 0.0.122 is not read, and the next
     // configuration save drops it, with no message.
@@ -3747,7 +3747,7 @@ public sealed partial class PluginConfiguration : IPluginConfiguration {
     public DateTime? LastSyncUtc { get; set; }
     public string SyncBlockedCode { get; set; } = "";
     public string SyncBlockedMessage { get; set; } = "";
-    // Whether automatic sync was on when the account block turned it off (PC review 12-24 finding 2); false for a block saved by an
+    // Whether automatic sync was on when the account block turned it off; false for a block saved by an
     // older plugin, so automatic sync is never turned on without a record.
     public bool SyncBlockedAutomaticWasOn { get; set; }
     public string LastReadChangelogVersion { get; set; } = "";

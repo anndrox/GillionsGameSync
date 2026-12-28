@@ -3,14 +3,14 @@ using System.Collections.Generic;
 
 namespace GillionsGameSync;
 
-// Testing 0.0.129.8, diagnostics only (PP 12-24 ruling, replacing the login load watch): some game memory has no owner. MirageManager's
+// Testing 0.0.129.8, diagnostics only (replacing the login load watch): some game memory has no owner. MirageManager's
 // 20 glamour plates, each of AgentFateProgress's three Shared FATE tabs and each saddlebag container carry no character id, so after a
-// character switch they might still hold the previous character's data. Nobody has seen that in the game. Until the owner's
-// two-character check answers it, Game Sync only MEASURES: it holds nothing back, saves nothing differently and shows no hint of its
+// character switch they might still hold the previous character's data. Nobody has seen that in the game. Until a check with
+// two characters answers it, Game Sync only MEASURES: it holds nothing back, saves nothing differently and shows no hint of its
 // own; plates and Shared FATEs are read and sent as in Stable 1.0.31.25, saddlebags by the rules in EmptyContainerReads.cs. No read,
 // send or store calls this file.
 //
-// PP 12-24 (REVIEW-3): the measure is built from exactly the data the real read would send at that moment, not from a view of its
+// The measure is built from exactly the data the real read would send at that moment, not from a view of its
 // own. LoginLoadKeys takes the read's rules (what it leaves out, what it replaces, when it sends nothing at all), and
 // LoginLoadReadModelTests runs a copy of each read and the key on the same made-up memory: the key changes exactly when the sent data
 // changes (tests/login-load-wiring-test.py checks that the copies are the reads' own text).
@@ -37,7 +37,7 @@ internal readonly record struct LoginPartKey(byte Kind, ulong Hash) {
 }
 
 internal sealed class LoginLoadMeasure {
-    // PP 12-24 (REVIEW-3 5): the first three changes per login, so a part that is cleared and then filled shows both.
+    // The first three changes per login, so a part that is cleared and then filled shows both.
     internal const int ChangesLogged = 3;
     private bool started, lastSignal, previousKnown;
     private ulong contentId, previousCharacter;
@@ -95,7 +95,7 @@ internal sealed class LoginLoadMeasure {
 internal readonly record struct FateZoneRaw(uint TerritoryTypeId, byte CurrentRank, byte MaxRank, ushort FateProgress, ushort NeededFates);
 internal readonly record struct BagSlotRaw(uint ItemId, int Quantity, bool IsSymbolic, bool HighQuality);
 
-// PP 12-24 (REVIEW-3): the keys, by each read's own rules.
+// The keys, by each read's own rules.
 internal static class LoginLoadKeys {
     internal const int Plates = 20, PlateSlots = 12;
 
@@ -186,11 +186,11 @@ internal static class NativeLoginLoads {
     internal static readonly LoginWindow[] Windows = [PlatesWindow, FateWindow, SaddlebagWindow];
     internal static readonly string[] StartNames = ["login_first", "login_switch", "login_relog", "login_plugin_load"];
     internal static readonly string[] OpeningNames = ["change_before_opening", "change_after_first_opening", "change_after_later_opening"];
-    // PP 12-24 (REVIEW-3 3): whether the whole Shared FATE set would be sent, at the login's first frame and at a change of its tabs.
+    // Whether the whole Shared FATE set would be sent, at the login's first frame and at a change of its tabs.
     internal const string FateSetAtStart = "fate_set_start_sendable", FateSetNow = "fate_set_now_sendable";
     // The game's own plate flag at a plate change (the login flags entry has it as plates_loaded too).
     internal const string PlatesLoaded = "plates_loaded";
-    // PP 12-24 (REVIEW-3 4): a login where nothing is measured, because the runtime isn't checked, says so; silence is no "nothing seen".
+    // A login where nothing is measured, because the runtime isn't checked, says so; silence is no "nothing seen".
     internal const string Off = "login_measure_off_runtime";
 
     // Every fixed name the measure can give (SyncJournal.LoginFlagNames holds them all; plates_loaded is one of the loaded flags).

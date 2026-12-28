@@ -61,8 +61,8 @@ public sealed partial class Plugin {
     private void ScheduleOrdinaryRetry(string resource, TimeSpan wait) {
         var now = DateTime.UtcNow;
         if (resource == "inventory") inventoryUploads.Requeue(now, wait);
-        // PP 12-22: a Collections send after an unlock retries on the same schedule, not on the rotation's next turn.
-        // PC review 12-24 finding 3: so does any other section an event queued (a level, a quest, a currency).
+        // A Collections send after an unlock retries on the same schedule, not on the rotation's next turn.
+        // So does any other section an event queued (a level, a quest, a currency).
         else if (resource == CollectibleSnapshotPolicy.Resource || eventSends.Waiting(resource)) eventSends.Requeue(resource, now, wait);
         else if (resource == RetainerClientPolicy.ResourceType) nextRetainerUploadUtc = now.Add(wait);
         else if (resource == "gil_ledger") nextGilLedgerUploadUtc = now.Add(wait);

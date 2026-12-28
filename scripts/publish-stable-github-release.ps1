@@ -13,7 +13,7 @@ $assetPath = Join-Path $root "artifacts/package/stable/$Version/$assetName"
 $manifestPath = Join-Path $root 'data/GillionsGameSync.json'
 $checksumPath = Join-Path $root "data/releases/$tag.sha256"
 
-# PP 12-26 (#1666): a Stable release needs its own update notes.
+# #1666: a Stable release needs its own update notes.
 & (Join-Path $PSScriptRoot 'check-stable-notes.ps1') -Version $Version
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'GitHub CLI is required.' }
 & gh auth status | Out-Null

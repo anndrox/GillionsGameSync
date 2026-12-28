@@ -178,7 +178,7 @@ internal static class SyncSectionReport {
         var paused = statuses.Where(status => status.Reason is SiteRefused or SiteRetryWait).Select(status => Name(status.Resource)).ToArray();
         var notReady = statuses.Where(status => status.Outcome == SyncSectionOutcome.Skipped && status.Reason is not (SiteRefused or SiteRetryWait or NotOpened or AchievementsWindow))
             .Select(status => status.Lists.Count > 0 ? $"{Name(status.Resource)} (not ready: {Labels(status)})" : Name(status.Resource)).ToArray();
-        // PC review 12-24 finding 5: a portrait list held back because it read shorter (PortraitShrunk) gets its own sentence and
+        // A portrait list held back because it read shorter (PortraitShrunk) gets its own sentence and
         // never asks to try again soon; it needs a whole read, or the same shorter read three times at least 10 minutes apart.
         var partial = statuses.Where(status => status.Outcome != SyncSectionOutcome.Skipped && status.Lists.Any(list => !KeptLonger(list))).ToArray();
         var kept = statuses.Where(status => status.Outcome != SyncSectionOutcome.Skipped).SelectMany(status => status.Lists).Where(KeptLonger).ToArray();
@@ -220,7 +220,7 @@ internal static class SyncSectionReport {
 
     internal static bool IsMessage(string value) => MessageShape.IsMatch(value);
 
-    // PP 12-22: Sync now says when it finished: "Sent at" when anything went out, else "Checked at", in the PC's local time.
+    // Sync now says when it finished: "Sent at" when anything went out, else "Checked at", in the PC's local time.
     internal const string Queued = "Sync now is queued: sending when the current sync finishes.";
     internal static string Stamped(string message, bool anySent, DateTime localNow) =>
         message + string.Format(CultureInfo.InvariantCulture, anySent ? " Sent at {0:HH:mm:ss}." : " Checked at {0:HH:mm:ss}.", localNow);

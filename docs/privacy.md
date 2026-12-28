@@ -105,6 +105,7 @@ The Testing version is for people who help try out new things. It does everythin
 - sends where each item sits in your bags, your saddlebags and the retainer bag you have open
 - sends fingerprints of the code it reads the game with, so Gillions can tell when that code has changed
 - keeps the portrait lists Gillions last accepted on your PC, so a list the game hasn't fully loaded doesn't take portraits away from you
+- tells Gillions, with your hunt route, whether **Skip FATE targets** is on, so your hunts page there can leave out the same targets. The setting is off until you turn it on
 - can show and keep your daily and weekly progress on your PC, if you turn that on. It's never sent
 - notes in its logs how full your housing storage is and some of the items in it, never the address. The logs stay on your PC
 - has **Copy PRIVATE** buttons that copy your hunt bills, your submarines with their names, the FATEs you saw or your daily progress. Only share those with someone you trust
@@ -121,7 +122,7 @@ The Testing version is for people who help try out new things. It does everythin
 - **Never share the plugin's settings file.** It holds your history and names, like those of your characters, retainers and submarines.
 - **Never share a pairing code.** It connects a game to your account.
 - **Copy support summary** (under **Support**) has versions, states and the times of your last syncs, but no character name.
-- **Export sync log** (also under **Support**) saves a file on your desktop. It has no names, but it does show when you played, your hunt targets and kills, the teleport prices you saw, your Grand Company missions, and when FATEs or your location were sent (never which FATE or where). It goes nowhere until you send it to someone.
+- **Export sync log** (also under **Support**) saves a file on your desktop. It has no names, but it does show when you played, your hunt targets and kills, the teleport prices you saw, your Grand Company missions, and when FATEs or your location were sent (never which FATE or where). It stays on your PC until you send it to someone yourself.
 - Issues on GitHub are public. For a security problem, use the [security policy](../SECURITY.md) instead.
 
 You can check all of this yourself: the [source code](https://github.com/anndrox/GillionsGameSync) is public. Developers find the older, detailed notes in the [privacy history](privacy-history.md).

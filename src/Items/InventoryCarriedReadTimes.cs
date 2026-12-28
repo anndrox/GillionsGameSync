@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace GillionsGameSync;
 
-// 0.0.129.5 (PP 12-13, relic tracker #1349): when each carried saddlebag was last read, so the Site dates carried bags by
+// 0.0.129.5 (relic tracker #1349): when each carried saddlebag was last read, so the Site dates carried bags by
 // their real last read and not by the upload. The carried contents' own time (InventoryContainerObservation.ObservedAtUtc)
 // moves only when the contents change; a bag opened with the same contents was read again without moving it. The read
 // times are kept beside the carried store, per owned character, as plain times. No native read here, and nothing in the

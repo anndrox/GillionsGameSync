@@ -11,14 +11,14 @@ using System.Text.RegularExpressions;
 
 namespace GillionsGameSync;
 
-// Testing 0.0.128.0 (PP 12-09): today's Grand Company supply and provisioning missions, for Crafting Lists'
+// Testing 0.0.128.0: today's Grand Company supply and provisioning missions, for Crafting Lists'
 // Grand Company list. Source: the ClientStructs agent AgentGrandCompanySupply.SupplyProvisioningData, which holds
 // 8 supply rows and 3 provisioning rows. Item row ids and requested quantities only: never names, seals,
 // experience or anything about other players. No game types here, so the policy runs in plain tests.
 // 0.0.129.0: ClassJobId is the row's job, known only from the Timers popup (its icon); null from the supply agent.
-// 0.0.129.1 (PP 12-12, owner screenshot 12-12): Bonus is the popup's star (its first flag column), null from the agent.
-// The star marks the day's bonus turn-in (extra experience; owner 12-12: "The star identifies the item turn in as extra
-// experience"), not HQ. Usually 2 a day, not enforced.
+// 0.0.129.1: Bonus is the popup's star (its first flag column), null from the agent.
+// The star marks the day's bonus turn-in (the item turn-in gives extra
+// experience), not HQ. Usually 2 a day, not enforced.
 // TurnedIn is known only for the rows of a popup read (GcMissionsDay): false for a row the popup lists, true
 // for a row an earlier popup read listed the same missions day and the popup no longer does; otherwise null.
 internal readonly record struct GcMissionSlot(uint ItemId, int Quantity, int? ClassJobId = null, bool? Bonus = null, bool? TurnedIn = null);
@@ -59,7 +59,7 @@ internal static class GcMissionsPolicy {
 
     internal static bool Valid(GcMissionSlot slot) => slot.ItemId is not 0 and <= MaxItemId && slot.Quantity is >= 1 and <= MaxQuantity;
 
-    // 0.0.129.0 (PP 12-10): a payload the Site refused for its shape is never sent again; resending the same bytes can
+    // 0.0.129.0: a payload the Site refused for its shape is never sent again; resending the same bytes can
     // only be refused again. Any other refusal or failure keeps the ordinary retry rules.
     internal static bool ShapeRefused(int status, string code) => status == 400 && code == RefusalCode;
 
@@ -80,7 +80,7 @@ internal static class GcMissionsPolicy {
     // so an unchanged re-read keeps capturedAt and the payload hash, and nothing is sent again.
     // 0.0.129.0: a row without a job (the agent's) is the same as that row with its job (the popup's), so an agent read
     // never replaces the popup's jobs with nulls; a popup read does add them.
-    // 0.0.129.1 (PP 12-12): the same for the star and turned in. And an agent read never replaces a popup capture of the
+    // 0.0.129.1: the same for the star and turned in. And an agent read never replaces a popup capture of the
     // same missions day at all: the agent has no jobs, stars or turned-in rows, so its rows (fewer after a delivery)
     // would drop what the popup proved. The next popup read updates the capture.
     internal static bool Changed(GcMissionsCapture? kept, GcMissionsCapture next) =>
@@ -94,7 +94,7 @@ internal static class GcMissionsPolicy {
             && (pair.Second.TurnedIn is null || pair.First.TurnedIn == pair.Second.TurnedIn));
 
     // The agreed payload. 0.0.129.0: classJobId comes from the Timers popup (null from the agent).
-    // 0.0.129.1 (PP 12-12): the wire field hqBonus carries the star bonus (Bonus). The name is the Site contract's
+    // 0.0.129.1: the wire field hqBonus carries the star bonus (Bonus). The name is the Site contract's
     // (FFXIV-Gillions #1268) and is kept so nothing changes on the wire; it is the bonus-experience turn-in, not HQ.
     // turnedIn as GcMissionsDay proves it; otherwise both stay null.
     internal static object Payload(GcMissionsCapture capture, object character) => new {
@@ -110,7 +110,7 @@ internal static class GcMissionsPolicy {
         itemId = slot.ItemId, quantity = slot.Quantity, classJobId = slot.ClassJobId, hqBonus = slot.Bonus, turnedIn = slot.TurnedIn,
     };
 
-    // 0.0.129.1 (PP 12-12): the rows a sent payload holds per section and how many were turned in, for the sync log.
+    // 0.0.129.1: the rows a sent payload holds per section and how many were turned in, for the sync log.
     // The payload is this plugin's own (Payload above); anything else counts as nothing.
     internal static (int Supply, int Provisioning, int TurnedIn) UploadCounts(byte[] payload) {
         try {
@@ -142,7 +142,7 @@ internal static class GcMissionsPolicy {
     }
 }
 
-// 0.0.128.1 (owner log 12-10: the Timers detail re-read about 4 times a second, 26 identical lines in 6 s): a read is
+// 0.0.128.1 (the Timers detail re-read about 4 times a second, 26 identical lines in 6 s): a read is
 // logged (diagnostics, Dalamud log, sync log) only when it differs from the last one logged: window, moment, agent,
 // active, block, exception type or any slot. A kept capture always logs. A window opening (PostSetup) resets it, so each
 // visit logs its first read. Reading and keeping are unchanged; only the logging is gated. Framework thread only.
@@ -160,17 +160,17 @@ internal sealed class GcMissionsLogGate {
     internal void Reset() => last = null;
 }
 
-// 0.0.128.1 (owner 12-10: the Timers Supply & Provisioning popup, ContentsInfoDetail, lists all 11 rows while the supply
-// agent is inactive; PP 12-10): one AtkValue of that popup as the dump sees it. Type is the game's AtkValueType number;
+// 0.0.128.1 (the Timers Supply & Provisioning popup, ContentsInfoDetail, lists all 11 rows while the supply
+// agent is inactive): one AtkValue of that popup as the dump sees it. Type is the game's AtkValueType number;
 // Number holds an int, uint or bool; Text holds a string value's plain text.
 internal readonly record struct GcAtkValue(int Type, long Number, string? Text);
 
 // The popup's values as fixed tokens for the local sync log: a number stays a number; a text becomes "i<item row id>"
 // when it is exactly an item's name, else its type letter and length (the text itself never leaves); any other type is
 // "t<type>". Diagnostics only: it answers whether the rows (and which item ids) can be read from the popup itself.
-// 0.0.128.2 (owner log 12-10: the popup holds 313 values, and the 160 cap cut it before the rows; PP 12-10): the cap is 400;
+// 0.0.128.2 (the popup holds 313 values, and the 160 cap cut it before the rows): the cap is 400;
 // a text token names its type, s (string), w (wide string) or c (const string); and a 64-bit value outside the 32-bit
-// range is its type only, since it could be a content id (Reviewer 1's 0.0.128.1 note).
+// range is its type only, since it could be a content id.
 internal static class GcTimersDump {
     internal const int MaxValues = 400;
 
@@ -193,18 +193,18 @@ internal static class GcTimersDump {
     }
 }
 
-// 0.0.129.0 (PP 12-12): today's rows read from the Timers Supply & Provisioning popup (ContentsInfoDetail) itself, so no
-// officer visit is needed. The layout is the one in every full dump of the owner's 0.0.128.2 sync logs (12-10 and 12-12,
+// 0.0.129.0: today's rows read from the Timers Supply & Provisioning popup (ContentsInfoDetail) itself, so no
+// officer visit is needed. The layout is the one in every full dump of two 0.0.128.2 sync logs (two days,
 // two characters): 313 values; [0] is 2 (sections); [56] and [57] are the supply and provisioning row counts; supply is
 // 8 columns of 8 slots from 225, provisioning 8 columns of 3 slots from 289, each column in slot order: item name (text),
 // item row id, job icon (62000 + ClassJob), requested count, a text, an empty text, then two flag columns.
 // Only the id, icon and count columns are used. Anything that doesn't match exactly (the count, a row count, a column's
 // type or range, a used slot past the row count, a job twice) refuses the whole read rather than guess.
-// 0.0.129.1 (PP 12-12, owner screenshot 12-12 07:20Z): the first flag column is the star left of a row (1 on exactly the
+// 0.0.129.1: the first flag column is the star left of a row (1 on exactly the
 // two starred rows, Cobalt Barbut and Spinel Earrings), read as Bonus for supply rows: 1 true, 0 false, anything else
 // null (the row is still read). Provisioning rows keep Bonus null until a screenshot shows a starred provisioning row
-// (PP 12-12: refuse rather than guess). The second flag column is the same for every row of a section (1 supply, 2 provisioning, or undefined):
-// a column-type marker, not read. Turned-in rows leave the popup (owner 12-12: "No more deliveries are being accepted
+// (refuse rather than guess). The second flag column is the same for every row of a section (1 supply, 2 provisioning, or undefined):
+// a column-type marker, not read. Turned-in rows leave the popup ("No more deliveries are being accepted
 // today"); GcMissionsDay carries them.
 internal static class GcTimersPopup {
     internal const int Values = 313, Sections = 2, SupplyCount = 56, ProvisioningCount = 57, SupplyStart = 225, ProvisioningStart = 289;
@@ -258,7 +258,7 @@ internal sealed class GcChangeGate {
     internal void Reset() => last = null;
 }
 
-// 0.0.129.0 (PP 12-10): the gc_missions upload's own stop. A payload revision (its hash) the Site refused with
+// 0.0.129.0: the gc_missions upload's own stop. A payload revision (its hash) the Site refused with
 // 400 INVALID_GC_MISSIONS is held for the rest of the session: the sync skips it without a request. A new capture is a
 // new revision (capturedAt is in the payload) and goes as usual. Framework thread only.
 // A session holds few captures (one per change of rows or missions day), so every refused revision is kept.
@@ -289,7 +289,7 @@ internal static class GcMissionsStore {
     internal static void Clear() { keptFor = 0; kept = null; }
 }
 
-// 0.0.129.1 (PP 12-12): turned-in rows. A delivered row leaves the Timers popup (owner 12-12: provisioning listed 2 rows
+// 0.0.129.1: turned-in rows. A delivered row leaves the Timers popup (seen: provisioning listed 2 rows
 // at 02:04Z and none at 07:20Z, "No more deliveries are being accepted today"; supply listed 8 rows at 07:20Z and 7 at
 // 07:53Z, Cobalt Barbut gone after its delivery). The officer's window keeps listing delivered rows (07:53:29Z), so only
 // the popup can tell. The day's rows are kept per character and missions day: a row an earlier popup read listed and

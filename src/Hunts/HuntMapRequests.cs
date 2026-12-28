@@ -38,7 +38,7 @@ internal sealed class HuntMapRequest {
     // 0.0.123 hunt routing (Site agreement df90d714): the followed plan this flag was built from; null for an explicit
     // "Show in FFXIV" click or the Site's own picker. Sent only to clients that report plans (hunt_route_report_v1).
     internal long? PlanRevision { get; init; }
-    // 0.0.127.1 (PP ruling 12-08): optional "source". "click" marks a website "Show in FFXIV" click, which is shown even while
+    // 0.0.127.1: optional "source". "click" marks a website "Show in FFXIV" click, which is shown even while
     // the game follows its route; "automatic" (the Site's picker) or no source is not shown while following. Other values refused.
     internal bool ExplicitClick { get; init; }
     internal string Capability => ContractVersion == 2 ? HuntMapPolicy.CapabilityV2 : HuntMapPolicy.Capability;

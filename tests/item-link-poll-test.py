@@ -1,4 +1,4 @@
-"""0.0.126.1 item 1 (PP 12-07): run the real item-link poll with the real sync-reliability glue, in process.
+"""0.0.126.1 item 1: run the real item-link poll with the real sync-reliability glue, in process.
 
 Extracts complete methods from today's source into ignored generated files: Plugin.PollItemLinkRequestsAsync and
 BackoffItemLinkPoll, and PluginSyncReliability's SyncFailed, SyncSucceeded, ContactProven and ClearTransportWaits.

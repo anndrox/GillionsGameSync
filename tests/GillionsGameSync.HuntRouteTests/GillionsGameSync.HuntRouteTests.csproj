@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Hunt routing phase 1 (12-06): the fare port, the shipped spawn file and the planner; no game or Dalamud types. -->
+  <!-- Hunt routing phase 1: the fare port, the shipped spawn file and the planner; no game or Dalamud types. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -13,9 +13,9 @@
     <Compile Include="../../src/Hunts/HuntRoute.cs" Link="HuntRoute.cs" />
     <!-- 0.0.127: the row click latch (design v9.1 sections 2 and 7). -->
     <Compile Include="../../src/Hunts/HuntRouteClick.cs" Link="HuntRouteClick.cs" />
-    <!-- 0.0.127 (PP 12-08): the Hunts page's list headings, one per zone run. -->
+    <!-- 0.0.127: the Hunts page's list headings, one per zone run. -->
     <Compile Include="../../src/Hunts/HuntListHeadings.cs" Link="HuntListHeadings.cs" />
-    <!-- 0.0.127.1 (owner 12-08): which point a Hunts row click flags; the spawn point is the last source. -->
+    <!-- 0.0.127.1: which point a Hunts row click flags; the spawn point is the last source. -->
     <Compile Include="../../src/Hunts/HuntFlagChoice.cs" Link="HuntFlagChoice.cs" />
     <!-- 0.0.124: T6 runs the game's route-flag permission (AutomaticHuntRouteFlags) against the hand-back. -->
     <Compile Include="../../src/Account/PermissionAuthority.cs" Link="PermissionAuthority.cs" />

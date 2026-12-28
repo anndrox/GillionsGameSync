@@ -1,8 +1,8 @@
-"""#1382 items 5 and 11 (PP 12-22): scripts/make-hunt-spawn-points.py guards the spawn file with the Site's own map-centre
+"""#1382 items 5 and 11: scripts/make-hunt-spawn-points.py guards the spawn file with the Site's own map-centre
 stray rule (Site scripts/refresh-hunt-reference.py at fe9ea3cd2): each map's own centre, round(1 + 20.5 x 100 / SizeFactor, 1),
 on X and on Y; a centre point is a stray when its target has same-map points off that centre on that axis and none within 3.0;
 the Site's published B-rank tables and wiki gaps are exempt; a filter never empties a target. Stable 1.0.31.25 / Testing 0.0.129.8
-(PC credits review 12-24, PP 12-24): two outputs, Teamcraft's and the wiki's, each with its sources; every source the Site files
+: two outputs, Teamcraft's and the wiki's, each with its sources; every source the Site files
 name must be known with its pinned sha256; a marked target whose points are not from its mark stops the maker, unless named in
 MARKED_BUT_TEAMCRAFT. The cases below plant data (the Site files are not in this repo); the regeneration from the pinned Site
 files is in the PR, and hunt-spawn-files-joined-test.py checks the shipped pair. Each mutant must fail a case.
@@ -103,7 +103,7 @@ def check(source):
                 need(stops(m['main']), 'five arguments (the usage without replacement points) stop the maker')
             finally:
                 sys.argv = argv
-            # R1 Q7/Q8 (12-22): main() itself reads each Site file through its own pin. Planted files, with the module's
+            # R1 Q7/Q8: main() itself reads each Site file through its own pin. Planted files, with the module's
             # pins pointed at their sha256; a one-byte change in one file must stop main() on that file's own pin line,
             # before any output is written. The control run with every file as pinned must write the output.
             def plant(name, data):
@@ -122,7 +122,7 @@ def check(source):
                             'wikiGaps': {'116': {'source': page('U%27Ghamaro_Bedesman', 1544835), 'positions': [pt(22, 8.3, 30)], 'fateId': 238}},
                             'ordinarySource': {'url': m['LIVE_MAP'], 'sha256': m['KNOWN_SOURCES'][m['LIVE_MAP']][0], 'capturedAt': '2026-10-04T21:12:03Z'},
                             'ordinarySupplement': {'6': {'positions': [pt(10, 17.1, 53), pt(11.8, 16.8, 53)]}}}
-            # The PC's replacement points (12-24): the live map's one target (6) replaced, in the page's order, with a real point at
+            # The PC's replacement points: the live map's one target (6) replaced, in the page's order, with a real point at
             # its map's centre that the map-centre rule would leave out (as 143's 21.5, 21.4: the other point is 3.7 away); one
             # missed row added to 251's table.
             replacement_doc = {'source': 'Console Games Wiki', 'license': 'GFDL', 'note': 'planted',
@@ -251,7 +251,7 @@ def check(source):
                 def unshipped(doc):
                     doc['coverage']['wikiGaps']['9998'] = dict(doc['coverage']['wikiGaps']['116'], fateId=0)
                 stops_without_output(unshipped, 'a wiki table for a target that is not shipped stops it', 'is not a shipped target')
-                # The replacement points (PC 12-24): every guard fires.
+                # The replacement points: every guard fires.
                 def replace_case(change, name, text):
                     def edit(doc):
                         change(doc['replacement'], doc)
@@ -366,7 +366,7 @@ mutants = {
     'added rows twice': ('if len({(p["x"], p["y"]) for p in points}) != len(points):', 'if False:'),
     'added rows unsorted': ('points = sorted(points, key=lambda p: (p["x"], p["y"]))', 'points = points'),
     'reference pin moved': ('REFERENCE_SHA256 = "ab622835', 'REFERENCE_SHA256 = "00622835'),
-    # R1 Q7/Q8 (12-22): main() reads a Site file without its pin.
+    # R1 Q7/Q8: main() reads a Site file without its pin.
     'reference read unpinned': ('map_centres(pinned(sys.argv[2], REFERENCE_SHA256, "reference"))',
                                 'map_centres(json.loads(open(sys.argv[2]).read()))'),
     'coverage read unpinned': ('coverage = pinned(sys.argv[3], COVERAGE_SHA256, "coverage")',

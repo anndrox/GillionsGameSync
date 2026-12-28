@@ -1,4 +1,4 @@
-"""PC audit 12-24 findings 1 and 2, PC review 12-24 finding 2 (PP 12-24): joined tests of the real pairing and the real account block, in process.
+"""Joined tests of the real pairing and the real account block, in process.
 
 Extracts from today's Plugin.cs, into ignored generated files: PairAsync whole, IsAccountAccessBlocked, OperationFailureMessage,
 EnsureSuccessfulResponse, the account-block branch of the sync failure path and the block-clearing branch of an accepted sync;

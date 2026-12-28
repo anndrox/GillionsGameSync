@@ -1,4 +1,4 @@
-"""Testing 0.0.129.8 (PP 12-24 ruling): the login load measure only MEASURES. It holds nothing back, saves nothing differently and
+"""Testing 0.0.129.8: the login load measure only MEASURES. It holds nothing back, saves nothing differently and
 shows no hint of its own: glamour plates, Shared FATEs and saddlebags are read and sent as in Stable 1.0.31.25. This pins that the
 reads and sends don't depend on the measure in any way, so with or without it the same data is sent and saved in every sequence
 (LoginLoadMeasureTests runs the sequences through the measure itself). Source only: no network, game or build.
@@ -13,14 +13,14 @@ reads and sends don't depend on the measure in any way, so with or without it th
      upload, and its key probes and the saddlebag window are used nowhere else.
   N1 No hint of its own: no login step sentence or login-load status in the source.
   G1 The measure reads game memory and the saddlebag window only where both the Appearance and the Fate family are supported:
-     the gate comes first in its block (12-24 CI red on e88d30c: the saddlebag window read ran ungated).
+     the gate comes first in its block (once missed: the saddlebag window read ran ungated).
   C1 The measure is a core component (FeatureRegistry): never paused, so it never misses a character switch.
-  Q1 PC finding 7: a queued Sync now dropped at a logout takes its window line with it.
-  K1 PP 12-24 (REVIEW-3): the measure is built from exactly what the reads send. Each "READ COPY" block in
+  Q1 A queued Sync now dropped at a logout takes its window line with it.
+  K1 The measure is built from exactly what the reads send. Each "READ COPY" block in
      LoginLoadReadModelTests.cs, which runs a read and the key on the same made-up memory, is that read's own text ("->" as "."),
      so the model test tests the real rules.
   K2 The probes only copy game memory into LoginLoadKeys and add no rule of their own: no early return beyond a missing manager or
-     agent (REVIEW-3 S1: the plates' loaded flag is logged, never a reason for "empty"), a saddlebag page is "not loaded" by the
+     agent (the plates' loaded flag is logged, never a reason for "empty"), a saddlebag page is "not loaded" by the
      read's own Loaded(), and the plate copy loop is the one the model test runs.
   O1 On an unchecked runtime the measure says so once per login (a fixed line), so its silence is no "nothing seen".
 Every check has a mutant below that must make it fail on that check.
@@ -30,7 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ('Plugin.cs', 'DirectGameSnapshotCollector.cs', 'FeatureIsolation.cs', 'LoginLoadMeasure.cs', 'SyncJournal.cs', 'SyncSectionReport.cs')
-# Pinned 12-24 against git show v1.0.31.25:DirectGameSnapshotCollector.cs (plates, Shared FATEs) and d0fe4fb^ (the inventory read).
+# Pinned against git show v1.0.31.25:DirectGameSnapshotCollector.cs (plates, Shared FATEs) and d0fe4fb^ (the inventory read).
 PLATES_SHA = '101bf6c04e8e39aa4337b381810a147c186fd76293b095790cc7d95b8953d8c1'
 FATES_SHA = 'c61aad37e1224cb1b3a332de13f87b85768bcbe77b6f950107bd9cfd93ff0e9a'
 BAGS_SHA = '9d4a5b4b2a33324628b6e013ed0e722f713ac52a071903bb688f850662661ed8'
@@ -68,9 +68,9 @@ OFF = ('    private void RecordLoginMeasureOff() {\n'
        '            Route = new JournalLoginFlags([NativeLoginLoads.Off], []),\n'
        '        });\n'
        '    }\n')
-PLATE_PROBE = ("    // PP 12-24 (PC audit 3, REVIEW-3 S1): the login load measure's view of the plates", '        return LoginLoadKeys.PlatesKey(itemIds, stain0, stain1);\n    }\n')
-FATE_PROBE = ("    // PP 12-24 (REVIEW-3 S3): the login load measure's view of the Shared FATE window", '        return fateSendable;\n    }\n')
-BAG_PROBE = ("    // PP 12-24 (PC finding 1, REVIEW-3 S2): the login load measure's key of a carried container", '        return LoginLoadKeys.BagKey(true, slots);\n    }\n')
+PLATE_PROBE = ("    // The login load measure's view of the plates", '        return LoginLoadKeys.PlatesKey(itemIds, stain0, stain1);\n    }\n')
+FATE_PROBE = ("    // The login load measure's view of the Shared FATE window", '        return fateSendable;\n    }\n')
+BAG_PROBE = ("    // The login load measure's key of a carried container", '        return LoginLoadKeys.BagKey(true, slots);\n    }\n')
 FATE_COPY = '                copy[i] = new FateZoneRaw(zone.TerritoryTypeId, zone.CurrentRank, zone.MaxRank, zone.FateProgress, zone.NeededFates);\n'
 # The reads' own text, and where LoginLoadReadModelTests copies it (K1).
 READS = {
@@ -97,7 +97,7 @@ def regions(files):
     """Where the measure may be named, file by file: everything else must not name it (M1)."""
     plugin, collector = files['Plugin.cs'], files['DirectGameSnapshotCollector.cs']
     return {
-        'Plugin.cs': [between(plugin, '    // Testing 0.0.129.8, diagnostics only (PP 12-24): the login load measure\'s per-frame inputs', '    private readonly IGameGui saddlebagWindowGui;\n'),
+        'Plugin.cs': [between(plugin, '    // Testing 0.0.129.8, diagnostics only: the login load measure\'s per-frame inputs', '    private readonly IGameGui saddlebagWindowGui;\n'),
                       between(plugin, *BLOCK),
                       between(plugin, '    private void RecordLoginChange(LoginWindow window, (string Name, bool On)[] flags) {', '\n    }\n'),
                       OFF if plugin.count(OFF) == 1 else '',
@@ -209,7 +209,7 @@ def main():
         'the FATE copy keeps zone 0': (MODEL, '                if (zone.TerritoryTypeId == 0) {\n                    zeroTerritories++;\n                    continue;\n                }\n', '', 'K1'),
         'the bag row copy keeps symbolic rows': (MODEL, '        if (item.ItemId == 0 || item.Quantity <= 0 || item.IsSymbolic) return (false, null!);', '        if (item.ItemId == 0 || item.Quantity <= 0) return (false, null!);', 'K1'),
         'the bag loaded rule copy changed': (MODEL, '        container != null && container.IsLoaded && container.Items != null && container.Size > 0;', '        container != null && container.Items != null && container.Size > 0;', 'K1'),
-        'the plates flag back as "empty" (REVIEW-3 S1)': ('DirectGameSnapshotCollector.cs', '        if (manager == null) return LoginPartKey.Nothing;\n        Span<uint>',
+        'the plates flag back as "empty"': ('DirectGameSnapshotCollector.cs', '        if (manager == null) return LoginPartKey.Nothing;\n        Span<uint>',
                                                          '        if (manager == null) return LoginPartKey.Nothing;\n        if (!manager->GlamourPlatesLoaded) return LoginPartKey.Nothing;\n        Span<uint>', 'K2'),
         'the plate probe skips dyes the model keeps': ('DirectGameSnapshotCollector.cs', '                stain1[at] = plate.Stain1Ids[slotIndex];\n            }\n        }\n        return LoginLoadKeys.PlatesKey',
                                                        '                stain1[at] = plate.ItemIds[slotIndex] == 0 ? (byte)0 : plate.Stain1Ids[slotIndex];\n            }\n        }\n        return LoginLoadKeys.PlatesKey', 'K2'),

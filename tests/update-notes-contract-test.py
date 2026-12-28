@@ -1,4 +1,4 @@
-"""#1666 (owner 12-24): the update window's wiring. It opens once after an update, never on a new install; its text comes
+"""#1666: the update window's wiring. It opens once after an update, never on a new install; its text comes
 from the embedded notes files and data/credits.json; its links open only on a click; it sends and reads nothing.
 The model itself is tested in tests/GillionsGameSync.UpdateNotesTests."""
 from pathlib import Path
@@ -38,7 +38,7 @@ assert 'UpdateNotes.AtLoad(fresh, configuration.LastNotesVersion, RunningVersion
 # A notes fault never stops the plugin.
 assert 'catch (Exception error) when (error is FormatException or InvalidOperationException or IOException)' in load
 
-# A credits fault never stops the plugin (PC and R1 12-26): every JSON fault leaves Credits.Parse as a FormatException,
+# A credits fault never stops the plugin: every JSON fault leaves Credits.Parse as a FormatException,
 # which the draw catch logs.
 model = read('src/Ui/UpdateNotes.cs')
 assert 'catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) {\n            throw new FormatException("credits.json could not be read: " + error.Message, error);' in model

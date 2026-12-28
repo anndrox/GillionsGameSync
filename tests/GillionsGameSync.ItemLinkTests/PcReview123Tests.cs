@@ -1,12 +1,12 @@
 using GillionsGameSync;
 
-// PC review of PR 123 (2026-12-24, handoffs/plugin/pc-review-123-20261224/REPORT.md): each fix is checked with its parts joined,
+// The fixes of PR 123: each is checked with its parts joined,
 // the way Plugin.cs uses them, so a part that passes alone but disagrees with another fails here. Plugin.cs's own use of these
 // parts is pinned by tests/unlock-send-wiring-contract-test.py.
 internal static class PcReview123Tests {
     internal static void Run() {
         var checks = 0;
-        void Check(bool ok, string why) { checks++; if (!ok) throw new Exception("PC review 123: " + why); }
+        void Check(bool ok, string why) { checks++; if (!ok) throw new Exception("Joined fixes: " + why); }
         string Shown(string message) => PublicConnectionPresentation.ActionMessage(message);
         var t0 = new DateTime(2026, 12, 24, 13, 0, 0, DateTimeKind.Utc);
 
@@ -31,7 +31,7 @@ internal static class PcReview123Tests {
         Check(!Window(busy: false).CanSync, "still queued after the sync ended: Sync now stays off");
         Check(queue.Ready(syncInFlight: false, betweenAreas: false), "after the loading screen the queued press starts");
         queue.Clear(); // what SyncAsync does once the queued sync holds the sync
-        // PC review of f1faae27, finding 7: a press dropped at a logout takes its line with it; any other line stays.
+        // A press dropped at a logout takes its line with it; any other line stays.
         foreach (var line in new[] { SyncNowQueue.WaitingForSync, SyncNowQueue.WaitingForLoadingScreen }) {
             var dropped = new SyncNowQueue(); dropped.Press();
             Check(dropped.Drop(line) == "" && !dropped.Queued, "finding 7: a dropped press clears its line: " + line);
@@ -81,7 +81,7 @@ internal static class PcReview123Tests {
             var failedAt = at.AddMinutes(14).AddSeconds(2);
             Check(events.Due(failedAt) == resource && events.NotSent(resource, failedAt, TimeSpan.FromSeconds(15)), resource + ": a failed connection is tried again");
             Check(events.Due(failedAt.AddSeconds(14)) is null && events.Due(failedAt.AddSeconds(15)) == resource, resource + ": on the failure delay");
-            // PP 12-24 rule: held back by the login quiet time, then sent.
+            // Held back by the login quiet time, then sent.
             events.Restart();
             events.Observe(at.AddMinutes(20), resource, 5);
             events.Observe(at.AddMinutes(20).AddSeconds(1), resource, 6);
@@ -145,7 +145,7 @@ internal static class PcReview123Tests {
         Check(mixed == "Collections were sent without portrait frames (not ready yet). Try again in a moment. Gillions keeps your longer list of portrait conditions: this read was shorter."
             && Shown(mixed) == mixed, "a list not ready still asks to try again; the held-back one keeps its own sentence: " + mixed);
 
-        // PC audit 12-24 finding 1: a saved "off" without the block code is shown with its button; during a block the block says why.
+        // A saved "off" without the block code is shown with its button; during a block the block says why.
         var off = PluginWindowModel.Create(true, false, true, false, false, false, false, "");
         Check(off.Warning == PluginWindowModel.AutomaticOff, "finding 1: automatic sync off is shown: " + off.Warning);
         Check(PluginWindowModel.Create(true, false, true, true, false, false, false, "").Warning is null, "automatic sync on: nothing to show");
@@ -155,13 +155,13 @@ internal static class PcReview123Tests {
         Check(PluginWindowModel.Create(false, true, false, false, false, false, false, "").Warning?.Contains(PluginWindowModel.AutomaticOff) != true,
             "not paired: the off line waits for a pairing");
 
-        // PC audit 12-24 finding 5: /gillionssync sync answers in chat with the window's line, or says it didn't finish.
+        // /gillionssync sync answers in chat with the window's line, or says it didn't finish.
         foreach (var line in new[] { SyncSectionReport.Queued, SyncNowQueue.WaitingForLoadingScreen, "Sync completed.", "Pair and log into a character before syncing.",
                      "A sync is already in progress. Please wait.", "Wait for the loading screen to finish, then sync again.", "Your Gillions trial has ended.",
                      SyncSectionReport.Stamped("Sync completed.", true, new DateTime(2026, 12, 24, 14, 5, 0)) })
             Check(PublicConnectionPresentation.ChatLine(line) == line && Shown(line) == line, "finding 5: the chat and the window show " + line);
         foreach (var hidden in new[] { "", "Gillions rejected the request (HTTP 500).", "System.Net.Http.HttpRequestException: secret" })
             Check(PublicConnectionPresentation.ChatLine(hidden) == PublicConnectionPresentation.ChatFallback, "finding 5: an unlisted text never reaches chat: " + hidden);
-        Console.WriteLine($"PC review 123 tests passed: {checks} checks.");
+        Console.WriteLine($"Joined fixes tests passed: {checks} checks.");
     }
 }

@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 
 namespace GillionsGameSync;
 
-// Testing 0.0.129.5 (Forgejo #1321 item 1, PP 12-13): where each stack is shown in the bag grids. The game keeps its own
+// Testing 0.0.129.5 (Forgejo #1321 item 1): where each stack is shown in the bag grids. The game keeps its own
 // display order per bag set (ItemOrderModule, loaded from the character's item order file; Sort and manual moves change
 // it): one entry per raw slot, in the order the slots are shown. So the stack at raw (page, slot) is shown at tab
 // i / perTab, slot i % perTab, where i is its entry's place. This file has no game or Dalamud types, so the test project
@@ -33,7 +33,7 @@ internal sealed class ItemOrderMap {
 }
 
 internal static class ItemOrderPolicy {
-    // The game draws a 35-slot tab as 7 rows of 5. The owner check confirms it for the bags and a retainer.
+    // The game draws a 35-slot tab as 7 rows of 5. A check in the game confirms it for the bags and a retainer.
     internal const int Columns = 5;
     internal static readonly ItemOrderSection Inventory = new("inventory", "Inventory", 4, 35);
     internal static readonly ItemOrderSection SaddleBag = new("saddlebag", "SaddleBag", 2, 35);
@@ -73,7 +73,7 @@ internal static class ItemOrderPolicy {
         return new ItemOrderMap(section, new ItemOrderGrid(entries.Count / perTab, perTab), display);
     }
 
-    // Adds the display fields to an inventory payload (Forgejo #1321, wire shape agreed with Crafting Lists 12-12):
+    // Adds the display fields to an inventory payload (Forgejo #1321, wire shape agreed with the website's Crafting Lists):
     // - each player row of a mapped section whose raw slot is known gets slot, displayTab and displaySlot;
     // - each retainer bag row of the mapped retainer gets displayTab and displaySlot after its own location and slot;
     // - displayGrids holds { tabs, perTab } for each mapped section only.

@@ -2,11 +2,11 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Dalamud.Plugin.Services;
 
-// Stable 1.0.31.23 (Reviewer 1, PP 12-12): the GC missions window and Timers-values traces are diagnostics.
+// Stable 1.0.31.23: the GC missions window and Timers-values traces are diagnostics.
 // Stable writes neither (no Dalamud log line, no diagnostic line, no journal entry) unless diagnostic recording
 // is on; Testing always records. Recording on in Stable must write both, so the gate is not simply closed.
 // Recording on: 4 log calls (RecordDiagnostic logs its own "[Gillions diagnostics]" line, then each report its line)
-// and 2 diagnostic lines (R1 12-12).
+// and 2 diagnostic lines.
 internal static class GcDiagnosticsPackagedTests {
     internal static void Run(Assembly assembly, bool testingProduct) {
         const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;

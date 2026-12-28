@@ -195,7 +195,7 @@ internal static class NativeCompatibilityPackagedTests {
         var hunt=N("UI.MobHunt");Check(hunt.StructLayoutAttribute!.Size==0x1f0,"MobHunt size");
         Check(Builds("Desynthesis").Select(b=>P(b,"GameBuild")+"/"+P(b,"ClientStructsVersion"))
             .SequenceEqual(["2026.11.03.0000.0000/7.57.0.9480","2026.11.25.0000.0000/7.58.1.9524","2026.11.25.0000.0000/7.58.1.9564","2026.11.25.0000.0000/7.58.1.9653"]), "Desynthesis lists only November and the three December runtimes");
-        // Testing 0.0.128.0 (PP 12-09): the GC missions read is not a NativeFamily (that would move every fingerprint
+        // Testing 0.0.128.0: the GC missions read is not a NativeFamily (that would move every fingerprint
         // set the Site admits). Its own gate admits only the three exact December tuples (Dalamud 15.0.4.2, 15.0.4.3 and
         // 15.0.5.0), and
         // the layout it reads is pinned here.
