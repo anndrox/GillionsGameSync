@@ -169,7 +169,11 @@ switch ($LASTEXITCODE) {
     1 { throw "A test reached, or would reach, a live host without the opt-in. $(@($liveHostLines)[-1])" }
     4 { throw "A test failed of itself; none reached a live host. $(@($liveHostLines)[-1])" }
     5 { throw "The live-host check itself failed; it says nothing about the tests. $(@($liveHostLines)[-1])" }
-    6 { $notRun += 'the live-host check (GitHub Actions and Linux only)' }
+    6 {
+        # GitHub's own machine has to run it: a refusal there means that one of its names changed.
+        if ($env:GITHUB_ACTIONS -eq 'true') { throw "The live-host check did not start on GitHub Actions. $(@($liveHostLines)[-1])" }
+        $notRun += 'the live-host check (GitHub Actions and Linux only)'
+    }
     default { throw "The live-host check could not judge the tests. $(@($liveHostLines)[-1])" }
 }
 python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')

@@ -991,9 +991,10 @@ public sealed partial class Plugin : IDalamudPlugin {
         // out. The currencies are read once as soon as it ends, not on their next turn; unchanged amounts are not sent.
         eventSends.InWorld(now, "currencies");
         // Forgejo #1847: with automatic sync off nothing below runs. A Sync now pressed during the quiet time is completed here, once
-        // it ends: the currencies again, with the scrips.
+        // it ends: the currencies again, with the scrips. It is a part of that Sync now: a request of automatic sync isn't allowed while
+        // automatic sync is off.
         if (!configuration.AutomaticSync && !syncInFlight && !betweenAreas && !characterRefusals.Waiting(now) && eventSends.DueLeftOut(now) is { } leftOut) {
-            _ = SyncAutomaticallyAsync([leftOut]);
+            _ = SyncAutomaticallyAsync([leftOut], SyncRequestMode.Manual);
             return;
         }
 #endif

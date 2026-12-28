@@ -41,10 +41,11 @@ WAIT = ('        if (background && !loginSettled && scopes.Contains("currencies"
         '            if (scopes.Length == 0) return [];\n        }\n')
 MARK = '        if (!background && !loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) eventSends.LeftOut("currencies");\n'
 FOLLOW = ('        if (!configuration.AutomaticSync && !syncInFlight && !betweenAreas && !characterRefusals.Waiting(now) && eventSends.DueLeftOut(now) is { } leftOut) {\n'
-          '            _ = SyncAutomaticallyAsync([leftOut]);\n            return;\n        }\n')
+          '            _ = SyncAutomaticallyAsync([leftOut], SyncRequestMode.Manual);\n            return;\n        }\n')
 AFTER = ('        eventSends.InWorld(now, "currencies");\n'
          '        // Forgejo #1847: with automatic sync off nothing below runs. A Sync now pressed during the quiet time is completed here, once\n'
-         '        // it ends: the currencies again, with the scrips.\n' + FOLLOW + '#endif\n        if (!configuration.AutomaticSync) return;\n')
+         '        // it ends: the currencies again, with the scrips. It is a part of that Sync now: a request of automatic sync isn\'t allowed while\n'
+         '        // automatic sync is off.\n' + FOLLOW + '#endif\n        if (!configuration.AutomaticSync) return;\n')
 IN_WORLD = ('    internal void InWorld(DateTime now, string? after = null) {\n        Arm(now);\n'
             '        if (after is not null && Quiet(now) && schedules.ContainsKey(after)) duringQuiet.Add(after);\n    }\n')
 # An automatic sync sends a section only when its contents differ from what Gillions took last.
@@ -140,6 +141,7 @@ FAULTS = [
     ('nothing follows', 'plugin', FOLLOW, '', 'C9'),
     ('it follows after the return', 'plugin', FOLLOW + '#endif\n        if (!configuration.AutomaticSync) return;\n', '#endif\n        if (!configuration.AutomaticSync) return;\n' + FOLLOW, 'C9'),
     ('a second way with automatic sync on', 'plugin', 'if (!configuration.AutomaticSync && !syncInFlight', 'if (!syncInFlight', 'C9'),
+    ('it asks as automatic sync, which is off', 'plugin', '([leftOut], SyncRequestMode.Manual)', '([leftOut])', 'C9'),
     ('it starts during another sync', 'plugin', '!configuration.AutomaticSync && !syncInFlight && ', '!configuration.AutomaticSync && ', 'C9'),
     ('it starts in a loading screen', 'plugin', ' && !betweenAreas && !characterRefusals', ' && !characterRefusals', 'C9'),
     ('a refusal is not waited for', 'plugin', ' && !characterRefusals.Waiting(now) && eventSends.DueLeftOut', ' && eventSends.DueLeftOut', 'C9'),
