@@ -84,6 +84,13 @@ internal static class GilLedgerCauseTests {
         burst.Clear(At(1.5)); logs.Clear(); logs.Add(board with { ObservedAtUtc = At(1.4) }); logs.Add(board with { ObservedAtUtc = At(1.6) }); logs.Add(potion with { ObservedAtUtc = At(1.7) });
         Check(burst.SinceLastRow(logs).Length == 2, "only messages since the last row count");
         logs.Add(board with { ObservedAtUtc = At(1.8) }); Check(burst.SinceLastRow(logs).Length == 3, "and all of them");
+        // For the sync log: how many changes, teleport messages and market purchase messages since the last row.
+        Check(burst.MessageCounts(logs) is null, "messages without a change of the balance: no line");
+        burst.Note(716, 596, At(1.8)); Check(burst.MessageCounts(logs) == (1, 0, 2), "one change with two market purchase messages, the vendor's not counted: " + burst.MessageCounts(logs));
+        burst.Note(716, 500, At(1.9)); foreach (var id in new uint[] { 533, 732, 733, 1385, 736 }) logs.Add(Log(id, 0, 0, 0) with { ObservedAtUtc = At(1.9) });
+        Check(burst.MessageCounts(logs) == (2, 3, 2), "each of the three teleport messages, no other: " + burst.MessageCounts(logs));
+        burst.Clear(At(1.95)); burst.Note(500, 400, At(1.96)); Check(burst.MessageCounts(logs) is null, "a change without such a message: no line");
+        logs.Add(Log(732, 0, 0, 0) with { ObservedAtUtc = At(1.97) }); Check(burst.MessageCounts(logs) == (1, 1, 0), "one teleport with one message");
         burst.Clear(At(2)); logs.Clear();
         for (var i = 1; i <= 12; i++) { burst.Note(10000, 10000 - 120 * i, At(2 + i / 10.0)); logs.Add(potion with { ObservedAtUtc = At(2 + i / 10.0) }); }
         Check(Rows(10000) == "one row", "more changes than can be separated");

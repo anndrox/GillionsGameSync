@@ -275,6 +275,8 @@ await Case("T18 no secrets in the journal or the export", async () => {
             // Testing 0.0.129.8: the login flags, fixed names only; an unknown name or a repeat is dropped.
             journal.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
                 Route = new JournalLoginFlags(["saddlebag1", "plates_start_equal", "player@example.com", "saddlebag1"], ["titles_loaded", "Bearer zz9xy8wv7", "17592186044416"]) });
+            // Testing 0.0.129.14 (#1615): the messages that came with a Gil change, as counts.
+            journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Gil, JournalEvent.GilNotes) { Route = new JournalGilNotes(1, 2, 0) });
             // Testing 0.0.129.4 (saddlebags #1349): an accepted inventory send's location names, from the payload bytes.
             var inventoryPayload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new {
                 character = new { contentId = "12345678901234567", name = "Player Name", world = "Gilgamesh" },
@@ -355,6 +357,7 @@ await Case("T18 no secrets in the journal or the export", async () => {
         Check(!Regex.IsMatch(text, "ward|plot|Mist|\"world\"|\"room\":[^t]", RegexOptions.IgnoreCase), "housing: no ward, plot, district, world or room number");
         Check(text.Contains("\"c\":\"sync\",\"e\":\"loginflags\",\"on\":[\"saddlebag1\",\"plates_start_equal\"],\"off\":[\"titles_loaded\"]}"),
             "login flags: fixed names only, each once");
+        Check(text.Contains("\"c\":\"gil\",\"e\":\"gilnotes\",\"changes\":1,\"teleport\":2,\"market\":0}"), "Gil notes: counts only");
         Check(text.Contains("\"c\":\"inventory\",\"e\":\"where\",\"items\":[5333],\"grids\":{\"inventory\":\"ok\",\"saddlebag\":\"count\",\"other\":\"other\"},"
             + "\"at\":[{\"sec\":\"inventory\",\"cont\":\"Inventory2\",\"slot\":12,\"tab\":2,\"row\":3,\"col\":4},{\"sec\":\"retainer\",\"cont\":\"other\",\"slot\":3}]}"),
             "item order where line (ids and numbers; free text becomes other)");

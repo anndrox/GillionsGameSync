@@ -117,7 +117,7 @@ internal static class GilLedgerCause {
     }
     // The messages by which Classify can confirm a cause, and which one.
     private static bool NamesCause(uint logMessageId) => NamedKind(logMessageId) is not null;
-    private static string? NamedKind(uint logMessageId) => logMessageId switch {
+    internal static string? NamedKind(uint logMessageId) => logMessageId switch {
         1605 or 952 => "quest_or_leve_reward", 533 or 732 or 733 => "teleport", 1385 => "repair", 734 => "market_purchase",
         1687 => "vendor_purchase", 1688 => "vendor_sale", _ => null,
     };
@@ -135,6 +135,13 @@ internal sealed class GilBurst {
     }
     internal void Clear(DateTime now) { steps.Clear(); sinceUtc = now; }
     internal GilLedgerLogEvidence[] SinceLastRow(IEnumerable<GilLedgerLogEvidence> recent) => recent.Where(entry => entry.ObservedAtUtc > sinceUtc).ToArray();
+    // For the sync log only: how many changes the balance made since the last row, and how many teleport and market purchase messages
+    // came with them. Null without a change or without such a message.
+    internal (int Changes, int Teleports, int Purchases)? MessageCounts(IEnumerable<GilLedgerLogEvidence> recent) {
+        var kinds = SinceLastRow(recent).Select(log => GilLedgerCause.NamedKind(log.LogMessageId)).ToArray();
+        var (teleports, purchases) = (kinds.Count(kind => kind == "teleport"), kinds.Count(kind => kind == "market_purchase"));
+        return steps.Count == 0 || teleports + purchases == 0 ? null : (steps.Count, teleports, purchases);
+    }
     // Gil moved to or from a retainer (736, 737) is matched with the retainer's balance instead.
     // A retainer's sale of the same amount as one of the changes may be that change: the one row then accounts for the sale.
     internal (long Change, DateTime AtUtc, GilLedgerLogEvidence Log, GilLedgerClassification Cause)[]? Separate(long before,

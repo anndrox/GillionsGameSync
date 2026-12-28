@@ -1751,6 +1751,11 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (!gilLedgerDirty || DateTime.UtcNow < nextGilLedgerFlushUtc) return;
         gilLedgerDirty = false;
         var delta = currentGil.Value - lastObservedGil.Value;
+#if GILLIONS_TEST_BUILD
+        // Forgejo #1615: whether one teleport or one market purchase writes one message or two shows in the sync log only.
+        if (gilBurst.MessageCounts(recentGilLedgerLogs) is { } counts)
+            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Gil, JournalEvent.GilNotes) { Route = new JournalGilNotes(counts.Changes, counts.Teleports, counts.Purchases) });
+#endif
         var separate = SeparateGilChanges(lastObservedGil.Value);
         var logsSinceRow = gilBurst.SinceLastRow(recentGilLedgerLogs); // before the burst is cleared
         lastObservedGil = currentGil;

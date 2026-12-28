@@ -104,6 +104,17 @@ counted = '''        var separate = SeparateGilChanges(lastObservedGil.Value);
 '''
 assert plugin.count(counted) == 1 and plugin.count('GilLedgerCause.Single(delta, recent, recentChatSale, logsSinceRow);') == 1
 assert 'GilLedgerCause.Classify(' not in plugin
+# Testing only: the sync log counts the messages that came with a Gil change, once per flush and before the burst is cleared.
+messages = '''        if (!gilLedgerDirty || DateTime.UtcNow < nextGilLedgerFlushUtc) return;
+        gilLedgerDirty = false;
+        var delta = currentGil.Value - lastObservedGil.Value;
+#if GILLIONS_TEST_BUILD
+        // Forgejo #1615: whether one teleport or one market purchase writes one message or two shows in the sync log only.
+        if (gilBurst.MessageCounts(recentGilLedgerLogs) is { } counts)
+            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Gil, JournalEvent.GilNotes) { Route = new JournalGilNotes(counts.Changes, counts.Teleports, counts.Purchases) });
+#endif
+        var separate = '''
+assert plugin.count(messages) == 1 and plugin.count('JournalEvent.GilNotes') == 1
 
 # P3: a transport blip keeps the lease; acceptance clears only with an expired lease.
 presence = body(plugin, 'private async Task SendRetainerPresenceAsync(', 'private void ClearRetainerServerAcceptance()')
