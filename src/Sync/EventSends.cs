@@ -33,6 +33,7 @@ internal sealed class EventSendSchedule {
     private readonly Dictionary<string, int> retries = new(StringComparer.Ordinal);
     private DateTime quietUntil = DateTime.MinValue;
     private bool quietPending;
+    private string? leftOut; // the section a Sync now sent incomplete during the quiet time, until it has gone out whole
 
     // Public: the configuration fixtures build Plugin without its constructor and create this field with Activator.
     public EventSendSchedule() {
@@ -48,6 +49,7 @@ internal sealed class EventSendSchedule {
         duringQuiet.Clear();
         dispatched.Clear();
         retries.Clear();
+        leftOut = null;
         quietPending = true;
     }
 
@@ -92,6 +94,23 @@ internal sealed class EventSendSchedule {
         return null;
     }
 
+    // A Sync now read this section during the quiet time, when a part of it can't be read yet.
+    internal void LeftOut(string resource) {
+        if (!schedules.ContainsKey(resource)) return;
+        leftOut = resource;
+        duringQuiet.Add(resource);
+    }
+
+    // Every frame with automatic sync off, when no sync is in flight: that section, once the quiet time has ended, or null.
+    // Nothing else is sent: the player pressed Sync now for this one.
+    internal string? DueLeftOut(DateTime now) {
+        if (leftOut is not { } resource || Quiet(now)) return null;
+        if (duringQuiet.Remove(resource)) schedules[resource].Changed(now, UnlockUploadSchedule.Settle);
+        if (!schedules[resource].TryDispatch(now)) return null;
+        dispatched.Add(resource);
+        return resource;
+    }
+
     // A queued send that could not go out (withheld whole, not started, failed): tried again after delay.
     internal void Requeue(string resource, DateTime now, TimeSpan delay) {
         if (schedules.TryGetValue(resource, out var schedule)) schedule.Requeue(now, delay);
@@ -99,7 +118,8 @@ internal sealed class EventSendSchedule {
 
     // The section went out, or was found unchanged, so an event send waiting for it is done.
     internal void Sent(string resource) {
-        dispatched.Remove(resource);
+        // Only a send handed out after the quiet time completes the section, not the Sync now that left a part of it out.
+        if (dispatched.Remove(resource) && leftOut == resource) leftOut = null;
         retries.Remove(resource);
     }
 

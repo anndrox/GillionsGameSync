@@ -990,6 +990,12 @@ public sealed partial class Plugin : IDalamudPlugin {
         // Forgejo #1847, #1884: the login's quiet time ends with automatic sync off as well; until then Sync now leaves the scrips
         // out. The currencies are read once as soon as it ends, not on their next turn; unchanged amounts are not sent.
         eventSends.InWorld(now, "currencies");
+        // Forgejo #1847: with automatic sync off nothing below runs. A Sync now pressed during the quiet time is completed here, once
+        // it ends: the currencies again, with the scrips.
+        if (!configuration.AutomaticSync && !syncInFlight && !betweenAreas && !characterRefusals.Waiting(now) && eventSends.DueLeftOut(now) is { } leftOut) {
+            _ = SyncAutomaticallyAsync([leftOut]);
+            return;
+        }
 #endif
         if (!configuration.AutomaticSync) return;
         if (!presenceInFlight && now >= nextRetainerPresenceUtc)
@@ -2343,6 +2349,8 @@ public sealed partial class Plugin : IDalamudPlugin {
             scopes = [.. scopes.Where(scope => scope != "currencies")];
             if (scopes.Length == 0) return [];
         }
+        // A Sync now sends them without the scrips; the scrips follow when the quiet time ends, with automatic sync off as well.
+        if (!background && !loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) eventSends.LeftOut("currencies");
 #endif
         var withheldBefore = withheld.Count;
         var snapshots = DirectGameSnapshotCollector.Collect(pluginInterface, clientState, objects, dataManager, unlockState,

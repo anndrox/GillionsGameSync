@@ -9,12 +9,14 @@ that records, and blocks:
 Refusing shims for ssh, scp, sftp, docker, gh, curl and wget catch calls made inside git, dotnet or pwsh on Linux. There PATH
 is one folder of this run with the shims and links to git, dotnet and pwsh, and nothing else: a missing shim is "command not
 found", never the real program. On Windows the shims are .cmd files, first on the usual PATH: they catch only calls made inside
-pwsh, for git and a .NET program look for an .exe and pass over them. Network use inside a git, dotnet or pwsh child is not seen. No .ps1 or .mjs test is run by this guard.
+pwsh, for git and a .NET program look for an .exe and pass over them. A real ssh further on in PATH stays within reach there,
+so on Windows this guard starts only on a GitHub Actions machine, which has no key to a server; on any other Windows PC it
+starts nothing. Network use inside a git, dotnet or pwsh child is not seen. No .ps1 or .mjs test is run by this guard.
 It fails if any test calls one of these; if a tests/live file does not exit 3 with its own REFUSED line; if a test
 outside tests/live exits non-zero (except those in EXIT_EXCEPTIONS, each with its reason); or if a test times out.
 Exit codes: 0 passed; 1 a test reached, or would reach, a live host; 4 no test did, but one failed of itself (its name and
 its own last line are in the last line printed); 2 nothing was judged, or the guard's own checks failed; 5 the guard itself
-crashed.
+crashed; 6 not started, because this is a Windows PC outside GitHub Actions.
 Self-checks and planted cases run first and prove that each check fires, and that a clean file, git, a loopback socket
 and a proper refusal pass.
 Usage: python -X utf8 tests/no-live-host-test.py [--jobs N] [--timeout S] [--plants-only]   (defaults 2 and 1800)
@@ -153,6 +155,18 @@ def child_env(base, shims, log):
     env['PATH'] = shims + os.pathsep + base.get('PATH', '') if os.name == 'nt' else shims
     env['NO_LIVE_HOST_LOG'] = log
     return env
+
+
+def may_start(system, environment):
+    """Whether the guard may run here: not on a person's Windows PC, whose own ssh would stay on PATH behind the shims."""
+    return system != 'nt' or environment.get('GITHUB_ACTIONS') == 'true'
+
+
+def asks_first(source):
+    """Whether main, in this source, asks may_start and leaves before it makes its folder and starts a program."""
+    body = source[source.rindex('\ndef main():') + 1 if '\ndef main():' in source else 0:]
+    gate = body.find('    if not may_start(os.name, os.environ):\n')
+    return -1 < gate < body.find('        return 6\n') < body.find('tempfile.') if 'tempfile.' in body[gate:] else False
 
 
 def enough_live(paths):
@@ -305,6 +319,11 @@ def self_checks(work, shims):
             failed.append('without its shim, ssh is still found on PATH')
         if not link_tools(bare, bare):
             failed.append('a missing git, dotnet or pwsh is not named')
+    if [may_start(*case) for case in (('posix', {}), ('nt', {'GITHUB_ACTIONS': 'true'}), ('nt', {}), ('nt', {'GITHUB_ACTIONS': ''}), ('nt', {'GITHUB_ACTIONS': 'false'}))] != [
+            True, True, False, False, False]:
+        failed.append('the guard would start on a Windows PC outside GitHub Actions, or not start elsewhere')
+    if not asks_first(open(SELF, encoding='utf-8').read()) or asks_first('def main():\n    with tempfile.T() as work:\n    if not may_start(os.name, os.environ):\n        return 6\n'):
+        failed.append('the guard does not ask whether it may start before anything else')
     if enough_live(['a', 'b', 'c']) or not enough_live(['a', 'b', 'c', 'd']):
         failed.append('the tests/live count check does not refuse 3')
     if stale_exceptions({'no-such-test.py': 'x'}, os.path.join(ROOT, 'tests')) != ['no-such-test.py']:
@@ -395,6 +414,9 @@ def main():
     parser.add_argument('--timeout', type=int, default=1800)
     parser.add_argument('--plants-only', action='store_true')
     options = parser.parse_args()
+    if not may_start(os.name, os.environ):
+        print('no-live-host: not started, nothing judged: on a Windows PC a real ssh stays within reach of the tests. It runs on GitHub Actions and on Linux.')
+        return 6
     with tempfile.TemporaryDirectory(prefix='no-live-host-') as work:
         shims = os.path.join(work, 'shims')
         make_shims(shims)

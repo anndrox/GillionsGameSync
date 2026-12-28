@@ -201,6 +201,56 @@ internal static class UnlockSendTests {
         var stays = new EventSendSchedule();
         stays.Restart();
         Check(Sends(stays, world, 600, false).Count == 0 && !stays.Quiet(world.AddSeconds(15)), "automatic sync off: nothing goes out by itself");
+
+        // #1847: automatic sync off and Sync now pressed during the quiet time: the section it sent incomplete goes out once more, whole.
+        // press: seconds after the login. gone: what each send does (true: it went out), the last one repeated.
+        List<string> LeftOut(EventSendSchedule schedule, DateTime from, double[] press, params bool[] gone) {
+            var sends = new List<string>();
+            for (var ms = 0; ms <= 600_000; ms += 100) {
+                var at = from.AddMilliseconds(ms);
+                schedule.InWorld(at, "currencies");
+                foreach (var second in press)
+                    if (ms == (int)(second * 1000)) {
+                        if (schedule.Quiet(at)) schedule.LeftOut("currencies");
+                        schedule.Sent("currencies"); // the Sync now itself went out, without the scrips
+                    }
+                if (schedule.DueLeftOut(at) is not { } due) continue;
+                sends.Add($"{due} {ms / 1000d:0.0}");
+                if (gone[Math.Min(sends.Count, gone.Length) - 1]) schedule.Sent(due); else schedule.NotSent(due, at, UnlockUploadSchedule.Settle);
+            }
+            return sends;
+        }
+        EventSendSchedule LoggedIn() { var schedule = new EventSendSchedule(); schedule.Observe(t0, "currencies", 1); schedule.Restart(); return schedule; }
+        outs = LeftOut(LoggedIn(), world, [5], true);
+        Check(outs.SequenceEqual(["currencies 17.0"]), "Sync now 5 s after the login: the scrips follow once, 2 s after the quiet time: " + string.Join(",", outs));
+        outs = LeftOut(LoggedIn(), world, [3, 8, 14.9], true);
+        Check(outs.SequenceEqual(["currencies 17.0"]), "Sync now three times: still one send: " + string.Join(",", outs));
+        outs = LeftOut(LoggedIn(), world, [], true);
+        Check(outs.Count == 0, "no Sync now: nothing goes out by itself: " + string.Join(",", outs));
+        outs = LeftOut(LoggedIn(), world, [15, 40], true);
+        Check(outs.Count == 0, "Sync now after the quiet time sent the scrips itself: nothing follows: " + string.Join(",", outs));
+        outs = LeftOut(LoggedIn(), world, [5], false, false, true);
+        Check(outs.Count == 3 && outs[0] == "currencies 17.0", "a send that could not go out is tried again until it does: " + string.Join(",", outs));
+        outs = LeftOut(LoggedIn(), world, [5], false);
+        Check(outs.Count == 1 + UnlockUploadSchedule.Retries, "a send that never goes out is given up after the usual tries: " + string.Join(",", outs));
+        var between = LoggedIn();
+        between.InWorld(world); between.LeftOut("currencies"); between.Restart();
+        outs = LeftOut(between, world.AddHours(1), [], true);
+        Check(outs.Count == 0, "a character change drops it: nothing of the first character's press goes out for the second: " + string.Join(",", outs));
+        var turnedOn = LoggedIn();
+        turnedOn.InWorld(world); turnedOn.LeftOut("currencies"); turnedOn.Sent("currencies");
+        Check(turnedOn.Due(world.AddSeconds(15)) is null && turnedOn.Due(world.AddSeconds(17)) == "currencies", "automatic sync turned on in between: its own send");
+        turnedOn.Sent("currencies"); turnedOn.Requeue("currencies", world.AddMinutes(1), UnlockUploadSchedule.Settle);
+        Check(turnedOn.DueLeftOut(world.AddMinutes(2)) is null, "and that send completed the Sync now");
+        var others = LoggedIn();
+        others.InWorld(world); others.Observe(world, "character", 1); others.Observe(world, "character", 2); others.LeftOut("unknown_section");
+        string? unasked;
+        try { unasked = others.DueLeftOut(world.AddMinutes(1)); } catch (KeyNotFoundException) { unasked = "looked up a section that has no send"; }
+        Check(unasked is null, "no other section goes out that way, nor one without a send of its own: " + unasked);
+        others.LeftOut("currencies");
+        Check(others.DueLeftOut(world.AddMinutes(1)) is null && others.DueLeftOut(world.AddMinutes(1).AddSeconds(2)) == "currencies"
+            && others.DueLeftOut(world.AddMinutes(2)) is null, "only the section left out");
+
         var unknown = new EventSendSchedule();
         unknown.Restart(); unknown.InWorld(world, "unknown_section");
         Check(unknown.Due(world.AddMinutes(1)) is null, "a section with no send of its own is not queued after the login");
