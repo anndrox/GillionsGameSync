@@ -57,6 +57,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
     private CancellationTokenSource? activeCancellation;
     private Task active = Task.CompletedTask;
     private DateTime due = DateTime.MaxValue;
+    private DateTime waitingSince;
     private string? blockedAuthorization;
     private bool endpointStopped;
     private string status = "Off. Manage this device's public Party Finder contribution on Gillions.";
@@ -67,6 +68,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
     private int generation;
     private int batchLimit = 100;
     private int failures;
+    private readonly PassingRefusal passing = new();
 
     internal GillionsPartyFinderContributor(IPartyFinderContributionSource source,
         Func<GillionsPartyFinderSession?> captureSession, Func<bool> enabled, Action<string> report,
@@ -76,8 +78,9 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
         enabledState = enabled(); source.ListingReceived += OnListing;
     }
     internal string Status { get { lock (gate) return status; } }
-    // Site denial or a stopped endpoint, for status only.
-    internal bool Stopped { get { lock (gate) return endpointStopped || session is not null && blockedAuthorization == session.AuthorizationKey; } }
+    // For the window only: Gillions refused this pairing, or said that it has no such address.
+    internal bool Stopped { get { lock (gate) return session is not null && blockedAuthorization == session.AuthorizationKey; } }
+    internal bool EndpointStopped { get { lock (gate) return endpointStopped; } }
     internal int PendingCount { get { lock (gate) return pending.Count; } }
     internal Task WhenIdleAsync() { lock (gate) return active; }
 
@@ -107,7 +110,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
             if (enabledState && session is null) status = "Waiting for a logged-in character and compatible Gillions HTTPS pairing.";
             if (session is not null && blockedAuthorization == session.AuthorizationKey)
                 status = "Authorization stopped. Check the account and save an explicit contribution decision on Gillions; no re-pairing required for permission changes.";
-            if (endpointStopped) status = "Party Finder endpoint unavailable or redirected; contribution stopped for this load. Site must correct deployment before reload.";
+            if (endpointStopped) status = "Gillions has no Party Finder address for this plugin; contribution stopped until the plugin is reloaded.";
         }
         PartyFinderContributor.CancelSafely(cancel);
     }
@@ -120,9 +123,14 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
             // bucket. Never regenerate this timestamp at dispatch or retry.
             var at = new DateTime(now.Ticks - now.Ticks % (TimeSpan.TicksPerMillisecond * 100), DateTimeKind.Utc);
             if (pending.Count >= 1000 && !pending.ContainsKey(listing.Identity)) pending.Remove(pending.MinBy(pair => pair.Value.Sequence).Key);
+            if (pending.Count == 0) waitingSince = now;
             pending[listing.Identity] = new(listing, at, ++sequence);
+            // Each listing holds the upload back 10 s so that a burst goes out together, but never beyond the pack window
+            // of the first one waiting: a player who keeps refreshing still sends. A longer wait after an error stays.
             var delayed = now.AddSeconds(10);
-            if (due == DateTime.MaxValue || due < delayed) due = delayed;
+            var latest = waitingSince.AddSeconds(PackWindowSeconds);
+            if (due == DateTime.MaxValue) due = delayed;
+            else if (due < delayed) due = delayed < latest ? delayed : due > latest ? due : latest;
             status = $"Queued public listings: {pending.Count}.";
         }
     }
@@ -138,7 +146,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
         lock (gate) {
             if (disposed || !enabledState || session is null || blockedAuthorization == session.AuthorizationKey || endpointStopped || inFlight) return;
             // Check the deadline before scanning; this runs every frame.
-            if (pending.Count == 0 || now < due) return;
+            if (pending.Count == 0 || now < due || passing.Holds(session.AuthorizationKey, now)) return;
             foreach (var row in pending.Where(pair => !Fresh(pair.Value, now)).ToArray()) pending.Remove(row.Key);
             if (pending.Count == 0) return;
             while (attempts.TryPeek(out var attempt) && attempt <= now.AddMinutes(-1)) attempts.Dequeue();
@@ -200,9 +208,10 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(30)); // Includes response-body reads, not only headers.
             using var response = await captured.Send(body, deadline.Token);
-            // Record authorization denial immediately, before response reads or any
-            // runtime-current test. Logout/opt-out must not erase a received denial.
-            var denied = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+            // Record authorization denial immediately, before any runtime-current test.
+            // Logout/opt-out must not erase a received denial, nor cut off reading who sent it.
+            var refusal = ContributionAnswer.MayRefuse(response.StatusCode) ? await ContributionAnswer.ReadRefusalAsync(response.Content) : [];
+            var denied = ContributionAnswer.Refused(response.StatusCode, refusal);
             if (denied) {
                 stop = true;
                 lock (gate) {
@@ -214,25 +223,26 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
             if (response.StatusCode == HttpStatusCode.OK) {
                 var bytes = await ReadBounded(response.Content, deadline.Token);
                 ValidateAcknowledgement(bytes, batch);
-                lock (gate) if (Current(captured, epoch)) failures = 0;
+                lock (gate) if (Current(captured, epoch)) { failures = 0; passing.Ended(); }
                 outcome = $"Gillions Party Finder accepted {batch.Length} observations (current cache only; not xivpf delivery).";
             } else {
-                retry = response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable;
-                stop = denied || (int)response.StatusCode is >= 300 and < 400 || response.StatusCode == HttpStatusCode.NotFound;
+                var bytes = refusal;
+                try { if (!ContributionAnswer.MayRefuse(response.StatusCode)) bytes = await ReadBounded(response.Content, deadline.Token); }
+                catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException
+                    || error is OperationCanceledException && !cancellation.IsCancellationRequested) { bytes = []; }
+                retry = ContributionAnswer.Temporary(response.StatusCode, bytes);
+                stop = denied || response.StatusCode == HttpStatusCode.NotFound && ContributionAnswer.UnknownAddress(response.StatusCode, bytes);
                 if (stop && !denied) lock (gate) { endpointStopped = true; pending.Clear(); }
                 if (response.StatusCode == HttpStatusCode.RequestEntityTooLarge && batch.Length > 1) {
                     lock (gate) batchLimit = Math.Max(1, batch.Length / 2);
                     retry = true;
                 }
-                byte[] bytes;
-                try { bytes = await ReadBounded(response.Content, deadline.Token); }
-                catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException
-                    || error is OperationCanceledException && !cancellation.IsCancellationRequested) { bytes = []; }
                 var code = ErrorCode(bytes);
-                wait = Math.Max(Backoff(), RetryAfter(response, bytes));
+                wait = Math.Max(Backoff(), ContributionAnswer.Wait(RetryAfter(response, bytes), bytes));
+                if (ContributionAnswer.Passing(response.StatusCode, bytes)) lock (gate) passing.Refused(captured.AuthorizationKey, utcNow(), wait);
                 outcome = $"Gillions Party Finder: HTTP {(int)response.StatusCode}; {code}; "
                     + (denied ? "authorization stopped; check the account and contribution permission on Gillions."
-                        : stop ? "endpoint failure; stopped for this load until Site corrects deployment and the plugin is reloaded."
+                        : stop ? "Gillions has no such address; stopped until the plugin is reloaded."
                         : retry ? "bounded retry queued." : "batch discarded; not retrying unchanged invalid data.");
             }
         } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
@@ -298,7 +308,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
             using var doc = JsonDocument.Parse(bytes);
             var code = doc.RootElement.GetProperty("code").GetString();
             return code is "INVALID_JSON" or "INVALID_PARTY_FINDER_REQUEST" or "DEVICE_INVALID" or "ACCOUNT_UNAVAILABLE"
-                or "TESTING_PRODUCT_REQUIRED" or "PARTY_FINDER_PERMISSION_REQUIRED" or "METHOD_NOT_ALLOWED" or "PAYLOAD_TOO_LARGE"
+                or "TESTING_PRODUCT_REQUIRED" or "HTTPS_ORIGIN_REQUIRED" or "PARTY_FINDER_PERMISSION_REQUIRED" or "METHOD_NOT_ALLOWED" or "PAYLOAD_TOO_LARGE"
                 or "UNSUPPORTED_MEDIA_TYPE" or "RATE_LIMITED" or "INTAKE_BUSY" or "INTAKE_UNAVAILABLE" ? code : "UNEXPECTED_RESPONSE";
         } catch { return "UNEXPECTED_RESPONSE"; }
     }
@@ -307,7 +317,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
         if (response.Headers.RetryAfter?.Date is { } date) seconds = Math.Max(seconds, (date - DateTimeOffset.UtcNow).TotalSeconds);
         try {
             using var doc = JsonDocument.Parse(bytes);
-            if (doc.RootElement.TryGetProperty("retryAfterSeconds", out var value) && value.TryGetInt32(out var supplied)) seconds = Math.Max(seconds, supplied);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("retryAfterSeconds", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var supplied)) seconds = Math.Max(seconds, supplied);
         } catch (JsonException) { }
         return Math.Max(0, seconds);
     }

@@ -218,7 +218,8 @@ public static class RetainerVentureSnapshotPolicy {
                     Observation = Evidence(RetainerObservationVocabulary.Complete, read.ObservedAtUtc,
                         changed ? read.ObservedAtUtc : prior?.Venture.Observation.LastChangedAtUtc ?? read.ObservedAtUtc,
                         RetainerObservationVocabulary.NativeCurrent),
-                    Assignment = venture with { BeginAt = prior?.Venture.Assignment?.VentureId == venture.VentureId ? prior.Venture.Assignment.BeginAt : null },
+                    // The same venture sent again ends at another time, so an earlier start time is not its own.
+                    Assignment = venture with { BeginAt = changed ? null : prior!.Venture.Assignment!.BeginAt },
                 };
             } else if (prior?.Venture.Assignment is not null) {
                 ventureObservation = new RetainerVentureObservation {

@@ -180,12 +180,12 @@ await Case("FATE alerts: the choice read from the two saved answers", () => {
     return Task.CompletedTask;
 });
 await Case("FATE alerts: each choice saved as the two answers, and read back as itself", () => {
-    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOff) == (false, false), "Off does not save alerts and sound off");
-    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOn) == (true, false), "On does not save alerts on, sound off");
-    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsWithSound) == (true, true), "On with sound does not save both on");
-    Check(SettingsChoices.FateAlerts(7) == (false, false) && SettingsChoices.FateAlerts(-1) == (false, false), "an unknown choice does not save Off");
+    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOff, true) == (false, true) && SettingsChoices.FateAlerts(SettingsChoices.AlertsOff, false) == (false, false), "Off changes the saved sound");
+    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsOn, true) == (true, false), "On does not save alerts on, sound off");
+    Check(SettingsChoices.FateAlerts(SettingsChoices.AlertsWithSound, false) == (true, true), "On with sound does not save both on");
+    Check(SettingsChoices.FateAlerts(7, true) == (false, true) && SettingsChoices.FateAlerts(-1, false) == (false, false), "an unknown choice does not save Off");
     for (int choice = 0; choice < 3; choice++) {
-        var (alerts, sound) = SettingsChoices.FateAlerts(choice);
+        var (alerts, sound) = SettingsChoices.FateAlerts(choice, true);
         Check(SettingsChoices.FateAlerts(alerts, sound) == choice, "choice " + choice + " does not read back as itself");
     }
     return Task.CompletedTask;
@@ -213,6 +213,35 @@ await Case("Hunts page: the overlay in its three states", () => {
     Check(SettingsChoices.OverlayLine(on) is null, "the overlay on shows a line");
     Check(SettingsChoices.OverlayButtons(on).SequenceEqual(["Hide overlay"]), "the overlay on does not offer only Hide overlay");
     return Task.CompletedTask;
+});
+foreach (var accepted in new[] { true, false })
+await Case($"Another character while the code is on its way ({(accepted ? "accepted" : "refused")}): the window says so and the pairing from before stays", async () => {
+    var p = Paired(); p.configuration.PairingCode = "NEWCODE1"; Enrolls(p);
+    if (!accepted) { p.Handler.Status = HttpStatusCode.Unauthorized; p.Handler.Body = Answer("PAIRING_INVALID", "Pairing code is invalid."); }
+    p.Handler.Arrives = () => p.CharacterChanged = true;
+    await p.Pair();
+    Kept(p, "an interrupted pairing");
+    Check(p.pairingFailureMessage == PluginWindowModel.PairingInterrupted && p.pairingFailureMessage.Contains("Create a new code"), "the pairing window does not say what happened: " + p.pairingFailureMessage);
+    Check(p.settingsMessage == p.pairingFailureMessage, "the main window does not show it");
+    Check(p.ConnectionFailures == 0, "an interrupted pairing counted as a lost connection");
+    p.CharacterChanged = false; p.Handler.Arrives = null; p.configuration.PairingCode = "NEWCODE2"; Enrolls(p);
+    await p.Pair();
+    Check(p.configuration.ActiveSession?.DeviceId == "device-2" && p.pairingFailureMessage == "", "a second code did not pair, or the old line stayed");
+});
+await Case("Disconnect while the code is on its way: no line about an interrupted pairing", async () => {
+    var p = Paired(); p.configuration.PairingCode = "NEWCODE1"; Enrolls(p);
+    p.Handler.Arrives = () => { p.CharacterChanged = true; p.disconnectAttempt = new(); };
+    await p.Pair();
+    Check(p.pairingFailureMessage == "" && p.settingsMessage == "", "a disconnect of the player's own is called an interruption");
+});
+foreach (var paused in new[] { true, false })
+await Case($"A new pairing with links and map flags {(paused ? "paused by a refusal: they start again at once" : "running: their next poll is left alone")}", async () => {
+    var p = Paired(); p.itemLinkRefusalPause = paused; p.configuration.PairingCode = "WRONG"; p.Handler.Status = HttpStatusCode.Unauthorized; p.Handler.Body = Answer("PAIRING_INVALID", "Pairing code is invalid.");
+    await p.Pair();
+    Check(p.itemLinkRefusalPause == paused && p.LinkWait is null, "a refused code ended the pause");
+    p.configuration.PairingCode = "NEWCODE1"; Enrolls(p);
+    await p.Pair();
+    Check(!p.itemLinkRefusalPause && p.LinkWait == (paused ? TimeSpan.Zero : null), "the pause did not end with the new pairing");
 });
 Console.WriteLine($"Pairing joined tests: {passed}/{passed + failed} passed, {assertions} assertions. Synthetic, not live network evidence.");
 if (failed > 0) Environment.Exit(1);

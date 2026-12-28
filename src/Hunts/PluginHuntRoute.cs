@@ -52,13 +52,15 @@ public sealed partial class Plugin {
     private readonly HuntRouteFollower huntRouteFollower = new();
     private string? huntRouteFlaggedKey; // the target the last automatic or pinned flag was for
     private string? huntRouteArrivalKey; // the target whose arrival flag was placed
+    private readonly HuntRouteShownFlag huntRouteShown = new(); // #1382: the current target's point, as the report names it
     // 0.0.129.6 (owner 12-16, PP ruling 12-19; replaces the 0.0.128.1 owner latch): automatic flags only in the target's
     // zone (after something happened since load or login) or with a hunts page open (HuntFlagGate).
     private readonly HuntFlagGate huntFlagGate = new();
     private bool huntRouteSiteChoice;     // a Site pin, skip or defer after the first presence, until the plan applies it
     private string? huntRouteSiteChosen;  // the target that Site choice made current: flagged as from the site's page
     private long huntOverlayDrawnUntil;   // the Hunt overlay drawn in the last second
-    private bool huntOverlayPlayerOpened; // the player pressed Show overlay on the Hunts page since load or login (#1668)
+    // Since load or login the player pressed Show overlay, opened the Hunts page or clicked a target on the overlay (#1668).
+    private bool huntOverlayPlayerOpened;
 
     // A hunts page open: the Game Sync Hunts page or the player-opened Hunt overlay, drawn in the last second, or the site's
     // /hunts page visible (its active_hunt_focus_v1 lease: renewed every 12 s only while the page is visible, released when
@@ -71,7 +73,8 @@ public sealed partial class Plugin {
         }
     }
 
-    // The Hunts page's overlay buttons (#1668): Show overlay opens it, Hide overlay or Turn off turns it off. Framework thread (QueueUiAction).
+    // The Hunts page's overlay buttons (#1668): Show overlay opens it, Hide overlay or Turn off turns it off. The page itself
+    // and a click on the overlay count as opening it. Framework thread (QueueUiAction, TickHuntRoute).
     private void NoteHuntOverlayChoice(bool opened) => huntOverlayPlayerOpened = opened;
 
     // 0.0.129.6: a website hunt_map the member did not click is shown only where the follower's own flag would be.
@@ -116,9 +119,10 @@ public sealed partial class Plugin {
     private void TickHuntRoute(DateTime now) {
         long tick = Environment.TickCount64;
         huntFlagGate.Map(HuntRouteBetweenAreas || !clientState.IsLoggedIn ? 0 : clientState.MapId); // a zone change
+        bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);
+        if (tabOpen) NoteHuntOverlayChoice(true); // the overlay that opened by itself is the player's from here on
         if (HuntsPageOpen) huntFlagGate.Act(); // a hunts page opened
         TickHuntHeldWebsiteFlag();
-        bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);
         bool local = HuntRouteActive;
         if (!local) huntRouteClick.Reset(); // leaving the routing flow
         TickHuntRouteContact(HuntRouteReporting); // the report's hand-back; the game's own following does not wait on it
@@ -233,6 +237,8 @@ public sealed partial class Plugin {
         var plan = huntRouteFollower.Choose(result.Fresh, result.Kept, trigger, out var change);
         huntRoutePlan = plan;
         huntRoutePlanned = true;
+        var target = plan.Legs.FirstOrDefault();
+        huntRouteShown.Planned(target?.Stop.Key, target is null ? null : HuntRouteReportPoint(target));
         // 0.0.127: a skipped row's click waits for this, the first plan applied after it; it flags before FollowHuntRoute runs.
         if (huntRouteClick.FlagWhenPlanned is { } awaited) {
             var first = plan.Legs.FirstOrDefault();
@@ -295,9 +301,9 @@ public sealed partial class Plugin {
         if (flag == HuntFollowFlag.None) return;
         if (FlagHuntRouteLeg(current) == HuntFlagResult.Placed)
             chatGui.Print(flag == HuntFollowFlag.Arrival ? $"{current.Stop.Name}: spawn area marked on your map." : $"Next Hunt target {current.Stop.Name} marked on your map.", "Gillions");
-        // #1382: on arrival the area nearest you may differ from the one reported before; an unchanged point is not re-sent
-        // (the report's signature holds the point).
-        if (flag == HuntFollowFlag.Arrival) QueueHuntRouteReport(HuntRouteReason.Zone);
+        // #1382: the target's point may be another than the one reported before (the area nearest you on arrival); an
+        // unchanged point is not sent again (the report's signature holds the point).
+        QueueHuntRouteReport(HuntRouteReason.Zone);
     }
 
     // 0.0.127 (design v9.1 section 2): a row click while Gillions follows, on the Hunts page or the overlay. Framework
@@ -321,6 +327,16 @@ public sealed partial class Plugin {
         var link = HuntRouteLegLink(leg, out var noPoint);
         bool shown = FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
         if (arm) huntRouteClick.Arm(leg.Stop.Key, shown);
+        if (shown) NoteHuntRouteFlag(leg);
+        if (shown) ReportMovedHuntFlag(leg);
+    }
+
+    // A click that only marks a row, with the followed target not flagged yet: its own flag would come over the row on the next
+    // frame, because the same click lets automatic flags start after a login. It counts as placed; reaching its zone still flags it.
+    private void KeepClickedHuntFlag() {
+        if (huntRoutePlan.Legs.FirstOrDefault()?.Stop is not { } stop || stop.Key != huntRouteFollower.Current) return;
+        huntRouteFlaggedKey = stop.Key;
+        if (clientState.MapId == stop.MapId) huntRouteArrivalKey = stop.Key;
     }
 
     // Framework thread (QueueUiAction): a Hunts page or overlay row, checked again here, when the click runs. While Gillions
@@ -334,7 +350,7 @@ public sealed partial class Plugin {
         if (pin is null) {
             if (huntRouteSkipped.Any(stop => stop.TargetId == targetId && stop.MapId == mapId))
                 chatGui.Print($"{name}: can't be routed right now.", "Gillions");
-            else FlagHuntTarget(targetId, mapId, name, fateId, following: false); // a target the planner left out
+            else if (FlagHuntTarget(targetId, mapId, name, fateId, following: false)) KeepClickedHuntFlag(); // a target the planner left out
             return;
         }
         // Pin un-skips only that target; it has no leg yet, so the next plan flags it (one map, one line).
@@ -373,7 +389,18 @@ public sealed partial class Plugin {
     // 0.0.127: "Mark only" on the Hunts page: the map, without changing the followed target.
     private void MarkHuntRouteLeg(RouteLeg leg) {
         var link = HuntRouteLegLink(leg, out var noPoint);
-        FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
+        bool marked = FlagHuntTarget(leg.Stop.TargetId, leg.Stop.MapId, leg.Stop.Name, HuntBillFate(leg.Stop.TargetId, leg.Stop.MapId), following: true, link, noPoint);
+        if (marked) KeepClickedHuntFlag();
+        if (!marked || !IsCurrentHuntRouteLeg(leg)) return;
+        NoteHuntRouteFlag(leg);
+        ReportMovedHuntFlag(leg);
+    }
+
+    private bool IsCurrentHuntRouteLeg(RouteLeg leg) => huntRoutePlan.Legs.FirstOrDefault()?.Stop.Key == leg.Stop.Key;
+
+    // #1382: a click on the current target may have moved its flag. Another target's click is reported with its own plan.
+    private void ReportMovedHuntFlag(RouteLeg leg) {
+        if (IsCurrentHuntRouteLeg(leg)) QueueHuntRouteReport(HuntRouteReason.Pin);
     }
 
     private RouteLeg? HuntRouteLegFor(uint targetId, uint mapId) =>
@@ -417,6 +444,7 @@ public sealed partial class Plugin {
         huntRouteFollower.Reset();
         huntRouteClick.Reset();
         huntRouteFlaggedKey = huntRouteArrivalKey = null;
+        huntRouteShown.Clear();
         huntFlagGate.Reset(); // 0.0.129.6: logout, login or another character: nothing is flagged by itself until something happens
         huntHeldWebsiteFlag.Clear();
         huntRouteSiteChoice = false;
@@ -499,6 +527,7 @@ public sealed partial class Plugin {
                 spawns = HuntSpawnFile.Parse(bytes);
             }
         }
+        log.Information("Hunt targets known to appear only in a FATE: {Count}.", HuntFateSkip.FateOnly.Count);
         // The wiki points: a file of their own beside the DLL (licensed apart); missing or damaged, every other point is used.
         var main = spawns is null ? "refused" : "read";
         var wiki = HuntSpawnFile.ReadWiki(pluginInterface.AssemblyLocation.DirectoryName, out var read);
@@ -513,8 +542,8 @@ public sealed partial class Plugin {
         var maps = dataManager.GetExcelSheet<Map>();
         var regionNames = new Dictionary<uint, string>();
         var stops = new List<RouteStop>();
-        // #1479: with "Skip FATE targets" on, a FATE-linked target is no stop at all, so the plan, its counts and Skip leave it out.
-        var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.FateId, capture.SkipFate).Kept;
+        // #1479: with "Skip FATE targets" on, a target that only appears in its FATE is no stop at all, so the plan, its counts and Skip leave it out.
+        var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.TargetId, row => row.FateId, capture.SkipFate).Kept;
         foreach (var group in routable.GroupBy(row => (row.TargetId, row.MapId))) {
             var row = group.OrderBy(row => row.Target.Key, StringComparer.Ordinal).First();
             uint territory = 0;
@@ -524,6 +553,7 @@ public sealed partial class Plugin {
             }
             // 0.0.127.1: the same points a bill row flags with no leg (HuntBillSpawn).
             var (points, fateArea) = HuntBillSpawn.Points(geography.Spawns, row.TargetId, row.MapId, row.FateId);
+            HuntSpawnArea.Of(points); // here, on the worker: the flag and the report then only look them up
             stops.Add(new(row.Target.Key, row.TargetId, row.Target.Name, row.Zone, territory, row.MapId, points, fateArea));
         }
         RoutePoint? start = null;
@@ -547,6 +577,7 @@ public sealed partial class Plugin {
             huntRouteLogged.Clear();
             huntRouteQuoteVersion++;
             ResetHuntRouteFollower(); // logout or another character: the followed target, pin and skips go
+            ForgetHuntRouteReport();
             huntRoutePlan = HuntRoutePlan.Empty;
             huntRouteSkipped = [];
         }
@@ -599,7 +630,9 @@ public sealed partial class Plugin {
 
     // Framework thread. The point the game flags for a leg (RouteLeg.FlagPoint with the player's map position when on the
     // leg's map). #1382: the route report sends this same point, so the website shows the area the game flags.
-    private RoutePoint? HuntRouteLegPoint(RouteLeg leg) {
+    private RoutePoint? HuntRouteLegPoint(RouteLeg leg) => HuntRouteLegShown(leg)?.Point;
+
+    private RouteShownPoint? HuntRouteLegShown(RouteLeg leg) {
         RoutePoint? player = null;
         if (clientState.IsLoggedIn && clientState.MapId == leg.Stop.MapId
             && dataManager.GetExcelSheet<Map>().GetRowOrDefault(leg.Stop.MapId) is { SizeFactor: > 0 } map
@@ -607,8 +640,18 @@ public sealed partial class Plugin {
             var mapped = MapUtil.WorldToMap(new Vector2(position.X, position.Z), map);
             player = new(mapped.X, mapped.Y);
         }
-        return leg.FlagPoint(clientState.MapId, player);
+        return leg.Shown(clientState.MapId, player);
     }
+
+    // #1382, framework thread: a leg's point for the report, checked against its own map as the flag is (HuntRouteLegLink).
+    // located: false gives the point that has nothing to do with where the player stands (RouteLeg.Shown off the leg's map).
+    private RouteShownPoint? HuntRouteReportPoint(RouteLeg leg, bool located = true) =>
+        dataManager.GetExcelSheet<Map>().GetRowOrDefault(leg.Stop.MapId) is { SizeFactor: > 0 } map && map.TerritoryType.RowId == leg.Stop.TerritoryId
+        && (located ? HuntRouteLegShown(leg) : leg.Shown(0, null)) is { } shown && HuntSpawnFile.MapCoordinate(shown.Point, map.SizeFactor) ? shown : null;
+
+    // #1382, framework thread: a flag was put for a leg. The report names the leg's own point, whatever the flag shows: a flag
+    // on a position this PC read (a monster nearby, a FATE that is up, a chat message) stays here, and so does that position.
+    private void NoteHuntRouteFlag(RouteLeg leg) => huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));
 
     // 0.0.127.1: the shipped spawn file, once the route geography is built (the Hunts page or overlay asks for it).
     private HuntSpawnFile? HuntSpawns => huntRouteGeography is { IsCompletedSuccessfully: true } geography ? geography.Result.Spawns : null;
@@ -633,7 +676,7 @@ public sealed partial class Plugin {
 
     // Framework thread: the follower's own automatic flags (new target while contact is lost, and arrival). 0.0.127: three
     // results, so a map that did not open is told apart from a target with no point.
-    // 0.0.127.1 (PP ruling 12-08): a live sighting the website holds for the target (an exact point) is the better point for
+    // 0.0.127.1 (PP ruling 12-08): a live sighting of the target (an exact point, read on this PC or from chat) is the better point for
     // this one flag; otherwise the leg's own point. Still the game's flag, never a second one.
     private HuntFlagResult FlagHuntRouteLeg(RouteLeg leg) {
         var sighting = CurrentHuntTabPoint() is { Exact: true } point && point.Matches(leg.Stop.TargetId, leg.Stop.MapId) ? point.Link : null;
@@ -643,7 +686,9 @@ public sealed partial class Plugin {
             if (clientState.IsLoggedIn) chatGui.Print(noPoint, "Gillions");
             return HuntFlagResult.NoPoint;
         }
-        return huntMapGui.OpenMapWithMapLink(link) ? HuntFlagResult.Placed : HuntFlagResult.NotOpened;
+        if (!huntMapGui.OpenMapWithMapLink(link)) return HuntFlagResult.NotOpened;
+        NoteHuntRouteFlag(leg);
+        return HuntFlagResult.Placed;
     }
 }
 #endif

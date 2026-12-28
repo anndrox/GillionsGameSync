@@ -86,6 +86,8 @@ public static class SyncResponsePolicy {
                 && detail is "Travel metadata is unsupported." or "Travel reference is not qualified." or "Travel build metadata is invalid.";
         code = SiteRefusalPolicy.Classify(code, detail);
         var status = (int)response.StatusCode;
+        // #1806: the Site's one text for a location stamped further ahead of its clock than it allows.
+        var travelTimeAhead = status == 400 && code == "INVALID_TRAVEL_CONTEXT" && detail == "Future/invalid travel observations are not current.";
         var huntCoverageNotCurrent = status == 400 && code == "INVALID_HUNT_COVERAGE" && detail == "Hunt coverage is not current.";
         var retry = response.Headers.RetryAfter;
         var retryAfter = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow;
@@ -96,7 +98,7 @@ public static class SyncResponsePolicy {
         };
         if (SiteRefusalPolicy.IsRefusal(status))
             return new GillionsSyncRejectedException(code, message, status, retryAfter) {
-                ServerCode = serverCode, TravelBuildRejected = travelBuildRejected, HuntCoverageNotCurrent = huntCoverageNotCurrent, SiteAnswer = siteJson,
+                ServerCode = serverCode, TravelBuildRejected = travelBuildRejected, HuntCoverageNotCurrent = huntCoverageNotCurrent, TravelTimeAhead = travelTimeAhead, SiteAnswer = siteJson,
                 SiteText = siteJson ? SiteRefusalPolicy.SafeText(detail) : ""
             };
         return new GillionsHttpException(code, message, status, retryAfter) { ServerCode = serverCode, TravelBuildRejected = travelBuildRejected, SiteAnswer = siteJson };
@@ -209,6 +211,7 @@ public class GillionsHttpException(string code, string message, int status, Time
     internal string ServerCode { get; init; } = SiteRefusalPolicy.Rejected;
     internal bool TravelBuildRejected { get; init; }
     internal bool HuntCoverageNotCurrent { get; init; }
+    internal bool TravelTimeAhead { get; init; }
     // False when the body was not Gillions JSON (proxy, captive portal, nginx page).
     internal bool SiteAnswer { get; init; } = true;
     // 0.0.121 item 2: a refusal's "error" text from a Gillions JSON answer, already through SiteRefusalPolicy.SafeText

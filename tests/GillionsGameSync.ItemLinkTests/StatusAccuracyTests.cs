@@ -22,9 +22,10 @@ internal static class StatusAccuracyTests {
         foreach (var code in new[] { "DEVICE_REVOKED", "TOKEN_INVALID" })
             Check(PublicHealth.FateState(true, true, code, false, true, false, true) == "Authorization expired or revoked", "device refusal " + code);
 
+        Check(PublicConnectionPresentation.ActionMessage(PluginWindowModel.PairingInterrupted) == PluginWindowModel.PairingInterrupted, "an interrupted pairing is not shown");
         // Contribution rows (Market, Party Finder).
-        string Contribution(bool site = true, bool loggedIn = true, bool fresh = true, string decision = "explicit", bool allowed = true, bool accepted = true, bool stopped = false)
-            => PublicHealth.ContributionState(site, loggedIn, fresh, decision, allowed, accepted, stopped);
+        string Contribution(bool site = true, bool loggedIn = true, bool fresh = true, string decision = "explicit", bool allowed = true, bool accepted = true, bool stopped = false, bool unknown = false)
+            => PublicHealth.ContributionState(site, loggedIn, fresh, decision, allowed, accepted, stopped, unknown);
         Check(Contribution() == "Ready", "enabled and accepted");
         Check(Contribution(decision: "legacy", allowed: false) == "Off", "a legacy/local opt-out is Off, not unavailable");
         Check(Contribution(allowed: false) == "Off on Gillions", "an explicit Site decision");
@@ -34,6 +35,8 @@ internal static class StatusAccuracyTests {
         Check(Contribution(decision: "invalid", allowed: false) == "Not available on Gillions", "an unreadable Site decision is not a local opt-out");
         Check(Contribution(accepted: false) == "Not available on Gillions", "Site did not acknowledge this product");
         Check(Contribution(stopped: true) == "Not available on Gillions", "a Site denial is never Ready");
+        Check(Contribution(unknown: true) == PublicHealth.StoppedUntilReload && PublicHealth.StoppedUntilReload.Contains("Reload the plugin"), "an address Gillions does not know says what helps");
+        Check(Contribution(unknown: true, allowed: false) == "Off on Gillions", "a decision to stay off comes first");
         Check(Contribution(fresh: false) == "Temporarily unavailable", "no fresh permission lease");
         Check(Contribution(site: false) == "Not available on Gillions", "an unsupported destination");
 

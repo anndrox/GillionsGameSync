@@ -54,8 +54,9 @@ try {
     $names = @($archive.Entries | ForEach-Object FullName | Sort-Object)
     $expectedNames = @('GillionsGameSync.deps.json', 'GillionsGameSync.dll', 'GillionsGameSync.json')
     # From 1.0.31.25 (PC credits review 12-24): Teamcraft's notice always, and the wiki points with their license, both or neither.
-    $allowed = if ([version]$assemblyVersion -lt [version]'1.0.31.25') { @(, $expectedNames) } else {
-      @((@($expectedNames + 'THIRD-PARTY-NOTICES.txt') | Sort-Object),
+    # Assigned inside each branch: a list of one list that leaves an "if" as its value comes out as its three names.
+    if ([version]$assemblyVersion -lt [version]'1.0.31.25') { $allowed = @(, $expectedNames) } else {
+      $allowed = @((@($expectedNames + 'THIRD-PARTY-NOTICES.txt') | Sort-Object),
         (@($expectedNames + 'THIRD-PARTY-NOTICES.txt' + 'hunt-spawn-points-wiki-v1.json' + 'HUNT-POINTS-WIKI-LICENSE.txt') | Sort-Object))
     }
     Assert-Condition (@($allowed | Where-Object { ($names -join '|') -ceq ($_ -join '|') }).Count -eq 1) 'The release ZIP does not contain the expected Dalamud package files.'

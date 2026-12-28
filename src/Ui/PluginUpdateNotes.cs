@@ -18,6 +18,7 @@ public sealed partial class Plugin {
     private int updateNotesBadgeCount;
     private bool updateNotesCreditsTab;
     private Credits? updateCredits;
+    private bool updateCreditsRead;
     private string? updateNotesFault;
 
     private static Version RunningVersion => typeof(Plugin).Assembly.GetName().Version ?? new Version(0, 0, 0, 0);
@@ -74,8 +75,7 @@ public sealed partial class Plugin {
         PushAccents();
         BeginPolishedSpacing();
         try {
-            updateCredits ??= ReadEmbeddedCredits();
-            DrawUpdateNotesContent(updateCredits);
+            DrawUpdateNotesContent(CreditsOnce());
         } catch (Exception error) when (error is FormatException or InvalidOperationException or IOException) {
             DimLine("The update notes could not be read.");
             if (updateNotesFault is null) log.Warning("Gillions update notes not drawn: {Message}", error.Message);
@@ -83,7 +83,18 @@ public sealed partial class Plugin {
         } finally { EndPolishedSpacing(); PopAccents(); }
     }
 
-    private void DrawUpdateNotesContent(Credits credits) {
+    // Null: the credits could not be read. The notes are shown all the same; the log says once what was wrong.
+    private Credits? CreditsOnce() {
+        if (updateCreditsRead) return updateCredits;
+        updateCreditsRead = true;
+        try { updateCredits = ReadEmbeddedCredits(); }
+        catch (Exception error) when (error is FormatException or InvalidOperationException or IOException) {
+            log.Warning("Gillions credits not shown: {Message}", error.Message);
+        }
+        return updateCredits;
+    }
+
+    private void DrawUpdateNotesContent(Credits? credits) {
         float s = UiScale;
         DrawUpdateNotesBanner(credits, s);
         var newest = updateNotesShown.FirstOrDefault();
@@ -108,7 +119,8 @@ public sealed partial class Plugin {
         if (UpdateNotesTab("Credits", updateNotesCreditsTab, half)) updateNotesCreditsTab = true;
         float footer = ImGui.GetFrameHeightWithSpacing() + ImGui.GetStyle().ItemSpacing.Y * 2;
         if (ImGui.BeginChild("##GillionsUpdateNotesBody", new Vector2(0, -footer), true)) {
-            if (updateNotesCreditsTab) DrawUpdateCredits(credits);
+            if (updateNotesCreditsTab && credits is null) DimLine("The credits could not be read.");
+            else if (updateNotesCreditsTab) DrawUpdateCredits(credits!);
             else DrawUpdateChangelog();
         }
         ImGui.EndChild();
@@ -130,7 +142,7 @@ public sealed partial class Plugin {
         return pressed;
     }
 
-    private void DrawUpdateNotesBanner(Credits credits, float s) {
+    private void DrawUpdateNotesBanner(Credits? credits, float s) {
         var start = ImGui.GetCursorScreenPos();
         var band = new Vector2(ImGui.GetContentRegionAvail().X, 72 * s);
         var ink = ImGui.GetWindowDrawList();
@@ -143,7 +155,7 @@ public sealed partial class Plugin {
         ink.AddText(ImGui.GetFont(), 30 * s, start + new Vector2(76, 10) * s, Colour(UiGold), "Gillions");
         ink.AddText(ImGui.GetFont(), 14 * s, start + new Vector2(78, 46) * s, Colour(UiTeal), "GAME SYNC");
         // Discord, GitHub, Support: the site footer's icons (assets/icons/SOURCE.md); each link opens only on a click.
-        var links = new[] { ("discord", credits.Discord), ("github", credits.GitHub), ("patreon", credits.Support) };
+        (string, CreditLink)[] links = credits is null ? [] : [("discord", credits.Discord), ("github", credits.GitHub), ("patreon", credits.Support)];
         float size = 22 * s, gap = 6 * s;
         var at = start + new Vector2(band.X - links.Length * (size + gap * 2) - 4 * s, 8 * s);
         foreach (var (name, link) in links) {

@@ -88,9 +88,10 @@ public static class UpdateNotes {
         return line[prefix.Length..].Trim();
     }
 
-    public static bool TryVersion(string text, out Version version) {
+    // null: a configuration file edited by hand.
+    public static bool TryVersion(string? text, out Version version) {
         version = new Version(0, 0, 0, 0);
-        if (text.Count(c => c == '.') != 3 || !Version.TryParse(text, out var parsed)) return false;
+        if (text is null || text.Count(c => c == '.') != 3 || !Version.TryParse(text, out var parsed)) return false;
         version = parsed; return true;
     }
 
@@ -105,10 +106,10 @@ public static class UpdateNotes {
     // What opens at load. fresh: no saved configuration (a new install). lastSeen: the saved version, "" before #1666.
     // Returns the notes to show (newest first; none = no window) and the version to save. The saved version never goes
     // down (R1 and PP 12-26): a rollback or a 0.0.0.0 development run keeps it, so the same notes never show twice.
-    public static (ReleaseNote[] Shown, string Save) AtLoad(bool fresh, string lastSeen, Version running, ReleaseNote[] channelNotes) {
+    public static (ReleaseNote[] Shown, string Save) AtLoad(bool fresh, string? lastSeen, Version running, ReleaseNote[] channelNotes) {
         bool known = TryVersion(lastSeen, out var seen);
         bool development = running == new Version(0, 0, 0, 0);
-        string save = development || known && seen > running ? lastSeen : running.ToString(4);
+        string save = development || known && seen > running ? lastSeen ?? "" : running.ToString(4);
         // A development build is 0.0.0.0, and next.md takes that version: it opens nothing.
         if (fresh || development) return ([], save);
         // After the version last shown, up to the running one: the same version again, or a rollback, shows nothing.
@@ -122,7 +123,7 @@ public static class UpdateNotes {
     public static ReleaseNote[] OnRequest(Version running, ReleaseNote[] channelNotes) =>
         channelNotes.Where(n => n.Version <= running).Take(MaximumShown).ToArray();
 
-    public static string UpdatesBadge(int count) => count switch { <= 1 => "", _ => count + " new updates" };
+    public static string UpdatesBadge(int count) => count switch { <= 1 => "", >= MaximumShown => MaximumShown + " or more new updates", _ => count + " new updates" };
 }
 
 // The Credits tab and the header links, from data/credits.json. The names live in that one file (owner 12-24).

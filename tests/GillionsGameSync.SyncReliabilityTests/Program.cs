@@ -93,6 +93,10 @@ await Case("T11 Sync now skips transport waits only", async () => {
     Check(!server.ClearTransportWait() && Sec(server.Remaining(1, "r")) > 29, "Retry-After skipped");
     var limited = new ResourceRetry(); limited.Failed(0, "r", Http(429, 60));
     Check(!limited.ClearTransportWait() && Sec(limited.Remaining(1, "r")) > 59, "429 skipped");
+    // #1806: a refusal that passes by itself waits 5, 10, 20 s and on to 300 s, also when the character has moved on.
+    var passing = new ResourceRetry(); var passingWaits = new List<double>();
+    for (int i = 0; i < 9; i++) { passing.Failed(0, "r" + i, Http(400), retryableRefusal: true); passingWaits.Add(Sec(passing.Remaining(0, "moved"))); }
+    Check(passingWaits.Zip([5d, 10, 20, 40, 80, 160, 300, 300, 300]).All(p => p.First >= p.Second && p.First <= p.Second * 1.21), "passing refusal: " + string.Join(",", passingWaits.Select(w => w.ToString("F0"))));
     var refused = new ResourceRetry(); refused.Failed(0, "r", Http(400));
     Check(!refused.ClearTransportWait() && Sec(refused.Remaining(1, "r")) > 299, "refusal skipped");
     await Task.CompletedTask;

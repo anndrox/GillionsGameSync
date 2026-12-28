@@ -8,7 +8,7 @@ counts the release commits as already on `main`. So this pins contents. tests/st
 is in its file. The list is made once per Stable from `git diff <base> <release head>`, in the release's own repository.
 
 RELEASE_FILES are the release's own files (version, feed, checksum, notes, history, version checks), which every source has in
-its own form. WAIVED lines are left out with the reason: those starting with a prefix, or (commit:<sha>) exactly the lines that
+its own form. WAIVED lines are left out with the reason: those starting with a prefix (or one of several), or (commit:<sha>) exactly the lines that
 one commit added to that file; RENAMED maps a release path to where this source keeps it.
 """
 import json
@@ -21,13 +21,20 @@ RELEASE_FILES = {
     'tests/public-candidate-contract-test.py', 'tests/stable-readiness-contract-test.ps1',
 }
 RELEASE_PREFIXES = ('data/releases/', 'docs/releases/')
-# 1.0.31.25 (PP 12-24): each with why its lines are not pinned.
+# For each Stable, why lines of a file are not pinned.
 WAIVED = {
-    'GillionsGameSync.csproj': ('<Version>', 'each channel keeps its own version number'),
-    # The PC's review of f1faae27 (c): only the lines 9c3d60d added, not the whole file (the wiki file tests S1, S3, W1 are pinned).
-    'tests/GillionsGameSync.HuntRouteTests/Program.cs': ('commit:9c3d60d', "9c3d60d's clock-proof route cases; Testing has the same fix in its "
-                                                         'own form (77b29fd, #122: an ample planner budget, the shipped 50 ms in its own case)'),
-    'tests/hunt-sighting-mutation-test.py': ('TOLERATED = ', "9c3d60d's empty tolerance list; Testing's copy tolerates nothing (no such list)"),
+    'v1.0.31.25': {
+        'GillionsGameSync.csproj': ('<Version>', 'each channel keeps its own version number'),
+        # The PC's review of f1faae27 (c): only the lines 9c3d60d added, not the whole file (the wiki file tests S1, S3, W1 are pinned).
+        'tests/GillionsGameSync.HuntRouteTests/Program.cs': ('commit:9c3d60d', "9c3d60d's clock-proof route cases; Testing has the same fix in its "
+                                                             'own form (77b29fd, #122: an ample planner budget, the shipped 50 ms in its own case)'),
+        'tests/hunt-sighting-mutation-test.py': ('TOLERATED = ', "9c3d60d's empty tolerance list; Testing's copy tolerates nothing (no such list)"),
+    },
+    'v1.0.31.26': {
+        'GillionsGameSync.csproj': ('<Version>', 'each channel keeps its own version number'),
+        'docs/native-compatibility.md': (('Appearance, Desynthesis and Beastmaster); Dashboard stays September-only.', 'three December tuples and no mix of them.'),
+                                         'the same sentence, longer: it now says who else uses GcMissionsCompatibility'),
+    },
 }
 RENAMED = {'tests/hunt-sighting-mutation-test.py': 'tests/hunt-cheapest-first-mutation-test.py'}
 
@@ -62,10 +69,10 @@ def main():
                 text = line[1:]
                 if text.strip() and text not in added:
                     added.append(text)
-        rule = WAIVED.get(path)
+        rule = WAIVED.get(tag, {}).get(path)
         if rule:
             prefix, reason = rule
-            if prefix.startswith('commit:'):
+            if isinstance(prefix, str) and prefix.startswith('commit:'):
                 own = {line[1:] for line in git('show', '--format=', '-U0', prefix[len('commit:'):], '--', path).splitlines()
                        if line.startswith('+') and not line.startswith('+++')}
                 skip = [t for t in added if t in own]

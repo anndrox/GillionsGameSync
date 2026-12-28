@@ -71,6 +71,9 @@ internal sealed class SubmarineVoyageRetentionPolicy(SubmarineVoyageRetention st
     internal const int MaximumRecordBytes = 8192;
     internal const int MaximumSnapshotBytes = 4096;
     internal const int MaximumRetainedBytes = 4 * 1024 * 1024;
+    // For the Gillions window: this history lives only on this PC and nothing in it is ever deleted.
+    internal const string HistoryFullLine = "The submarine history on this PC is full. New voyages aren't added to it. What Gillions gets doesn't change.";
+    internal static bool HistoryFull(SubmarineVoyageRetention store) => store.Voyages is { Count: >= MaximumRecords };
     internal const string CollectorSchema = "submarine-observation-v1";
     private bool? supported;
     internal string Status { get; private set; } = "Local retention off; no submarine reads or uploads.";

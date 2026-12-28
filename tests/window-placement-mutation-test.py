@@ -74,7 +74,8 @@ def mutated(original, label, before, after):
 
 original = (root / source).read_bytes().decode('utf-8').replace('\r\n', '\n')
 texts = [mutated(original, label, before, after) for label, before, after, _ in mutations]
-with tempfile.TemporaryDirectory(prefix='gillions-window-placement-mutation-') as temp:
+# A short name: Windows allows 259 characters in a path, and a build here goes deep.
+with tempfile.TemporaryDirectory(prefix='gwp-') as temp:
     base = Path(temp)
     code, stopped, passed = attempt(base / 'control', original)
     if code != 0 or stopped is not None or not passed:

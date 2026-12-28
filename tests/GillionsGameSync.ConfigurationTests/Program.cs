@@ -636,7 +636,7 @@ GapBaselineTests.Run(pluginAssembly, config => {
 
 // These static plugin methods require no plugin instance or native game state.
 var logEvidenceType = pluginAssembly.GetType("GillionsGameSync.GilLedgerLogEvidence", true)!;
-var classifyLedger = pluginType.GetMethod("ClassifyGilLedgerEvent", BindingFlags.Static | BindingFlags.NonPublic)!;
+var classifyLedger = pluginAssembly.GetType("GillionsGameSync.GilLedgerCause", true)!.GetMethod("Classify", BindingFlags.Static | BindingFlags.NonPublic)!;
 object ClassifyVendor(long delta, int item, int quantity, int amount) {
     var evidence = Activator.CreateInstance(logEvidenceType, [DateTime.UtcNow, 1688U, new[] { item, quantity, amount }])!;
     return classifyLedger.Invoke(null, [delta, evidence, null])!;

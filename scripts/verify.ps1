@@ -60,6 +60,9 @@ python (Join-Path $root 'tests/submarine-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Submarine source-boundary fixtures failed.' }
 python (Join-Path $root 'tests/hunt-recovery-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt support/authority recovery fixtures failed.' }
+# #1382: the route report's bytes while a flag stands on a position this PC read (six cases, six planted faults).
+python (Join-Path $root 'tests/hunt-report-position-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Hunt report positions failed.' }
 # Hunt sync hotfix: outage/retry/pacing/outbox/journal fixtures and wiring.
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.SyncReliabilityTests/GillionsGameSync.SyncReliabilityTests.csproj') -c Release
 if ($LASTEXITCODE -ne 0) { throw 'Sync reliability fixtures failed.' }
@@ -121,6 +124,8 @@ python (Join-Path $root 'tests/update-notes-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Update window contract failed.' }
 # PP 12-26 (#1666): a Stable release needs its own notes; both Stable scripts refuse a version without them.
 & (Join-Path $root 'tests/stable-notes-check-test.ps1')
+# #1615: the check of a published Stable release accepts the older ones too.
+& (Join-Path $root 'tests/verify-public-release-test.ps1')
 # #1666: a Testing release's text is its own notes file plus fixed lines; the publisher checks it.
 & (Join-Path $root 'tests/testing-release-body-test.ps1')
 # #1382 items 5 and 11; PC credits review 12-24: the spawn-file maker guards with the Site's stray rule and splits by source.
@@ -156,8 +161,15 @@ python (Join-Path $root 'tests/market-contribution-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Passive market source boundaries failed.' }
 # PP 12-22: every tests/*.py and tests/live/*.py, run without GILLIONS_LIVE_HOST_TARGET, calls no ssh, docker, gh or
 # non-loopback host, and each tests/live file refuses. One job: the mutation tests share dotnet build folders.
-python (Join-Path $root 'tests/no-live-host-test.py') --jobs 1
-if ($LASTEXITCODE -ne 0) { throw 'A test reached, or would reach, a live host without the opt-in.' }
+# Its exit code says what failed, and its last line which test and that test's own error.
+python (Join-Path $root 'tests/no-live-host-test.py') --jobs 1 | Tee-Object -Variable liveHostLines
+switch ($LASTEXITCODE) {
+    0 { }
+    1 { throw "A test reached, or would reach, a live host without the opt-in. $(@($liveHostLines)[-1])" }
+    4 { throw "A test failed of itself; none reached a live host. $(@($liveHostLines)[-1])" }
+    5 { throw "The live-host check itself failed; it says nothing about the tests. $(@($liveHostLines)[-1])" }
+    default { throw "The live-host check could not judge the tests. $(@($liveHostLines)[-1])" }
+}
 python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'PC audit 1 wiring (automatic sync back on, pairing kept, link pause) failed.' }
 # PP 12-24 (#1615 item 14): every fix and license file of the last Stable is still here, by contents, with its firing cases.
@@ -196,6 +208,11 @@ dotnet run --project (Join-Path $root 'tests/GillionsGameSync.WindowPlacementTes
 if ($LASTEXITCODE -ne 0) { throw 'Window placement tests failed.' }
 python (Join-Path $root 'tests/window-placement-mutation-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Window placement mutation check failed.' }
+# The pages and windows are drawn from both built files with Dalamud's own ImGui, so a case that throws stops here. The font is
+# Dalamud's, where XIVLauncher keeps it (three folders above the Dalamud folder); nothing is fetched here.
+$drawingFont = [IO.Path]::GetFullPath((Join-Path $dalamudPath '../../../dalamudAssets/dev/UIRes/NotoSansCJKjp-Medium.otf'))
+if (-not (Test-Path -LiteralPath $drawingFont)) { throw "The drawing test needs Dalamud's font at $drawingFont." }
+if ((Get-FileHash -LiteralPath $drawingFont -Algorithm SHA256).Hash -cne '6FB729C205020908E61AF84C198720306694C2B7D3DEBF804CA6EBCACBC0DB06') { throw "The font at $drawingFont is not the expected NotoSansCJKjp-Medium.otf." }
 foreach ($channel in @('stable', 'testing')) {
     $assemblyName = if ($channel -eq 'stable') { 'GillionsGameSync.dll' } else { 'GillionsGameSyncTest.dll' }
     $binary = Join-Path $root "artifacts/verification/$channel/$assemblyName"
@@ -204,6 +221,8 @@ foreach ($channel in @('stable', 'testing')) {
     if ($NoFileDeletion) { $fixtureArguments += '--skip-channel-uninstall' }
     dotnet run --project $configurationTests -c Release -- @fixtureArguments
     if ($LASTEXITCODE -ne 0) { throw "$channel actual-serializer preservation fixtures failed." }
+    dotnet run --project (Join-Path $root 'tests/GillionsGameSync.PublicUiTests/GillionsGameSync.PublicUiTests.csproj') -c Release -- $binary $dalamudPath (Join-Path $root "artifacts/verification/drawn/$channel")
+    if ($LASTEXITCODE -ne 0) { throw "$channel pages and windows could not all be drawn." }
 }
 
 Write-Output 'Gillions Game Sync verification passed.'

@@ -43,7 +43,15 @@ assert 'catch (Exception error) when (error is FormatException or InvalidOperati
 model = read('src/Ui/UpdateNotes.cs')
 assert 'catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) {\n            throw new FormatException("credits.json could not be read: " + error.Message, error);' in model
 draw = window.split('private void DrawUpdateNotes() {', 1)[1].split('\n    }\n', 1)[0]
-assert 'updateCredits ??= ReadEmbeddedCredits();' in draw and 'catch (Exception error) when (error is FormatException or InvalidOperationException or IOException)' in draw
+assert 'DrawUpdateNotesContent(CreditsOnce());' in draw and 'catch (Exception error) when (error is FormatException or InvalidOperationException or IOException)' in draw
+
+# Credits that cannot be read never hide the notes: read once, logged once, and only the links and the Credits tab go without.
+once = window.split('private Credits? CreditsOnce() {', 1)[1].split('\n    }\n', 1)[0]
+assert once.index('if (updateCreditsRead) return updateCredits;') < once.index('updateCreditsRead = true;') < once.index('try { updateCredits = ReadEmbeddedCredits(); }')
+assert 'catch (Exception error) when (error is FormatException or InvalidOperationException or IOException)' in once
+assert window.count('ReadEmbeddedCredits()') == 2 and 'credits is null ? [] :' in window
+assert ('if (updateNotesCreditsTab && credits is null) DimLine("The credits could not be read.");\n'
+        '            else if (updateNotesCreditsTab) DrawUpdateCredits(credits!);\n            else DrawUpdateChangelog();') in window
 
 # Support's "What's new" opens it on request.
 assert 'if(ImGui.Button("What\'s new")) OpenUpdateNotesOnRequest(); // #1666' in ui
@@ -72,4 +80,10 @@ assert "tests/GillionsGameSync.UpdateNotesTests/GillionsGameSync.UpdateNotesTest
 assert "tests/update-notes-contract-test.py" in verify
 assert "tests/GillionsGameSync.WindowPlacementTests/GillionsGameSync.WindowPlacementTests.csproj" in verify
 assert "tests/window-placement-mutation-test.py" in verify
+# GitHub's check names the Dalamud folder in DALAMUD_HOME: every test project that uses Dalamud must read it there.
+projects = {p.name: p.read_text(encoding='utf-8') for p in (root / 'tests').glob('*/*.csproj')}
+using = {name for name, text in projects.items() if 'DalamudLibPath' in text}
+assert 'GillionsGameSync.PublicUiTests.csproj' in using and len(using) >= 6, using
+deaf = sorted(name for name in using if ">$(DALAMUD_HOME)</DalamudLibPath>" not in projects[name])
+assert not deaf, 'these test projects do not read DALAMUD_HOME: ' + ', '.join(deaf)
 print('Update window contract PASS: embedded notes, credits and icons; opens once after an update, never on a new install; links on a click only; nothing sent or read.')

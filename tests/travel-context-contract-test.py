@@ -39,6 +39,9 @@ send=plugin.split('private async Task SendTravelAsync',1)[1].split('private bool
 assert 'RequireDispatch(request, permit)' in send and '!TravelAdmitted()' in send and '!prepared.Fresh(DateTime.UtcNow)' in send
 assert 'X-Gillions-Personal-Resource' in send and 'X-Gillions-Personal-Capability' in send
 assert 'status is not (200 or 201)' in send and 'ReadPersonalUploadFailureAsync' in send
+# #1806: a location refused only for its time waits the short, growing steps; the line on the Hunts page says why.
+assert 'retryableRefusal: LocationUploadPresentation.Passing(error)\n                        || error is GillionsHttpException { Status: 400, ServerCode: "INVALID_PERSONAL_BODY" });' in send.replace('\r\n','\n')
+assert 'lastTravelUploadStatus = LocationUploadPresentation.Refusal(error);' in send
 assert 'local.CurrentWorld.RowId' in source and 'CurrentWorldId = currentWorldId' in source
 assert 'RequestConfigurationSave' not in send and 'RecordDiagnostic(' not in send
 assert 'Save' not in transport and 'List<TravelPrepared>' not in transport and 'CancelAfter' in transport

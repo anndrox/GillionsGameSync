@@ -121,6 +121,8 @@ for (uint i = 0; i < SubmarineVoyageRetentionPolicy.MaximumRecords; i++) {
     Check(capacityPolicy.ObserveSnapshot(Snapshot(unix + 100 + i)), "Anchor reservation failed below limit.");
 }
 var before = JsonSerializer.Serialize(capacity.Voyages);
+Check(SubmarineVoyageRetentionPolicy.HistoryFull(capacity) && !SubmarineVoyageRetentionPolicy.HistoryFull(Enabled()), "The window does not know when the history is full.");
+Check(!SubmarineVoyageRetentionPolicy.HistoryFull(new() { Voyages = capacity.Voyages.Take(399).ToList() }), "The window calls the history full too early.");
 Check(capacityPolicy.ObserveSnapshot(Snapshot(unix + 10000)) && capacity.CapacityReached, "Overflow was not reported durably.");
 Check(capacity.Voyages.Count == 400 && JsonSerializer.Serialize(capacity.Voyages) == before, "Overflow discarded admitted history.");
 Check(capacityPolicy.ObserveResult(key, build, Result(), now.AddSeconds(500), "synthetic", "synthetic") && capacity.Voyages.Count == 400,

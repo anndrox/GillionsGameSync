@@ -15,31 +15,59 @@ public sealed partial class Plugin {
     private bool desynthesisSupported;
     private long nextDesynthesisSend;
 
-    private bool DesynthesisAllowed => !disposed && clientState.IsLoggedIn && activeOwnedState is not null
+    // The Site decision the waiting results were read under; null when none are kept.
+    private string? desynthesisDecision;
+
+    private bool DesynthesisOwner => !disposed && clientState.IsLoggedIn && activeOwnedState is not null
         && playerState.IsLoaded && playerState.ContentId != 0 && playerState.ContentId == activeRetainerCharacterContentId
-        && SitePermissionOrigin && HasPairedSession
+        && SitePermissionOrigin && HasPairedSession;
+    private bool DesynthesisAllowed => DesynthesisOwner
         && permissionAuthority.Allows(DesynthesisResults.Permission, false, Environment.TickCount64);
+    // Forgejo #1615: while Gillions can't be reached, or answers with an error of its own, results are still read and wait in
+    // memory under the last decision, On. Nothing is sent until Gillions confirms that same decision. Any other answer, another
+    // decision (Off, or Off and On again), a new pairing, another character and a logout drop them.
+    private bool DesynthesisKept => desynthesisDecision is { } decision && DesynthesisOwner
+        && permissionAuthority.KeptIdentity(DesynthesisResults.Permission) == decision;
+
+    private void DesynthesisPermissionChanged() {
+        if (DesynthesisKept) StopDesynthesisSend();
+        else ResetDesynthesis();
+    }
 
     private void ResetDesynthesis() {
+        desynthesisDecision = null;
         desynthesisQueue.SetEnabled(false);
+        StopDesynthesisSend();
+        desynthesisRetry.Clear();
+    }
+
+    // A send that was under way keeps its batch: Gillions knows a repeated result by its event ID. A wait that Gillions asked
+    // for, or that follows its refusal, stays with the batch; only a wait after a lost connection ends here.
+    private void StopDesynthesisSend() {
         var lifetime = desynthesisLifetime;
         desynthesisLifetime = null;
         try { lifetime?.Cancel(); } finally { lifetime?.Dispose(); }
-        desynthesisRetry.Clear();
+        desynthesisRetry.ClearTransportWait();
     }
 
     private bool AuthorizeDesynthesisCapture() {
         if (!DesynthesisAllowed) {
+            if (DesynthesisKept) return true;
             ResetDesynthesis();
             return false;
+        }
+        if (!DesynthesisKept) {
+            ResetDesynthesis();
+            desynthesisDecision = permissionAuthority.KeptIdentity(DesynthesisResults.Permission);
         }
         desynthesisQueue.SetEnabled(true);
         return true;
     }
 
     private void TickDesynthesis() {
-        if (!AuthorizeDesynthesisCapture() || !desynthesisSupported || desynthesisFlight is { IsCancellationRequested: false }) return;
+        if (!AuthorizeDesynthesisCapture() || !DesynthesisAllowed || !desynthesisSupported || desynthesisFlight is { IsCancellationRequested: false }) return;
         var clock = Environment.TickCount64;
+        desynthesisQueue.Offer(clock);
         if (clock < nextDesynthesisSend || desynthesisQueue.Prepare() is not { } batch || !desynthesisRetry.Ready(clock, batch.Nonce)) return;
         var permit = CapturePermit(SyncRequestMode.Personal);
         if (!DesynthesisAllowed || !desynthesisSupported || !ReferenceEquals(batch, desynthesisQueue.Prepare())) return;
@@ -69,17 +97,23 @@ public sealed partial class Plugin {
             });
             using var response = await pending!;
             if (await ReadPersonalUploadFailureAsync(response, token) is { } refusal) throw refusal;
-            if (!await PersonalSyncPolicy.ReadReceiptAsync((int)response.StatusCode, () => SyncResponsePolicy.ReadAsync(response.Content, token)))
+            var receipt = "";
+            if (!await PersonalSyncPolicy.ReadReceiptAsync((int)response.StatusCode, async () => receipt = await SyncResponsePolicy.ReadAsync(response.Content, token)))
                 throw new InvalidOperationException("Invalid desynthesis receipt.");
+            var leftOut = DesynthesisResults.LeftOut(receipt);
             await framework.RunOnFrameworkThread(() => {
                 if (feature.IsCancellationRequested || !PermitIsCurrent(permit) || !DesynthesisAllowed) return;
+                desynthesisQueue.KeepLeftOut(batch, leftOut, Environment.TickCount64);
                 desynthesisQueue.Acknowledge(batch);
                 desynthesisRetry.Clear();
             });
         } catch (Exception error) {
             if (!disposed) await framework.RunOnFrameworkThread(() => {
-                if (!feature.IsCancellationRequested && PermitIsCurrent(permit) && DesynthesisAllowed)
-                    desynthesisRetry.Failed(Environment.TickCount64, batch.Nonce, error);
+                if (feature.IsCancellationRequested || !PermitIsCurrent(permit) || !DesynthesisAllowed) return;
+                if (error is GillionsHttpException { Status: 400, SiteAnswer: true, ServerCode: DesynthesisResults.Unusable }) {
+                    desynthesisQueue.Refused(batch, Environment.TickCount64);
+                    desynthesisRetry.Clear();
+                } else desynthesisRetry.Failed(Environment.TickCount64, batch.Nonce, error);
             });
         } finally {
             if (!disposed) await framework.RunOnFrameworkThread(() => {

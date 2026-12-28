@@ -3,8 +3,8 @@ keeps a target dearer to reach than the fresh plan's first, and each condition o
 PP 12-19: W8 must catch each condition of HuntRouteOwnFlags.DropsUnaskedSighting (an unclicked live sighting needs the
 automatic Hunt maps permission; a clicked one always shows), and W9 each rule of HuntHeldWebsiteFlag (option A: held,
 flagged once when the gate allows its map, replaced by a newer command, cleared).
-#1479 (owner 12-21): H16 must catch each rule of HuntFateSkip ("Skip FATE targets": the setting and a FATE link both
-needed; kept and left-out lists not swapped).
+#1479: H16 must catch each rule of HuntFateSkip ("Skip FATE targets": the setting and a listed target with its own FATE are
+both needed; kept and left-out lists not swapped).
 
 Copies HuntRouteTests, the sources it links and the data it reads to a temp folder, runs a CONTROL first (H14 and H15
 must pass, and no other case may fail: 12-22, the route cases no longer depend on the runner's speed), then applies one mutation at a time, builds
@@ -25,6 +25,7 @@ H14 = 'H14 cheapest from here'
 H15 = 'H15 cheapest from here on the fixture'
 W8 = 'W8 a live sighting the member did not click'
 W9 = 'W9 a website flag dropped in town is held'
+T2B, T2C, T2D = 'T2b points (#1382)', 'T2c the current target', 'T2d the points the Site did not use'
 H16 = 'H16 Skip FATE targets'
 mutations = [
     ('the follower ignores the fare from here (0.0.129.5)', 'HuntRoute.cs',
@@ -75,14 +76,29 @@ mutations = [
      '    internal void Clear() { held = null; mapId = 0; }\n    // The held command', '    internal void Clear() { }\n    // The held command',
      W9, 'once only'),
     ('the setting is ignored (always skips FATE targets)', 'HuntRoute.cs',
-     'internal static bool LeftOut(bool setting, uint fateId) => setting && fateId != 0;', 'internal static bool LeftOut(bool setting, uint fateId) => fateId != 0;',
+     '        setting && fateId != 0 && FateOnly.TryGetValue(targetId, out var fate) && fate == fateId;', '        fateId != 0 && FateOnly.TryGetValue(targetId, out var fate) && fate == fateId;',
      H16, 'off: nothing left out'),
-    ('the FATE link is ignored (skips every target)', 'HuntRoute.cs',
-     'internal static bool LeftOut(bool setting, uint fateId) => setting && fateId != 0;', 'internal static bool LeftOut(bool setting, uint fateId) => setting;',
-     H16, 'on: each ordinary target is kept, in order'),
+    ('the FATE link alone decides again', 'HuntRoute.cs',
+     '        setting && fateId != 0 && FateOnly.TryGetValue(targetId, out var fate) && fate == fateId;', '        setting && fateId != 0;',
+     H16, 'on: every target not proven is kept, in order'),
+    ('a listed target with another FATE is skipped', 'HuntRoute.cs',
+     '        setting && fateId != 0 && FateOnly.TryGetValue(targetId, out var fate) && fate == fateId;', '        setting && fateId != 0 && FateOnly.ContainsKey(targetId);',
+     H16, 'on: every target not proven is kept, in order'),
+    ('a FATE of zero is read from the list', 'HuntRoute.cs',
+     '|| !property.Value.TryGetUInt32(out var fate) || fate == 0 || ', '|| !property.Value.TryGetUInt32(out var fate) || ',
+     H16, 'a damaged list leaves nothing out'),
     ('kept and left-out swapped', 'HuntRoute.cs',
-     '(LeftOut(setting, fateId(row)) ? left : kept).Add(row);', '(LeftOut(setting, fateId(row)) ? kept : left).Add(row);',
+     '(LeftOut(setting, targetId(row), fateId(row)) ? left : kept).Add(row);', '(LeftOut(setting, targetId(row), fateId(row)) ? kept : left).Add(row);',
      H16, 'off: nothing left out'),
+    ('a FATE area is named a spawn area', 'HuntRoute.cs', 'Stop.FateArea ? RoutePointWhy.Fate : RoutePointWhy.Area', 'RoutePointWhy.Area', T2B, 'reasons'),
+    ('a target\'s FATE is named an aetheryte', 'HuntRoute.cs', 'RoutePointWhy.Fate => "fate", RoutePointWhy.Aetheryte => "aetheryte", _ => "area",', 'RoutePointWhy.Fate => "aetheryte", RoutePointWhy.Aetheryte => "aetheryte", _ => "area",', T2B, 'no reason stands for a position this PC read'),
+    ('a point outside every map is sent', 'HuntRoute.cs', 'points[i] is { } point && HuntSpawnFile.MapCoordinate(point.Point);', 'points[i] is not null;', T2B, 'a point outside every map is never sent'),
+    ('the size limit drops the whole report', 'HuntRoute.cs', '        if (carried && bytes.Length > MaximumBytes) bytes = Write(carried = false);\n', '', T2B, 'too large with points'),
+    ('points are not in the signature', 'HuntRoute.cs', "string.Join(',', places.Select(place =>", "string.Join(',', places.Take(1).Select(place =>", T2B, "a later leg's changed point too"),
+    ('a refused Site still gets points', 'HuntRoute.cs', 'bool carried = withPoints && order.Count > 0;', 'bool carried = order.Count > 0;', T2B, 'without points for a Site that refused them'),
+    ('a new plan moves a put flag', 'HuntRoute.cs', '        if (flagged && key == target) return;\n', '', T2C, "flagged: a new plan with the same target keeps the flag's place"),
+    ('another target keeps the old place', 'HuntRoute.cs', 'if (flagged && key == target) return;', 'if (flagged) return;', T2C, 'another target starts anew'),
+    ('a place in the order past its end is read', 'HuntRoute.cs', 'index < 0 || index >= order', 'index < 0', T2D, 'malformed: '),
 ]
 
 
@@ -118,11 +134,12 @@ with tempfile.TemporaryDirectory(prefix='gillions-cheapest-first-mutation-') as 
     (base / 'data').mkdir()
     shutil.copy2(root / 'data' / 'hunt-spawn-points-v1.json', base / 'data' / 'hunt-spawn-points-v1.json')
     shutil.copy2(root / 'data' / 'hunt-spawn-points-wiki-v1.json', base / 'data' / 'hunt-spawn-points-wiki-v1.json')  # read with it (PP 12-24)
+    shutil.copy2(root / 'data' / 'hunt-fate-only-v1.json', base / 'data' / 'hunt-fate-only-v1.json')
     shutil.copy2(root / 'GillionsGameSync.csproj', base / 'GillionsGameSync.csproj')  # FindRoot's marker; not built
     fails, passes = run(tests)
     unexpected = fails
-    if unexpected or not all(any(p.startswith(case) for p in passes) for case in (H14, H15, W8, W9, H16)):
-        raise SystemExit(f'CONTROL failed: {unexpected or "H14, H15, W8, W9 or H16 did not pass"}; fix the suite before mutating.')
+    if unexpected or not all(any(p.startswith(case) for p in passes) for case in (H14, H15, W8, W9, H16, T2B, T2C, T2D)):
+        raise SystemExit(f'CONTROL failed: {unexpected or "H14, H15, W8, W9, H16, T2b, T2c or T2d did not pass"}; fix the suite before mutating.')
     print(f'CONTROL passed ({len(passes)} cases, none failed).')
     caught = 0
     for label, name, before, after, case, message in mutations:

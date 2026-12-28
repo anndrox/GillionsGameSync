@@ -78,7 +78,7 @@ internal static class PublicCandidatePackagedTests {
         configType.GetProperty("ActiveSession")!.SetValue(config,session);
         Check(Personal("hunt_bills")&&Personal("submarine_personal"),"explicit consent is not blocked by an inaccessible local Testing-only toggle");
         Check(JsonConvert.SerializeObject(config)==before,"Site authority never rewrites historical configuration");
-        authorityType.GetMethod("Invalidate",instance)!.Invoke(authority,[]);
+        authorityType.GetMethod("Invalidate",instance)!.Invoke(authority,[false]);
         Check(!Personal("hunt_bills")&&!Personal("submarine_personal"),"invalid lease closes both personal resources");
         foreach(var name in new[]{"HuntBillRetentionPolicy","SubmarineVoyageRetentionPolicy"}) {
             var policyType=a.GetType("GillionsGameSync."+name,true)!;var store=Activator.CreateInstance(policyType.GetConstructors().Single().GetParameters()[0].ParameterType)!;

@@ -19,5 +19,6 @@
     <Compile Include="../../src/Hunts/HuntFlagChoice.cs" Link="HuntFlagChoice.cs" />
     <!-- 0.0.124: T6 runs the game's route-flag permission (AutomaticHuntRouteFlags) against the hand-back. -->
     <Compile Include="../../src/Account/PermissionAuthority.cs" Link="PermissionAuthority.cs" />
+    <EmbeddedResource Include="../../data/hunt-fate-only-v1.json" LogicalName="GillionsGameSync.HuntFateOnly.json" />
   </ItemGroup>
 </Project>

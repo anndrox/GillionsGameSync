@@ -60,7 +60,7 @@ public sealed partial class Plugin {
 
     // 0.0.127 (design v9.1 sections 2 and 6): one map and one chat line for a Hunts row click (page or overlay) or a B-rank
     // or FATE flag. Framework thread (QueueUiAction). The first source that exists:
-    // - while Gillions follows: a live sighting the website holds, the linked FATE while it is up, the route leg's own point
+    // - while Gillions follows: a live sighting (read on this PC or from chat), the linked FATE while it is up, the leg's own point
     //   (legLink), then the website's usual-area point, so clicking never swaps a precise flag for a coarser one;
     // - otherwise: the website's current point for the target (any kind), the linked FATE while it is up, then legLink.
     // 0.0.127.1: then, in Testing, the target's own spawn point (HuntBillSpawn), so a bill row's flag always flags when the
@@ -73,8 +73,9 @@ public sealed partial class Plugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink(targetId, mapId, fateId);
 #endif
-        MapLinkPayload? link = HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,
-            legLink is not null, spawn is not null) switch {
+        var source = HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,
+            legLink is not null, spawn is not null);
+        MapLinkPayload? link = source switch {
             HuntFlagSource.Website => point!.Link,
             HuntFlagSource.Fate => fate,
             HuntFlagSource.Leg => legLink,

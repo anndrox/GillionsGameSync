@@ -102,8 +102,8 @@ PACK_BOTH = ("  if ($wikiInSource -eq 2) {\n"
 PACK_STALE = "  } elseif (Test-Path -LiteralPath $built) {\n    throw "
 PACK_PARTS = ("$wikiParts = @('hunt-spawn-points-wiki-v1.json', 'HUNT-POINTS-WIKI-LICENSE.txt')\n"
               "$wikiSources = @((Join-Path $root 'data/hunt-spawn-points-wiki-v1.json'), (Join-Path $root 'HUNT-POINTS-WIKI-LICENSE.txt'))\n")
-VERIFY = ("    $allowed = if ([version]$assemblyVersion -lt [version]'1.0.31.25') { @(, $expectedNames) } else {\n"
-          "      @((@($expectedNames + 'THIRD-PARTY-NOTICES.txt') | Sort-Object),\n"
+VERIFY = ("    if ([version]$assemblyVersion -lt [version]'1.0.31.25') { $allowed = @(, $expectedNames) } else {\n"
+          "      $allowed = @((@($expectedNames + 'THIRD-PARTY-NOTICES.txt') | Sort-Object),\n"
           "        (@($expectedNames + 'THIRD-PARTY-NOTICES.txt' + 'hunt-spawn-points-wiki-v1.json' + 'HUNT-POINTS-WIKI-LICENSE.txt') | Sort-Object))\n"
           "    }\n"
           "    Assert-Condition (@($allowed | Where-Object { ($names -join '|') -ceq ($_ -join '|') }).Count -eq 1)")

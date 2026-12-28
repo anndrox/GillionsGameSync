@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="../../src/Contributions/PartyFinderContributionCore.cs" Link="PartyFinderContributionCore.cs" />
     <Compile Include="../../src/Contributions/GillionsPartyFinderContributor.cs" Link="GillionsPartyFinderContributor.cs" />
+    <Compile Include="../../src/Contributions/ContributionAnswer.cs" Link="ContributionAnswer.cs" />
     <Compile Include="../../src/Contributions/PartyFinderLinkRequests.cs" Link="PartyFinderLinkRequests.cs" />
   </ItemGroup>
   <ItemGroup><Compile Include="../../src/Native/NativeProduct.cs" Link="NativeProduct.cs" /></ItemGroup>

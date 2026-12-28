@@ -79,6 +79,9 @@ for line in [
 ]:
     assert experience.count(line) == 1
     experience = experience.replace(line, '')
+# An interrupted pairing says so; one fixed line.
+assert experience.count(' or PluginWindowModel.PairingInterrupted') == 1
+experience = experience.replace(' or PluginWindowModel.PairingInterrupted', '')
 experience = experience.replace('or Disconnected or DisconnectedLocally', 'or "Disconnected. Saved history remains on this PC."')
 assert outside_status(experience) == outside_status(accepted)
 hunt=(r/'src/Hunts/HuntBillLocalView.cs').read_text(encoding='utf-8').replace('    internal bool Reading => ReadEnabled;\n','')

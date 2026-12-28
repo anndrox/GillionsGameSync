@@ -105,11 +105,13 @@ public sealed partial class Plugin {
             market=PublicHealth.ContributionState(SitePermissionOrigin,loggedIn,fresh,Decision("marketContribution"),
                 permissionAuthority.Allows("marketContribution",configuration.ContributeObservedMarketData,clock),
                 marketAcceptedGeneration.Length>0 && marketAcceptedGeneration==configuration.ActiveSession?.Generation,
-                // The transport is frozen; its persisted Site denial is the observable stop.
-                configuration.GillionsMarketBlockedGeneration.Length>0 && configuration.GillionsMarketBlockedGeneration==ContributionAuthority("marketContribution"));
+                // A refusal of this pairing is kept in the configuration.
+                configuration.GillionsMarketBlockedGeneration.Length>0 && configuration.GillionsMarketBlockedGeneration==ContributionAuthority("marketContribution"),
+                marketContributor.EndpointStopped);
+            var contributor=partyFinderContributor as GillionsPartyFinderContributor;
             partyFinder=PublicHealth.ContributionState(SitePermissionOrigin,loggedIn,fresh,Decision("partyFinderContribution"),
                 permissionAuthority.Allows("partyFinderContribution",configuration.EnableGillionsPartyFinderContributions,clock),
-                true,partyFinderContributor is GillionsPartyFinderContributor { Stopped: true });
+                true,contributor?.Stopped==true,contributor?.EndpointStopped==true);
         }
 #else
         if (HasPairedSession) partyFinder=configuration.EnablePartyFinderContributions ? "Ready" : "Off";
@@ -318,6 +320,7 @@ public sealed partial class Plugin {
         "Off" => ("Off",3),
         "Off on Gillions" => ("Off on Gillions",3),
         "Not available on Gillions" => ("Not on Gillions",3),
+        PublicHealth.StoppedUntilReload => ("Stopped",2),
         "Waiting for supported context" => ("Waiting",3),
         "Update required" => ("Update needed",2),
         PublicHealth.UnsupportedGame => (PublicHealth.UnsupportedGame,1),
@@ -373,6 +376,9 @@ public sealed partial class Plugin {
         else ImGui.Dummy(new Vector2(coin,coin));
         ink.AddText(start+new Vector2(coin+6*s,0),Colour(UiGold),"Gillions");
         ink.AddText(start+new Vector2(coin+6*s,ImGui.GetTextLineHeight()),DimColour,PluginVersion);
+        // The two lines of text are taller than the coin: the rule keeps clear of the version at every scale.
+        ImGui.SetCursorScreenPos(start);
+        ImGui.Dummy(new Vector2(coin,Math.Max(coin,2*ImGui.GetTextLineHeight())+3*s));
         var rule=ImGui.GetCursorScreenPos();
         float width=ImGui.GetContentRegionAvail().X;
         ink.AddLine(rule,rule+new Vector2(width,0),Colour(UiGoldLine),Math.Max(1,s));
@@ -690,7 +696,7 @@ public sealed partial class Plugin {
             huntRoutePendingTrigger = RouteChange.Bill; // #1479: the routable targets changed, as a bill change does
             RequestConfigurationSave();
         });
-        SettingsHelp("Leaves out hunt targets that only appear in a FATE.");
+        SettingsHelp("Leaves out hunt targets known only from a FATE. All others stay in the route.");
 #endif
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         SettingsGroup("Map");
@@ -717,7 +723,7 @@ public sealed partial class Plugin {
             if (choice > 0) ImGui.SameLine();
             int picked = choice;
             if (ImGui.RadioButton(SettingsChoices.AlertLabels[choice], alerts == choice) && alerts != choice) QueueUiAction(() => {
-                (configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked);
+                (configuration.TrackedFateAlerts, configuration.TrackedFateAlertSound) = SettingsChoices.FateAlerts(picked, configuration.TrackedFateAlertSound);
                 RequestConfigurationSave();
             });
         }
@@ -1004,6 +1010,9 @@ public sealed partial class Plugin {
             HuntRowText(hit,row.Name,isSkipped ? "skipped" : $"{row.Current}/{row.Required}",18*s,0,gold,row.Complete || isSkipped);
             if(hit.Clicked && overlayHold.Click(row.Key,now)) {
                 uint target=row.TargetId, map=row.MapId, fateId=row.FateId; string name=row.Name;
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+                QueueUiAction(()=>NoteHuntOverlayChoice(true)); // #1668: a click makes an overlay that opened by itself the player's
+#endif
                 QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));
             }
             if(hit.Hovered && HoverDelay(ImGui.GetID("##hover")))

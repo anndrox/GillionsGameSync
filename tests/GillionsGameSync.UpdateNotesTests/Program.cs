@@ -46,6 +46,11 @@ Case("an update from before the window shows the running version's notes only", 
     Check(shown.Length == 1 && shown[0].Label == "0.0.130.0", "shown: " + string.Join(", ", shown.Select(n => n.Label)));
     Check(UpdateNotes.UpdatesBadge(1) == "", "one version has a badge");
 });
+Case("a saved version of null, in a file edited by hand, counts as before the window", () => {
+    var (shown, save) = UpdateNotes.AtLoad(false, null, running, testing);
+    Check(shown.Length == 1 && shown[0].Label == "0.0.130.0" && save == "0.0.130.0", "shown " + shown.Length + ", saved " + save);
+    Check(UpdateNotes.AtLoad(false, null, new Version(0, 0, 0, 0), testing) is { Shown.Length: 0, Save: "" }, "a 0.0.0.0 run did not save an empty version");
+});
 Case("a saved version that is not a version counts as before the window", () => {
     var shown = UpdateNotes.AtLoad(false, "unavailable", running, testing).Shown;
     Check(shown.Length == 1 && shown[0].Label == "0.0.130.0", "shown: " + string.Join(", ", shown.Select(n => n.Label)));
@@ -69,6 +74,8 @@ Case("only this channel's notes, at most ten", () => {
     Check(testing.All(n => n.Channel == "Testing") && testing.Length == 4, "the Stable note reached the Testing list");
     var many = UpdateNotes.Channel(Enumerable.Range(1, 14).Select(i => Note("0.0." + (100 + i) + ".0")), "Testing");
     Check(UpdateNotes.AtLoad(false, "0.0.100.0", new Version(0, 0, 114, 0), many).Shown.Length == 10, "more than ten versions shown");
+    Check(UpdateNotes.UpdatesBadge(UpdateNotes.AtLoad(false, "0.0.100.0", new Version(0, 0, 114, 0), many).Shown.Length) == "10 or more new updates"
+        && UpdateNotes.UpdatesBadge(9) == "9 new updates", "the badge claims a number it did not count");
     Check(UpdateNotes.OnRequest(new Version(0, 0, 130, 0), testing).Select(n => n.Label).SequenceEqual(["0.0.130.0", "0.0.129.0", "0.0.128.0"]),
         "What's new did not show this channel up to the running version, newest first");
 });

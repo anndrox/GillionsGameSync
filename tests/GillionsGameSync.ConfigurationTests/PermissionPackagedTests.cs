@@ -49,7 +49,7 @@ internal static class PermissionPackagedTests {
         Check(!(bool)Call("Allows","itemLinks",true,0L)!&&(bool)Call("PartyFinderLinks",false,false,0L)!,"PF receiving independent of item OFF");
         Check(!(bool)Call("Allows","automaticHuntMaps",true,0L)!&&(bool)Call("HuntReceiving",false,0L)!,"manual Hunt eligible while automatic OFF");
         foreach(var key in keys)Check(!(bool)Call("Allows",key,true,30000L)!,key+" exact lease expiry");
-        Call("Invalidate");Check(!(bool)Call("HuntReceiving",true,0L)!,"missing/revoked lease closes presentation");
+        Call("Invalidate",false);Check(!(bool)Call("HuntReceiving",true,0L)!,"missing/revoked lease closes presentation");
         var configuration=assembly.GetType("GillionsGameSync.PluginConfiguration",true)!;
         Check(!configuration.GetProperties().Any(p=>p.Name.Contains("PermissionAuthority")||p.Name.Contains("PermissionGeneration")),"authority/generations are not configuration");
         if(assembly.GetType("GillionsGameSync.PersonalSyncPolicy") is not null) {
@@ -102,7 +102,7 @@ internal static class PermissionPackagedTests {
                 var fingerprint=(string)hash.Invoke(null,["enrollment:"+known])!;
                 bool Record(string captured,string existing="")=>(bool)record.Invoke(plugin,[key,"enrollment",captured,existing])!;
                 Check(Record(fingerprint),key+" actual Plugin callback preserves expired decision denial");
-                Call("Invalidate");Check(Record(fingerprint),key+" actual Plugin callback after malformed presence");
+                Call("Invalidate",false);Check(Record(fingerprint),key+" actual Plugin callback after malformed presence");
                 Call("Bind","","");Check(Record(fingerprint),key+" actual Plugin callback after logout drops RAM");
                 Check(!Record(fingerprint,"newer-stop"),key+" actual Plugin callback preserves conflicting durable stop after logout");
                 Call("Bind","enrollment:character",device);

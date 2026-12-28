@@ -136,7 +136,7 @@ def check(files):
     # has lapsed are held in memory under the custody of the last explicit ON decision, never persisted while held, joined
     # to the store before any store read once retention is on under the same custody, and dropped unwritten when it changes.
     # The custody never reads the clock or contact.Lost (a presence request can hang past the lease before contact is lost).
-    need('internal void Invalidate() { valid = false; expiresClock = 0; custody++; }' in authority, 'every answer and new binding moves the custody')
+    need('internal void Invalidate(bool serverError = false) { valid = false; expiresClock = 0; custody++; if (!serverError) kept = false; }' in authority, 'every answer and new binding moves the custody')
     need('internal string? HeldCustody(string key) => valid && decisions.TryGetValue(key, out var p) && p.State == "explicit" && p.Enabled == true' in authority,
          'the custody is a valid explicit ON decision, never the lease')
     custody = between(plugin, 'private string? HuntHeldCustody() {', '\n    }')
@@ -282,12 +282,18 @@ def check(files):
     tick = between(glue, 'private void TickHuntRoute(DateTime now) {', '\n    }\n')
     need(tick.find('huntFlagGate.Map(HuntRouteBetweenAreas || !clientState.IsLoggedIn ? 0 : clientState.MapId);') == tick.find('huntFlagGate.')
          and 'if (HuntsPageOpen) huntFlagGate.Act();' in tick, 'every tick sees the zone and a page opening, routing on or off')
+    # #1668: after a login the overlay opens by itself; the Hunts page or a click on it makes it the player's, before the gate looks.
+    need(0 <= tick.find('bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);') < tick.find('if (tabOpen) NoteHuntOverlayChoice(true);')
+         < tick.find('if (HuntsPageOpen) huntFlagGate.Act();') and glue.count('NoteHuntOverlayChoice(') == 2, 'the Hunts page makes the overlay the player\'s')
     need('return tick < Volatile.Read(ref huntTabRequestedUntil) || (huntOverlayPlayerOpened && tick < huntOverlayDrawnUntil)\n'
          '                || HuntFocusActive(DateTime.UtcNow);' in glue,
          'the Hunts page, the overlay only once the player opened it, or the site\'s /hunts page (its focus lease)')
     ui = files['PluginPublicUi.cs']
     # #1668: the Hunts page's overlay buttons are the one place outside the overlay that opens or hides it.
-    need(ui.count('NoteHuntOverlayChoice(') == 1 and 'NoteHuntOverlayChoice(show);' in ui and 'huntOverlayDrawnUntil=now+1000;' in ui,
+    click = between(ui, 'private void DrawHuntOverlay() {', 'if(hit.Hovered && HoverDelay')
+    need(0 <= click.find('if(hit.Clicked') < click.find('QueueUiAction(()=>NoteHuntOverlayChoice(true));')
+         < click.find('QueueUiAction(()=>ClickHuntRow(target,map,name,fateId));'), 'a click on the overlay makes it the player\'s')
+    need(ui.count('NoteHuntOverlayChoice(') == 2 and 'NoteHuntOverlayChoice(show);' in ui and 'huntOverlayDrawnUntil=now+1000;' in ui,
          'the player opening the overlay is noted; drawing it is seen')
     reset = between(glue, 'private void ResetHuntRouteFollower() {', '\n    }\n')
     need('huntFlagGate.Reset();' in reset and 'huntOverlayPlayerOpened = false;' in reset and 'huntRouteSiteChosen = null;' in reset,
@@ -345,7 +351,8 @@ def check(files):
     need(glue.count('FlagClickedTarget(') == 4, 'click flags: definition, re-click, new pin and the skipped row planned')
     # The hand-back: contact back queues the newest plan as "contact" at once; every plan change is queued for reporting.
     contact = between(report, 'private void TickHuntRouteContact(bool active) {', '\n    }\n')
-    need('else if (huntRouteHandBack.Back()) QueueHuntRouteReport(HuntRouteReason.Contact, force: true);' in contact, 'contact back sends "contact" first')
+    need('else if (huntRouteHandBack.Back()) {\n            huntRoutePointsRefused = false; // the Site may be another version now\n'
+         '            QueueHuntRouteReport(HuntRouteReason.Contact, force: true);' in contact, 'contact back sends "contact" first, with points again')
     need('QueueHuntRouteReport(HuntRouteReport.Reason(change, trigger));' in glue, 'each plan is offered to the report slot')
     send = between(report, 'private void TickHuntRouteReport() {', '\n    }\n')
     need('if (sharing is null || contact.Lost ||' in send, 'no report while contact is lost or the consent is unread; the newest goes when it returns')
@@ -366,7 +373,7 @@ def check(files):
     need('SyncFailed(' not in stale and 'HuntRouteReportOutcome(reply, JournalEvent.Retry);' in stale, 'a 409 is never a failure')
     outcome = between(report, 'private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null) {', '\n    }\n')
     need('health.' not in outcome and 'Isolation.' not in outcome and 'behind.Forget' not in outcome, 'outcomes are never a refusal')
-    need('if (http?.Status == 403) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);' in reply, 'another 403 (owner unavailable) is a wait')
+    need('if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);' in reply, 'another 403 (owner unavailable) is a wait')
     need('ForgetSyncCategory(SyncCategory.HuntRoute);' in between(report, 'private void LeaveHuntRouteFlow() {', '\n    }\n'), 'leaving forgets the category')
     need('if (!huntRouteReportWithheld) ForgetSyncCategory(SyncCategory.HuntRoute);' in send, 'consent off forgets the category')
     # C1: the 60 s location cadence only while reports flow; it ends at once when they stop.
@@ -380,6 +387,7 @@ def check(files):
     need('HuntRouteSharing != false' in flowing and '!contact.Lost' in flowing and '!huntRouteHandBack.AwaitingAck' in flowing and 'acked == huntRouteRevision' in flowing, 'flowing means the Site holds the newest plan')
     # The spawn file ships in both builds (Stable 1.0.31.23, PP 12-12).
     need('<EmbeddedResource Include="data/hunt-spawn-points-v1.json" LogicalName="GillionsGameSync.HuntSpawnPoints.json" />' in project, 'the spawn file ships in both builds')
+    need('<EmbeddedResource Include="data/hunt-fate-only-v1.json" LogicalName="GillionsGameSync.HuntFateOnly.json" />' in project, 'the list of FATE-only targets ships in both builds')
     # The journal's route lines hold numbers and a reason word only.
     journal = files['SyncJournal.cs']
     target = between(journal, 'if (e.Route is JournalRouteTarget chosen) {', '\n        }\n')
@@ -387,14 +395,16 @@ def check(files):
     need('w.WriteString("why", RouteChangeWords.Text(chosen.Reason));' in target and 'enum RouteChangeWord : byte' in journal, 'the reason is a fixed word')
     sent = between(journal, 'if (e.Route is JournalRouteReport report) {', '\n        }\n')
     need(re.findall(r'w\.Write\w+\("(\w+)"', sent) == ['rev', 'why'], 'report line fields')
+    unused = between(journal, 'if (e.Route is JournalRoutePoint replaced) {', '\n        }\n')
+    need(re.findall(r'w\.Write\w+\("(\w+)"', unused) == ['rev', 'key', 'at', 'point'], 'replaced point line fields, never a position')
     # 0.0.127.1 (owner 12-08): a bill row's flag flags. Its own spawn point is FlagHuntTarget's last source (HuntFlagChoice),
     # in Testing only (the spawn file ships there only), from the same points a route stop gets; a row draws a flag only when
     # some point exists; a click that finds none says so (never silent). No new map call: FlagHuntTarget's is the one used.
     tab, choice = files['PluginHuntsTab.cs'], files['HuntFlagChoice.cs']
-    flag = between(tab, 'private bool FlagHuntTarget(', '\n    }\n')
+    flag = between(tab, 'private bool FlagHuntTarget(uint targetId,', '\n    }\n')
     need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink(targetId, mapId, fateId);\n#endif' in flag,
          'the spawn fallback is in both builds and only when no other source exists')
-    need('HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,\n            legLink is not null, spawn is not null)' in flag,
+    need('HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,\n            legLink is not null, spawn is not null);\n        MapLinkPayload? link = source switch {' in flag,
          'FlagHuntTarget takes its source from HuntFlagChoice')
     need('chatGui.Print(noPoint ?? $"{name}: no map point right now. Search the zone.", "Gillions");' in flag, 'a click with no point says so')
     need(flag.count('OpenMapWithMapLink(') == 1, 'one map call in FlagHuntTarget')
@@ -406,14 +416,41 @@ def check(files):
     need('return point is { } chosen && HuntSpawnFile.MapCoordinate(chosen) ? chosen : null;' in route, 'a bill spawn point is a map coordinate')
     # #1382 (owner 12-14, PP 12-14): one point for the game's flag and the website: a Site spawn area's anchor, nearest the
     # player on the map, else the Site's first area; the route report sends the point the game flags; each map's own range.
+    input_from_all = between(glue, 'private HuntRouteInput HuntRouteInputFrom(', '\n    }\n')
     need('return HuntSpawnArea.Choose(Stop.Points, playerMap == Stop.MapId ? player : null);' in route
          and 'var point = HuntSpawnArea.Choose(points, playerMap == mapId ? player : null);' in route
          and 'MinBy(point => point.To(from))' not in route, 'a leg and a bill row flag a spawn area anchor, never the nearest raw point')
-    need('first is null ? null : HuntRouteLegPoint(first)' in report and 'FlagPoint(0, null)' not in report,
-         'the route report sends the point the game flags')
-    need('return leg.FlagPoint(clientState.MapId, player);' in glue and glue.count('HuntSpawnFile.MapCoordinate(point, map.Value.SizeFactor)') == 2
+    # The nearest area only for the current target; with location sharing off for none, and no estimate or zone reason either.
+    need('[.. plan.Legs.Select((leg, index) => HuntRouteSentPoint(leg, index == 0))], !huntRoutePointsRefused, TravelEnabled);' in report
+         and 'HuntRouteSentPoint(RouteLeg leg, bool current) => !TravelEnabled && leg.Stop.Points.Length == 0 ? null\n        : !current || !TravelEnabled ? HuntRouteReportPoint(leg, located: false)\n        : huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg);' in report
+         and '(located ? HuntRouteLegShown(leg) : leg.Shown(0, null)) is { } shown' in glue and glue.count('Shown(0, null)') == 1
+         and 'FlagPoint(0, null)' not in report and 'Shown(0, null)' not in report, 'the route report sends the points the game flags')
+    need('if (first is not null && located) {\n                    json.WriteStartObject("estimate");' in route and 'if (body.Located != TravelEnabled) {' in report,
+         'no estimate, and no waiting report, from before location sharing went off')
+    need('ResetHuntRouteFollower(); // logout or another character: the followed target, pin and skips go\n            ForgetHuntRouteReport();' in glue
+         and '&& request.Permit.ContentId == activeRetainerCharacterContentId) huntRouteReportSlot = reply.Body;' in report, 'no report goes from one character to the next')
+    # #1382: the current target's point is where its flag went: noted at every flag, held through a new plan, and reported.
+    need('private RoutePoint? HuntRouteLegPoint(RouteLeg leg) => HuntRouteLegShown(leg)?.Point;' in glue, 'the flag and the report read one point')
+    need('            HuntSpawnArea.Of(points); //' in input_from_all and 'var areas = Of(points);' in route, 'the spawn areas are worked out on the worker, once')
+    need('huntRouteShown.Planned(target?.Stop.Key, target is null ? null : HuntRouteReportPoint(target));' in between(glue, 'private void ApplyHuntRoute(', 'QueueHuntRouteReport('),
+         'each new plan names the current target\'s point before it is reported')
+    need('if (!huntMapGui.OpenMapWithMapLink(link)) return HuntFlagResult.NotOpened;\n        NoteHuntRouteFlag(leg);\n        return HuntFlagResult.Placed;' in leg_flag,
+         'an automatic flag is noted only once it is on the map')
+    need('if (shown) NoteHuntRouteFlag(leg);\n        if (shown) ReportMovedHuntFlag(leg);' in flag_clicked, 'a clicked flag is noted and reported, only when it was put')
+    mark = between(glue, 'private void MarkHuntRouteLeg(RouteLeg leg) {', '\n    }\n')
+    need('if (!marked || !IsCurrentHuntRouteLeg(leg)) return;\n        NoteHuntRouteFlag(leg);\n        ReportMovedHuntFlag(leg);' in mark, 'Mark only moves the reported point of the current target alone')
+    # What a flag shows may be a position this PC read; the report never is (tests/hunt-report-position-test.py runs that path).
+    need('private void NoteHuntRouteFlag(RouteLeg leg) => huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));' in glue
+         and glue.count('huntRouteShown.Flagged(') == 1 and 'enum RoutePointWhy : byte { Area, Fate, Aetheryte }' in route,
+         "the report names only the target's own point")
+    need('huntRouteFlaggedKey = huntRouteArrivalKey = null;\n        huntRouteShown.Clear();' in glue, 'another character or a logout forgets the point')
+    need('if (http is { Status: 400, SiteAnswer: true } && body.Points && !huntRoutePointsRefused) {' in report and 0 <= report.find('huntRoutePointsRefused = true;') < report.find('if (http is { Status: 400, SiteAnswer: true }) {'),
+         'refused with points: the same plan once more without them')
+    replaced = between(report, 'private void LogReplacedPoints(', '\n    }\n')
+    need('MapX' not in replaced and 'Point.X' not in replaced and '.Json' not in replaced and 'if (now == huntRoutePointsReplaced) return;' in replaced, 'replaced points are logged once, without a position')
+    need('return leg.Shown(clientState.MapId, player);' in glue and 'HuntSpawnFile.MapCoordinate(shown.Point, map.SizeFactor) ? shown : null;' in glue and glue.count('HuntSpawnFile.MapCoordinate(point, map.Value.SizeFactor)') == 2
          and 'HuntSpawnFile.MapCoordinate(new(mapped.X, mapped.Y), here.SizeFactor)' in glue, 'flags and the start are checked against their own map\'s range')
-    need('if (flag == HuntFollowFlag.Arrival) QueueHuntRouteReport(HuntRouteReason.Zone);' in glue, 'an arrival re-reports the area flagged')
+    need('the report\'s signature holds the point).\n        QueueHuntRouteReport(HuntRouteReason.Zone);' in glue, 'every automatic flag re-reports where it went')
     need('}: spawn area marked on your map."' in glue and 'nearest spawn point marked' not in glue, 'the arrival chat line names a spawn area')
     need('internal static double MaximumCoordinate(ushort sizeFactor) => 1 + 4100.0 / sizeFactor;' in route
          and 'internal const ushort WidestSizeFactor = 95;' in route, 'the coordinate range follows SizeFactor')
@@ -433,13 +470,13 @@ def check(files):
     need(".Append(capture.SkipFate ? 'F' : 'f').Append('|')" in between(glue, 'private string HuntRouteSignature(', 'private RouteChange HuntRouteTrigger('),
          'turning the setting on or off re-plans (it is in the signature)')
     input_from = between(glue, 'private HuntRouteInput HuntRouteInputFrom(', 'RoutePoint? start = null;')
-    need('var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.FateId, capture.SkipFate).Kept;\n'
+    need('var routable = HuntFateSkip.Split(capture.Rows.Where(row => !row.Target.Complete), row => row.TargetId, row => row.FateId, capture.SkipFate).Kept;\n'
          '        foreach (var group in routable.GroupBy(row => (row.TargetId, row.MapId))) {' in input_from,
          'FATE-linked targets are no stops, so Skip and the counts never see them')
     plan_fn = between(glue, 'private HuntRouteResult PlanHuntRoute(', 'private void ApplyHuntRoute(')
     need(plan_fn.index('HuntRouteInputFrom(geography, capture)') < plan_fn.index('capture.Skipped'), 'the FATE skip comes before Skip')
     targets = between(page, 'private void DrawHuntTargets(', 'Section("Targets", summary, tooltip: tip);')
-    need('(open, fateLeftOut) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);\n#endif\n'
+    need('(open, fateLeftOut) = HuntFateSkip.Split(open, row => row.TargetId, row => row.FateId, configuration.SkipHuntFateTargets);\n#endif\n'
          '        int left = open.GroupBy(' in targets, 'the page count and lists leave FATE-linked targets out')
     need(targets.count('HuntFateSkip.Split(') == 1 and targets.index('var done = known ?') < targets.index('HuntFateSkip.Split('), 'done rows are found before the FATE split, once')
     need('if (!known || open.Length == 0 && done.Length == 0 && fateLeftOut.Length == 0) { DimLine(NoBillsLine); return; }' in page,
@@ -451,6 +488,7 @@ def check(files):
          'the left-out names are one per target and map, as the page counts them')
     need('#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        SettingsGroup("Hunt route");\n        var skipFate = configuration.SkipHuntFateTargets;' in ui,
          'the Skip FATE targets checkbox sits under its own Hunt route header')
+    need('SettingsHelp("Leaves out hunt targets known only from a FATE. All others stay in the route.");' in ui, 'the setting promises no more than the list holds')
     toggle = between(ui, 'if (ImGui.Checkbox("Skip FATE targets", ref skipFate)) QueueUiAction(() => {', 'SettingsHelp(')
     need('configuration.SkipHuntFateTargets = skipFate;' in toggle and 'huntRoutePendingTrigger = RouteChange.Bill;' in toggle
          and 'RequestConfigurationSave();' in toggle, 'the checkbox saves and re-plans as a bill change')
@@ -483,7 +521,7 @@ mutants = {
     'queued line blind to held kills (0.0.126)': ('Plugin.cs', 'CoveragePayload(key, at) ?? plugin.huntLocal.HeldExport(key));', 'CoveragePayload(key, at));'),
     'custody on contact.Lost (0.0.126 B1)': ('Plugin.cs', 'HasPairedSession ? permissionAuthority.HeldCustody', 'HasPairedSession && contact.Lost ? permissionAuthority.HeldCustody'),
     'custody on the lease (0.0.126 B1)': ('PermissionAuthority.cs', 'HeldCustody(string key) => valid && decisions', 'HeldCustody(string key) => Fresh(Environment.TickCount64) && decisions'),
-    'custody kept by an answer (0.0.126)': ('PermissionAuthority.cs', 'expiresClock = 0; custody++; }', 'expiresClock = 0; }'),
+    'custody kept by an answer (0.0.126)': ('PermissionAuthority.cs', 'expiresClock = 0; custody++; if (!serverError) kept = false; }', 'expiresClock = 0; if (!serverError) kept = false; }'),
     'custody under explicit OFF (0.0.126)': ('PermissionAuthority.cs', 'p.State == "explicit" && p.Enabled == true\n        ? custody', 'p.State == "explicit"\n        ? custody'),
     'custody needs the local Hunts flag again (0.0.126.1 A)': ('Plugin.cs', 'HasPairedSession ? permissionAuthority.HeldCustody', 'HasPairedSession && configuration.SyncPersonalHunts ? permissionAuthority.HeldCustody'),
     'held read persisted (0.0.126)': ('HuntBills.cs', 'return !hold; // true asks', 'return true; // true asks'),
@@ -534,27 +572,29 @@ mutants = {
     'held for every permission (0.0.124)': ('PermissionAuthority.cs', '=> Fresh(clock) && Decided(key, historical);', '=> valid && Decided(key, historical);'),
     'ungated flag': ('PluginHuntRoute.cs', 'if (current is null || !HuntRouteAutoFlags) return;', 'if (current is null) return;'),
     'switch turns health red (D1)': ('PluginHuntRouteReport.cs', 'HuntRouteReportOutcome(reply, JournalEvent.Dropped);', 'SyncFailed(SyncCategory.HuntRoute, reply.Error, TimeSpan.Zero);'),
-    'owner-unavailable 403 red (D1)': ('PluginHuntRouteReport.cs', 'if (http?.Status == 403) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);', 'if (false) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);'),
+    'owner-unavailable 403 red (D1)': ('PluginHuntRouteReport.cs', 'if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);', 'if (false) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);'),
     'leaving keeps red (D1)': ('PluginHuntRouteReport.cs', '        ForgetSyncCategory(SyncCategory.HuntRoute); // nothing more is sent', '        // nothing more is sent'),
-    'no contact report': ('PluginHuntRouteReport.cs', 'else if (huntRouteHandBack.Back()) QueueHuntRouteReport(HuntRouteReason.Contact, force: true);', 'else huntRouteHandBack.Back();'),
+    'no contact report': ('PluginHuntRouteReport.cs', '            QueueHuntRouteReport(HuntRouteReason.Contact, force: true); // sent first (C2)\n', ''),
     'report while lost': ('PluginHuntRouteReport.cs', 'if (sharing is null || contact.Lost ||', 'if (sharing is null ||'),
     'report on a stale lease': ('PluginHuntRouteReport.cs', 'if (sharing is null || contact.Lost ||', 'if (contact.Lost ||'),
     'report without consent': ('PluginHuntRouteReport.cs', ': ExplicitPermission("personalHunts") && PersonalEnabled("hunt_bills");', ': true;'),
     'disabled ignored': ('PluginHuntRouteReport.cs', 'code == "HUNT_ROUTE_DISABLED"', 'code == "NEVER"'),
     'always slow location': ('Plugin.cs', 'if (now < travelRouteNextUtc && HuntRouteReportsFlowing) due = false;', 'if (now < travelRouteNextUtc) due = false;'),
     'setting back': ('PluginHuntRoute.cs', 'private (string Short, string Full)? HuntRouteNotice() {', 'private (string Short, string Full)? HuntRouteNotice() { ImGui.Combo("Route planner", ref planner, "");'),
-    'resource Testing-only again (Stable 1.0.31.23)': ('GillionsGameSync.csproj', '<EmbeddedResource Include="data/hunt', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt'),
+    'resource Testing-only again (Stable 1.0.31.23)': ('GillionsGameSync.csproj', '<EmbeddedResource Include="data/hunt-spawn', '<EmbeddedResource Condition="\'$(GillionsTestBuild)\' == \'true\'" Include="data/hunt-spawn'),
     'network in the glue': ('PluginHuntRoute.cs', 'private void ResetHuntRouteFollower() {', 'private void ResetHuntRouteFollower() { _ = personalHttp;'),
     'second send': ('PluginHuntRouteReport.cs', 'private void LeaveHuntRouteFlow() {', 'private void LeaveHuntRouteFlow() { _ = personalHttp.SendAsync(null!);'),
+    'the setting promises every FATE target (#1479)': ('PluginPublicUi.cs', 'hunt targets known only from a FATE. All others stay in the route.', 'all FATE targets.'),
+    'the FATE-only list does not ship (#1479)': ('GillionsGameSync.csproj', '    <EmbeddedResource Include="data/hunt-fate-only-v1.json" LogicalName="GillionsGameSync.HuntFateOnly.json" />\n', ''),
     'FATE skip on by default (#1479)': ('Plugin.cs', '    public bool SkipHuntFateTargets { get; set; }\n', '    public bool SkipHuntFateTargets { get; set; } = true;\n'),
     'route capture drops the FATE setting (#1479)': ('PluginHuntRoute.cs', 'local ? [.. huntRouteFollower.Skipped] : [], configuration.SkipHuntFateTargets);', 'local ? [.. huntRouteFollower.Skipped] : []);'),
     'FATE setting not in the signature (#1479)': ('PluginHuntRoute.cs', ".Append(capture.SkipFate ? 'F' : 'f').Append('|')", ''),
-    'route ignores the FATE setting (#1479)': ('PluginHuntRoute.cs', 'row => row.FateId, capture.SkipFate).Kept;', 'row => row.FateId, false).Kept;'),
+    'route ignores the FATE setting (#1479)': ('PluginHuntRoute.cs', 'row => row.TargetId, row => row.FateId, capture.SkipFate).Kept;', 'row => row.TargetId, row => row.FateId, false).Kept;'),
     'route plans every open row again (#1479)': ('PluginHuntRoute.cs', 'foreach (var group in routable.GroupBy(', 'foreach (var group in capture.Rows.Where(row => !row.Target.Complete).GroupBy('),
-    'page counts FATE targets (#1479)': ('PluginHuntsPage.cs', '        (open, fateLeftOut) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);\n', ''),
+    'page counts FATE targets (#1479)': ('PluginHuntsPage.cs', '        (open, fateLeftOut) = HuntFateSkip.Split(open, row => row.TargetId, row => row.FateId, configuration.SkipHuntFateTargets);\n', ''),
     'page split before done (#1479)': ('PluginHuntsPage.cs',
         '        var open = known ? bills.Rows.Where(row => !row.Target.Complete).ToArray() : [];\n',
-        '        var open = known ? bills.Rows.Where(row => !row.Target.Complete).ToArray() : [];\n        (open, _) = HuntFateSkip.Split(open, row => row.FateId, configuration.SkipHuntFateTargets);\n'),
+        '        var open = known ? bills.Rows.Where(row => !row.Target.Complete).ToArray() : [];\n        (open, _) = HuntFateSkip.Split(open, row => row.TargetId, row => row.FateId, configuration.SkipHuntFateTargets);\n'),
     'only-FATE list says no bills (#1479)': ('PluginHuntsPage.cs', ' && done.Length == 0 && fateLeftOut.Length == 0) {', ' && done.Length == 0) {'),
     'left-out line gone (#1479)': ('PluginHuntsPage.cs', 'HuntDimRow("Left out, FATE targets: "', 'DimLine("Left out, FATE targets: "'),
     'checkbox does not save (#1479)': ('PluginPublicUi.cs', '            configuration.SkipHuntFateTargets = skipFate;\n            huntRoutePendingTrigger = RouteChange.Bill; // #1479: the routable targets changed, as a bill change does\n            RequestConfigurationSave();',
@@ -590,6 +630,8 @@ mutants = {
     'the saved Site state counts as acting (0.0.129.6)': ('HuntRouteClick.cs', 'bool acted = siteSeen && change != RouteChange.None;', 'bool acted = change != RouteChange.None;'),
     'login keeps the gate open (0.0.129.6)': ('HuntRouteClick.cs', 'siteSeen = false; Quiet = true; }', 'siteSeen = false; }'),
     'the overlay counts by itself (0.0.129.6)': ('PluginHuntRoute.cs', '(huntOverlayPlayerOpened && tick < huntOverlayDrawnUntil)', 'tick < huntOverlayDrawnUntil'),
+    'the Hunts page leaves the overlay as it was (#1668)': ('PluginHuntRoute.cs', '        if (tabOpen) NoteHuntOverlayChoice(true); // the overlay that opened by itself is the player\'s from here on\n', ''),
+    'a click on the overlay leaves it as it was (#1668)': ('PluginPublicUi.cs', '                QueueUiAction(()=>NoteHuntOverlayChoice(true)); // #1668: a click makes an overlay that opened by itself the player\'s\n', ''),
     'the site page ignored (0.0.129.6)': ('PluginHuntRoute.cs', '\n                || HuntFocusActive(DateTime.UtcNow);', ';'),
     'the page is not a page (0.0.129.6)': ('PluginHuntRoute.cs', 'bool allowed = huntFlagGate.Allows(arrived, HuntsPageOpen || huntRouteSiteChosen == current.Stop.Key);', 'bool allowed = huntFlagGate.Allows(arrived, huntRouteSiteChosen == current.Stop.Key);'),
     'an unasked website flag shown (0.0.129.6)': ('HuntRouteClick.cs', '!explicitClick && !sighting && !allowed;', 'false;'),
@@ -615,8 +657,8 @@ mutants = {
                                           '#if GILLIONS_TEST_BUILD\n        if (point is null && fate is null && legLink is null) spawn'),
     'spawn point before the others (0.0.127.1)': ('PluginHuntsTab.cs', '        if (point is null && fate is null && legLink is null) spawn = HuntBillSpawnLink',
                                                   '        spawn = HuntBillSpawnLink'),
-    'source order inline again (0.0.127.1)': ('PluginHuntsTab.cs', 'MapLinkPayload? link = HuntFlagChoice.Choose(following, point is not null, point is { Exact: true }, fate is not null,\n            legLink is not null, spawn is not null) switch {',
-                                              'MapLinkPayload? link = (point?.Link ?? fate ?? legLink ?? spawn) switch {'),
+    'source order inline again (0.0.127.1)': ('PluginHuntsTab.cs', '        MapLinkPayload? link = source switch {',
+                                              '        MapLinkPayload? link = (point?.Link ?? fate ?? legLink ?? spawn) switch {'),
     'silent no-op (0.0.127.1)': ('PluginHuntsTab.cs', 'chatGui.Print(noPoint ?? $"{name}: no map point right now. Search the zone.", "Gillions");',
                                  'if (noPoint is not null) chatGui.Print(noPoint, "Gillions");'),
     'spawn first in the choice (0.0.127.1)': ('HuntFlagChoice.cs', '        if (following && website && websiteExact) return HuntFlagSource.Website;\n',
@@ -628,11 +670,27 @@ mutants = {
                                         'return Stop.Points.MinBy(point => point.To(player ?? Entry?.Position ?? default));'),
     'bill row nearest raw point (#1382)': ('HuntRoute.cs', 'var point = HuntSpawnArea.Choose(points, playerMap == mapId ? player : null);',
                                            'var point = playerMap == mapId && player is { } from ? points.MinBy(point => point.To(from)) : HuntRoutePlanner.Medoid(points);'),
-    'report sends the off-map pick (#1382)': ('PluginHuntRouteReport.cs', 'first is null ? null : HuntRouteLegPoint(first)', 'first?.FlagPoint(0, null)'),
+    'report sends the off-map pick (#1382)': ('PluginHuntRouteReport.cs', '?? HuntRouteReportPoint(leg);', '?? leg.Shown(0, null);'),
+    'location sharing off: the nearest area is reported (#1382)': ('PluginHuntRouteReport.cs', 'HuntRouteReportPoint(leg, located: false)', 'HuntRouteReportPoint(leg)'),
+    'location sharing off: the estimate is reported (#1382)': ('HuntRoute.cs', 'if (first is not null && located) {', 'if (first is not null) {'),
+    'a report goes on to the next character (#1382)': ('PluginHuntRoute.cs', '            ForgetHuntRouteReport();\n', ''),
+    'areas worked out on the game thread (#1382)': ('PluginHuntRoute.cs', '            HuntSpawnArea.Of(points); // here, on the worker: the flag and the report then only look them up\n', ''),
+    'report forgets where the flag went (#1382)': ('PluginHuntRouteReport.cs', 'huntRouteShown.For(leg.Stop.Key) ?? ', ''),
+    'an automatic flag is not noted (#1382)': ('PluginHuntRoute.cs', '        NoteHuntRouteFlag(leg);\n        return HuntFlagResult.Placed;\n', '        return HuntFlagResult.Placed;\n'),
+    'a clicked flag is not noted (#1382)': ('PluginHuntRoute.cs', '        if (shown) NoteHuntRouteFlag(leg);\n', ''),
+    'a clicked flag is not reported (#1382)': ('PluginHuntRoute.cs', '        if (shown) ReportMovedHuntFlag(leg);\n', ''),
+    'Mark only on another target moves the point (#1382)': ('PluginHuntRoute.cs', 'if (!marked || !IsCurrentHuntRouteLeg(leg)) return;', 'if (!marked) return;'),
+    'a position this PC read leaves it (#1382)': ('PluginHuntRoute.cs', 'huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));',
+                                                  'huntRouteShown.Flagged(leg.Stop.Key, CurrentHuntTabPoint() is { Exact: true } at ? new(new(at.Link.XCoord, at.Link.YCoord), RoutePointWhy.Area) : HuntRouteReportPoint(leg));'),
+    'the point survives a logout (#1382)': ('PluginHuntRoute.cs', '        huntRouteShown.Clear();\n', ''),
+    'refused points are sent again and again (#1382)': ('PluginHuntRouteReport.cs', 'if (http is { Status: 400, SiteAnswer: true } && body.Points && !huntRoutePointsRefused) {', 'if (http is { Status: 400, SiteAnswer: true } && body.Points) {'),
+    'points stay off after contact (#1382)': ('PluginHuntRouteReport.cs', '            huntRoutePointsRefused = false; // the Site may be another version now\n', ''),
+    'report point unchecked on its map (#1382)': ('PluginHuntRoute.cs', 'HuntSpawnFile.MapCoordinate(shown.Point, map.SizeFactor) ? shown : null;', 'HuntSpawnFile.MapCoordinate(shown.Point) ? shown : null;'),
+    'a replaced point is logged with its place (#1382)': ('SyncJournal.cs', '            w.WriteNumber("at", Math.Clamp(replaced.Index, 0, 999));\n', '            w.WriteNumber("at", Math.Clamp(replaced.Index, 0, 999)); w.WriteNumber("x", 0);\n'),
     'flag checked against 42 (#1382)': ('PluginHuntRoute.cs', 'if (HuntRouteLegPoint(leg) is not { } point || !HuntSpawnFile.MapCoordinate(point, map.Value.SizeFactor)) return null;',
                                         'if (HuntRouteLegPoint(leg) is not { } point || !HuntSpawnFile.MapCoordinate(point)) return null;'),
     'start checked against 42 (#1382)': ('PluginHuntRoute.cs', 'HuntSpawnFile.MapCoordinate(new(mapped.X, mapped.Y), here.SizeFactor)', 'HuntSpawnFile.MapCoordinate(new(mapped.X, mapped.Y))'),
-    'no re-report on arrival (#1382)': ('PluginHuntRoute.cs', '        if (flag == HuntFollowFlag.Arrival) QueueHuntRouteReport(HuntRouteReason.Zone);\n', ''),
+    'no re-report on arrival (#1382)': ('PluginHuntRoute.cs', '        QueueHuntRouteReport(HuntRouteReason.Zone);\n', ''),
     'old arrival chat line (#1382)': ('PluginHuntRoute.cs', '}: spawn area marked on your map."', '}: nearest spawn point marked on your map."'),
     'range fixed at 42 (#1382)': ('HuntRoute.cs', 'internal static double MaximumCoordinate(ushort sizeFactor) => 1 + 4100.0 / sizeFactor;',
                                   'internal static double MaximumCoordinate(ushort sizeFactor) => 42;'),
