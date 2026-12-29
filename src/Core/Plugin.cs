@@ -1045,7 +1045,8 @@ public sealed partial class Plugin : IDalamudPlugin {
             _ = SyncAutomaticallyAsync(["inventory"]);
             return;
         }
-        if (eventSends.Due(now) is { } changed) {
+        // Not during a loading screen: the sync would refuse, and each refusal uses up one of the send's tries.
+        if (!betweenAreas && eventSends.Due(now) is { } changed) {
             _ = SyncAutomaticallyAsync([changed]);
             return;
         }

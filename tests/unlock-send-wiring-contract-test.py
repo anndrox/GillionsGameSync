@@ -48,7 +48,7 @@ OBSERVE = ('        eventSends.Observe(now, CollectibleSnapshotPolicy.Resource, 
 DRAIN = ('        unlockSheetBatch.Clear();\n'
          '        while (unlockSheetBatch.Count < 64 && unlockSheets.TryDequeue(out var sheet)) unlockSheetBatch.Add(sheet);\n'
          '        foreach (var line in unlockJournal.Drain(now, eventSends.Quiet(now), unlockSheetBatch)) JournalAdd(line);\n')
-DISPATCH = ('        if (eventSends.Due(now) is { } changed) {\n            _ = SyncAutomaticallyAsync([changed]);\n'
+DISPATCH = ('        if (!betweenAreas && eventSends.Due(now) is { } changed) {\n            _ = SyncAutomaticallyAsync([changed]);\n'
             '            return;\n        }\n')
 UNLOCK = ('    private void OnProgressionUnlock(Lumina.Excel.RowRef unlock) {\n'
           '        Interlocked.Increment(ref unlockRevision);\n'
@@ -191,6 +191,7 @@ def main():
         'queued send never dispatched': ('Plugin.cs', DISPATCH, '', 'U3'),
         'queued send to the rotation': ('Plugin.cs', '_ = SyncAutomaticallyAsync([changed]);', '_ = SyncAutomaticallyAsync([NextAutomaticScope()]);', 'U3'),
         'dispatch while in flight': ('Plugin.cs', [(DISPATCH, ''), ('        if (!configuration.AutomaticSync) return;\n', '        if (!configuration.AutomaticSync) return;\n' + DISPATCH)], 'U3'),
+        'dispatch in a loading screen': ('Plugin.cs', '!betweenAreas && eventSends.Due(now)', 'eventSends.Due(now)', 'U3'),
         'withheld not retried': ('Plugin.cs', ' RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);\n                        else', ' { }\n                        else', 'U4'),
         'withheld retried only for Collections': ('Plugin.cs', '                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains))\n                        if (notReady',
                                                   '                    foreach (var resource in scopes.Where(r => r == CollectibleSnapshotPolicy.Resource))\n                        if (notReady', 'U4'),
