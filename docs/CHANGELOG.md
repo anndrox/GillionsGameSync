@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.27 (Stable candidate)
+
+Scrips, Bicolor Gemstones, society currencies and more are sent, the saddlebag no longer shows as empty after a login, teleports and single market board pieces are named in the gil history, unlocks and quests go out within seconds, and a window shows what's new after an update. See the [release notes](releases/v1.0.31.27.md).
+
 ## 1.0.31.26 (Stable candidate)
 
 Hunts, FATEs, Travel and Submarines work again with Dalamud 15.0.5.0. See the [release notes](releases/v1.0.31.26.md).

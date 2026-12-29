@@ -270,7 +270,7 @@ foreach(var (name,method,paired,width,scale,page) in cases) {
             "## New\n- A newly learned book, Framer's Kit or mount reaches gillions.app about 2 seconds later, instead of waiting its turn.\n"),1);
         if(name.Contains("-final")) {
             // This build's own embedded notes, through the plugin's own reader, newest only: the drawing builds as 0.0.0,
-            // which would show none. A Stable build has no Stable notes yet and shows the empty window.
+            // which would show none. Each build shows the newest note of its own channel.
             var embedded=(Array)T("Plugin").GetMethod("ReadEmbeddedNotes",BindingFlags.NonPublic|BindingFlags.Static)!.Invoke(null,[])!;
             notes=Array.CreateInstance(T("ReleaseNote"),Math.Min(embedded.Length,1));
             if(embedded.Length>0)notes.SetValue(embedded.GetValue(0),0);

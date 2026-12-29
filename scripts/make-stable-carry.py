@@ -7,6 +7,8 @@ them is on `main`, a Stable cut from this source must not lose them, and git his
 counts the release commits as already on `main`. So this pins contents. tests/stable-carry-test.py checks that every pinned line
 is in its file. The list is made once per Stable from `git diff <base> <release head>`, in the release's own repository.
 
+A Stable cut from `main` itself, as 1.0.31.27, needs no list of its own: its source is `main`, so nothing it adds can be missing there.
+
 RELEASE_FILES are the release's own files (version, feed, checksum, notes, history, version checks), which every source has in
 its own form. WAIVED lines are left out with the reason: those starting with a prefix (or one of several), or (commit:<sha>) exactly the lines that
 one commit added to that file; RENAMED maps a release path to where this source keeps it.
