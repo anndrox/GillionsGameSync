@@ -2,7 +2,7 @@
 
 ## Stable 1.0.31.27 (prepared)
 
-Everything Testing has had since Stable 1.0.31.26 (Testing 0.0.129.1 to 0.0.129.15), apart from Testing's diagnostics. It is made from `main` at Testing 0.0.129.15, not from the previous Stable plus a set of commits, so its pull request merges as it is.
+Everything Testing has had since Stable 1.0.31.26 (Testing 0.0.129.1 to 0.0.129.15), apart from what the notes list as staying in Testing. It is made from `main` at Testing 0.0.129.15, not from the previous Stable plus a set of commits, so its pull request merges as it is.
 
 See the [candidate notes](releases/v1.0.31.27.md).
 
