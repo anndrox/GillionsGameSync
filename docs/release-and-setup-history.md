@@ -1,5 +1,11 @@
 # Gillions Game Sync
 
+## Stable 1.0.31.27 (prepared)
+
+Everything Testing has had since Stable 1.0.31.26 (Testing 0.0.129.1 to 0.0.129.15), apart from Testing's diagnostics. It is made from `main` at Testing 0.0.129.15, not from the previous Stable plus a set of commits, so its pull request merges as it is.
+
+See the [candidate notes](releases/v1.0.31.27.md).
+
 ## Stable 1.0.31.26 (prepared)
 
 Dalamud 15.0.5.0 support, so Hunts, FATEs, Travel, Submarines and the other reads of the game work again after its update of December 25. It is Stable 1.0.31.25 plus the new version values and their checks; nothing else changes.
