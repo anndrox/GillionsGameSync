@@ -162,12 +162,18 @@ if ($LASTEXITCODE -ne 0) { throw 'Passive market source boundaries failed.' }
 # Every tests/*.py and tests/live/*.py, run without GILLIONS_LIVE_HOST_TARGET, calls no ssh, docker, gh or
 # non-loopback host, and each tests/live file refuses. One job: the mutation tests share dotnet build folders.
 # Its exit code says what failed, and its last line which test and that test's own error.
+$notRun = @()
 python (Join-Path $root 'tests/no-live-host-test.py') --jobs 1 | Tee-Object -Variable liveHostLines
 switch ($LASTEXITCODE) {
     0 { }
     1 { throw "A test reached, or would reach, a live host without the opt-in. $(@($liveHostLines)[-1])" }
     4 { throw "A test failed of itself; none reached a live host. $(@($liveHostLines)[-1])" }
     5 { throw "The live-host check itself failed; it says nothing about the tests. $(@($liveHostLines)[-1])" }
+    6 {
+        # GitHub's own machine has to run it: a refusal there means that one of its names changed.
+        if ($env:GITHUB_ACTIONS -eq 'true') { throw "The live-host check did not start on GitHub Actions. $(@($liveHostLines)[-1])" }
+        $notRun += 'the live-host check (GitHub Actions and Linux only)'
+    }
     default { throw "The live-host check could not judge the tests. $(@($liveHostLines)[-1])" }
 }
 python (Join-Path $root 'tests/pc-audit-1-wiring-test.py')
@@ -226,3 +232,4 @@ foreach ($channel in @('stable', 'testing')) {
 }
 
 Write-Output 'Gillions Game Sync verification passed.'
+if ($notRun) { Write-Output "Without: $($notRun -join '; ')." }

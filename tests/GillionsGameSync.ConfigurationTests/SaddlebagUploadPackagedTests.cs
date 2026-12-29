@@ -23,6 +23,8 @@ using Lumina.Excel.Sheets;
 // read and the payload in the request. The game is memory of this test: item containers, a character and the saddlebag window. No
 // game, no network. The rules have their own cases in EmptyContainerReadsTests; this shows that a requested upload is really read
 // and sent, and that no item disappears when the player logs out before the next read.
+// Forgejo #1847, Testing only: with automatic sync off, a Sync now during the login's quiet time is followed by the currencies once
+// more when it ends, through the plugin's own permission for a request.
 internal static class SaddlebagUploadPackagedTests {
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
@@ -73,12 +75,20 @@ internal static class SaddlebagUploadPackagedTests {
     }
 
     private sealed class Site : HttpMessageHandler {
-        internal readonly ConcurrentQueue<JsonElement> Inventories = new();
+        internal readonly ConcurrentQueue<JsonElement> Inventories = new(), Currencies = new();
+        internal volatile int RefuseCurrencies, Refused;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
             var text = request.Content is null ? "{}" : await request.Content.ReadAsStringAsync(cancellationToken);
             using var body = JsonDocument.Parse(text);
             if (body.RootElement.TryGetProperty("resourceType", out var type) && type.GetString() == "inventory")
                 Inventories.Enqueue(body.RootElement.GetProperty("payload").Clone());
+            if (body.RootElement.TryGetProperty("resourceType", out type) && type.GetString() == "currencies") {
+                if (Refused < RefuseCurrencies) {
+                    Refused++;
+                    return new(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("{\"error\":\"busy\",\"code\":\"SERVICE_UNAVAILABLE\"}") };
+                }
+                Currencies.Enqueue(body.RootElement.GetProperty("payload").Clone());
+            }
             return new(HttpStatusCode.OK) { Content = new StringContent("{\"ok\":true,\"unchanged\":false,\"snapshotId\":1,\"receivedAt\":\"2026-12-01T00:00:00Z\"}") };
         }
     }
@@ -307,7 +317,38 @@ internal static class SaddlebagUploadPackagedTests {
         OpenEmptyBag();
         sent = Next("the next opening");
         Require(Lists(sent, "observedLocations", "SaddleBag1") && Bag(sent) == 0 && Kept() == 0, "the next opening sends the empty page");
+
+        // Automatic sync off. The quiet time's 15 seconds are cut short here; its length has its own cases in UnlockSendTests.
+        var followed = "";
+        if (assembly.GetName().Name == "GillionsGameSyncTest") {
+            var sends = Get("eventSends")!;
+            bool Quiet() => (bool)sends.GetType().GetMethod("Quiet", Instance)!.Invoke(sends, [DateTime.UtcNow])!;
+            void EndQuiet() { Require(Quiet(), "the login's quiet time runs"); sends.GetType().GetField("quietUntil", Instance)!.SetValue(sends, DateTime.UtcNow); }
+            void Gil(int amount) { Item(InventoryType.Currency, 1); Container(InventoryType.Currency)->Items[0].Quantity = amount; }
+            void For(double seconds) { for (var end = Environment.TickCount64 + (long)(seconds * 1000); Environment.TickCount64 < end; Thread.Sleep(5)) Frame(); }
+            Logout();
+            Config("AutomaticSync", false); Gil(1000);
+            Login(); Frame(); site.Currencies.Clear();
+            EndQuiet(); For(3);
+            Require(site.Currencies.IsEmpty, "automatic sync off and no Sync now: no currencies are sent");
+            Logout(); Login(); Frame();
+            var sync = pluginType.GetMethod("SyncAsync", Instance)!;
+            // As the Sync now button calls it, for the currencies only.
+            var press = (Task)sync.Invoke(plugin, sync.GetParameters().Select(parameter => parameter.Name == "scopes" ? new[] { "currencies" }
+                : parameter.ParameterType.IsEnum ? Enum.ToObject(parameter.ParameterType, parameter.DefaultValue!) : parameter.DefaultValue).ToArray())!;
+            Until(() => press.IsCompleted && !(bool)Get("syncInFlight")!, "Sync now ends");
+            Require(site.Currencies.Count == 1 && Quiet(), "Sync now sends the currencies during the quiet time");
+            site.Currencies.Clear();
+            Gil(2222); site.RefuseCurrencies = 1; // another amount, or nothing would be sent; the first try is refused
+            EndQuiet();
+            Until(() => !site.Currencies.IsEmpty, "automatic sync off: the currencies follow the Sync now, and are tried again after a refusal");
+            For(3);
+            Require(site.Refused == 1 && site.Currencies.Count == 1 && site.Currencies.TryPeek(out var follow) && follow.GetProperty("items").GetRawText().Contains("2222"),
+                "they go out once, as they are now");
+            Require(!(bool)config.GetType().GetProperty("AutomaticSync")!.GetValue(config)!, "automatic sync stays off");
+            followed = "; automatic sync off: the currencies follow a Sync now once";
+        }
         ((IDisposable)plugin).Dispose();
-        Console.WriteLine($"Packaged saddlebag upload PASS: login, opened empty, read and sent, item put back and moved, logout before the upload; {assembly.GetName().Name}; synthetic game memory, no network.");
+        Console.WriteLine($"Packaged saddlebag upload PASS: login, opened empty, read and sent, item put back and moved, logout before the upload{followed}; {assembly.GetName().Name}; synthetic game memory, no network.");
     }
 }

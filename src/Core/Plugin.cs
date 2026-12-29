@@ -990,6 +990,13 @@ public sealed partial class Plugin : IDalamudPlugin {
         // Forgejo #1847, #1884: the login's quiet time ends with automatic sync off as well; until then Sync now leaves the scrips
         // out. The currencies are read once as soon as it ends, not on their next turn; unchanged amounts are not sent.
         eventSends.InWorld(now, "currencies");
+        // Forgejo #1847: with automatic sync off nothing below runs. A Sync now pressed during the quiet time is completed here, once
+        // it ends: the currencies again, with the scrips. It is a part of that Sync now: a request of automatic sync isn't allowed while
+        // automatic sync is off.
+        if (!configuration.AutomaticSync && !syncInFlight && !betweenAreas && !characterRefusals.Waiting(now) && eventSends.DueLeftOut(now) is { } leftOut) {
+            _ = SyncAutomaticallyAsync([leftOut], SyncRequestMode.Manual);
+            return;
+        }
 #endif
         if (!configuration.AutomaticSync) return;
         if (!presenceInFlight && now >= nextRetainerPresenceUtc)
@@ -1647,7 +1654,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void OnLogMessage(ILogMessage message) {
         if (!CanCaptureLedgerEvidence() || message.ParameterCount > 8
-            || message.LogMessageId is not (1605 or 952 or 1603 or 1606 or 1607 or 3231 or 10452 or 533 or 732 or 733 or 1385 or 734 or 1687 or 1688 or 736 or 737 or 550)) return;
+            || message.LogMessageId is not (1605 or 952 or 1603 or 1606 or 1607 or 3231 or 10452 or 533 or 732 or 733 or 1385 or 734 or 735 or 1687 or 1688 or 736 or 737 or 550)) return;
         // Never retain raw message text, entity names, or string parameters.
         // IDs and integer arguments are sufficient to map known transaction
         // contracts during beta validation without collecting chat content.
@@ -1745,6 +1752,11 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (!gilLedgerDirty || DateTime.UtcNow < nextGilLedgerFlushUtc) return;
         gilLedgerDirty = false;
         var delta = currentGil.Value - lastObservedGil.Value;
+#if GILLIONS_TEST_BUILD
+        // Forgejo #1615: whether one teleport or one market purchase writes one message or two shows in the sync log only.
+        if (gilBurst.MessageCounts(recentGilLedgerLogs) is { } counts)
+            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Gil, JournalEvent.GilNotes) { Route = new JournalGilNotes(counts.Changes, counts.Teleports, counts.Purchases) });
+#endif
         var separate = SeparateGilChanges(lastObservedGil.Value);
         var logsSinceRow = gilBurst.SinceLastRow(recentGilLedgerLogs); // before the burst is cleared
         lastObservedGil = currentGil;
@@ -2343,6 +2355,8 @@ public sealed partial class Plugin : IDalamudPlugin {
             scopes = [.. scopes.Where(scope => scope != "currencies")];
             if (scopes.Length == 0) return [];
         }
+        // A Sync now sends them without the scrips; the scrips follow when the quiet time ends, with automatic sync off as well.
+        if (!background && !loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) eventSends.LeftOut("currencies");
 #endif
         var withheldBefore = withheld.Count;
         var snapshots = DirectGameSnapshotCollector.Collect(pluginInterface, clientState, objects, dataManager, unlockState,

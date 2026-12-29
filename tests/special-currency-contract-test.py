@@ -8,6 +8,7 @@
   C5 The chat check sends nothing and writes nothing to the log.
   C6 Nothing is read while the login's quiet time runs; a sync in that time is followed by one more when it ends. The quiet
      time ends with automatic sync off as well, so Sync now reads them.
+  C9 With automatic sync off, a Sync now in that time is followed by the currencies once, when it ends, before that return.
   C7 Outside the native fingerprint sets; the verifier runs the fixtures and this check.
 
   python -I tests/special-currency-contract-test.py             check, then prove that each fault below is caught
@@ -38,7 +39,13 @@ WAIT = ('        if (background && !loginSettled && scopes.Contains("currencies"
         '            withheld.Add("currencies:" + NativeAvailability.NotLoaded);\n'
         '            scopes = [.. scopes.Where(scope => scope != "currencies")];\n'
         '            if (scopes.Length == 0) return [];\n        }\n')
-AFTER = '        eventSends.InWorld(now, "currencies");\n#endif\n        if (!configuration.AutomaticSync) return;\n'
+MARK = '        if (!background && !loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) eventSends.LeftOut("currencies");\n'
+FOLLOW = ('        if (!configuration.AutomaticSync && !syncInFlight && !betweenAreas && !characterRefusals.Waiting(now) && eventSends.DueLeftOut(now) is { } leftOut) {\n'
+          '            _ = SyncAutomaticallyAsync([leftOut], SyncRequestMode.Manual);\n            return;\n        }\n')
+AFTER = ('        eventSends.InWorld(now, "currencies");\n'
+         '        // Forgejo #1847: with automatic sync off nothing below runs. A Sync now pressed during the quiet time is completed here, once\n'
+         '        // it ends: the currencies again, with the scrips. It is a part of that Sync now: a request of automatic sync isn\'t allowed while\n'
+         '        // automatic sync is off.\n' + FOLLOW + '#endif\n        if (!configuration.AutomaticSync) return;\n')
 IN_WORLD = ('    internal void InWorld(DateTime now, string? after = null) {\n        Arm(now);\n'
             '        if (after is not null && Quiet(now) && schedules.ContainsKey(after)) duringQuiet.Add(after);\n    }\n')
 # An automatic sync sends a section only when its contents differ from what Gillions took last.
@@ -94,6 +101,10 @@ def problems(s):
     need(s['plugin'].count(WAIT) == 1 and in_testing_block(s['plugin'], WAIT), 'C6 an automatic sync leaves the currencies out during the login')
     need(s['plugin'].count(AFTER) == 1 and in_testing_block(s['plugin'], AFTER) and s['plugin'].count('eventSends.InWorld(') == 1
          and s['sends'].count(IN_WORLD) == 1, 'C6 the quiet time ends with automatic sync off as well, and the currencies follow it')
+    need(s['plugin'].count(MARK) == 1 and in_testing_block(s['plugin'], MARK) and s['plugin'].find(WAIT) < s['plugin'].find(MARK) < s['plugin'].find('DirectGameSnapshotCollector.Collect(')
+         and s['plugin'].count('eventSends.LeftOut(') == 1, 'C9 a Sync now without the scrips is remembered')
+    need(s['plugin'].count(FOLLOW) == 1 and in_testing_block(s['plugin'], FOLLOW) and s['plugin'].count('eventSends.DueLeftOut(') == 1
+         and AFTER in s['plugin'], 'C9 the scrips follow it with automatic sync off')
     send = s['plugin'][s['plugin'].index('foreach (var snapshot in preparedSnapshots) {'):]
     need(-1 < send.find(UNCHANGED) < send.find('SnapshotRequest(') and s['plugin'].count(AUTOMATIC) == 1
          and s['plugin'].count('state.LastPayloadHashes[snapshot.ResourceType] = snapshot.PayloadHash;') == 1, 'C8 unchanged amounts are not uploaded')
@@ -124,6 +135,16 @@ FAULTS = [
     ('no send after the login', 'plugin', 'eventSends.InWorld(now, "currencies");', 'eventSends.InWorld(now);', 'C6'),
     ('automatic sync off never settles', 'plugin', '        eventSends.InWorld(now, "currencies");\n', '', 'C6'),
     ('the wait starts after the return', 'plugin', AFTER, '#endif\n        if (!configuration.AutomaticSync) return;\n        eventSends.InWorld(now, "currencies");\n', 'C6'),
+    ('Sync now is not remembered', 'plugin', MARK, '', 'C9'),
+    ('an automatic sync is remembered as well', 'plugin', 'if (!background && !loginSettled && scopes', 'if (!loginSettled && scopes', 'C9'),
+    ('a Sync now with the scrips is remembered', 'plugin', 'if (!background && !loginSettled && scopes', 'if (!background && scopes', 'C9'),
+    ('nothing follows', 'plugin', FOLLOW, '', 'C9'),
+    ('it follows after the return', 'plugin', FOLLOW + '#endif\n        if (!configuration.AutomaticSync) return;\n', '#endif\n        if (!configuration.AutomaticSync) return;\n' + FOLLOW, 'C9'),
+    ('a second way with automatic sync on', 'plugin', 'if (!configuration.AutomaticSync && !syncInFlight', 'if (!syncInFlight', 'C9'),
+    ('it asks as automatic sync, which is off', 'plugin', '([leftOut], SyncRequestMode.Manual)', '([leftOut])', 'C9'),
+    ('it starts during another sync', 'plugin', '!configuration.AutomaticSync && !syncInFlight && ', '!configuration.AutomaticSync && ', 'C9'),
+    ('it starts in a loading screen', 'plugin', ' && !betweenAreas && !characterRefusals', ' && !characterRefusals', 'C9'),
+    ('a refusal is not waited for', 'plugin', ' && !characterRefusals.Waiting(now) && eventSends.DueLeftOut', ' && eventSends.DueLeftOut', 'C9'),
     ('InWorld starts nothing', 'sends', IN_WORLD, IN_WORLD.replace('        Arm(now);\n', ''), 'C6'),
     ('a send after the quiet time as well, on every frame', 'sends', 'after is not null && Quiet(now) && ', 'after is not null && ', 'C6'),
     ('unchanged amounts are sent', 'plugin', UNCHANGED, '', 'C8'),

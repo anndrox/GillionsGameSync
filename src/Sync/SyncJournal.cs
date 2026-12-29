@@ -27,7 +27,9 @@ internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, Sy
     // Dalamud's Unlock event, as the sheet names only (UnlockJournal).
     Unlock,
     // Testing 0.0.129.8: the loaded flags at a character's first frame (JournalLoginFlags).
-    LoginFlags }
+    LoginFlags,
+    // Testing 0.0.129.14: how many of the game's messages came with a Gil change (JournalGilNotes).
+    GilNotes }
 // Hunt routing phase 1: how a Teleport-list price was discounted, as the list itself reported it.
 internal enum JournalDiscount : byte { None, Free, Favoured }
 // Typed facts: game sheet row ids, gil, quantities and fixed words only. One reference field (Route) holds any of them,
@@ -86,6 +88,9 @@ internal sealed record JournalSection(string Resource, string Reason, string[] L
 // Testing 0.0.129.8: which loaded flags of game memory with no owner are on at a character's first frame,
 // and what the login load measure sees (plates, each Shared FATE tab, each saddlebag page). Fixed flag names only (LoginFlagNames), never an id, item or name.
 internal sealed record JournalLoginFlags(string[] On, string[] Off) : JournalFact;
+// Testing 0.0.129.14 (Forgejo #1615): the game's messages about teleports and market purchases that came with a change of the
+// player's Gil, as counts only: never an amount, an item, a place or a name.
+internal sealed record JournalGilNotes(int Changes, int Teleports, int Purchases) : JournalFact;
 internal enum RouteChangeWord : byte { Start, Finished, Zone, Bill, Pin, Skip, Quote, Cleared, Defer, Contact }
 internal static class RouteChangeWords {
     internal static string Text(RouteChangeWord word) => word switch {
@@ -405,6 +410,11 @@ internal static class Journal {
             w.WriteStartArray("off");
             foreach (var name in flags.Off.Where(LoginFlagNames.Contains).Distinct().Take(LoginFlagNames.Count)) w.WriteStringValue(name);
             w.WriteEndArray();
+        }
+        if (e.Route is JournalGilNotes gilNotes) {
+            w.WriteNumber("changes", gilNotes.Changes);
+            w.WriteNumber("teleport", gilNotes.Teleports);
+            w.WriteNumber("market", gilNotes.Purchases);
         }
         if (e.Route is JournalHousingWindow window) {
             w.WriteString("addon", SafeHousingName(window.Addon));
