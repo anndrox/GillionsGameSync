@@ -986,7 +986,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at, SyncRequestMode.Hydration));
             return;
         }
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // Forgejo #1847, #1884: the login's quiet time ends with automatic sync off as well; until then Sync now leaves the scrips
         // out. The currencies are read once as soon as it ends, not on their next turn; unchanged amounts are not sent.
         eventSends.InWorld(now, "currencies");
@@ -2348,7 +2348,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         var stamp = CarriedStamp(state.InventoryContainers);
         var readStamp = ReadTimeStamp(state.InventoryContainerReadTimes);
         var loginSettled = !eventSends.Quiet(DateTime.UtcNow);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // Forgejo #1847, #1884: the scrips can't be read during the login. An automatic sync leaves the currencies out until then: one
         // send follows when the quiet time ends, so no upload goes out only because the scrips are missing from it.
         if (background && !loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) {

@@ -70,7 +70,7 @@ The armoire, glamour dresser, achievements and titles have a state of their own 
 
 - Withheld while the `Currency` container is not loaded.
 - A loaded container with no positive balance sends `items: []`, a genuine "all zero".
-- Testing also reads the currencies the game keeps outside that container (`CurrencyManager`): scrips, Bicolor Gemstones,
+- Both builds also read the currencies the game keeps outside that container (`CurrencyManager`): scrips, Bicolor Gemstones,
   Ventures, society currencies and the other items of the game's Currency category.
   - They are in the same `items` list, with `source: "native_currency_manager"`, one row per item id.
   - `specialCurrencies` is `"read"` or `"not_read"`. With `"read"` the Site replaces every stored amount of these currencies.

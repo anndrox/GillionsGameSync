@@ -1,7 +1,7 @@
 """Forgejo #1847: the currencies outside the Currency container (scrips, Bicolor Gemstones, society currencies): source boundaries.
 
-  C1 Testing only: the rules compile into Testing and their test project, the reader and the chat check into Testing only; the
-     Stable build sends the same currencies as before.
+  C1 Both builds: the rules, the reader, the upload and the wait at the login compile into Testing and Stable alike; only the chat
+     check stays in Testing.
   C2 Read-only: no write, no hook and no call of a CurrencyManager function except Instance.
   C3 Gated: nothing of CurrencyManager is touched unless the exact-runtime gate passes; every list's count comes before its entries.
   C4 The upload: today's rows and the new ones in one list, with the additive state; the area list is never part of it.
@@ -22,7 +22,7 @@ NAMES = {'policy': 'src/Items/SpecialCurrency.cs', 'local': 'src/Items/SpecialCu
          'outside': 'tests/native-fingerprints-contract-test.py', 'verify': 'scripts/verify.ps1'}
 sources = {key: (root / name).read_text(encoding='utf-8') for key, name in NAMES.items()}
 
-UPLOAD = '''#if GILLIONS_TEST_BUILD
+UPLOAD = '''#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             else {
                 // Forgejo #1847: with the currencies the game keeps outside the Currency container. specialCurrencies is
                 // additive: "read", or "not_read" when only the container's rows are in this upload. "read" lets the Site
@@ -55,6 +55,9 @@ AUTOMATIC = 'await SyncAsync(force: false, background: true, scopes: scopes, mod
 COMMAND = 'else if (arguments.Trim().Equals("currencies", StringComparison.OrdinalIgnoreCase)) SpecialCurrencyCheck();'
 
 
+BOTH, TESTING = 'GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD', 'GILLIONS_TEST_BUILD'
+
+
 def code(text):
     return '\n'.join(line.split('//', 1)[0] for line in text.split('\n'))
 
@@ -64,10 +67,10 @@ def whole_file_under(text, expression):
     return lines[0].strip() == '#if ' + expression and lines[-1].strip() == '#endif' and sum(1 for l in lines if re.match(r'\s*#\s*if\b', l)) == 1
 
 
-def in_testing_block(text, needle):
+def in_block(text, needle, expression=BOTH):
     before = text[:text.index(needle)]
     opened = [m.group(1).strip() for m in re.finditer(r'#\s*if\s+([^\n]*)', before)]
-    return len(opened) > len(re.findall(r'#\s*endif\b', before)) and opened[-1] == 'GILLIONS_TEST_BUILD'
+    return len(opened) > len(re.findall(r'#\s*endif\b', before)) and opened[-1] == expression
 
 
 def problems(s):
@@ -76,10 +79,10 @@ def problems(s):
     def need(ok, what):
         if not ok: found.append(what)
     policy, local, check = code(s['policy']), code(s['local']), code(s['check'])
-    need(whole_file_under(s['policy'], 'GILLIONS_TEST_BUILD || GILLIONS_SPECIAL_CURRENCY_TESTS') and whole_file_under(s['local'], 'GILLIONS_TEST_BUILD')
-         and whole_file_under(s['check'], 'GILLIONS_TEST_BUILD'), 'C1 the files are Testing only')
-    need(s['plugin'].count(COMMAND) == 1 and in_testing_block(s['plugin'], COMMAND), 'C1 the command is Testing only')
-    need(s['collector'].count(UPLOAD) == 1 and s['collector'].count('GameSnapshot("currencies"') == 2, 'C1 C4 the upload block, with the Stable one unchanged')
+    need(whole_file_under(s['policy'], BOTH + ' || GILLIONS_SPECIAL_CURRENCY_TESTS') and whole_file_under(s['local'], BOTH)
+         and whole_file_under(s['check'], TESTING), 'C1 the rules and the reader are in both builds, the chat check only in Testing')
+    need(s['plugin'].count(COMMAND) == 1 and in_block(s['plugin'], COMMAND, TESTING), 'C1 the command is Testing only')
+    need(s['collector'].count(UPLOAD) == 1 and s['collector'].count('GameSnapshot("currencies"') == 2, 'C1 C4 the upload block, the same in both builds')
     write = re.compile(r'Marshal\.|Hook|Signature|Callback|ExecuteCommand|SetItemData|\.Remove\(|\.TryAdd|\.Clear\(|->\w+(\.\w+)*\s*[-+*/|&^]?=[^=]|(^|[;{(])\s*\*\s*\w+\s*=[^=]', re.MULTILINE)
     for name, text in (('policy', policy), ('local', local), ('check', check)):
         need(not write.search(text), 'C2 read-only: ' + name)
@@ -98,12 +101,12 @@ def problems(s):
     need('id => items.GetRowOrDefault(id)?.ItemUICategory.RowId == CurrencyCategory);' in local and 'CurrencyCategory = 100;' in local, 'C4 only items of the Currency category')
     need(s['plugin'].count(SETTLED) == 1 and -1 < s['plugin'].find(SETTLED) < s['plugin'].find(WAIT) < s['plugin'].find('DirectGameSnapshotCollector.Collect(') and 'state.InventoryContainerReadTimes, loginSettled).ToArray();' in s['plugin']
          and s['collector'].count('bool loginSettled = false)') == 1, 'C6 the quiet time is asked before the read and passed on')
-    need(s['plugin'].count(WAIT) == 1 and in_testing_block(s['plugin'], WAIT), 'C6 an automatic sync leaves the currencies out during the login')
-    need(s['plugin'].count(AFTER) == 1 and in_testing_block(s['plugin'], AFTER) and s['plugin'].count('eventSends.InWorld(') == 1
+    need(s['plugin'].count(WAIT) == 1 and in_block(s['plugin'], WAIT), 'C6 an automatic sync leaves the currencies out during the login')
+    need(s['plugin'].count(AFTER) == 1 and in_block(s['plugin'], AFTER) and s['plugin'].count('eventSends.InWorld(') == 1
          and s['sends'].count(IN_WORLD) == 1, 'C6 the quiet time ends with automatic sync off as well, and the currencies follow it')
-    need(s['plugin'].count(MARK) == 1 and in_testing_block(s['plugin'], MARK) and s['plugin'].find(WAIT) < s['plugin'].find(MARK) < s['plugin'].find('DirectGameSnapshotCollector.Collect(')
+    need(s['plugin'].count(MARK) == 1 and in_block(s['plugin'], MARK) and s['plugin'].find(WAIT) < s['plugin'].find(MARK) < s['plugin'].find('DirectGameSnapshotCollector.Collect(')
          and s['plugin'].count('eventSends.LeftOut(') == 1, 'C9 a Sync now without the scrips is remembered')
-    need(s['plugin'].count(FOLLOW) == 1 and in_testing_block(s['plugin'], FOLLOW) and s['plugin'].count('eventSends.DueLeftOut(') == 1
+    need(s['plugin'].count(FOLLOW) == 1 and in_block(s['plugin'], FOLLOW) and s['plugin'].count('eventSends.DueLeftOut(') == 1
          and AFTER in s['plugin'], 'C9 the scrips follow it with automatic sync off')
     send = s['plugin'][s['plugin'].index('foreach (var snapshot in preparedSnapshots) {'):]
     need(-1 < send.find(UNCHANGED) < send.find('SnapshotRequest(') and s['plugin'].count(AUTOMATIC) == 1
@@ -119,10 +122,15 @@ def problems(s):
 assert not problems(sources), problems(sources)
 
 FAULTS = [
-    ('reader in Stable', 'local', '#if GILLIONS_TEST_BUILD', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD', 'C1'),
+    ('reader missing from Stable', 'local', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD', '#if GILLIONS_TEST_BUILD', 'C1'),
+    ('rules missing from Stable', 'policy', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD ||', '#if GILLIONS_TEST_BUILD ||', 'C1'),
+    ('upload missing from Stable', 'collector', UPLOAD, UPLOAD.replace(' || GILLIONS_PUBLIC_BUILD', '', 1), 'C1'),
+    ('the login is ignored in Stable', 'plugin', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        // Forgejo #1847, #1884: the scrips', '#if GILLIONS_TEST_BUILD\n        // Forgejo #1847, #1884: the scrips', 'C6'),
+    ('nothing follows in Stable', 'plugin', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD\n        // Forgejo #1847, #1884: the login', '#if GILLIONS_TEST_BUILD\n        // Forgejo #1847, #1884: the login', 'C6'),
+    ('chat check in Stable', 'check', '#if GILLIONS_TEST_BUILD', '#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD', 'C1'),
     ('command outside the Testing block', 'plugin', '        ' + COMMAND + '\n#endif\n', '#endif\n        ' + COMMAND + '\n', 'C1'),
     ('state missing from the upload', 'collector', ', specialCurrencies = special.State', '', 'C4'),
-    ('Stable upload changed', 'collector', '#else\n            else yield return new GameSnapshot("currencies", new { character = identity, items = currencies });',
+    ('the upload without the reader changed', 'collector', '#else\n            else yield return new GameSnapshot("currencies", new { character = identity, items = currencies });',
      '#else\n            else yield return new GameSnapshot("currencies", new { character = identity, items = currencies, specialCurrencies = "not_read" });', 'C1'),
     ('a game function is called', 'local', 'pair.Item2.Count, pair.Item2.MaxCount, false', 'manager->GetItemCount(pair.Item1), pair.Item2.MaxCount, false', 'C2'),
     ('no runtime gate', 'local', ' || !SpecialCurrencyCompatibility.SupportsRuntime(game.Version)', '', 'C3'),
@@ -160,4 +168,4 @@ for name, key, old, new, expected in FAULTS:
     assert sources[key].count(old) >= 1, 'fault no longer applies: ' + name
     hits = problems({**sources, key: sources[key].replace(old, new, 1)})
     assert any(hit.startswith(expected) or expected in hit.split() for hit in hits), 'fault not caught for its own reason: ' + name + ' ' + str(hits)
-print(f'Special currency source PASS: Testing only, read-only, exact-runtime gate, counts before entries, one list with its state, area list never sent; {len(FAULTS)} faults caught.')
+print(f'Special currency source PASS: both builds, read-only, exact-runtime gate, counts before entries, one list with its state, area list never sent; {len(FAULTS)} faults caught.')

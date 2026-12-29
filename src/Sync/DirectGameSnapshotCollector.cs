@@ -105,7 +105,7 @@ public static class DirectGameSnapshotCollector {
         if (selected.Contains("currencies")) {
             var currencies = CurrencyCollector.Read();
             if (currencies is null) withheld?.Add("currencies:" + NativeAvailability.NotLoaded);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             else {
                 // Forgejo #1847: with the currencies the game keeps outside the Currency container. specialCurrencies is
                 // additive: "read", or "not_read" when only the container's rows are in this upload. "read" lets the Site
