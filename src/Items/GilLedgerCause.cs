@@ -37,7 +37,9 @@ internal static class GilLedgerCause {
             // confidence rather than claiming the amount came from the message.
             if ((evidence.LogMessageId == 3231 || evidence.LogMessageId == 10452) && gilDelta > 0)
                 return new GilLedgerClassification("quest_or_leve_reward", "inferred", null, null);
-            if ((evidence.LogMessageId == 533 || evidence.LogMessageId == 732 || evidence.LogMessageId == 733) && gilDelta < 0 && values.Length == 3 && values.All(value => value == 0))
+            // 533 is the message of an action the player used; a teleport's holds only zeros, three or four of them. The messages about
+            // entering and leaving a sanctuary (732, 733) say nothing about a payment and are not kept.
+            if (evidence.LogMessageId == 533 && gilDelta < 0 && values.Length is 3 or 4 && values.All(value => value == 0))
                 return new GilLedgerClassification("teleport", "confirmed", null, null);
             if (evidence.LogMessageId == 1385 && gilDelta < 0)
                 return new GilLedgerClassification("repair", "confirmed", null, null);
@@ -108,7 +110,7 @@ internal static class GilLedgerCause {
             }
             return true;
         }
-        // One teleport can write two of its messages, and a second one can't follow within a burst.
+        // A second teleport can't follow within a burst.
         if (!Pair(0, 0) || found is null || found.Count(pair => pair.Cause.Kind == "teleport") > 1) return null;
         // A market purchase's message has no amount. More equal ones than changes: one change stands for several purchases, and
         // which one can't be known. These rows keep their item, but no number of pieces.
@@ -121,7 +123,7 @@ internal static class GilLedgerCause {
     // The messages by which Classify can confirm a cause, and which one.
     private static bool NamesCause(uint logMessageId) => NamedKind(logMessageId) is not null;
     internal static string? NamedKind(uint logMessageId) => logMessageId switch {
-        1605 or 952 => "quest_or_leve_reward", 533 or 732 or 733 => "teleport", 1385 => "repair", 734 or 735 => "market_purchase",
+        1605 or 952 => "quest_or_leve_reward", 533 => "teleport", 1385 => "repair", 734 or 735 => "market_purchase",
         1687 => "vendor_purchase", 1688 => "vendor_sale", _ => null,
     };
 }

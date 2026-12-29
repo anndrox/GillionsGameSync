@@ -16,11 +16,11 @@ internal static class GilLedgerCauseTests {
         Check(Split([-120, -80], potion, Log(3231, 1), ether) == "vendor_purchase:4551x3/1687 vendor_purchase:4555x1/1687", "a message without a proof is passed over");
         Check(Split([-500, -90], Log(533, 0, 0, 0), Log(1385, 0)) == "teleport:x/533 repair:x/1385", "a teleport and a repair");
         // Any doubt keeps the burst as one row.
-        Check(Split([-500, -90], Log(533, 0, 0, 0), Log(732, 0, 0, 0), Log(1385, 0)) == "one row", "a message left over that would confirm another cause");
+        Check(Split([-500, -90], Log(533, 0, 0, 0), Log(533, 0, 0, 0), Log(1385, 0)) == "one row", "a message left over that would confirm another cause");
         Check(Split([-120, -580], potion, ether, Log(533, 0, 0, 0)) == "one row", "a purchase read together with a teleport");
         Check(Split([-120, -80], potion, ether, Log(1605, 300)) == "one row", "a reward message that fits no change");
-        Check(Split([-80, -500], Log(533, 0, 0, 0), Log(732, 0, 0, 0)) == "one row", "an unknown change beside a teleport with two messages");
-        Check(Split([-120, -500], potion, Log(533, 0, 0, 0), Log(732, 0, 0, 0)) == "one row", "a purchase, then a teleport with two messages");
+        Check(Split([-80, -500], Log(533, 0, 0, 0), Log(533, 0, 0, 0)) == "one row", "an unknown change beside a teleport with two messages");
+        Check(Split([-120, -500], potion, Log(533, 0, 0, 0, 0)) == "vendor_purchase:4551x3/1687 teleport:x/533", "a purchase, then a teleport");
         Check(Split([-120], potion, ether) == "one row", "a single change");
         Check(Split([-120, -80], potion) == "one row", "one message for two changes");
         Check(Split([-120, -81], potion, ether) == "one row", "an amount that does not match");
@@ -58,7 +58,7 @@ internal static class GilLedgerCauseTests {
         Check(Single(-700, one, one, repair0) == "unclassified:x" && Single(-700, repair0, one, repair0) == "unclassified:x", "with a repair in the same change");
         Check(Split([-300, -100], one, other) == "market_purchase:4551x1/735 market_purchase:4555x5/734" && Split([-300, -100], one, one) == "market_purchase:4551x1/735 market_purchase:4551x1/735", "two purchases in a row");
         // Several causes in one change: the newest message doesn't name it alone.
-        var port = Log(733, 0, 0, 0); var repair = Log(1385, 0); var quest = Log(952, 1); var paid = Log(1605, 500);
+        var port = Log(533, 0, 0, 0, 0); var repair = Log(1385, 0); var quest = Log(952, 1); var paid = Log(1605, 500);
         Check(Single(-700, port, repair, port) == "unclassified:x" && Single(-700, repair, port, repair) == "unclassified:x", "a repair and a teleport in one change");
         Check(Single(-300, repair, board, other) == "unclassified:x" && Single(-300, board, repair, board) == "unclassified:x", "a market purchase and a repair in one change");
         Check(Single(400, quest, port, quest) == "unclassified:x" && Single(400, Log(1603, 1), port, Log(1603, 1)) == "unclassified:x", "a teleport and a quest's reward in one change");
@@ -68,6 +68,17 @@ internal static class GilLedgerCauseTests {
         Check(Single(-300, repair, Log(1603, 1), Log(736, 1), repair) == "repair:x", "messages that confirm no cause don't count");
         Check(GilLedgerCause.Single(36, port, new(DateTime.UtcNow, 5057, 1, 36, "r1", "r1"), [port, repair]).Kind == "retainer_sale", "a sale of the same amount in the chat proves it");
 
+        // A teleport's message holds three or four zeros. Entering or leaving a sanctuary is not a payment and not a second cause.
+        Check(Single(-310, port, port) == "teleport:x" && GilLedgerCause.Single(-310, port, null, [port]).Confidence == "confirmed", "a teleport with four zeros");
+        Check(Single(-310, Log(533, 0, 0, 0), Log(533, 0, 0, 0)) == "teleport:x", "a teleport with three zeros");
+        foreach (var other533 in new[] { Log(533), Log(533, 0, 0), Log(533, 0, 0, 0, 0, 0), Log(533, 0, 5, 0), Log(533, 0, 0, 0, 5) })
+            Check(Single(-310, other533, other533) == "unclassified:x", "another action's message: " + string.Join(',', other533.IntegerParameters));
+        Check(Single(310, port, port) == "unclassified:x", "a teleport never brings Gil");
+        foreach (var sanctuary in new[] { Log(732, 0, 0, 0), Log(733, 0, 0, 0) }) {
+            Check(Single(-300, sanctuary, sanctuary) == "unclassified:x", "a payment beside the edge of a sanctuary is not a teleport");
+            Check(Single(-90, repair, sanctuary, repair) == "repair:x" && Single(-300, board, sanctuary, board) == "market_purchase:4551x99"
+                && Single(-300, one, sanctuary, one) == "market_purchase:4551x1" && Single(-310, port, sanctuary, port) == "teleport:x", "nor a second cause");
+        }
         // The balances of one burst.
         var t0 = new DateTime(2026, 12, 27, 12, 0, 0, DateTimeKind.Utc); DateTime At(double seconds) => t0.AddSeconds(seconds);
         var burst = new GilBurst(); var logs = new List<GilLedgerLogEvidence>(); var chat = new List<GilLedgerChatEvidence>();
@@ -98,9 +109,9 @@ internal static class GilLedgerCauseTests {
         Check(burst.MessageCounts(logs) is null, "messages without a change of the balance: no line");
         burst.Note(716, 596, At(1.8)); Check(burst.MessageCounts(logs) == (1, 0, 2), "one change with two market purchase messages, the vendor's not counted: " + burst.MessageCounts(logs));
         burst.Note(716, 500, At(1.9)); foreach (var id in new uint[] { 533, 732, 733, 1385, 736 }) logs.Add(Log(id, 0, 0, 0) with { ObservedAtUtc = At(1.9) });
-        Check(burst.MessageCounts(logs) == (2, 3, 2), "each of the three teleport messages, no other: " + burst.MessageCounts(logs));
+        Check(burst.MessageCounts(logs) == (2, 1, 2), "a teleport's message, not the ones about a sanctuary: " + burst.MessageCounts(logs));
         burst.Clear(At(1.95)); burst.Note(500, 400, At(1.96)); Check(burst.MessageCounts(logs) is null, "a change without such a message: no line");
-        logs.Add(Log(732, 0, 0, 0) with { ObservedAtUtc = At(1.97) }); Check(burst.MessageCounts(logs) == (1, 1, 0), "one teleport with one message");
+        logs.Add(Log(533, 0, 0, 0, 0) with { ObservedAtUtc = At(1.97) }); Check(burst.MessageCounts(logs) == (1, 1, 0), "one teleport with one message");
         logs.Add(Log(735, 4551) with { ObservedAtUtc = At(1.98) }); Check(burst.MessageCounts(logs) == (1, 1, 1), "a single piece counts as a market purchase: " + burst.MessageCounts(logs));
         burst.Clear(At(2)); logs.Clear();
         for (var i = 1; i <= 12; i++) { burst.Note(10000, 10000 - 120 * i, At(2 + i / 10.0)); logs.Add(potion with { ObservedAtUtc = At(2 + i / 10.0) }); }

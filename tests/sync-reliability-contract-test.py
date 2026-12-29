@@ -107,7 +107,9 @@ assert 'GilLedgerCause.Classify(' not in plugin
 # Each message that names a cause is also kept when it arrives (the market board's second one, 735, wasn't).
 named = body(read('GilLedgerCause.cs'), 'internal static string? NamedKind(', '_ => null')
 kept = body(plugin, 'message.LogMessageId is not (', ')')
-assert (named_ids := {int(n) for n in re.findall(r'\b\d+\b', named)}) >= {734, 735} and named_ids <= {int(n) for n in kept.split(' or ')}
+assert (named_ids := {int(n) for n in re.findall(r'\b\d+\b', named)}) >= {734, 735} and named_ids <= (kept_ids := {int(n) for n in kept.split(' or ')})
+# Entering or leaving a sanctuary (732, 733) is not kept: as the newest message it would hide a teleport's own.
+assert not kept_ids & {732, 733}
 # Testing only: the sync log counts the messages that came with a Gil change, once per flush and before the burst is cleared.
 messages = '''        if (!gilLedgerDirty || DateTime.UtcNow < nextGilLedgerFlushUtc) return;
         gilLedgerDirty = false;
