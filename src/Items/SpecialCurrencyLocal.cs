@@ -1,4 +1,4 @@
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,7 +12,7 @@ namespace GillionsGameSync;
 // thread; no game function that takes an item is called and nothing is changed. Runs only on the exact runtimes the GC
 // missions read admits; on any other runtime the lists are not touched, the currencies sent are the ones of the Currency
 // container as before, and the upload says that the others were not read. Outside the native fingerprint sets: the rows go up
-// through ordinary sync, which TEST admits by exact client version.
+// through ordinary sync, which Gillions admits by exact client version.
 internal static class SpecialCurrencyLocal {
     // The game's item category "Currency".
     internal const uint CurrencyCategory = 100;

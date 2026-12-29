@@ -29,10 +29,12 @@ This page says what Gillions Game Sync reads, where it goes and how you stop it.
 | Items, gear, glamour plates, glamour dresser, currencies and gil changes | On | Disconnect |
 | Retainers: names, jobs, levels, gear, gil, items, listings, sales and ventures | On | Disconnect |
 | Jobs, quests, achievements, collections, reputation, Grand Company missions and other progress | On | Disconnect |
-| Hunt bills, kill counts and your planned hunt route | On | Its own switch |
+| Hunt bills, kill counts and your planned hunt route, with whether **Skip FATE targets** is on | On | Its own switch |
 | Your company's submarines: names, parts, ranks, experience, routes, sectors and return times. Read from the workshop windows | On | Its own switch |
 | Your world, zone and place on the map, and the teleport list you open, with its prices, to plan your hunt route | Off | Its own switch |
 | How your character looks: face, body, gear and dyes | Off | Its own switch |
+
+**Skip FATE targets** is a setting in the plugin, off until you turn it on. Gillions gets it so your hunts page there can leave out the same targets.
 
 Your place on the map is rounded, and the plugin keeps only the latest one, for 45 seconds. Gillions doesn't store it.
 
@@ -105,7 +107,6 @@ The Testing version is for people who help try out new things. It does everythin
 - sends where each item sits in your bags, your saddlebags and the retainer bag you have open
 - sends fingerprints of the code it reads the game with, so Gillions can tell when that code has changed
 - keeps the portrait lists Gillions last accepted on your PC, so a list the game hasn't fully loaded doesn't take portraits away from you
-- tells Gillions, with your hunt route, whether **Skip FATE targets** is on, so your hunts page there can leave out the same targets. The setting is off until you turn it on
 - can show and keep your daily and weekly progress on your PC, if you turn that on. It's never sent
 - notes in its logs how full your housing storage is and some of the items in it, never the address. The logs stay on your PC
 - has **Copy PRIVATE** buttons that copy your hunt bills, your submarines with their names, the FATEs you saw or your daily progress. Only share those with someone you trust

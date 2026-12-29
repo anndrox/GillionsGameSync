@@ -14,7 +14,7 @@ Single pieces from the market board in the gil history, and scrips after a Sync 
 - Game build 2026.11.25.0000.0000 with the same Dalamud and ClientStructs versions as 0.0.129.13: 15.0.5.0, 15.0.4.3 and 15.0.4.2.
 - No new field, resource or permission. One new value: a gil history row can name the game message 735. The files behind the native fingerprints are those of 0.0.129.13. The privacy page names the new line of the sync log.
 - **The Site's TEST server must admit this version (0.0.129.14) first.** Until then its uploads are refused; Market and Party Finder try again by themselves.
-- In-game check: one single piece and one purchase of two or more pieces on the market board, one teleport, and Sync now right after a login with automatic sync off.
+- In-game check: one single piece and one purchase of two or more pieces on the market board, and one teleport. Sync now with automatic sync off is covered by the tests: the plugin window has no switch for automatic sync.
 
 ## Known limits
 

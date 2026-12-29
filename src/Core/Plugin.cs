@@ -986,7 +986,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at, SyncRequestMode.Hydration));
             return;
         }
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // Forgejo #1847, #1884: the login's quiet time ends with automatic sync off as well; until then Sync now leaves the scrips
         // out. The currencies are read once as soon as it ends, not on their next turn; unchanged amounts are not sent.
         eventSends.InWorld(now, "currencies");
@@ -1045,7 +1045,8 @@ public sealed partial class Plugin : IDalamudPlugin {
             _ = SyncAutomaticallyAsync(["inventory"]);
             return;
         }
-        if (eventSends.Due(now) is { } changed) {
+        // Not during a loading screen: the sync would refuse, and each refusal uses up one of the send's tries.
+        if (!betweenAreas && eventSends.Due(now) is { } changed) {
             _ = SyncAutomaticallyAsync([changed]);
             return;
         }
@@ -1654,7 +1655,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void OnLogMessage(ILogMessage message) {
         if (!CanCaptureLedgerEvidence() || message.ParameterCount > 8
-            || message.LogMessageId is not (1605 or 952 or 1603 or 1606 or 1607 or 3231 or 10452 or 533 or 732 or 733 or 1385 or 734 or 735 or 1687 or 1688 or 736 or 737 or 550)) return;
+            || message.LogMessageId is not (1605 or 952 or 1603 or 1606 or 1607 or 3231 or 10452 or 533 or 1385 or 734 or 735 or 1687 or 1688 or 736 or 737 or 550)) return;
         // Never retain raw message text, entity names, or string parameters.
         // IDs and integer arguments are sufficient to map known transaction
         // contracts during beta validation without collecting chat content.
@@ -2347,7 +2348,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         var stamp = CarriedStamp(state.InventoryContainers);
         var readStamp = ReadTimeStamp(state.InventoryContainerReadTimes);
         var loginSettled = !eventSends.Quiet(DateTime.UtcNow);
-#if GILLIONS_TEST_BUILD
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // Forgejo #1847, #1884: the scrips can't be read during the login. An automatic sync leaves the currencies out until then: one
         // send follows when the quiet time ends, so no upload goes out only because the scrips are missing from it.
         if (background && !loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) {
