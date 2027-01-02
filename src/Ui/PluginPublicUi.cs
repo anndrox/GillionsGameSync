@@ -773,6 +773,7 @@ public sealed partial class Plugin {
             ImGui.SameLine(); if(ImGui.Button("Submarine diagnostics")) submarineLocal.Show();
             if(ImGui.Button("Daily / weekly facts diagnostics")) dashboardLocal.Show();
             ImGui.SameLine(); if(ImGui.Button("Beastmaster diagnostics")) beastmasterLocal.Show();
+            if(ImGui.Button("Open Achievements in the game")) QueueUiAction(OpenAchievementsWindow);
             DimLine($"Sonar lines ignored: {ignoredSonarLines}");
             // Origin selection is Testing-only connection setup, not a policy editor.
             if(!uiState.Paired && ImGui.Button("Use shared TEST for next pairing")) {

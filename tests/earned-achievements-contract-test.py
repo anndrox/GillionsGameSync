@@ -9,7 +9,8 @@ root = Path(__file__).resolve().parents[1] / 'src'
 read = lambda path: (root / path).read_text(encoding='utf-8')
 files = {name: read(path) for name, path in {
     'plugin': 'Core/Plugin.cs', 'earned': 'Collections/PluginEarnedAchievements.cs', 'retries': 'Sync/PluginUploadRetries.cs',
-    'contact': 'Sync/PluginSyncReliability.cs', 'report': 'Sync/SyncSectionReport.cs', 'copy': 'Core/ConfigurationCheckpoint.cs'}.items()}
+    'contact': 'Sync/PluginSyncReliability.cs', 'report': 'Sync/SyncSectionReport.cs', 'copy': 'Core/ConfigurationCheckpoint.cs',
+    'window': 'Collections/PluginAchievementsWindow.cs', 'page': 'Ui/PluginPublicUi.cs'}.items()}
 
 
 def body(text, start, end='\n    }\n'):
@@ -61,6 +62,13 @@ def check(f):
     need('earnedAchievements.Reset();' in body(plugin, 'private void ClearTransientState()'), 'T5 another character does not inherit a wait')
     status = body(f['report'], 'private static readonly HashSet<string> SiteStatusSections', '\n    };\n')
     need(status and 'achievements_added' not in status and 'EarnedAchievementsPolicy' not in status, 'R1 never in the report the site would refuse whole')
+    window = f['window']
+    need(window.startswith('#if GILLIONS_TEST_BUILD\n') and window.rstrip().endswith('#endif')
+         and ordered(window, '!clientState.IsLoggedIn || BetweenAreas()', 'if (!GcMissionsCompatibility.SupportsRuntime(GameBuildVersion))', 'UIModule.Instance()',
+                     'ui == null || !ui->IsMainCommandUnlocked(AchievementsMainCommand)', 'ui->ExecuteMainCommand(AchievementsMainCommand);'),
+         'W1 the window opens only on Testing, in the world, on an exact runtime, and where the game offers it')
+    need(sum(text.count('OpenAchievementsWindow') for text in f.values()) == 2
+         and 'if(ImGui.Button("Open Achievements in the game")) QueueUiAction(OpenAchievementsWindow);' in f['page'], 'W2 only a click opens it')
     return failed
 
 
@@ -83,6 +91,9 @@ PLANTED = [
     ('T3', 'plugin', '                    earnedAchievements.Retry(now, delay, EarnedAchievementsWaiting);\n', ''),
     ('T4', 'contact', '            if (EarnedAchievementsWaiting) earnedAchievements.At(now);\n', ''),
     ('T5', 'plugin', '        earnedAchievements.Reset();\n', ''),
+    ('W1', 'window', '        if (!GcMissionsCompatibility.SupportsRuntime(GameBuildVersion)) {', '        if (false) {'),
+    ('W1', 'window', ' || !ui->IsMainCommandUnlocked(AchievementsMainCommand)', ''),
+    ('W2', 'page', 'if(ImGui.Button("Open Achievements in the game")) QueueUiAction(', 'QueueUiAction('),
     ('R1', 'report', '        "glamour_plates", "gil_ledger", "retainer_ventures",\n    };', '        "glamour_plates", "gil_ledger", "retainer_ventures", "achievements_added",\n    };'),
 ]
 for rule, name, before, after in PLANTED:
