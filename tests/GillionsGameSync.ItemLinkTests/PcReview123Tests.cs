@@ -98,7 +98,7 @@ internal static class PcReview123Tests {
         Check(gap.Due(t0.AddSeconds(12.9)) is null && gap.Due(t0.AddSeconds(13)) == "character", "a second level-up waits the 10 s gap, then goes out");
 
         // Finding 6: only an unlock of a kind Collections holds starts a Collections read; unknown kinds still do.
-        foreach (var sheet in new[] { "Quest", "Action", "Trait", "Recipe", "CraftAction", "GeneralAction", "InstanceContent", "ContentFinderCondition", "PublicContent", "HowTo", "NotebookDivision" })
+        foreach (var sheet in new[] { "Quest", "Action", "Trait", "Recipe", "CraftAction", "GeneralAction", "InstanceContent", "ContentFinderCondition", "PublicContent", "HowTo", "NotebookDivision", "Achievement" })
             Check(!EventSendSchedule.CountsForCollections(sheet), sheet + " does not start a Collections read");
         foreach (var sheet in new[] { "Mount", "Companion", "SecretRecipeBook", "BannerCondition", "BannerBg", "Orchestrion", "TripleTriadCard", "Emote", "Item", "AetherCurrent", "Adventure", "SomethingNew" })
             Check(EventSendSchedule.CountsForCollections(sheet), sheet + " starts a Collections read");

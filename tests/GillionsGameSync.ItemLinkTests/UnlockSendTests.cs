@@ -158,7 +158,24 @@ internal static class UnlockSendTests {
         events.Requeue("unknown_section", login.AddMinutes(3), UnlockUploadSchedule.Settle);
         Check(events.Due(login.AddMinutes(4)) is null, "an unknown section cannot be requeued");
         Check(EventSendSchedule.LoginQuiet == TimeSpan.FromSeconds(15)
-            && EventSendSchedule.Resources.SequenceEqual(["collectibles", "character", "reputation", "quest_journal", "currencies"]), "the quiet time and the sections with an event");
+            && EventSendSchedule.Resources.SequenceEqual(["collectibles", "character", "reputation", "quest_journal", "currencies", "achievements"]), "the quiet time and the sections with an event");
+
+        // #1968: the frame loop's own order. The list is sent once when the window has loaded it and once per achievement earned after
+        // that; a list already loaded when the plugin starts goes out after the quiet time.
+        foreach (var openedAt in new[] { 0, 5, 60 }) {
+            var list = new EventSendSchedule(); list.Restart();
+            long revision = 0; var wereLoaded = false; var went = new List<string>();
+            for (var ms = 0; ms <= 300000; ms += 100) {
+                var at = t0.AddMilliseconds(ms);
+                if (ms == 200000) revision++; // an achievement is earned
+                list.Observe(at, "achievements", revision);
+                var loaded = ms >= openedAt * 1000;
+                if (loaded && !wereLoaded) revision++;
+                wereLoaded = loaded;
+                if (list.Due(at) is { } due) { went.Add(due + " " + (ms / 1000d).ToString("0", System.Globalization.CultureInfo.InvariantCulture)); list.Sent(due); }
+            }
+            Check(went.SequenceEqual(["achievements " + Math.Max(17, openedAt + 2), "achievements 202"]), $"the list, loaded {openedAt} s after the login: " + string.Join(",", went));
+        }
 
         // Automatic sync off: no Observe and no Due, only InWorld on every frame. The quiet time still ends 15 s after the first one.
         var off = new EventSendSchedule();

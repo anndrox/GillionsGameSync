@@ -159,7 +159,8 @@ public sealed partial class Plugin : IDalamudPlugin {
     private readonly UnlockJournal unlockJournal = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> unlockSheets = new();
     private readonly List<string> unlockSheetBatch = new(64);
-    private long questRevision, characterEventRevision, currencyEventRevision;
+    private long questRevision, characterEventRevision, currencyEventRevision, achievementEventRevision;
+    private bool achievementsWereLoaded; // the game's own achievement list, as the last frame saw it
     // Only an unlock of a kind Collections holds queues a Collections send.
     private long collectibleEventRevision;
     // A Sync now pressed while another sync runs starts as soon as that one ends; framework thread only.
@@ -1043,6 +1044,12 @@ public sealed partial class Plugin : IDalamudPlugin {
         eventSends.Observe(now, "reputation", quests);
         eventSends.Observe(now, "character", Volatile.Read(ref characterEventRevision));
         eventSends.Observe(now, "currencies", Volatile.Read(ref currencyEventRevision));
+        // #1968: the list goes out as soon as the Achievements window has loaded it. Observed first, so that a list already loaded
+        // when the plugin starts counts as a change too.
+        eventSends.Observe(now, "achievements", Volatile.Read(ref achievementEventRevision));
+        var achievementsLoaded = unlockState.IsAchievementListLoaded;
+        if (achievementsLoaded && !achievementsWereLoaded) Interlocked.Increment(ref achievementEventRevision);
+        achievementsWereLoaded = achievementsLoaded;
         unlockSheetBatch.Clear();
         while (unlockSheetBatch.Count < 64 && unlockSheets.TryDequeue(out var sheet)) unlockSheetBatch.Add(sheet);
         foreach (var line in unlockJournal.Drain(now, eventSends.Quiet(now), unlockSheetBatch)) JournalAdd(line);
@@ -1165,6 +1172,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         var sheet = unlock.RowType?.Name;
         // A recipe, trait, action, quest or duty is not in Collections and no longer reads it again.
         if (EventSendSchedule.CountsForCollections(sheet)) Interlocked.Increment(ref collectibleEventRevision);
+        // #1968: an earned achievement sends the list again, once the game has loaded it.
+        if (unlock.Is<Lumina.Excel.Sheets.Achievement>() && unlockState.IsAchievementListLoaded) Interlocked.Increment(ref achievementEventRevision);
         // A completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.
         if (unlock.Is<Lumina.Excel.Sheets.Quest>()) Interlocked.Increment(ref questRevision);
         if (unlockSheets.Count < 256) unlockSheets.Enqueue(sheet ?? "other");
