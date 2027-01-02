@@ -143,6 +143,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Site clock source contract failed.' }
 # An earned achievement is kept until Gillions has accepted it, and goes only to a site that takes it (#1968).
 python (Join-Path $root 'tests/earned-achievements-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Earned achievements source contract failed.' }
+# The folder these tests build in: a file Windows still holds after a build never turns a green test red.
+python (Join-Path $root 'tests/build-folder-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Temporary build folder check failed.' }
 python (Join-Path $root 'tests/site-clock-mutation-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Site clock mutation check failed.' }
 python (Join-Path $root 'tests/personal-state-contract-test.py')

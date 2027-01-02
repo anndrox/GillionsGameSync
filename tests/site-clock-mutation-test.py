@@ -10,7 +10,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
+
+from build_folder import build_folder
 
 root = Path(__file__).resolve().parents[1]
 at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
@@ -94,7 +95,7 @@ def mutate(project, base, label, name, before, after, reason):
     return f'Mutation caught: {label} -> {stopped}'
 
 
-with tempfile.TemporaryDirectory(prefix='gillions-site-clock-mutation-') as temp, ThreadPoolExecutor(4) as pool:
+with build_folder('gillions-site-clock-mutation-') as temp, ThreadPoolExecutor(4) as pool:
     for line in pool.map(lambda project: control(project, Path(temp) / project), mutations):
         print(line, flush=True)
     jobs = [(project, Path(temp) / f'{project}-{i}', *mutation) for project in mutations for i, mutation in enumerate(mutations[project])]

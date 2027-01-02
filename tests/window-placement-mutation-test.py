@@ -9,7 +9,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
+
+from build_folder import build_folder
 
 root = Path(__file__).resolve().parents[1]
 project = 'GillionsGameSync.WindowPlacementTests'
@@ -79,7 +80,7 @@ def mutated(original, label, before, after):
 original = (root / source).read_bytes().decode('utf-8').replace('\r\n', '\n')
 texts = [mutated(original, label, before, after) for label, before, after, _ in mutations]
 # A short name: Windows allows 259 characters in a path, and a build here goes deep.
-with tempfile.TemporaryDirectory(prefix='gwp-') as temp:
+with build_folder('gwp-') as temp:
     base = Path(temp)
     code, stopped, passed = attempt(base / 'control', original)
     if code != 0 or stopped is not None or not passed:

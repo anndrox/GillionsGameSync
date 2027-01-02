@@ -10,7 +10,8 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
+
+from build_folder import build_folder
 
 root = Path(__file__).resolve().parents[1]
 at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
@@ -52,7 +53,7 @@ def run(folder):
     failed = re.findall(r'^FAIL (\S+)', result.stdout, re.M)
     return result.returncode, failed, summary.group(0)
 
-with tempfile.TemporaryDirectory(prefix='gillions-mutation-') as temp:
+with build_folder('gillions-mutation-') as temp:
     base = Path(temp)
     tests = base / 'tests' / project
     shutil.copytree(root / 'tests' / project, tests, ignore=shutil.ignore_patterns('bin', 'obj'))
