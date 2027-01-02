@@ -375,8 +375,9 @@ def check(files):
     disabled = between(reply, 'code == "HUNT_ROUTE_DISABLED") {', 'return;') if 'code == "HUNT_ROUTE_DISABLED") {' in reply else ''
     stale = between(reply, 'code == "HUNT_ROUTE_STALE") {', 'return;') if 'code == "HUNT_ROUTE_STALE") {' in reply else ''
     need('SyncFailed(' not in disabled and 'HuntRouteReportOutcome(reply, JournalEvent.Dropped);' in disabled, 'the switch is never a refusal')
-    need('SyncFailed(' not in stale and 'HuntRouteReportOutcome(reply, JournalEvent.Retry);' in stale, 'a 409 is never a failure')
-    outcome = between(report, 'private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null) {', '\n    }\n')
+    need('SyncFailed(' not in stale and 'HuntRouteReportOutcome(reply, JournalEvent.Retry, WaitForHuntRouteReport(http), expected: true);' in stale
+         and 'huntRouteReportRenumber = true;' in stale, 'a 409 is never a failure, and waits')
+    outcome = between(report, 'private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null, bool expected = false) {', '\n    }\n')
     need('health.' not in outcome and 'Isolation.' not in outcome and 'behind.Forget' not in outcome, 'outcomes are never a refusal')
     need('if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);' in reply, 'another 403 (for example an account that is not active now) is a wait')
     need('ForgetSyncCategory(SyncCategory.HuntRoute);' in between(report, 'private void LeaveHuntRouteFlow() {', '\n    }\n'), 'leaving forgets the category')
@@ -430,7 +431,7 @@ def check(files):
          and 'HuntRouteSentPoint(RouteLeg leg, bool current) => !TravelEnabled && leg.Stop.Points.Length == 0 ? null\n        : !current || !TravelEnabled ? HuntRouteReportPoint(leg, located: false)\n        : huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg);' in report
          and '(located ? HuntRouteLegShown(leg) : leg.Shown(0, null)) is { } shown' in glue and glue.count('Shown(0, null)') == 1
          and 'FlagPoint(0, null)' not in report and 'Shown(0, null)' not in report, 'the route report sends the points the game flags')
-    need('if (first is not null && located) {\n                    json.WriteStartObject("estimate");' in route and 'if (body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {' in report,
+    need('if (first is not null && located) {\n                    json.WriteStartObject("estimate");' in route and 'if (huntRouteReportRenumber || body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {' in report,
          'no estimate, and no waiting report, from before location sharing went off')
     need('ResetHuntRouteFollower(); // logout or another character: the followed target, pin and skips go\n            ForgetHuntRouteReport();' in glue
          and '&& request.Permit.ContentId == activeRetainerCharacterContentId) huntRouteReportSlot = reply.Body;' in report, 'no report goes from one character to the next')

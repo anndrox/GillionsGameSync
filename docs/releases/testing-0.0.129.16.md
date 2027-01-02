@@ -25,6 +25,7 @@ Game Sync's own clock, and achievements that go out by themselves. Built on 0.0.
 - That the game announces every earned achievement while its list was never loaded has not been seen yet. The sync log's "unlock" lines show it. The whole list brings what was missed.
 - An achievement announced right after login, before the character is in the world, or while not connected, is not kept for sending on its own.
 - After a refusal, the Advanced tab keeps "New achievements: skipped" until the character changes, also when a later send was accepted.
+- On a PC whose clock was ahead, Gillions still holds a hunt route numbered in the future for up to two minutes after the update. The plugin tries again after 5, 15, 30 and then 60 seconds, so the Hunts page can show the older route for about three minutes, once.
 - If Gillions' answer names only whole seconds, a sent time is up to a second behind, plus the time the answer took.
 - The other known limits are those of 0.0.129.15.
 
