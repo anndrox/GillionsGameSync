@@ -9,12 +9,12 @@ namespace GillionsGameSync;
 // or location custody; completed output uses the existing capped diagnostics.
 internal sealed class WebsiteCommandTrace {
     private readonly long started = Stopwatch.GetTimestamp();
-    internal DateTime StartedUtc { get; } = DateTime.UtcNow;
+    internal DateTime StartedUtc { get; } = SiteClock.UtcNow;
     private DateTime dispatchedUtc;
     private double dispatchMs;
     private double claimMs, consumeStartMs, consumeEndMs, mapStartMs, mapEndMs;
     private double consumeDispatchMs, consumeHeadersMs, consumeAckMs;
-    internal void PollDispatched() { dispatchedUtc = DateTime.UtcNow; dispatchMs = Elapsed(); }
+    internal void PollDispatched() { dispatchedUtc = SiteClock.UtcNow; dispatchMs = Elapsed(); }
     internal void Claimed() => claimMs = Elapsed();
     internal void ConsumeStarted() => consumeStartMs = Elapsed();
     internal void ConsumeFinished() => consumeEndMs = Elapsed();

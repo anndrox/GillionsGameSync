@@ -19,6 +19,7 @@ RetainerUploadPolicyTests.Run();
 InventoryUploadScheduleTests.Run();
 UnlockSendTests.Run();
 PcReview123Tests.Run();
+Console.WriteLine($"Earned achievements PASS: {EarnedAchievementsTests.Run()} checks on what is kept, sent and when.");
 TravelRefusalBackoffTests.Run();
 CharacterRefusalBackoffTests.Run();
 LoginLoadMeasureTests.Run();

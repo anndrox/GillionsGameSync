@@ -10,8 +10,9 @@ namespace GillionsGameSync;
 //   collectibles               Dalamud's Unlock event (a master book, a folklore tome, a portrait kit, a mount, a card, a title);
 //   quest_journal, reputation  an Unlock of a Quest row (a completed quest; allied society ranks have no event of their own);
 //   character                  the client's LevelChanged and ClassJobChanged events (job levels);
-//   currencies                 an inventory event in a currency container (gil may raise none; the rotation stays the safety net).
-// Achievements, shared FATEs and glamour plates have no event and keep the rotation only.
+//   currencies                 an inventory event in a currency container (gil may raise none; the rotation stays the safety net);
+//   achievements               the Achievements window has loaded the list, or an Unlock of an Achievement row after that.
+// Shared FATEs and glamour plates have no event and keep the rotation only.
 // Each section has its own UnlockUploadSchedule: a 2 s settle, at most one send per 10 s. A login, a character change or a new
 // pairing holds sends until 15 s after the first frame that character is in the world (a slow loading screen does not shorten
 // it): the events Dalamud raises while it first fills its state are noted, not sent, and become one send per section when the
@@ -19,11 +20,11 @@ namespace GillionsGameSync;
 // send. The rotation keeps every section's turn.
 internal sealed class EventSendSchedule {
     internal static readonly TimeSpan LoginQuiet = TimeSpan.FromSeconds(15);
-    internal static readonly string[] Resources = ["collectibles", "character", "reputation", "quest_journal", "currencies"];
+    internal static readonly string[] Resources = ["collectibles", "character", "reputation", "quest_journal", "currencies", "achievements"];
     // Dalamud's Unlock also reports kinds that Collections doesn't hold. These no longer start a
     // Collections read; any other kind, or an unknown one, still does. A quest still queues the quest journal and allied societies.
     internal static readonly string[] NotCollections = ["Quest", "Action", "Trait", "Recipe", "CraftAction", "GeneralAction",
-        "InstanceContent", "ContentFinderCondition", "PublicContent", "HowTo", "NotebookDivision"];
+        "InstanceContent", "ContentFinderCondition", "PublicContent", "HowTo", "NotebookDivision", "Achievement"];
     internal static bool CountsForCollections(string? sheet) => sheet is null || Array.IndexOf(NotCollections, sheet) < 0;
     private readonly Dictionary<string, UnlockUploadSchedule> schedules = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> seen = new(StringComparer.Ordinal);

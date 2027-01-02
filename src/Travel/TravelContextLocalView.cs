@@ -170,7 +170,7 @@ internal sealed class TravelContextLocalView : IDisposable {
             var current=view;
             ImGui.TextWrapped("Separate OFF-by-default location permission. Current map-space position rounded to 0.1; RAM only, no movement history. Read at most once/15 seconds. Upload only to HTTPS shared TEST with its independent travel grant. Naturally open Teleport to inspect cached quotes; never opened by Gillions.");
             ImGui.TextWrapped(dutyPaused ? Plugin.DutyPauseStatus : current.Status);
-            var age = current.ObservedAtUtc is { } observed ? (DateTime.UtcNow-observed).TotalSeconds : double.PositiveInfinity;
+            var age = current.ObservedAtUtc is { } observed ? (SiteClock.UtcNow-observed).TotalSeconds : double.PositiveInfinity;
             if (!dutyPaused && age is >= 0 and < TravelPolicy.TtlSeconds) {
                 foreach (var row in current.Rows) ImGui.TextWrapped(row);
                 ImGui.TextWrapped($"Observation age: {age:F0}s.");

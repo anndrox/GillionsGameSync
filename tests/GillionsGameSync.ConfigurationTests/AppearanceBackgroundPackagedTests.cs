@@ -21,6 +21,7 @@ internal static class AppearanceBackgroundPackagedTests {
         var failPlayerRead = false;
         var failDutyRead = false;
         const ulong character = 123;
+        var playing = character;
 
         object Mock(Type type, Func<MethodInfo, object?[]?, object?> handler) {
             var mock = DispatchProxy.Create(type, typeof(CollectibleServiceProxy));
@@ -62,7 +63,7 @@ internal static class AppearanceBackgroundPackagedTests {
                     if (method.Name == "add_Login") login.Add((Delegate)args![0]!);
                 }
                 if (type == typeof(IPlayerState)) {
-                    if (method.Name == "get_ContentId") return character;
+                    if (method.Name == "get_ContentId") return playing;
                     if (method.Name == "get_IsLoaded") {
                         if (failPlayerRead) {
                             failPlayerRead = false;
@@ -158,6 +159,16 @@ internal static class AppearanceBackgroundPackagedTests {
             Require(((string)Call("AppearanceStatus", DateTime.UtcNow)!).StartsWith("Last sent ", StringComparison.Ordinal), "accepted receipt shows Last sent");
         }
 
+        // #1967: before an answer has settled the clock the portrait is read and waits; an answer without a time leaves the PC's time.
+        if (assembly.GetType("GillionsGameSync.SiteClock") is { } siteClock) {
+            var clock = siteClock.GetProperty("Shared", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            LoginWithGrant();
+            Set("appearanceNextRead", DateTime.MinValue);
+            Frame();
+            Require(samples == 1 && transport.Uploads == 0 && Get("appearanceFlight") is null, "a portrait was sent before the clock was settled");
+            clock.GetType().GetMethod("Observe", instance)!.Invoke(clock, [null, TimeSpan.Zero, TimeSpan.Zero]);
+            samples = 0;
+        }
         LoginWithGrant();
         // An earlier component fails on a frame before appearance becomes due.
         Set("appearanceNextRead", DateTime.MaxValue);
@@ -202,6 +213,29 @@ internal static class AppearanceBackgroundPackagedTests {
         // ("measure off" on this unchecked runtime) for the character; Dispose then has nothing to write (CI red at 89f37eb).
         Require(Get("journal") is null, "no config folder: no sync journal");
         Require(Get("loginFlagsContentId") is ulong seen && seen == character, "the login load measure recorded its login line for the character");
+        // #1967: the first answer finds this PC's clock ahead, and the session starts over. A Sync now that waits for that answer still goes
+        // for the same character, also after the next look at who is signed in; not for another character or after a logout.
+        if (assembly.GetType("GillionsGameSync.ClockChange") is { } changeType) {
+            var queue = Get("syncNowQueue")!;
+            bool Queued() => (bool)queue.GetType().GetProperty("Queued", instance)!.GetValue(queue)!;
+            foreach (var (who, stays) in new[] { ("the same character", true), ("another character", false), ("nobody", false) }) {
+                playing = character;
+                LoginWithGrant();
+                queue.GetType().GetMethod("Press", instance)!.Invoke(queue, null);
+                if (who == "another character") playing = character + 1;
+                if (who == "nobody") loggedIn = false;
+                var wait = DateTime.UtcNow.AddMinutes(30);
+                Set("nextPersonalUtc", wait);
+                Require(!(bool)Call("ClockMeasured", Activator.CreateInstance(changeType, [false, DateTime.UtcNow, TimeSpan.FromMinutes(-10), true]))!,
+                    "an answer measured on a clock that was ahead was used");
+                Call("RefreshSessionContext");
+                Call("RefreshSessionContext");
+                Require(Queued() == stays, $"a Sync now that waited for the first answer, then {who}: {(stays ? "lost" : "kept")}");
+                Require((DateTime)Get("nextPersonalUtc")! < wait, "a wait made on the old time stayed");
+                Require((ulong)Get("activeRetainerCharacterContentId")! == (loggedIn ? playing : 0), "the session is the signed-in character's");
+            }
+            playing = character;
+        }
         ((IDisposable)plugin).Dispose();
         Console.WriteLine("Packaged background observation PASS: constructor reentry, frame isolation, post-login upload, warning stacks, flight cleanup and watchdog.");
     }

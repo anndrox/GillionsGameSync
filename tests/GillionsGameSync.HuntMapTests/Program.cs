@@ -342,7 +342,7 @@ using(var cancel=new CancellationTokenSource()) {
     using var deadline=HuntMapTransport.Deadline(CancellationToken.None,cancel.Token);cancel.Cancel();
     Check(deadline.IsCancellationRequested,"consent cancel deadline");
 }
-using(var deadline=HuntMapTransport.Deadline(CancellationToken.None,CancellationToken.None,DateTime.UtcNow.AddMilliseconds(-1))) Check(deadline.IsCancellationRequested,"past claim cancels immediately");
+using(var deadline=HuntMapTransport.Deadline(CancellationToken.None,CancellationToken.None,SiteClock.UtcNow.AddMilliseconds(-1))) Check(deadline.IsCancellationRequested,"past claim cancels immediately");
 using(var deadline=HuntMapTransport.Deadline(CancellationToken.None,CancellationToken.None)) {
     var requestElapsed=System.Diagnostics.Stopwatch.StartNew();
     try { await Task.Delay(Timeout.InfiniteTimeSpan,deadline.Token); Check(false,"whole turn deadline"); }

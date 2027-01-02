@@ -11,7 +11,6 @@ namespace GillionsGameSync;
 public sealed partial class Plugin {
     private readonly ContactMonitor contact = new();
     private readonly PersonalPacer personalPacer = new();
-    private readonly ClockSkew siteClock = new();
     private readonly BehindTracker behind = new();
     private readonly TransportBackoff presenceBackoff = new(), ordinaryBackoff = new(), huntMapBackoff = new(), itemLinkBackoff = new();
     private readonly HuntKillLedger huntKills = new();
@@ -57,7 +56,7 @@ public sealed partial class Plugin {
         var reason = TransportRetryPolicy.Reason(error);
         var now = Environment.TickCount64;
         if (kind == SyncFailureKind.Transport && contact.Fail(now, reason))
-            JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Lost) { Reason = reason });
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.Lost) { Reason = reason });
         // Any Gillions JSON answer, even a refusal or "busy", proves contact.
         if (TransportRetryPolicy.SiteAnswer(error)) ContactProven(now);
         if (kind != SyncFailureKind.Local) behind.Pending(category, now, reason);
@@ -70,9 +69,9 @@ public sealed partial class Plugin {
         // written at its read point within 60 s is not repeated. Never the journal.
         if (error is GillionsSyncRejectedException refused && refusalLines.Allow(refused, now) is { } line)
             log.Information("{Line}", line);
-        JournalAdd(new JournalEntry(DateTime.UtcNow, category, dropped ? JournalEvent.Dropped : JournalEvent.Retry) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, category, dropped ? JournalEvent.Dropped : JournalEvent.Retry) {
             Reason = reason, Code = (error as GillionsHttpException)?.ServerCode, Status = (error as GillionsHttpException)?.Status is > 0 and var s ? s : null,
-            Wait = wait.TotalSeconds, Next = DateTime.UtcNow + wait,
+            Wait = wait.TotalSeconds, Next = SiteClock.UtcNow + wait,
         });
         return kind;
     }
@@ -83,7 +82,7 @@ public sealed partial class Plugin {
         ContactProven(now);
         health.Accepted(category);
         if (behind.Caught(category, now) is { } episode)
-            JournalAdd(new JournalEntry(DateTime.UtcNow, category, JournalEvent.CaughtUp) { Seconds = (int)(episode / 1000) });
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, category, JournalEvent.CaughtUp) { Seconds = (int)(episode / 1000) });
     }
 
     // Contact is back: transport waits end, and the categories are released in order
@@ -91,7 +90,7 @@ public sealed partial class Plugin {
     private void ContactProven(long now) {
         if (contact.Succeed(now) is not { } down) return;
         var skipped = ClearTransportWaits();
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Back) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.Back) {
             DownSeconds = (int)down.TotalSeconds, Skipped = skipped.Length > 0 ? skipped : null,
         });
     }
@@ -103,7 +102,7 @@ public sealed partial class Plugin {
     // 429 and refusals keep their waits.
     private SyncCategory[] ClearTransportWaits() {
         var skipped = new List<SyncCategory>();
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         if (presenceFailureCount > 0 && contact.Lost == false && nextRetainerPresenceUtc > now) { nextRetainerPresenceUtc = now; skipped.Add(SyncCategory.Presence); }
         presenceBackoff.Clear();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -128,6 +127,7 @@ public sealed partial class Plugin {
         if (ordinaryTransportWait) {
             ordinaryTransportWait = false; ordinaryBackoff.Clear();
             if (activeOwnedState?.PendingGilLedgerEvents.Count > 0) nextGilLedgerUploadUtc = now;
+            if (EarnedAchievementsWaiting) earnedAchievements.At(now);
             if (activeOwnedState?.RetainerState.PendingResultEvents.Count > 0) nextRetainerUploadUtc = now;
             if (ordinaryInventoryWait) inventoryUploads.Requeue(now, TimeSpan.Zero);
             ordinaryInventoryWait = false;
@@ -145,10 +145,38 @@ public sealed partial class Plugin {
             presenceBackoff.Clear(); nextRetainerPresenceUtc = DateTime.MinValue;
             if (contact.Lost) skipped = [.. skipped, SyncCategory.Presence];
         }
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.SyncNow) { Skipped = skipped.Length > 0 ? skipped : null });
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.SyncNow) { Skipped = skipped.Length > 0 ? skipped : null });
     }
 
-    private bool ContactReady(SyncCategory category) => contact.Ready(category, Environment.TickCount64);
+    // #1967: nothing leaves before Gillions' answer has settled the clock; presence, which measures it, doesn't ask here.
+    private bool ContactReady(SyncCategory category) => SiteClock.Shared.Settled && contact.Ready(category, Environment.TickCount64);
+
+    // The first answer is on its way. Not without contact: then a Sync now runs and says what is wrong.
+    private bool ClockPending => !SiteClock.Shared.Settled && !contact.Lost && HasPairedSession && activeOwnedState is not null;
+
+    private HashSet<DateTime>? timesAtStart; // what the settings held when the plugin started (ClockChange.Kept)
+
+    // Framework thread, before anything else of a presence answer is used. False when the clock had been ahead: the
+    // session starts over: nothing read or planned on the earlier time may stay, and presence asks again at once.
+    private bool ClockMeasured(ClockChange change) {
+        change = change with { Kept = timesAtStart };
+        if (!change.First && !change.WasAhead && change.Step <= ClockChange.Noticeable) return true;
+        var now = SiteClock.UtcNow;
+        configuration.RepairTimes(change, now);
+        GcMissionsStore.Repair(change, now);
+        RequestConfigurationSave();
+        JournalAdd(new JournalEntry(now, null, JournalEvent.ClockSet) { Wait = SiteClock.Shared.PcAheadSeconds });
+        if (!change.WasAhead) return true;
+        var (character, generation, pressed) = (activeRetainerCharacterContentId, activeGeneration, syncNowQueue.Queued);
+        ResetSessionContext(character, samePairing: true);
+        activeGeneration = generation; // as in the observation recovery
+        ClockRepair.EndWaits(now, [this, typeof(NativeInventoryCollector)], configuration);
+        // The reset forgets the character, and finding it again resets once more: that happens here, not on the next frame, where it
+        // would drop the press. A Sync now that waits for this answer still goes, for the same character and pairing only.
+        RefreshSessionContext();
+        if (pressed && activeRetainerCharacterContentId == character && activeGeneration == generation) syncNowQueue.Press();
+        return false;
+    }
 
     // Once per framework tick, cheap: behind lines, journal flush.
     private void TickReliability(DateTime now) {
@@ -162,17 +190,15 @@ public sealed partial class Plugin {
         foreach (var (category, ms) in behind.NewlyBehind(clock).ToArray())
             JournalAdd(new JournalEntry(now, category, JournalEvent.Behind) { Seconds = (int)(ms / 1000) });
         behindLine = behind.Line(clock, NextTry) ?? "";
-        healthLevel = (int)health.Level(contact, behind, clock, siteClock.TooFarAheadSeconds);
-#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        TickHuntClock(now, clock);
-        if (huntClock.Showing && healthLevel < (int)SyncHealthLevel.Amber) healthLevel = (int)SyncHealthLevel.Amber;
-#endif
+        healthLevel = (int)health.Level(contact, behind, clock);
+        // #1967: the Windows clock moved or the PC slept: presence measures again before anything with a time is sent.
+        if (SiteClock.Shared.Jumped() && HasPairedSession) nextRetainerPresenceUtc = now;
         if (selfCheckState == 0 && !loginJournalPending && !HasPairedSession) ReportSelfCheck(null, null, null);
         journal?.MaybeFlush(clock);
     }
 
     private TimeSpan? NextTry(SyncCategory category) {
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         return category switch {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             SyncCategory.Hunt => huntRetryUtc > now ? huntRetryUtc - now : null,
@@ -230,7 +256,7 @@ public sealed partial class Plugin {
             return;
         }
         var fresh = FreshFrom("personalHunts");
-        if (HuntSyncOutboxPolicy.Observe(configuration.HuntSyncOutbox, key, hash, fresh == DateTime.MaxValue ? DateTime.UtcNow : fresh)) {
+        if (HuntSyncOutboxPolicy.Observe(configuration.HuntSyncOutbox, key, hash, fresh == DateTime.MaxValue ? SiteClock.UtcNow : fresh)) {
             huntKills.Clear(); RequestConfigurationSave();
         }
         if (huntGrantHash != hash) {
@@ -280,7 +306,7 @@ public sealed partial class Plugin {
         var pending = HuntSyncOutboxPolicy.Pending(configuration.HuntSyncOutbox, key, retained);
         foreach (var (count, id) in huntKills.Observe(pending, retained)) {
             behind.Pending(SyncCategory.Hunt, Environment.TickCount64);
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Queued) {
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Hunt, JournalEvent.Queued) {
                 Id = id, Queue = huntKills.Count, Bill = count.Bill, Order = count.Order, Target = count.Target, Kills = count.Kills, Of = count.Required,
             });
         }
@@ -292,7 +318,7 @@ public sealed partial class Plugin {
         var changes = HuntSyncOutboxPolicy.Pending(configuration.HuntSyncOutbox, key, counts);
         huntAttempts++;
         if (changes.Length > 0) {
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Sent) {
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Hunt, JournalEvent.Sent) {
                 Id = uploadId, Queue = huntKills.Count, Carries = huntKills.Carried(changes), Try = huntAttempts,
             });
             log.Information("{Line}", "Gillions Hunt kills sent (" + string.Join(", ",
@@ -317,7 +343,7 @@ public sealed partial class Plugin {
                 if (root.TryGetProperty("unchanged", out var u) && u.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False) unchanged = u.GetBoolean();
                 if (root.TryGetProperty("snapshotId", out var id) && id.ValueKind == System.Text.Json.JsonValueKind.String) receipt = Journal.ReceiptId(id.GetString());
             } catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or FormatException) { }
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Acked) {
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Hunt, JournalEvent.Acked) {
                 Id = uploadId, Queue = huntKills.Count, Milliseconds = elapsed, Status = status, Received = received, Unchanged = unchanged, Receipt = receipt,
             });
             if (changes.Length > 0) log.Information("{Line}", $"Gillions Hunt kills received by Gillions ({changes.Length}, {elapsed} ms).");
@@ -327,7 +353,7 @@ public sealed partial class Plugin {
             huntStartedLogged = true;
             var bills = counts.Select(c => c.Bill).Distinct().Count();
             log.Information("{Line}", $"Gillions Hunt uploads started (first contact, {bills} bills).");
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Started) { Queue = bills });
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Hunt, JournalEvent.Started) { Queue = bills });
         }
         huntRetryLogged = false; huntAttempts = 0;
         SyncSucceeded(SyncCategory.Hunt);
@@ -383,12 +409,7 @@ public sealed partial class Plugin {
     private string HealthTooltip() {
         var clock = Environment.TickCount64;
         if (clock - healthTooltipAt >= 1000) {
-            healthTooltip = health.Tooltip(contact, behind, clock, NextTry, siteClock.TooFarAheadSeconds);
-#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-            // 0.0.129.6: the Hunt clock notice, unless the 5 s line already names the clock.
-            if (HuntClockText() is { } hunt && siteClock.TooFarAheadSeconds is null)
-                healthTooltip = healthTooltip == SyncHealth.AllClear ? hunt.Full : hunt.Full + "\n" + healthTooltip;
-#endif
+            healthTooltip = health.Tooltip(contact, behind, clock, NextTry);
             healthTooltipAt = clock;
         }
         return healthTooltip;
@@ -412,7 +433,7 @@ public sealed partial class Plugin {
 #endif
         return new(PluginVersion, IsTesting ? "Testing" : "Stable", game, supported, DalamudVersion, HasPairedSession,
             HasPairedSession ? contactOk : null, milliseconds, error is null ? JournalReason.None : TransportRetryPolicy.Reason(error), personal, journal is not null,
-            siteClock.TooFarAheadSeconds);
+            SiteClock.Shared.PcAheadSeconds);
     }
 
     // One line per session after the first presence (or at login when not paired);
@@ -423,7 +444,7 @@ public sealed partial class Plugin {
         var facts = SelfCheckNow(contactOk, error, milliseconds);
         lastSelfCheck = facts;
         log.Information("{Line}", facts.Line());
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.SelfCheck) { Check = facts });
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.SelfCheck) { Check = facts });
     }
 
     // ---- Export (Settings → Advanced) ----
@@ -431,7 +452,7 @@ public sealed partial class Plugin {
     private void ExportSyncLog(string? folder = null) {
         if (journal is not { } current) { exportStatus = "Sync log is unavailable."; return; }
         var target = folder ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        var header = new JournalHeader(PluginVersion, IsTesting ? "Testing" : "Stable", DateTime.UtcNow, GameBuildVersion, DalamudVersion,
+        var header = new JournalHeader(PluginVersion, IsTesting ? "Testing" : "Stable", SiteClock.UtcNow, GameBuildVersion, DalamudVersion,
             lastSelfCheck ?? SelfCheckNow(null, null, null));
         exportStatus = "Exporting sync log…";
         _ = Task.Run(() => {

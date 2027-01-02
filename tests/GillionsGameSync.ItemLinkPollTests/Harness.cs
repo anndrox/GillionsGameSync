@@ -27,6 +27,7 @@ internal sealed class StubLog { internal void Debug(string s, params object[] a)
 internal sealed class StubChat { internal void Print(object message, string name) { } }
 internal sealed class StubRetry { internal bool ClearTransportWait() => false; internal bool ClearTransportWait(long now) => false; }
 internal sealed class StubInventory { internal void Requeue(DateTime now, TimeSpan wait) { } }
+internal sealed class StubEarned { internal void At(DateTime due) { } }
 internal sealed class StubRetainerState { internal List<int> PendingResultEvents = []; }
 internal sealed class StubOwned { internal List<int> PendingGilLedgerEvents = []; internal StubRetainerState RetainerState = new(); }
 internal sealed class StubClock { internal DateTime UtcNow => DateTime.UtcNow; }
@@ -49,6 +50,8 @@ internal sealed class StubConfiguration { internal bool EnablePartyFinderLinkReq
 
 public sealed partial class Plugin : IDisposable {
     private readonly ImmediateFramework framework = new();
+    private readonly StubEarned earnedAchievements = new(); // #1968: its own rules are tested in the ItemLink fixtures
+    private bool EarnedAchievementsWaiting => false;
     private readonly StubConfiguration configuration = new();
     private readonly StubLog log = new();
     private readonly StubChat chatGui = new();
@@ -83,7 +86,6 @@ public sealed partial class Plugin : IDisposable {
     private readonly ContactMonitor contact = new();
     private readonly BehindTracker behind = new();
     private readonly SyncHealth health = new();
-    private readonly ClockSkew siteClock = new();
     private readonly TransportBackoff presenceBackoff = new(), ordinaryBackoff = new(), huntMapBackoff = new(), itemLinkBackoff = new();
     private readonly WebsiteCommandPollClock websiteItemPoll = new(), huntMapPoll = new();
     private readonly RefusalLineGate refusalLines = new();
@@ -116,6 +118,6 @@ public sealed partial class Plugin : IDisposable {
     // The once-a-second reliability tick (TickReliability) at a later clock: the 60 s behind threshold without waiting.
     internal string? BehindLine(long ahead) => behind.Line(Environment.TickCount64 + ahead, _ => null);
     internal void Reported(long ahead) { foreach (var _ in behind.NewlyBehind(Environment.TickCount64 + ahead).ToArray()) { } }
-    internal SyncHealthLevel Level(long ahead) => health.Level(contact, behind, Environment.TickCount64 + ahead, siteClock.TooFarAheadSeconds);
+    internal SyncHealthLevel Level(long ahead) => health.Level(contact, behind, Environment.TickCount64 + ahead);
     public void Dispose() { disposed = true; http.Dispose(); }
 }

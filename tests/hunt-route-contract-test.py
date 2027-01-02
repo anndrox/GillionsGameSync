@@ -286,7 +286,7 @@ def check(files):
     need(0 <= tick.find('bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);') < tick.find('if (tabOpen) NoteHuntOverlayChoice(true);')
          < tick.find('if (HuntsPageOpen) huntFlagGate.Act();') and glue.count('NoteHuntOverlayChoice(') == 2, 'the Hunts page makes the overlay the player\'s')
     need('return tick < Volatile.Read(ref huntTabRequestedUntil) || (huntOverlayPlayerOpened && tick < huntOverlayDrawnUntil)\n'
-         '                || HuntFocusActive(DateTime.UtcNow);' in glue,
+         '                || HuntFocusActive(SiteClock.UtcNow);' in glue,
          'the Hunts page, the overlay only once the player opened it, or the site\'s /hunts page (its focus lease)')
     ui = files['PluginPublicUi.cs']
     # #1668: the Hunts page's overlay buttons are the one place outside the overlay that opens or hides it.
@@ -375,8 +375,9 @@ def check(files):
     disabled = between(reply, 'code == "HUNT_ROUTE_DISABLED") {', 'return;') if 'code == "HUNT_ROUTE_DISABLED") {' in reply else ''
     stale = between(reply, 'code == "HUNT_ROUTE_STALE") {', 'return;') if 'code == "HUNT_ROUTE_STALE") {' in reply else ''
     need('SyncFailed(' not in disabled and 'HuntRouteReportOutcome(reply, JournalEvent.Dropped);' in disabled, 'the switch is never a refusal')
-    need('SyncFailed(' not in stale and 'HuntRouteReportOutcome(reply, JournalEvent.Retry);' in stale, 'a 409 is never a failure')
-    outcome = between(report, 'private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null) {', '\n    }\n')
+    need('SyncFailed(' not in stale and 'HuntRouteReportOutcome(reply, JournalEvent.Retry, WaitForHuntRouteReport(http), expected: true);' in stale
+         and 'huntRouteReportRenumber = true;' in stale, 'a 409 is never a failure, and waits')
+    outcome = between(report, 'private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null, bool expected = false) {', '\n    }\n')
     need('health.' not in outcome and 'Isolation.' not in outcome and 'behind.Forget' not in outcome, 'outcomes are never a refusal')
     need('if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);' in reply, 'another 403 (for example an account that is not active now) is a wait')
     need('ForgetSyncCategory(SyncCategory.HuntRoute);' in between(report, 'private void LeaveHuntRouteFlow() {', '\n    }\n'), 'leaving forgets the category')
@@ -430,7 +431,7 @@ def check(files):
          and 'HuntRouteSentPoint(RouteLeg leg, bool current) => !TravelEnabled && leg.Stop.Points.Length == 0 ? null\n        : !current || !TravelEnabled ? HuntRouteReportPoint(leg, located: false)\n        : huntRouteShown.For(leg.Stop.Key) ?? HuntRouteReportPoint(leg);' in report
          and '(located ? HuntRouteLegShown(leg) : leg.Shown(0, null)) is { } shown' in glue and glue.count('Shown(0, null)') == 1
          and 'FlagPoint(0, null)' not in report and 'Shown(0, null)' not in report, 'the route report sends the points the game flags')
-    need('if (first is not null && located) {\n                    json.WriteStartObject("estimate");' in route and 'if (body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {' in report,
+    need('if (first is not null && located) {\n                    json.WriteStartObject("estimate");' in route and 'if (huntRouteReportRenumber || body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {' in report,
          'no estimate, and no waiting report, from before location sharing went off')
     need('ResetHuntRouteFollower(); // logout or another character: the followed target, pin and skips go\n            ForgetHuntRouteReport();' in glue
          and '&& request.Permit.ContentId == activeRetainerCharacterContentId) huntRouteReportSlot = reply.Body;' in report, 'no report goes from one character to the next')
@@ -639,7 +640,7 @@ mutants = {
     'the overlay counts by itself (0.0.129.6)': ('PluginHuntRoute.cs', '(huntOverlayPlayerOpened && tick < huntOverlayDrawnUntil)', 'tick < huntOverlayDrawnUntil'),
     'the Hunts page leaves the overlay as it was (#1668)': ('PluginHuntRoute.cs', '        if (tabOpen) NoteHuntOverlayChoice(true); // the overlay that opened by itself is the player\'s from here on\n', ''),
     'a click on the overlay leaves it as it was (#1668)': ('PluginPublicUi.cs', '                QueueUiAction(()=>NoteHuntOverlayChoice(true)); // #1668: a click makes an overlay that opened by itself the player\'s\n', ''),
-    'the site page ignored (0.0.129.6)': ('PluginHuntRoute.cs', '\n                || HuntFocusActive(DateTime.UtcNow);', ';'),
+    'the site page ignored (0.0.129.6)': ('PluginHuntRoute.cs', '\n                || HuntFocusActive(SiteClock.UtcNow);', ';'),
     'the page is not a page (0.0.129.6)': ('PluginHuntRoute.cs', 'bool allowed = huntFlagGate.Allows(arrived, HuntsPageOpen || huntRouteSiteChosen == current.Stop.Key);', 'bool allowed = huntFlagGate.Allows(arrived, huntRouteSiteChosen == current.Stop.Key);'),
     'an unasked website flag shown (0.0.129.6)': ('HuntRouteClick.cs', '!explicitClick && !sighting && !allowed;', 'false;'),
     'a website click gated (0.0.129.6)': ('HuntRouteClick.cs', '!explicitClick && !sighting && !allowed;', '!sighting && !allowed;'),

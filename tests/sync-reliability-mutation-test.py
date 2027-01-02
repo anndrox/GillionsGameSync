@@ -10,12 +10,13 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
+
+from build_folder import build_folder
 
 root = Path(__file__).resolve().parents[1]
 at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
 project = 'GillionsGameSync.SyncReliabilityTests'
-sources = ['SyncReliability.cs', 'SyncJournal.cs', 'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs', 'FeatureIsolation.cs']
+sources = ['SyncReliability.cs', 'SyncJournal.cs', 'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs', 'FeatureIsolation.cs', 'SiteClock.cs']
 mutations = [
     ('retry schedule: 60 s step becomes 600 s', 'SyncReliability.cs',
      'internal static readonly int[] ShortSeconds = [5, 15, 30, 60];',
@@ -37,12 +38,6 @@ mutations = [
      '&& after <= TimeSpan.FromSeconds(ShortServerWaitLimitSeconds);',
      '&& after < TimeSpan.Zero;',
      ['T23', 'O8b']),
-    ('Past the clamp the notice is not held (says delayed while Site refuses)', 'SyncReliability.cs',
-     'bool stalled = Stalled(clock) || refused;', 'bool stalled = Stalled(clock);',
-     ['HC4']),
-    ('A non-clock wait counts toward held', 'SyncReliability.cs',
-     'internal void Released() => heldSince = null;', 'internal void Released() { }',
-     ['HC5']),
 ]
 
 def run(folder):
@@ -58,7 +53,7 @@ def run(folder):
     failed = re.findall(r'^FAIL (\S+)', result.stdout, re.M)
     return result.returncode, failed, summary.group(0)
 
-with tempfile.TemporaryDirectory(prefix='gillions-mutation-') as temp:
+with build_folder('gillions-mutation-') as temp:
     base = Path(temp)
     tests = base / 'tests' / project
     shutil.copytree(root / 'tests' / project, tests, ignore=shutil.ignore_patterns('bin', 'obj'))

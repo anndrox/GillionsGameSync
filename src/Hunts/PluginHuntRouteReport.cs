@@ -23,6 +23,7 @@ public sealed partial class Plugin {
     private (SyncRequestPermit Permit, Task<HuntRouteReportReply> Task)? huntRouteReportRequest;
     private long huntRouteReportNotBefore;
     private int huntRouteReportFailures;
+    private bool huntRouteReportRenumber;              // the Site holds a higher number: the next report gets a new one when it goes
     private bool huntRoutePlanned;
     private bool huntRouteReportShapeLogged;
     private bool huntRouteReportWithheld;
@@ -88,6 +89,7 @@ public sealed partial class Plugin {
         huntRouteReportSignature = "";
         huntRouteReportFailures = 0;
         huntRouteReportNotBefore = 0;
+        huntRouteReportRenumber = false;
     }
 
     private void QueueHuntRouteReport(HuntRouteReason reason, bool force = false) {
@@ -98,7 +100,7 @@ public sealed partial class Plugin {
         if (huntRouteHandBack.AwaitingAck) reason = HuntRouteReason.Contact; // every report of the hand-back is "contact"
         var plan = huntRoutePlan;
         var first = plan.Legs.FirstOrDefault();
-        long revision = HuntRouteReport.NextRevision(huntRouteRevision, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        long revision = HuntRouteReport.NextRevision(huntRouteRevision, SiteClock.OffsetNow.ToUnixTimeMilliseconds());
         var body = HuntRouteReport.Build(revision, reason, HuntRouteGameVersion(), plan,
             first is not null && huntRouteFollower.ReportedPinned(first.Stop.Key, TravelEnabled), huntRouteFollower.Skipped,
             [.. plan.Legs.Select((leg, index) => HuntRouteSentPoint(leg, index == 0))], !huntRoutePointsRefused, TravelEnabled,
@@ -170,9 +172,10 @@ public sealed partial class Plugin {
         // While contact is lost the slot waits: only the newest plan goes out once contact returns (latest wins).
         if (sharing is null || contact.Lost || Environment.TickCount64 < huntRouteReportNotBefore || !clientState.IsLoggedIn
             || !HasPairedSession || activeOwnedState is null || !NativeProduct.TransportOrigin(configuration.ActiveSession?.Origin)) return;
-        if (body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {
-            // Location sharing was switched since it was made, its permission had run out while contact was lost, or the website
-            // takes other fields now: the same plan again, by what holds now.
+        if (huntRouteReportRenumber || body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {
+            // Its number was refused as too low, location sharing was switched since it was made, its permission had run out while
+            // contact was lost, or the website takes other fields now: the same plan again, by what holds now.
+            huntRouteReportRenumber = false;
             huntRouteReportSlot = null;
             QueueHuntRouteReport(body.Reason, force: true);
             if (huntRouteReportSlot is not { } current) return;
@@ -184,7 +187,7 @@ public sealed partial class Plugin {
         huntRouteReportSlot = null;
         huntRouteLocatedSent = body.Located;
         huntRouteHandBack.Sent(body.PlanRevision, body.Reason == HuntRouteReason.Contact);
-        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Sent) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntRoute, JournalEvent.Sent) {
             Route = new JournalRouteReport(body.PlanRevision, RouteWord(body.Reason)),
         });
         huntRouteReportRequest = (permit, SendHuntRouteReportAsync(body, permit));
@@ -230,15 +233,15 @@ public sealed partial class Plugin {
     }
 
     // A known Site answer that is not a failure: it proves contact and is journalled, but is never a refusal in sync health.
-    // With a wait it is a server wait (as a 503 is): the category is "behind" until the resend is acked.
-    private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null) {
+    // With a wait it is a server wait (as a 503 is): the category is "behind" until the resend is acked, unless the wait is expected.
+    private void HuntRouteReportOutcome(HuntRouteReportReply reply, JournalEvent journalEvent, TimeSpan? wait = null, bool expected = false) {
         var now = Environment.TickCount64;
         ContactProven(now);
-        if (wait is not null) behind.Pending(SyncCategory.HuntRoute, now, TransportRetryPolicy.Reason(reply.Error));
+        if (wait is not null && !expected) behind.Pending(SyncCategory.HuntRoute, now, TransportRetryPolicy.Reason(reply.Error));
         var http = reply.Error as GillionsHttpException;
-        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, journalEvent) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntRoute, journalEvent) {
             Reason = TransportRetryPolicy.Reason(reply.Error), Code = http?.ServerCode, Status = reply.Status > 0 ? reply.Status : null,
-            Wait = wait?.TotalSeconds, Next = wait is { } after ? DateTime.UtcNow + after : null,
+            Wait = wait?.TotalSeconds, Next = wait is { } after ? SiteClock.UtcNow + after : null,
         });
     }
 
@@ -249,7 +252,7 @@ public sealed partial class Plugin {
             SyncSucceeded(SyncCategory.HuntRoute);
             huntRouteHandBack.Acknowledged(acked);
             if (body is { Located: true, Pinned: false }) huntRouteFollower.LeftPinReported();
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
                 Route = new JournalRouteReport(acked, RouteWord(body.Reason)), Status = reply.Status,
             });
             if (reply.Replaced is { } replaced) LogReplacedPoints(body, replaced);
@@ -266,10 +269,12 @@ public sealed partial class Plugin {
             return;
         }
         if (http?.Status == 409 && code == "HUNT_ROUTE_STALE") {
-            // The Site holds a fresher revision: resend this plan with a higher one (latest wins over it if newer). An
-            // expected outcome, not a failure: health stays as it is until the resend's ack.
-            HuntRouteReportOutcome(reply, JournalEvent.Retry);
-            if (huntRouteReportSlot is null) QueueHuntRouteReport(body.Reason, force: true);
+            // The Site holds a plan with a higher number, for instance one numbered before this PC's clock was corrected (#1967), and
+            // keeps it until 2 minutes after it was last named. The newest plan waits like any other and gets its number when it goes.
+            // An expected outcome, not a failure: health stays as it is, and nothing counts as behind.
+            HuntRouteReportOutcome(reply, JournalEvent.Retry, WaitForHuntRouteReport(http), expected: true);
+            huntRouteReportSlot ??= body;
+            huntRouteReportRenumber = true;
             return;
         }
         if (http is { Status: 400, SiteAnswer: true } && body.SkipFate is not null && !huntRouteSkipFateRefused) {
@@ -294,14 +299,20 @@ public sealed partial class Plugin {
             return;
         }
         // 429, 5xx, a timeout, a transport failure or a 400 that is not from Gillions: keep flagging locally if contact is lost, and resend the newest plan.
-        var wait = http is { SiteAnswer: true, RetryAfter: { } after } && after > TimeSpan.Zero ? after
-            : TimeSpan.FromSeconds(TransportRetryPolicy.ShortSeconds[Math.Min(huntRouteReportFailures, TransportRetryPolicy.ShortSeconds.Length - 1)]);
-        huntRouteReportFailures++;
+        var wait = WaitForHuntRouteReport(http);
         // Any other 403 (the Site's owner-unavailable answer: no ack, its old plan put back) is a wait, not a refusal (D1).
         if (http is { Status: 403, SiteAnswer: true }) HuntRouteReportOutcome(reply, JournalEvent.Retry, wait);
         else SyncFailed(SyncCategory.HuntRoute, reply.Error, wait);
-        huntRouteReportNotBefore = Environment.TickCount64 + (long)wait.TotalMilliseconds;
         huntRouteReportSlot ??= body;
+    }
+
+    // Until the next report may go: what the Site asks for, or 5, 15, 30, then 60 s. Starts the wait.
+    private TimeSpan WaitForHuntRouteReport(GillionsHttpException? http) {
+        var wait = http is { SiteAnswer: true, RetryAfter: { } after } && after > TimeSpan.Zero ? after
+            : TimeSpan.FromSeconds(TransportRetryPolicy.ShortSeconds[Math.Min(huntRouteReportFailures, TransportRetryPolicy.ShortSeconds.Length - 1)]);
+        huntRouteReportFailures++;
+        huntRouteReportNotBefore = Environment.TickCount64 + (long)wait.TotalMilliseconds;
+        return wait;
     }
 
     // #1382: the points the website did not use, one line each in the log and the sync log: target key, place in the order and
@@ -312,7 +323,7 @@ public sealed partial class Plugin {
         huntRoutePointsReplaced = now;
         foreach (var point in replaced) {
             log.Information("Hunt route: the website uses its own point for {Key} (place {Index}): {Why}.", body.Order[point.Index], point.Index, point.Why);
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
                 Route = new JournalRoutePoint(body.PlanRevision, body.Order[point.Index], point.Index, point.Why == "map"),
             });
         }

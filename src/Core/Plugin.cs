@@ -159,7 +159,8 @@ public sealed partial class Plugin : IDalamudPlugin {
     private readonly UnlockJournal unlockJournal = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> unlockSheets = new();
     private readonly List<string> unlockSheetBatch = new(64);
-    private long questRevision, characterEventRevision, currencyEventRevision;
+    private long questRevision, characterEventRevision, currencyEventRevision, achievementEventRevision;
+    private bool achievementsWereLoaded; // the game's own achievement list, as the last frame saw it
     // Only an unlock of a kind Collections holds queues a Collections send.
     private long collectibleEventRevision;
     // A Sync now pressed while another sync runs starts as soon as that one ends; framework thread only.
@@ -346,6 +347,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         var savedConfiguration = pluginInterface.GetPluginConfig() as PluginConfiguration;
         bool freshInstall = savedConfiguration is null; // #1666: a new install opens no update window
         configuration = savedConfiguration ?? new PluginConfiguration();
+        // #1967: without this list no time moves, so settings that can't be walked never stop the plugin or make an old time new.
+        try { timesAtStart = configuration.TimesAtStart(); } catch (Exception error) when (error is not OutOfMemoryException) { timesAtStart = null; }
         var pairingUpgraded = configuration.UpgradeDevicePairing();
         if (configuration.CredentialStorageChanged || pairingUpgraded) RequestConfigurationSave();
         // #1668: Settings no longer offers a chat channel; a saved other channel moves to Echo once.
@@ -385,7 +388,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         observedMapFlags = configuration.EnableMapFlagRequests;
 #endif
         if (!evidenceBudget.Measure(configuration.OwnedCharacters.Values).Fits && !configuration.CoverageGap.Paused) {
-            configuration.CoverageGap.Reject(DateTime.UtcNow); RequestConfigurationSave();
+            configuration.CoverageGap.Reject(SiteClock.UtcNow); RequestConfigurationSave();
         }
         pairedClientHydration.PluginStarted(HasPairedSession);
         configuration.HuntBills ??= new();
@@ -596,6 +599,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private readonly record struct PresenceFrameInputs(bool RequestFocus, uint AwarenessWorld);
 
     private async Task SendRetainerPresenceAsync(SyncRequestPermit permit, RetainerPresenceDocument presence, PresenceFrameInputs frame) {
+        (SiteTime? Time, TimeSpan Sent, TimeSpan Received)? answered = null; // #1967
         try {
             using var request = Request("/api/game-sync/presence", permit, presence);
             var permissionRequestStarted = Stopwatch.GetTimestamp();
@@ -627,31 +631,38 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
             }
 #endif
+            var clockSent = SiteClock.Shared.Elapsed;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             var focusRequestStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             using var response = await SendPresenceAsync(request, permit, responseCancellation);
-            var focusHeaderRoundTrip = System.Diagnostics.Stopwatch.GetElapsedTime(focusRequestStarted);
 #else
             using var response = await SendAsync(request, permit);
             var responseCancellation = permit.Cancellation;
 #endif
+            answered = (SiteTime.Read(response, permit.Origin), clockSent, SiteClock.Shared.Elapsed);
             await EnsureSuccessfulResponse(response, responseCancellation);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             WebsiteResponseClock? focusClock = null;
-            if (requestFocus && request.Headers.Contains(HuntFocusState.Header)) {
-                try { focusClock = CommandResponseClock(response, permit, focusHeaderRoundTrip); }
-                catch (Exception e) when (e is InvalidOperationException or FormatException or ArgumentOutOfRangeException) { /* Focus fails closed; ordinary presence remains independent. */ }
-            }
 #endif
             var responseJson = await SyncResponsePolicy.ReadBoundedAsync(response.Content, 131_072, responseCancellation);
             if (!RetainerPresenceResponsePolicy.TryParse(responseJson, RetainerClient, out var uploadSupported))
                 throw new InvalidOperationException("Invalid presence response.");
             await CommitAsync(permit, _ => {
+                // #1967: the clock first; every time below is then on Gillions' time.
+                if (answered is { } clock && !ClockMeasured(SiteClock.Shared.Observe(clock.Time, clock.Sent, clock.Received))) return;
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+                if (requestFocus && request.Headers.Contains(HuntFocusState.Header)) {
+                    // The round trip up to here, a little longer than the real one, so a focus never lasts too long.
+                    try { focusClock = CommandResponseClock(response, permit, System.Diagnostics.Stopwatch.GetElapsedTime(focusRequestStarted)); }
+                    catch (Exception e) when (e is InvalidOperationException or FormatException or ArgumentOutOfRangeException) { /* Focus fails closed; ordinary presence remains independent. */ }
+                }
+#endif
                 if (presenceFailureCount > 0) log.Information("{Line}", RetainerPresencePolicy.RecoveredLine(presenceFailureCount));
-                retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0; lastPresenceSuccessUtc = DateTime.UtcNow;
-                presenceBackoff.Clear(); siteClock.Observe(DateTime.UtcNow, response.Headers.Date);
+                retainerUploadServerSupported = uploadSupported; presenceFailureCount = 0; lastPresenceSuccessUtc = SiteClock.UtcNow;
+                presenceBackoff.Clear();
                 SyncSucceeded(SyncCategory.Presence);
                 ObserveSyncStatusContract(responseJson);
+                achievementsAddedServerSupported = EarnedAchievementsPolicy.SiteAccepts(responseJson);
                 ClearConnectionFailure(presence: true);
                 var permissionsAccepted = ApplyPermissions(responseJson, permit, response, Stopwatch.GetElapsedTime(permissionRequestStarted));
                 // 0.0.129.4: after this presence's permissions, so "private: Hunts/Submarines" shows them.
@@ -684,24 +695,26 @@ public sealed partial class Plugin : IDalamudPlugin {
                     && response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority) == permit.Origin)
                     ApplyHuntRoutePresence(responseJson);
 #endif
-                if (requestFocus && focusClock is not null) huntFocus.Apply(responseJson, focusClock.UtcNow, HuntFocusEligible() && personalAccepted.Contains("hunt_bills"), DateTime.UtcNow);
+                if (requestFocus && focusClock is not null) huntFocus.Apply(responseJson, focusClock.UtcNow, HuntFocusEligible() && personalAccepted.Contains("hunt_bills"), SiteClock.UtcNow);
                 else huntFocus.Clear();
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 // FATE sharing turned back on: end a Site idle wait so discovery asks now.
                 if (NativeProduct.TransportOrigin(permit.Origin) && FateIdleDiscovery.PresenceAuthorized(responseJson)) fateSender.Wake(Environment.TickCount64);
 #endif
 #endif
-                nextRetainerPresenceUtc = DateTime.UtcNow.Add(SitePermissionOrigin ? SitePresenceInterval
+                nextRetainerPresenceUtc = SiteClock.UtcNow.Add(SitePermissionOrigin ? SitePresenceInterval
                     : RetainerPresencePolicy.NextSuccessDelay(Random.Shared.Next(-5, 6)));
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 nextHuntFocusPresenceUtc = huntFocus.Supported
-                    ? DateTime.UtcNow.AddSeconds(HuntFocusActive(DateTime.UtcNow) ? 12 : 20) : nextRetainerPresenceUtc;
+                    ? SiteClock.UtcNow.AddSeconds(HuntFocusActive(SiteClock.UtcNow) ? 12 : 20) : nextRetainerPresenceUtc;
 #endif
             });
         } catch (Exception error) {
             if (!disposed) await framework.RunOnFrameworkThread(() => {
                 if (!PermitIsCurrent(permit)) return;
                 if (error is NullReferenceException) backgroundObservation.Report("presence", error);
+                // #1967: a refusal names the time as well. Without it a Sync now would wait for the clock instead of saying what is wrong.
+                if (answered is { Time: { } time } clock) ClockMeasured(SiteClock.Shared.Observe(time, clock.Sent, clock.Received));
                 ObserveConnectionFailure(error);
                 // P3: a transport blip keeps the 30 s lease, its acceptance and any in-flight
                 // Hunt upload. Only an answer from Gillions (refusal, bad response) or lease
@@ -727,7 +740,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     : RetainerPresencePolicy.FailureDelay(presenceFailureCount, Random.Shared.Next(-5, 6), (error as GillionsHttpException)?.RetryAfter);
                 SyncFailed(SyncCategory.Presence, error, delay);
                 ReportSelfCheck(false, error, null);
-                nextRetainerPresenceUtc = DateTime.UtcNow.Add(delay);
+                nextRetainerPresenceUtc = SiteClock.UtcNow.Add(delay);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 nextHuntFocusPresenceUtc = nextRetainerPresenceUtc; // Priority cannot bypass existing failure backoff.
 #endif
@@ -767,6 +780,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private void ClearRetainerServerAcceptance() {
         retainerUploadServerSupported = false;
         syncStatusServerSupported = false;
+        achievementsAddedServerSupported = false;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         personalAccepted.Clear();
         huntCoverageAccepted = false;
@@ -814,7 +828,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         try { NoteLocalConsent(); } catch (Exception error) { backgroundObservation.Report("sharing permissions", error); }
         // 0.0.121 item 4: no component runs until the worker's pre-JIT and sheet warm-up finish (5 s cap).
         if (HoldForWarmUp()) return;
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var frameStarted = Stopwatch.GetTimestamp();
         Isolation.BeginFrame();
         try {
@@ -897,7 +911,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         backgroundObservation.Run(component, this, now, tick);
 
     private void UpdateOwnedState() {
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (!Observe("duty state", now, static (plugin, _) => plugin.UpdateDutyPause())) {
             inDuty = true;
@@ -971,7 +985,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         // A queued Sync now starts as soon as the sync it waited for has ended, before any automatic sync.
         // Not during a loading screen; the press stays queued, and the line says why, until it starts.
         var betweenAreas = BetweenAreas();
-        if (syncNowQueue.Ready(syncInFlight, betweenAreas)) {
+        if (syncNowQueue.Ready(syncInFlight || ClockPending, betweenAreas)) {
             JournalAdd(new JournalEntry(now, SyncCategory.Sections, JournalEvent.Started));
             _ = SyncAsync(queued: true);
             return;
@@ -986,6 +1000,11 @@ public sealed partial class Plugin : IDalamudPlugin {
                 plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at, SyncRequestMode.Hydration));
             return;
         }
+        // #1967: an unsettled clock holds back what has a time, a Sync now's too, so presence measures it with automatic sync off as
+        // well: not as a request of automatic sync, which isn't allowed then.
+        if (!SiteClock.Shared.Settled && !presenceInFlight && now >= nextRetainerPresenceUtc)
+            Observe("presence", now, static (plugin, at) =>
+                plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at, SyncRequestMode.Personal));
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // Forgejo #1847, #1884: the login's quiet time ends with automatic sync off as well; until then Sync now leaves the scrips
         // out. The currencies are read once as soon as it ends, not on their next turn; unchanged amounts are not sent.
@@ -1027,6 +1046,12 @@ public sealed partial class Plugin : IDalamudPlugin {
         eventSends.Observe(now, "reputation", quests);
         eventSends.Observe(now, "character", Volatile.Read(ref characterEventRevision));
         eventSends.Observe(now, "currencies", Volatile.Read(ref currencyEventRevision));
+        // #1968: the list goes out as soon as the Achievements window has loaded it. Observed first, so that a list already loaded
+        // when the plugin starts counts as a change too.
+        eventSends.Observe(now, "achievements", Volatile.Read(ref achievementEventRevision));
+        var achievementsLoaded = unlockState.IsAchievementListLoaded;
+        if (achievementsLoaded && !achievementsWereLoaded) Interlocked.Increment(ref achievementEventRevision);
+        achievementsWereLoaded = achievementsLoaded;
         unlockSheetBatch.Clear();
         while (unlockSheetBatch.Count < 64 && unlockSheets.TryDequeue(out var sheet)) unlockSheetBatch.Add(sheet);
         foreach (var line in unlockJournal.Drain(now, eventSends.Quiet(now), unlockSheetBatch)) JournalAdd(line);
@@ -1063,6 +1088,10 @@ public sealed partial class Plugin : IDalamudPlugin {
             return;
         }
 #endif
+        if (earnedAchievements.Due(now, EarnedAchievementsWaiting)) {
+            _ = SyncAutomaticallyAsync([]);
+            return;
+        }
         if (state.PendingGilLedgerEvents.Count > 0 && nextGilLedgerUploadUtc == DateTime.MaxValue) nextGilLedgerUploadUtc = now;
         if (now >= nextGilLedgerUploadUtc) {
             nextGilLedgerUploadUtc = DateTime.MaxValue;
@@ -1149,6 +1178,11 @@ public sealed partial class Plugin : IDalamudPlugin {
         var sheet = unlock.RowType?.Name;
         // A recipe, trait, action, quest or duty is not in Collections and no longer reads it again.
         if (EventSendSchedule.CountsForCollections(sheet)) Interlocked.Increment(ref collectibleEventRevision);
+        // #1968: an earned achievement goes out by itself, and sends the list again once the game has loaded it.
+        if (unlock.Is<Lumina.Excel.Sheets.Achievement>()) {
+            KeepEarnedAchievement(unlock.RowId);
+            if (unlockState.IsAchievementListLoaded) Interlocked.Increment(ref achievementEventRevision);
+        }
         // A completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.
         if (unlock.Is<Lumina.Excel.Sheets.Quest>()) Interlocked.Increment(ref questRevision);
         if (unlockSheets.Count < 256) unlockSheets.Enqueue(sheet ?? "other");
@@ -1170,9 +1204,9 @@ public sealed partial class Plugin : IDalamudPlugin {
         // balance once the game has finished its short update burst so a single
         // action becomes one ledger row rather than slot-level noise.
         gilLedgerDirty = gilStepDue = true;
-        nextGilLedgerFlushUtc = DateTime.UtcNow.AddMilliseconds(750);
+        nextGilLedgerFlushUtc = SiteClock.UtcNow.AddMilliseconds(750);
         if (configuration.AutomaticSync && !string.IsNullOrWhiteSpace(configuration.DeviceToken))
-            inventoryUploads.Changed(DateTime.UtcNow, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));
+            inventoryUploads.Changed(SiteClock.UtcNow, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));
     }
 
     private async Task PollItemLinkRequestsAsync() {
@@ -1259,7 +1293,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                 commandClock.UtcNow,
 #else
-                DateTime.UtcNow,
+                SiteClock.UtcNow,
 #endif
                 itemId => ResolveItemNameAsync(itemId, permit),
                 request => ConsumeItemLinkRequestAsync(permit, request
@@ -1273,7 +1307,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                         commandClock.UtcNow
 #else
-                        DateTime.UtcNow
+                        SiteClock.UtcNow
 #endif
                         >= response.Request.ExpiresAtUtc) throw new OperationCanceledException();
                     chatGui.Print(link, "Gillions");
@@ -1294,9 +1328,9 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void BackoffItemLinkPoll(TimeSpan delay) {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        websiteItemPoll.Backoff(DateTime.UtcNow, delay);
+        websiteItemPoll.Backoff(SiteClock.UtcNow, delay);
 #else
-        nextItemLinkPollUtc = DateTime.UtcNow.Add(delay);
+        nextItemLinkPollUtc = SiteClock.UtcNow.Add(delay);
 #endif
     }
 
@@ -1338,7 +1372,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         var date = trusted ? response.Headers.Date : null;
         if (trusted && response.Headers.TryGetValues("Date", out var values) && (values.Count() != 1 || date is null))
             throw new InvalidOperationException("Malformed issuer clock.");
-        return WebsiteResponseClock.Capture(date, DateTime.UtcNow, roundTrip);
+        return WebsiteResponseClock.Capture(date, SiteClock.UtcNow, roundTrip);
     }
     private bool HuntMapPermitted(SyncRequestPermit permit, CancellationToken cancellation) => !cancellation.IsCancellationRequested
         && HuntMapPolicy.Admit(HuntReceivingEnabled, HasPairedSession, permit.Origin, PermitIsCurrent(permit))
@@ -1396,7 +1430,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 var token = huntMapCancellation.Token;
                 if (!HuntMapPermitted(p, token)) throw new OperationCanceledException();
                 huntMapPollInFlight = true; ownsPoll = true;
-                return (Permit: p, Token: token, Processor: huntMapProcessor, Capability: huntMapNegotiation.Capability(DateTime.UtcNow));
+                return (Permit: p, Token: token, Processor: huntMapProcessor, Capability: huntMapNegotiation.Capability(SiteClock.UtcNow));
             });
             permit = context.Permit;
             commandCancellation = context.Token;
@@ -1420,10 +1454,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                     }
 #endif
                     if (context.Capability == HuntMapPolicy.CapabilityV2 && response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.NotImplemented)
-                        huntMapNegotiation.Unsupported(DateTime.UtcNow);
+                        huntMapNegotiation.Unsupported(SiteClock.UtcNow);
                     huntMapStatus = "Hunt map unavailable or permission denied; no map opened.";
-                    huntMapPoll.Backoff(DateTime.UtcNow, TimeSpan.FromSeconds(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? 60 : 30));
-                    RecordDiagnostic($"Hunt command poll: HTTP {(int)response.StatusCode}; focus={(HuntFocusActive(DateTime.UtcNow) ? "active" : "background")}; {timing.PollSummary()}; retry {(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? 60 : 30)} seconds. No map.");
+                    huntMapPoll.Backoff(SiteClock.UtcNow, TimeSpan.FromSeconds(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? 60 : 30));
+                    RecordDiagnostic($"Hunt command poll: HTTP {(int)response.StatusCode}; focus={(HuntFocusActive(SiteClock.UtcNow) ? "active" : "background")}; {timing.PollSummary()}; retry {(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? 60 : 30)} seconds. No map.");
                 });
                 return;
             }
@@ -1436,10 +1470,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                 await framework.RunOnFrameworkThread(() => {
                     if (!HuntMapPermitted(permit, cancellation)) return;
                     if (action is null && context.Capability == HuntMapPolicy.CapabilityV2 && huntMapNegotiation.LegacyEmpty(json, commandClock.UtcNow)) {
-                        huntMapNegotiation.Unsupported(DateTime.UtcNow);
+                        huntMapNegotiation.Unsupported(SiteClock.UtcNow);
                         huntMapBackoff.Clear(); SyncSucceeded(SyncCategory.HuntMap); // a Gillions V1 answer is contact
                         huntMapStatus = "Site V1-only response; next normal poll uses unchanged V1. No V2 claim interpreted.";
-                    } else { huntMapStatus = "Unsupported/malformed Hunt response; no command consumed or presented."; huntMapPoll.Backoff(DateTime.UtcNow, TimeSpan.FromSeconds(30)); RecordDiagnostic($"Hunt command poll: malformed response; {timing.PollSummary()}; retry 30 seconds. No map."); }
+                    } else { huntMapStatus = "Unsupported/malformed Hunt response; no command consumed or presented."; huntMapPoll.Backoff(SiteClock.UtcNow, TimeSpan.FromSeconds(30)); RecordDiagnostic($"Hunt command poll: malformed response; {timing.PollSummary()}; retry 30 seconds. No map."); }
                 });
                 return;
             }
@@ -1449,7 +1483,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             await framework.RunOnFrameworkThread(() => {
                 if (!HuntMapPermitted(permit, cancellation)) return;
                 if (action is not null) {
-                    var now = DateTime.UtcNow;
+                    var now = SiteClock.UtcNow;
                     var end = deferredUntil is { } until ? now.Add(until - commandClock.UtcNow) : (DateTime?)null;
                     var seenUp = end is not null && (currentHuntAvailability == HuntAvailability.Up || HasCurrentHuntRelay(action.Command, now));
                     huntDefer.Acknowledge(action, currentHuntWorld, end, seenUp);
@@ -1469,7 +1503,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     // 0.0.123 C2 and the Site agreement: a flag from a followed plan only when it is the newest acknowledged
                     // plan, and none at all between contact return and the "contact" ack. Clicks (no planRevision) as today.
                     if (!huntRouteHandBack.Accept(r.PlanRevision)) {
-                        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntMap, JournalEvent.Result) { Reason = JournalReason.Stale });
+                        JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntMap, JournalEvent.Result) { Reason = JournalReason.Stale });
                         RecordDiagnostic($"Hunt map: command {r.RequestId[..8]} not shown; it was built from an older Hunt route plan, or the hand-back after a lost connection is not acknowledged yet.");
                         return false;
                     }
@@ -1529,7 +1563,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                         RememberHuntTabMap(r, tabPoint ?? new MapLinkPayload(r.TerritoryId, r.MapId, r.MapX, r.MapY), commandClock);
                     }
                     timing.MapFinished();
-                    RecordDiagnostic($"Hunt command timing: command {r.RequestId[..8]}; focus={(HuntFocusActive(DateTime.UtcNow) ? "active" : "background")}; {timing.Describe()}. Consume precedes presentation; no browser/queue timing inferred.");
+                    RecordDiagnostic($"Hunt command timing: command {r.RequestId[..8]}; focus={(HuntFocusActive(SiteClock.UtcNow) ? "active" : "background")}; {timing.Describe()}. Consume precedes presentation; no browser/queue timing inferred.");
                     RecordDiagnostic($"Hunt map: new one-time Site request consumed; target ID {r.TargetId}, candidate {r.CandidateId}, revision {r.Revision[..12]}; presentation={(opened ? "shown" : "unavailable")}. No Native target inference.");
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     if (exact is null && opened) chatGui.Print(r.Guidance, "Gillions");
@@ -1546,10 +1580,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (!inDuty && !commandCancellation.IsCancellationRequested && PermitIsCurrent(permit)) {
                     huntMapStatus = "Hunt map request interrupted; no retry of a consumed action.";
                     var huntMapWait = TransportRetryPolicy.IsNetwork(error) ? huntMapBackoff.Next(30) : TimeSpan.FromSeconds(30);
-                    huntMapPoll.Backoff(DateTime.UtcNow, huntMapWait);
-                    JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntMap, JournalEvent.Result) { Reason = TransportRetryPolicy.Reason(error), Wait = huntMapWait.TotalSeconds });
+                    huntMapPoll.Backoff(SiteClock.UtcNow, huntMapWait);
+                    JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntMap, JournalEvent.Result) { Reason = TransportRetryPolicy.Reason(error), Wait = huntMapWait.TotalSeconds });
                     if (TransportRetryPolicy.IsNetwork(error)) SyncFailed(SyncCategory.HuntMap, error, huntMapWait);
-                    RecordDiagnostic($"Hunt command poll: interrupted ({error.GetType().Name}); eligible now={HuntMapPermitted(permit, huntMapCancellation.Token)}; command cancelled={commandCancellation.IsCancellationRequested}; focus={(HuntFocusActive(DateTime.UtcNow) ? "active" : "background")}; {timing.PollSummary()}; retry 30 seconds. No replay of an attempted request.");
+                    RecordDiagnostic($"Hunt command poll: interrupted ({error.GetType().Name}); eligible now={HuntMapPermitted(permit, huntMapCancellation.Token)}; command cancelled={commandCancellation.IsCancellationRequested}; focus={(HuntFocusActive(SiteClock.UtcNow) ? "active" : "background")}; {timing.PollSummary()}; retry 30 seconds. No replay of an attempted request.");
                 }
             });
             log.Debug("Gillions Hunt map request did not complete ({Type}).", error.GetType().Name);
@@ -1568,7 +1602,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 var current = PlanHuntDefer(recheckObjectTable: true);
                 if (current is null || !ReferenceEquals(current.Command, action.Command) || current.Reason != action.Reason)
                     throw new OperationCanceledException();
-                huntDefer.Sent(action, DateTime.UtcNow);
+                huntDefer.Sent(action, SiteClock.UtcNow);
             }
 #endif
             if (consume) timing?.ConsumeDispatched(); else timing?.PollDispatched();
@@ -1642,7 +1676,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (!commandClock.Unexpired(request.ExpiresAtUtc)) return false;
 #else
-        if (DateTime.UtcNow >= request.ExpiresAtUtc) return false;
+        if (SiteClock.UtcNow >= request.ExpiresAtUtc) return false;
 #endif
         using var consumeRequest = Request("/api/game-sync/item-links/consume", permit, new { requestId = request.RequestId, claimToken = request.ClaimToken });
         using var consumeResponse = await SendAsync(consumeRequest, permit);
@@ -1663,8 +1697,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         for (var index = 0; index < Math.Min(message.ParameterCount, 8); index++) {
             if (message.TryGetIntParameter(index, out var value)) values.Add(value);
         }
-        recentGilLedgerLogs.Add(new GilLedgerLogEvidence(DateTime.UtcNow, message.LogMessageId, values.ToArray()));
-        TransientEvidencePolicy.Prune(recentGilLedgerLogs, DateTime.UtcNow, TimeSpan.FromSeconds(5), entry => entry.ObservedAtUtc);
+        recentGilLedgerLogs.Add(new GilLedgerLogEvidence(SiteClock.UtcNow, message.LogMessageId, values.ToArray()));
+        TransientEvidencePolicy.Prune(recentGilLedgerLogs, SiteClock.UtcNow, TimeSpan.FromSeconds(5), entry => entry.ObservedAtUtc);
     }
 
     private void OnChatMessage(IHandleableChatMessage message) {
@@ -1688,12 +1722,12 @@ public sealed partial class Plugin : IDalamudPlugin {
         var itemId = SeString.Parse(message.OriginalMessage.Data.Span).Payloads.OfType<ItemPayload>().FirstOrDefault()?.ItemId;
         if (itemId is null or 0 or > int.MaxValue) return;
         var retainer = message.LogKind == XivChatType.RetainerSale ? NativeInventoryCollector.FindLoadedRetainerItem(itemId.Value) : null;
-        recentGilLedgerChat.Add(new GilLedgerChatEvidence(DateTime.UtcNow, itemId > 0 ? (int)itemId : null, quantity, amount, retainer?.RetainerId, retainer?.RetainerName));
-        TransientEvidencePolicy.Prune(recentGilLedgerChat, DateTime.UtcNow, TimeSpan.FromSeconds(5), entry => entry.ObservedAtUtc);
+        recentGilLedgerChat.Add(new GilLedgerChatEvidence(SiteClock.UtcNow, itemId > 0 ? (int)itemId : null, quantity, amount, retainer?.RetainerId, retainer?.RetainerName));
+        TransientEvidencePolicy.Prune(recentGilLedgerChat, SiteClock.UtcNow, TimeSpan.FromSeconds(5), entry => entry.ObservedAtUtc);
     }
 
     private GilLedgerEvent CreateGilLedgerEvent(long gilDelta, string kind, string confidence, int? itemId, int? itemQuantity, string? retainerId, string? retainerName, uint? logMessageId, int[] logIntegerParameters) => new(
-        Guid.NewGuid().ToString("N"), DateTime.UtcNow, gilDelta, kind, confidence, itemId, itemQuantity, retainerId, retainerName, logMessageId, logIntegerParameters,
+        Guid.NewGuid().ToString("N"), SiteClock.UtcNow, gilDelta, kind, confidence, itemId, itemQuantity, retainerId, retainerName, logMessageId, logIntegerParameters,
         objects.LocalPlayer?.Name.TextValue ?? "", objects.LocalPlayer?.HomeWorld.Value.Name.ToString() ?? "");
 
     // Null: the burst stays one row.
@@ -1710,7 +1744,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             pendingRetainerBalanceSinceUtc = DateTime.MinValue;
             recentRetainerWithdrawals.Clear();
             gilLedgerDirty = false;
-            gilBurst.Clear(DateTime.UtcNow);
+            gilBurst.Clear(SiteClock.UtcNow);
             return;
         }
 
@@ -1726,9 +1760,9 @@ public sealed partial class Plugin : IDalamudPlugin {
                  || pendingRetainerBalance.RetainerId != observedRetainerBalance.RetainerId
                  || pendingRetainerBalance.Gil != observedRetainerBalance.Gil) {
             pendingRetainerBalance = observedRetainerBalance;
-            pendingRetainerBalanceSinceUtc = DateTime.UtcNow;
+            pendingRetainerBalanceSinceUtc = SiteClock.UtcNow;
         }
-        else if (DateTime.UtcNow >= pendingRetainerBalanceSinceUtc.AddMilliseconds(RetainerBalanceStabilityMilliseconds)) {
+        else if (SiteClock.UtcNow >= pendingRetainerBalanceSinceUtc.AddMilliseconds(RetainerBalanceStabilityMilliseconds)) {
             retainerBalance = observedRetainerBalance;
         }
 
@@ -1744,24 +1778,24 @@ public sealed partial class Plugin : IDalamudPlugin {
         // vendor-sale reports reproduced in 0.0.17/0.0.18 are one example).
         // Poll the already-resident native balance so the ledger does not
         // depend on an unrelated inventory notification.
-        gilBurst.Note(lastObservedGil, currentGil, DateTime.UtcNow);
+        gilBurst.Note(lastObservedGil, currentGil, SiteClock.UtcNow);
         if (currentGil.Value != lastObservedGil.Value && !gilLedgerDirty) {
             gilLedgerDirty = true;
-            nextGilLedgerFlushUtc = DateTime.UtcNow.AddMilliseconds(750);
+            nextGilLedgerFlushUtc = SiteClock.UtcNow.AddMilliseconds(750);
         }
         if (FlushRetainerChatEvidence()) RequestConfigurationSave();
-        if (!gilLedgerDirty || DateTime.UtcNow < nextGilLedgerFlushUtc) return;
+        if (!gilLedgerDirty || SiteClock.UtcNow < nextGilLedgerFlushUtc) return;
         gilLedgerDirty = false;
         var delta = currentGil.Value - lastObservedGil.Value;
 #if GILLIONS_TEST_BUILD
         // Forgejo #1615: whether one teleport or one market purchase writes one message or two shows in the sync log only.
         if (gilBurst.MessageCounts(recentGilLedgerLogs) is { } counts)
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Gil, JournalEvent.GilNotes) { Route = new JournalGilNotes(counts.Changes, counts.Teleports, counts.Purchases) });
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Gil, JournalEvent.GilNotes) { Route = new JournalGilNotes(counts.Changes, counts.Teleports, counts.Purchases) });
 #endif
         var separate = SeparateGilChanges(lastObservedGil.Value);
         var logsSinceRow = gilBurst.SinceLastRow(recentGilLedgerLogs); // before the burst is cleared
         lastObservedGil = currentGil;
-        gilBurst.Clear(DateTime.UtcNow);
+        gilBurst.Clear(SiteClock.UtcNow);
         if (separate is not null) {
             CurrentState.PendingGilLedgerEvents ??= [];
             CurrentState.PendingGilLedgerEvents.AddRange(separate);
@@ -1771,8 +1805,8 @@ public sealed partial class Plugin : IDalamudPlugin {
             return;
         }
         if (delta == 0) return;
-        var recent = recentGilLedgerLogs.LastOrDefault(entry => entry.ObservedAtUtc >= DateTime.UtcNow.AddSeconds(-3));
-        var recentChatSale = recentGilLedgerChat.LastOrDefault(entry => entry.ObservedAtUtc >= DateTime.UtcNow.AddSeconds(-3));
+        var recent = recentGilLedgerLogs.LastOrDefault(entry => entry.ObservedAtUtc >= SiteClock.UtcNow.AddSeconds(-3));
+        var recentChatSale = recentGilLedgerChat.LastOrDefault(entry => entry.ObservedAtUtc >= SiteClock.UtcNow.AddSeconds(-3));
         if (delta < 0 && recent?.LogMessageId == 737) {
             QueueRetainerGilDeposit(CreateGilLedgerEvent(delta, "unclassified", "inferred", null, null, null, null, recent.LogMessageId, recent.IntegerParameters));
             RequestConfigurationSave();
@@ -1799,7 +1833,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         CurrentState.PendingGilLedgerEvents.Add(CreateGilLedgerEvent(
             delta, classification.Kind, classification.Confidence, classification.ItemId, classification.ItemQuantity,
             classification.RetainerId, classification.RetainerName, recent?.LogMessageId, recent?.IntegerParameters ?? []));
-        if (recentChatSale?.IsRetainerSale == true) emittedRetainerChatEvidence[recentChatSale.EvidenceId] = DateTime.UtcNow;
+        if (recentChatSale?.IsRetainerSale == true) emittedRetainerChatEvidence[recentChatSale.EvidenceId] = SiteClock.UtcNow;
         RequestConfigurationSave();
         QueueGilLedgerUpload();
         RecordDiagnostic($"Gil ledger: {delta:+#,##0;-#,##0} gil; {classification.Confidence}/{classification.Kind}{(classification.ItemId is null ? "" : $"; item={classification.ItemId} x{classification.ItemQuantity}")}{(recent is null ? "" : $"; log {recent.LogMessageId}, ints=[{string.Join(",", recent.IntegerParameters)}]")}{(recentChatSale is null ? "" : "; chat=vendor_sale")}.");
@@ -1854,8 +1888,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         var confirmedDeposit = false;
         if (delta > 0) confirmedDeposit = ConfirmPendingRetainerGilDeposits(retainer, delta);
         if (delta < 0) {
-            recentRetainerWithdrawals.Add(new RetainerWithdrawalObservation(DateTime.UtcNow, -delta, retainer.RetainerId, retainer.RetainerName));
-            TransientEvidencePolicy.Prune(recentRetainerWithdrawals, DateTime.UtcNow, TimeSpan.FromSeconds(RetainerReceiptCorrelationSeconds), entry => entry.ObservedAtUtc);
+            recentRetainerWithdrawals.Add(new RetainerWithdrawalObservation(SiteClock.UtcNow, -delta, retainer.RetainerId, retainer.RetainerName));
+            TransientEvidencePolicy.Prune(recentRetainerWithdrawals, SiteClock.UtcNow, TimeSpan.FromSeconds(RetainerReceiptCorrelationSeconds), entry => entry.ObservedAtUtc);
             ConfirmPendingRetainerGilReceipts(retainer, -delta);
         }
         RequestConfigurationSave();
@@ -1865,7 +1899,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void QueueRetainerGilReceipt(GilLedgerEvent receipt) {
         CurrentState.PendingRetainerGilReceipts ??= [];
-        var withdrawal = recentRetainerWithdrawals.LastOrDefault(entry => entry.Amount == receipt.GilDelta && entry.ObservedAtUtc >= DateTime.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds));
+        var withdrawal = recentRetainerWithdrawals.LastOrDefault(entry => entry.Amount == receipt.GilDelta && entry.ObservedAtUtc >= SiteClock.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds));
         if (withdrawal is not null) {
             QueueGilLedgerEvent(receipt with { RetainerId = withdrawal.RetainerId, RetainerName = withdrawal.RetainerName });
             QueueGilLedgerUpload();
@@ -1876,7 +1910,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void ConfirmPendingRetainerGilReceipts(RetainerBalanceRead retainer, long amount) {
         if (CurrentState.PendingRetainerGilReceipts is not { Count: > 0 }) return;
-        var receipt = CurrentState.PendingRetainerGilReceipts.LastOrDefault(entry => entry.GilDelta == amount && entry.OccurredAtUtc >= DateTime.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds));
+        var receipt = CurrentState.PendingRetainerGilReceipts.LastOrDefault(entry => entry.GilDelta == amount && entry.OccurredAtUtc >= SiteClock.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds));
         if (receipt is null) return;
         CurrentState.PendingRetainerGilReceipts.Remove(receipt);
         QueueGilLedgerEvent(receipt with { RetainerId = retainer.RetainerId, RetainerName = retainer.RetainerName });
@@ -1886,7 +1920,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private bool FlushExpiredRetainerGilReceipts() {
         if (CurrentState.PendingRetainerGilReceipts is not { Count: > 0 }) return false;
-        var cutoff = DateTime.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds);
+        var cutoff = SiteClock.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds);
         var expired = CurrentState.PendingRetainerGilReceipts.Where(entry => entry.OccurredAtUtc <= cutoff).ToArray();
         if (expired.Length == 0) return false;
         CurrentState.PendingRetainerGilReceipts.RemoveAll(entry => entry.OccurredAtUtc <= cutoff);
@@ -1901,7 +1935,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private bool ConfirmPendingRetainerGilDeposits(RetainerBalanceRead retainer, long amount) {
         if (CurrentState.PendingRetainerGilDeposits is not { Count: > 0 }) return false;
-        var deposit = CurrentState.PendingRetainerGilDeposits.LastOrDefault(entry => -entry.GilDelta == amount && entry.OccurredAtUtc >= DateTime.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds));
+        var deposit = CurrentState.PendingRetainerGilDeposits.LastOrDefault(entry => -entry.GilDelta == amount && entry.OccurredAtUtc >= SiteClock.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds));
         if (deposit is null) return false;
         CurrentState.PendingRetainerGilDeposits.Remove(deposit);
         QueueGilLedgerEvent(deposit with { Kind = "retainer_gil_deposit", RetainerId = retainer.RetainerId, RetainerName = retainer.RetainerName });
@@ -1912,7 +1946,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private bool FlushExpiredRetainerGilDeposits() {
         if (CurrentState.PendingRetainerGilDeposits is not { Count: > 0 }) return false;
-        var cutoff = DateTime.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds);
+        var cutoff = SiteClock.UtcNow.AddSeconds(-RetainerReceiptCorrelationSeconds);
         var expired = CurrentState.PendingRetainerGilDeposits.Where(entry => entry.OccurredAtUtc <= cutoff).ToArray();
         if (expired.Length == 0) return false;
         CurrentState.PendingRetainerGilDeposits.RemoveAll(entry => entry.OccurredAtUtc <= cutoff);
@@ -1927,7 +1961,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private bool FlushRetainerChatEvidence() {
         var changed = false;
-        var cutoff = DateTime.UtcNow.AddSeconds(-1.5);
+        var cutoff = SiteClock.UtcNow.AddSeconds(-1.5);
         foreach (var evidence in recentGilLedgerChat.Where(entry => entry.IsRetainerSale && entry.ObservedAtUtc <= cutoff && !emittedRetainerChatEvidence.ContainsKey(entry.EvidenceId)).ToArray()) {
             CurrentState.PendingRetainerSales ??= [];
             if (!CurrentState.PendingRetainerSales.Any(sale => sale.SaleId == evidence.EvidenceId)) {
@@ -1935,7 +1969,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                     evidence.EvidenceId, evidence.ObservedAtUtc, evidence.Amount, evidence.ItemId, evidence.ItemQuantity, evidence.RetainerId, evidence.RetainerName));
                 changed = true;
             }
-            emittedRetainerChatEvidence[evidence.EvidenceId] = DateTime.UtcNow;
+            emittedRetainerChatEvidence[evidence.EvidenceId] = SiteClock.UtcNow;
             RecordDiagnostic($"Pending retainer sale: +{evidence.Amount:#,##0} gil{(evidence.ItemId is null ? "" : $"; item={evidence.ItemId} x{evidence.ItemQuantity}")}{(evidence.RetainerName is null ? "" : $"; retainer={evidence.RetainerName}")}.");
         }
         return changed;
@@ -1960,7 +1994,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void QueueGilLedgerUpload() {
         if (configuration.AutomaticSync && !string.IsNullOrWhiteSpace(configuration.DeviceToken))
-            nextGilLedgerUploadUtc = DateTime.UtcNow.AddMilliseconds(250);
+            nextGilLedgerUploadUtc = SiteClock.UtcNow.AddMilliseconds(250);
     }
 
     private async Task SyncAutomaticallyAsync(IEnumerable<string> scopes, SyncRequestMode mode = SyncRequestMode.Automatic) {
@@ -1991,21 +2025,22 @@ public sealed partial class Plugin : IDalamudPlugin {
                     RefreshSessionContext();
                     // Release B: Sync now does not run a paused Hunt read either.
                     if (PersonalEnabled("hunt_bills") && !Isolation.IsPaused("Hunt observation")) {
-                        huntLocal.Tick(DateTime.UtcNow, force: true);
+                        huntLocal.Tick(SiteClock.UtcNow, force: true);
                         RecordDiagnostic(huntLocal.LastDiagnostic);
                     }
                     // Release B: Sync now does not resume a paused feature.
                     if (HasPairedSession && activeOwnedState is not null && clientState.IsLoggedIn && !Isolation.IsPaused("private uploads"))
-                        TickPersonalSync(DateTime.UtcNow, prompt: true);
+                        TickPersonalSync(SiteClock.UtcNow, prompt: true);
                 }
 #endif
                 // Local preconditions are not connection failures.
                 if (disposed) throw new SyncNotStartedException("Game Sync is shutting down.");
-                if (syncInFlight) {
+                // #1967: nor to the moment before the first answer, which would leave out what has a time.
+                if (syncInFlight || ClockPending && force && mode == SyncRequestMode.Manual) {
                     // Sync now is never lost to a sync already in flight (the start-up syncs, a rotation turn).
                     if (force && mode == SyncRequestMode.Manual) {
                         syncNowQueue.Press();
-                        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Sections, JournalEvent.Queued));
+                        JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Sections, JournalEvent.Queued));
                         throw new SyncNotStartedException(SyncNowQueue.WaitingForSync);
                     }
                     throw new SyncNotStartedException("A sync is already in progress. Please wait.");
@@ -2027,7 +2062,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 // An empty Gil flush and unrelated resources do no Retainer work.
                 if (selectedScopes.Contains(RetainerClientPolicy.ResourceType, StringComparer.Ordinal)) {
                     if (CaptureRetainerResult(state, out _)) RequestConfigurationSave();
-                    var now = DateTime.UtcNow;
+                    var now = SiteClock.UtcNow;
                     if (now >= nextRetainerVentureRosterCaptureUtc || !background) {
                         if (DirectGameSnapshotCollector.CaptureRetainerVentureRosterAndGear(state.RetainerState)) RequestConfigurationSave();
                         nextRetainerVentureRosterCaptureUtc = now.AddMilliseconds(NormalVentureRosterCaptureIntervalMilliseconds);
@@ -2037,9 +2072,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                 }
                 laterScopes = selectedScopes;
                 return new CapturedSnapshotBatch(state.CharacterName, state.CharacterWorld, permit, [],
-                    state.PendingGilLedgerEvents.Select(entry => entry with { LogIntegerParameters = entry.LogIntegerParameters.ToArray() }).ToArray(),
+                    !SiteClock.Shared.Settled ? [] : state.PendingGilLedgerEvents.Select(entry => entry with { LogIntegerParameters = entry.LogIntegerParameters.ToArray() }).ToArray(),
                     state.GilLedgerSessionId, new(state.LastPayloadHashes, StringComparer.Ordinal),
-                    new(state.LastInventoryComponentHashes, StringComparer.Ordinal), IsDiagnosticRecording);
+                    new(state.LastInventoryComponentHashes, StringComparer.Ordinal), IsDiagnosticRecording,
+                    achievementsAddedServerSupported ? state.PendingEarnedAchievements.ToArray() : []);
             });
             long? scannedInventoryRevision = null;
             long? scannedCollectibleRevision = null;
@@ -2064,7 +2100,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                             withheld.Add(scope + ":" + NativeAvailability.StaleContext);
                             return Array.Empty<GameSnapshot>();
                         }
-                        var now = DateTime.UtcNow;
+                        var now = SiteClock.UtcNow;
                         if (background && (scope == "inventory" && inventoryCaptureRevision == inventoryVersion && now < nextInventoryAuditUtc
                             || scope == "collectibles" && collectibleCaptureRevision == progressionVersion && now < nextCollectibleAuditUtc)) {
                             notDue.Add(scope);
@@ -2118,7 +2154,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (!force && snapshot.SentResultFingerprints.Count == 0 && captured.PayloadHashes.TryGetValue(snapshot.ResourceType, out var previousHash)
                     && previousHash == snapshot.PayloadHash) continue;
                 if (snapshot.SemanticHash is { } semantic && !RetainerUploadPolicy.ShouldUpload(force, snapshot.SentResultFingerprints.Count, semantic,
-                    captured.PayloadHashes.GetValueOrDefault(RetainerUploadPolicy.SemanticHashKey), retainerUploadedAtUtc, DateTime.UtcNow)) continue;
+                    captured.PayloadHashes.GetValueOrDefault(RetainerUploadPolicy.SemanticHashKey), retainerUploadedAtUtc, SiteClock.UtcNow)) continue;
                 var semanticRevision = snapshot.SemanticHash is { } retainerHash
                     ? retainerHash + ":" + string.Join(",", snapshot.SentResultFingerprints.Values.Order(StringComparer.Ordinal))
                     : snapshot.PayloadHash;
@@ -2166,19 +2202,19 @@ public sealed partial class Plugin : IDalamudPlugin {
                         retired = pendingBefore - state.RetainerState.PendingResultEvents.Count;
                         if (state.RetainerState.PendingResultEvents.Count > 0) {
                             if (acceptedEventIds.Length < snapshot.SentResultFingerprints.Count)
-                                nextRetainerUploadUtc = DateTime.UtcNow.AddSeconds(AutomaticFailureRetrySeconds);
-                            else QueueRetainerUpload(DateTime.UtcNow);
+                                nextRetainerUploadUtc = SiteClock.UtcNow.AddSeconds(AutomaticFailureRetrySeconds);
+                            else QueueRetainerUpload(SiteClock.UtcNow);
                         }
                     }
                     state.LastPayloadHashes[snapshot.ResourceType] = snapshot.PayloadHash;
-                    if (snapshot.SemanticHash is { } accepted) { state.LastPayloadHashes[RetainerUploadPolicy.SemanticHashKey] = accepted; retainerUploadedAtUtc = DateTime.UtcNow; }
+                    if (snapshot.SemanticHash is { } accepted) { state.LastPayloadHashes[RetainerUploadPolicy.SemanticHashKey] = accepted; retainerUploadedAtUtc = SiteClock.UtcNow; }
                     if (snapshot.InventoryComponentHashes is not null) state.LastInventoryComponentHashes = snapshot.InventoryComponentHashes;
 #if GILLIONS_TEST_BUILD
                     // Portrait lists never shrink: what Gillions accepted becomes the kept portrait lists.
                     if (snapshot.ResourceType == CollectibleSnapshotPolicy.Resource && GameBuildVersion is { Length: > 0 } acceptedVersion)
                         state.PortraitKeptLists = PortraitShrinkGuard.AfterAccepted(state.PortraitKeptLists, acceptedVersion, snapshot.PayloadUtf8);
 #endif
-                    state.LastSyncUtc = DateTime.UtcNow;
+                    state.LastSyncUtc = SiteClock.UtcNow;
                     AfterAcknowledgedDrain(retired);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
                     // 0.0.129.1: an accepted gc_missions send, with its counts.
@@ -2187,7 +2223,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
                     // 0.0.129.4 (saddlebags #1349): an accepted inventory send, as its location names only.
                     if (snapshot.ResourceType == "inventory" && Journal.InventoryLocations(snapshot.PayloadUtf8) is { } locations)
-                        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Inventory, JournalEvent.InventoryLocations) { Route = locations });
+                        JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Inventory, JournalEvent.InventoryLocations) { Route = locations });
 #endif
                     if (captured.RecordDiagnostics) RecordDiagnostic($"Uploaded {snapshot.ResourceType}: HTTP {(int)response.StatusCode}; {snapshot.PayloadUtf8.Length:N0} bytes.");
                 });
@@ -2218,11 +2254,43 @@ public sealed partial class Plugin : IDalamudPlugin {
                 failureStage = "gil_commit";
                 await CommitAsync(captured.Permit, state => {
                     var retired = GilLedgerPolicy.Acknowledge(state.PendingGilLedgerEvents, events);
-                    state.LastSyncUtc = DateTime.UtcNow; AfterAcknowledgedDrain(retired);
+                    state.LastSyncUtc = SiteClock.UtcNow; AfterAcknowledgedDrain(retired);
                     RecordDiagnostic($"Uploaded Gil records: {events.Length}; HTTP {(int)response.StatusCode}.");
                 });
                 submitted++;
                 sent.Add("gil_ledger");
+            }
+            // #1968: achievements earned since, with the list unopened as well.
+            foreach (var ids in captured.EarnedAchievements.Chunk(EarnedAchievementsPolicy.MaxPerSend)) {
+                failureResource = EarnedAchievementsPolicy.Resource; failureHttpStatus = null; failureStage = "earned_prepare";
+                var payload = EarnedAchievementsPolicy.Payload(captured.CharacterName, captured.CharacterWorld, ids);
+                var revision = Convert.ToHexString(SHA256.HashData(payload));
+                if (!await OrdinaryReadyAsync(captured.Permit, EarnedAchievementsPolicy.Resource, revision, parks)) {
+                    parked.Add(EarnedAchievementsPolicy.Resource);
+                    break;
+                }
+                var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                failureStage = "earned_request";
+                using var request = SnapshotRequest("/api/game-sync/sync", captured.Permit, EarnedAchievementsPolicy.Resource, nonce, payload);
+                failureStage = "earned_http";
+                using var response = await SendAsync(request, captured.Permit);
+                failureHttpStatus = (int)response.StatusCode; failureStage = "earned_status";
+                if (!await OrdinaryResponseAcceptedAsync(response, captured.Permit, EarnedAchievementsPolicy.Resource, revision, parks)) {
+                    parked.Add(EarnedAchievementsPolicy.Resource);
+                    break;
+                }
+                failureStage = "earned_receipt";
+                if (!SyncResponsePolicy.IsSnapshotReceipt(await SyncResponsePolicy.ReadAsync(response.Content, captured.Permit.Cancellation), EarnedAchievementsPolicy.Resource))
+                    throw new InvalidOperationException("Invalid achievements receipt.");
+                failureStage = "earned_commit";
+                await CommitAsync(captured.Permit, state => {
+                    EarnedAchievementsPolicy.Acknowledge(state.PendingEarnedAchievements, ids);
+                    state.LastSyncUtc = SiteClock.UtcNow; RequestConfigurationSave();
+                    JournalAdd(SectionJournal.Entry(new(EarnedAchievementsPolicy.Resource, SyncSectionOutcome.Sent, "", [], null, "", SiteClock.UtcNow, null), false, null, !background, SiteClock.UtcNow));
+                    RecordDiagnostic($"Uploaded new achievements: {ids.Length}; HTTP {(int)response.StatusCode}.");
+                });
+                submitted++;
+                sent.Add(EarnedAchievementsPolicy.Resource);
             }
             failureStage = "final_commit";
             IReadOnlyList<SyncSectionStatus>? sectionReport = null;
@@ -2242,28 +2310,28 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (submitted > 0 || publicConnectionFailure is not (SiteRefusalPolicy.CharacterNotLinked or SiteRefusalPolicy.Rejected)) ClearConnectionFailure(presence: false);
                 if (scannedInventoryRevision is { } inventoryScanned && !parked.Contains("inventory")) {
                     inventoryCaptureRevision = inventoryScanned;
-                    nextInventoryAuditUtc = DateTime.UtcNow.AddMinutes(5);
+                    nextInventoryAuditUtc = SiteClock.UtcNow.AddMinutes(5);
                 }
                 if (scannedCollectibleRevision is { } collectiblesScanned && !parked.Contains("collectibles")) {
                     collectibleCaptureRevision = collectiblesScanned;
-                    nextCollectibleAuditUtc = DateTime.UtcNow.AddMinutes(5);
+                    nextCollectibleAuditUtc = SiteClock.UtcNow.AddMinutes(5);
                 }
                 var notReady = WithheldResources(withheld);
-                if (background && notReady.Contains("inventory", StringComparer.Ordinal)) inventoryUploads.Requeue(DateTime.UtcNow, TimeSpan.FromSeconds(2));
+                if (background && notReady.Contains("inventory", StringComparer.Ordinal)) inventoryUploads.Requeue(SiteClock.UtcNow, TimeSpan.FromSeconds(2));
                 // An event's section whose read was withheld whole (changed during the read, not loaded) is tried again
                 // shortly, a few times; Every event section, not only Collections. A section read
                 // whole ends its event send.
                 if (background && scopes is not null)
                     foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains))
-                        if (notReady.Contains(resource, StringComparer.Ordinal)) RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);
+                        if (notReady.Contains(resource, StringComparer.Ordinal)) RequeueEventSend(resource, SiteClock.UtcNow, UnlockUploadSchedule.Settle);
                         else if (!parked.Contains(resource)) eventSends.Sent(resource);
                 if (mode == SyncRequestMode.Hydration && notReady.Contains(PairedClientHydrationState.CharacterResource, StringComparer.Ordinal))
-                    pairedClientHydration.RetryCharacterSync(DateTime.UtcNow.AddSeconds(5));
+                    pairedClientHydration.RetryCharacterSync(SiteClock.UtcNow.AddSeconds(5));
                 if (notReady.Length > 0) RecordDiagnostic($"Not ready, not uploaded (Site keeps prior data): {string.Join("; ", withheld.Distinct(StringComparer.Ordinal))}.");
                 sectionReport = RecordSectionStatuses(laterScopes, sent, withheld, parks, background, notDue, readMilliseconds);
                 sendSectionReport = syncStatusServerSupported;
                 // Sync now's line says when it finished; anything held back is named in plain words (Message).
-                if (!background) settingsMessage = SyncSectionReport.Stamped(SyncSectionReport.Message(sectionReport, submitted > 0), submitted > 0, DateTime.Now);
+                if (!background) settingsMessage = SyncSectionReport.Stamped(SyncSectionReport.Message(sectionReport, submitted > 0), submitted > 0, SiteClock.LocalNow);
             });
             // Not awaited: the status never holds the sync open; it fails silently on its own.
             if (sendSectionReport && sectionReport is not null && !SyncSectionReport.OnlyLocalSections(sectionReport))
@@ -2273,14 +2341,15 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (disposed) return;
                 if (!background) settingsMessage = notStarted.Message;
                 // Hydration is one character sync per pairing/start; keep it pending.
-                if (mode == SyncRequestMode.Hydration) pairedClientHydration.RetryCharacterSync(DateTime.UtcNow.AddSeconds(5));
+                if (mode == SyncRequestMode.Hydration) pairedClientHydration.RetryCharacterSync(SiteClock.UtcNow.AddSeconds(5));
                 // A loading screen refuses every frame; retry a Gil flush after a short wait instead.
                 if (background && activeOwnedState?.PendingGilLedgerEvents.Count > 0 && nextGilLedgerUploadUtc == DateTime.MaxValue)
-                    nextGilLedgerUploadUtc = DateTime.UtcNow.AddSeconds(2);
-                if (background && scopes?.Contains("inventory") == true) inventoryUploads.Requeue(DateTime.UtcNow, TimeSpan.FromSeconds(2));
+                    nextGilLedgerUploadUtc = SiteClock.UtcNow.AddSeconds(2);
+                if (background) earnedAchievements.Retry(SiteClock.UtcNow, TimeSpan.FromSeconds(2), EarnedAchievementsWaiting);
+                if (background && scopes?.Contains("inventory") == true) inventoryUploads.Requeue(SiteClock.UtcNow, TimeSpan.FromSeconds(2));
                 // Every event section, not only Collections, is tried again after a loading screen.
                 if (background && scopes is not null)
-                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);
+                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, SiteClock.UtcNow, UnlockUploadSchedule.Settle);
                 // A queued press that can never start (logged out, unpaired, shutting down) is dropped
                 // with its reason shown; one that waits for a loading screen stays queued.
                 if (queued && notStarted.Message != SyncNowQueue.WaitingForLoadingScreen) syncNowQueue.Clear();
@@ -2296,18 +2365,18 @@ public sealed partial class Plugin : IDalamudPlugin {
                 // connection state; local collection/validation failures are not.
                 if (SyncFailureDiagnostic.IsTransportStage(failureStage)) ObserveConnectionFailure(error);
                 if (error is GillionsSyncRejectedException characterRefusal && CharacterRefusalBackoff.Counts(characterRefusal.Code))
-                    characterRefusals.Refused(DateTime.UtcNow);
+                    characterRefusals.Refused(SiteClock.UtcNow);
                 // Retry hydration only after an unreachable Gillions; a refusal or a
                 // local failure would repeat on every attempt.
                 if (mode == SyncRequestMode.Hydration && SyncFailureDiagnostic.IsTransportStage(failureStage) && error is not GillionsSyncRejectedException)
-                    pairedClientHydration.RetryCharacterSync(DateTime.UtcNow.AddSeconds(60));
+                    pairedClientHydration.RetryCharacterSync(SiteClock.UtcNow.AddSeconds(60));
                 if (error is GillionsSyncRejectedException rejection && IsAccountAccessBlocked(rejection.Code)) {
                     // The first block records whether automatic sync was on; a later block keeps that record.
                     if (string.IsNullOrEmpty(configuration.SyncBlockedCode)) configuration.SyncBlockedAutomaticWasOn = configuration.AutomaticSync;
                     configuration.AutomaticSync = false; configuration.SyncBlockedCode = rejection.Code;
                     configuration.SyncBlockedMessage = OperationFailureMessage(error); RequestConfigurationSave(); RefreshSessionContext();
                 } else if (background && ownsSync) {
-                    var now = DateTime.UtcNow;
+                    var now = SiteClock.UtcNow;
                     // Transport failures: 5, 15, 30, 60 s, then the existing AutomaticFailureRetrySeconds
                     // schedule (never under 60 s); other failures keep the existing short retry.
                     var network = SyncFailureDiagnostic.IsTransportStage(failureStage) && TransportRetryPolicy.IsNetwork(error);
@@ -2318,6 +2387,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                         SyncFailed(SyncCategory.Sections, error, delay);
                     }
                     if (activeOwnedState?.PendingGilLedgerEvents.Count > 0) nextGilLedgerUploadUtc = now.Add(delay);
+                    earnedAchievements.Retry(now, delay, EarnedAchievementsWaiting);
                     // A Retainer retry always schedules that resource explicitly.
                     if (activeOwnedState?.RetainerState.PendingResultEvents.Count > 0 || scopes?.Contains(RetainerClientPolicy.ResourceType) == true)
                         nextRetainerUploadUtc = now.Add(delay);
@@ -2335,6 +2405,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         }
     }
 
+    private static readonly string[] ClockBoundScopes = ["inventory", GcMissionsPolicy.Resource, RetainerClientPolicy.ResourceType];
+
     // Framework thread only. Persists the saddlebag store when a loaded read
     // changed it; withheld resources are recorded with their availability.
     private GameSnapshot[] CollectScopes(OwnedCharacterState state, string[] scopes, bool background, List<string> withheld, NativeRowBudget budget) {
@@ -2347,7 +2419,13 @@ public sealed partial class Plugin : IDalamudPlugin {
         }
         var stamp = CarriedStamp(state.InventoryContainers);
         var readStamp = ReadTimeStamp(state.InventoryContainerReadTimes);
-        var loginSettled = !eventSends.Quiet(DateTime.UtcNow);
+        var loginSettled = !eventSends.Quiet(SiteClock.UtcNow);
+        // #1967: these carry the time of a read. Until Gillions' answer has settled the clock they wait; the others go.
+        if (!SiteClock.Shared.Settled) {
+            foreach (var scope in scopes.Where(ClockBoundScopes.Contains)) withheld.Add(scope + ":" + NativeAvailability.NotLoaded);
+            scopes = [.. scopes.Where(scope => !ClockBoundScopes.Contains(scope))];
+            if (scopes.Length == 0) return [];
+        }
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         // Forgejo #1847, #1884: the scrips can't be read during the login. An automatic sync leaves the currencies out until then: one
         // send follows when the quiet time ends, so no upload goes out only because the scrips are missing from it.
@@ -2379,7 +2457,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (snapshot.ResourceType != CollectibleSnapshotPolicy.Resource || snapshot.Payload is not Dictionary<string, object> payload) continue;
             var allLoaded = PortraitShrinkGuard.EveryListLoaded(withheld.Skip(withheldBefore));
             var result = PortraitShrinkGuard.Apply(payload, state.PortraitKeptLists, state.CharacterContentId, GameBuildVersion ?? "", allLoaded,
-                DateTime.UtcNow, portraitShrinkSession);
+                SiteClock.UtcNow, portraitShrinkSession);
             withheld.AddRange(result.Withheld);
             foreach (var key in result.AcceptedShorter)
                 log.Information("Gillions Game Sync: Collections {Key} read shorter than the list Gillions has, {Reads} times at least {Minutes} minutes apart; sending the shorter list.",
@@ -2408,7 +2486,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         if (!ReferenceEquals(activeOwnedState, sectionStatusOwner)) {
             sectionStatuses.Clear(); sectionLastSent.Clear(); sectionJournal.Clear(); sectionStatusOwner = activeOwnedState;
         }
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var statuses = SyncSectionReport.Build(sections, sent, withheld, parks, now, sectionLastSent);
         foreach (var status in statuses) {
             sectionStatuses.TryGetValue(status.Resource, out var previous);
@@ -2465,7 +2543,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void PublishUiState() {
         if (disposed) return;
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         if (now < nextPublicUiUtc) return;
         nextPublicUiUtc = now.AddMilliseconds(250);
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
@@ -2543,7 +2621,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private Task FlushConfigurationSave(bool receivedAuthorizationDenial = false, bool force = false, bool urgent = false) {
         if (disposed) return configurationWriter.Tail;
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var preceding = configurationWriter.Tail;
         if (preceding.IsCompleted && preceding != observedConfigurationWrite) {
             observedConfigurationWrite = preceding;
@@ -2574,7 +2652,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         lock (diagnosticsLock) diagnostics.Clear();
         uiState = PluginUiSnapshot.Empty;
         uiRefreshPolicy.Reset();
-        gilLedgerDirty = false; gilBurst.Clear(DateTime.UtcNow); inventoryUploads.Reset(); eventSends.Restart(); settingsMessage = syncNowQueue.Drop(settingsMessage); nextGilLedgerUploadUtc = DateTime.MaxValue;
+        earnedAchievements.Reset();
+        gilLedgerDirty = false; gilBurst.Clear(SiteClock.UtcNow); inventoryUploads.Reset(); eventSends.Restart(); settingsMessage = syncNowQueue.Drop(settingsMessage); nextGilLedgerUploadUtc = DateTime.MaxValue;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         nextGcMissionsUploadUtc = DateTime.MaxValue;
 #endif
@@ -2587,7 +2666,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private void ResetSessionContext(ulong nextContentId, bool samePairing) {
         if (disposed) return;
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         requestLifetime.Invalidate(); ClearTransientState(); ClearRetainerServerAcceptance(); retainerUploadedAtUtc = DateTime.MinValue; ClearCharacterFailure();
         lastPresenceSuccessUtc = null; // A new session proves contact again with its own presence.
         permissionAuthority.Bind("", ""); permissionTransitions.Clear(); permissionFreshFrom.Clear(); permissionGranted.Clear();
@@ -2714,7 +2793,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private GillionsPartyFinderSession? CapturePartyFinderSession() {
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        if (disposed || !framework.IsInFrameworkUpdateThread || !PartyFinderContributionEnabled || !clientState.IsLoggedIn) return null;
+        if (disposed || !SiteClock.Shared.Settled || !framework.IsInFrameworkUpdateThread || !PartyFinderContributionEnabled || !clientState.IsLoggedIn) return null;
         RefreshSessionContext();
         if (!HasPairedSession || activeOwnedState is null || !NativeProduct.TransportOrigin(configuration.ActiveSession!.Origin)) return null;
         var key = (PermissionIdentity("partyFinderContribution"), configuration.GillionsPartyFinderBlockedGeneration);
@@ -2822,7 +2901,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         await framework.RunOnFrameworkThread(()=> {
             if(!FateRequestCurrent(permit,binding,epoch,cancellation)
                 || !NativeProduct.CanDispatch(permit.Origin, request.RequestUri)
-                || contribution && (!fateLocal.ContextReady || !fateSender.Authorized(DateTime.UtcNow,Environment.TickCount64))) throw new OperationCanceledException();
+                || contribution && (!fateLocal.ContextReady || !fateSender.Authorized(SiteClock.UtcNow,Environment.TickCount64))) throw new OperationCanceledException();
             // Dispatch under the same framework gate used by existing personal
             // transports; no await gap between final admission and SendAsync.
             pending=personalHttp.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancellation);
@@ -2840,9 +2919,9 @@ public sealed partial class Plugin : IDalamudPlugin {
             request.Headers.Add("X-Gillions-Fate-Dalamud-Revision",source.DalamudRevision);
             using var response=await DispatchFateAsync(request,permit,binding,epoch,deadline.Token,false);
             serverDelay=response.Headers.RetryAfter?.Delta?.TotalSeconds
-                ?? (response.Headers.RetryAfter?.Date is { } at ? (at-DateTimeOffset.UtcNow).TotalSeconds : null);
+                ?? (response.Headers.RetryAfter?.Date is { } at ? (at-SiteClock.OffsetNow).TotalSeconds : null);
             var text=await SyncResponsePolicy.ReadAsync(response.Content,deadline.Token);
-            var now=DateTime.UtcNow;
+            var now=SiteClock.UtcNow;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             // Testing: a valid "no" may carry the Site's idle delay (FFXIV-Gillions#745).
             var parsed=response.StatusCode==HttpStatusCode.OK ? FateIdleDiscovery.Parse(text,permit.Session!.Generation,permit.Session.DeviceId,source,now,permit.Origin) : null;
@@ -2853,14 +2932,14 @@ public sealed partial class Plugin : IDalamudPlugin {
 #endif
             FateDiscovery.Error(text,out _,out var retry);
             var header=response.Headers.RetryAfter;
-            double? retrySeconds=header?.Delta?.TotalSeconds ?? (header?.Date is { } date ? (date-DateTimeOffset.UtcNow).TotalSeconds : retry);
+            double? retrySeconds=header?.Delta?.TotalSeconds ?? (header?.Date is { } date ? (date-SiteClock.OffsetNow).TotalSeconds : retry);
             await framework.RunOnFrameworkThread(()=> {
                 // Transport deadlines do not revoke authority to commit an
                 // already-classified OFF/denial/backoff result on this session.
                 if(!FateRequestCurrent(permit,binding,epoch,feature)) return;
-                if(grant is not null) fateSender.InstallIdle(grant,DateTime.UtcNow,Environment.TickCount64,idleRetry);
+                if(grant is not null) fateSender.InstallIdle(grant,SiteClock.UtcNow,Environment.TickCount64,idleRetry);
                 else fateSender.DiscoveryFailed(Environment.TickCount64,retrySeconds);
-                if(!fateSender.Authorized(DateTime.UtcNow,Environment.TickCount64)) fateLocal.CancelUnsent();
+                if(!fateSender.Authorized(SiteClock.UtcNow,Environment.TickCount64)) fateLocal.CancelUnsent();
             });
         } catch(Exception error) {
             await framework.RunOnFrameworkThread(()=> {
@@ -2881,32 +2960,32 @@ public sealed partial class Plugin : IDalamudPlugin {
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(permit.Cancellation,feature);
             deadline.CancelAfter(TimeSpan.FromSeconds(10));
             using var request=FateTransportPolicy.Request(fateSender.Grant?.Admission,source,permit.Session!.Generation,
-                fateSender.Grant?.Admission.Origin==permit.Origin,true,batch,batch.Epoch,DateTime.UtcNow,permit.Token);
+                fateSender.Grant?.Admission.Origin==permit.Origin,true,batch,batch.Epoch,SiteClock.UtcNow,permit.Token);
             if(request is null) throw new OperationCanceledException();
             request.Headers.UserAgent.ParseAdd($"{RetainerClient.ProductName}/{PluginVersion}");
             using var response=await DispatchFateAsync(request,permit,binding,batch.Epoch,deadline.Token,true);
             responseStatus=(int)response.StatusCode;
             serverDelay=response.Headers.RetryAfter?.Delta?.TotalSeconds
-                ?? (response.Headers.RetryAfter?.Date is { } at ? (at-DateTimeOffset.UtcNow).TotalSeconds : null);
+                ?? (response.Headers.RetryAfter?.Date is { } at ? (at-SiteClock.OffsetNow).TotalSeconds : null);
             var text=await SyncResponsePolicy.ReadAsync(response.Content,deadline.Token);
             int count;
             using(var body=JsonDocument.Parse(batch.Body)) count=body.RootElement.GetProperty("observations").GetArrayLength();
-            bool receipt=responseStatus is 200 or 201 && FateTransportPolicy.Receipt(text,batch,count,DateTime.UtcNow);
+            bool receipt=responseStatus is 200 or 201 && FateTransportPolicy.Receipt(text,batch,count,SiteClock.UtcNow);
             int accepted=0;
             if(receipt) {
                 using var r=JsonDocument.Parse(text); accepted=r.RootElement.GetProperty("acceptedCount").GetInt32();
-                JournalAdd(Journal.Upload(DateTime.UtcNow,SyncCategory.Fate,accepted));
+                JournalAdd(Journal.Upload(SiteClock.UtcNow,SyncCategory.Fate,accepted));
             }
             var named=FateDiscovery.Error(text,out var code,out var retry);
             var outcome=FateTransportPolicy.Response(responseStatus,receipt,code:code);
             var header=response.Headers.RetryAfter;
-            double? retrySeconds=header?.Delta?.TotalSeconds ?? (header?.Date is { } date ? (date-DateTimeOffset.UtcNow).TotalSeconds : retry);
+            double? retrySeconds=header?.Delta?.TotalSeconds ?? (header?.Date is { } date ? (date-SiteClock.OffsetNow).TotalSeconds : retry);
             await framework.RunOnFrameworkThread(()=> {
                 if(!FateRequestCurrent(permit,binding,batch.Epoch,feature)) return;
                 // Release B point 6: "this build can't send it" 3 times pauses FATE upload.
                 if(named && responseStatus is not (200 or 201)) Isolation.Refused(SyncCategory.Fate,code);
                 fateSender.LastRequestMilliseconds=Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                fateSender.Complete(batch,outcome,DateTime.UtcNow,Environment.TickCount64,accepted,retrySeconds);
+                fateSender.Complete(batch,outcome,SiteClock.UtcNow,Environment.TickCount64,accepted,retrySeconds);
                 if(outcome==FateSendDisposition.Acknowledged) fateLocal.Acknowledge(batch.BatchId);
                 else if(outcome is FateSendDisposition.Suspended or FateSendDisposition.Invalid) fateLocal.CancelUnsent();
             });
@@ -2916,14 +2995,14 @@ public sealed partial class Plugin : IDalamudPlugin {
                     if (error is NullReferenceException) backgroundObservation.Report("FATE upload", error);
                     Isolation.Refused(SyncCategory.Fate,(error as GillionsHttpException)?.ServerCode);
                     var result=FateTransportPolicy.Response(responseStatus,false,FateTransportPolicy.TransportFailure(error));
-                    fateSender.Complete(batch,result,DateTime.UtcNow,Environment.TickCount64,retry:serverDelay);
+                    fateSender.Complete(batch,result,SiteClock.UtcNow,Environment.TickCount64,retry:serverDelay);
                     if(result is FateSendDisposition.Invalid or FateSendDisposition.Suspended) fateLocal.CancelUnsent();
                 }
             });
         } finally { await framework.RunOnFrameworkThread(()=>fateSender.UploadFinished()); }
     }
     private MarketContributionSession? CaptureMarketSession() {
-        if (disposed || !MarketEnabled || !framework.IsInFrameworkUpdateThread
+        if (disposed || !SiteClock.Shared.Settled || !MarketEnabled || !framework.IsInFrameworkUpdateThread
             || !clientState.IsLoggedIn || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas]
             || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51]) return null;
         RefreshSessionContext();
@@ -3112,7 +3191,7 @@ public sealed partial class Plugin : IDalamudPlugin {
             await framework.RunOnFrameworkThread(() => {
                 RequireDispatch(request, permit); token.ThrowIfCancellationRequested();
                 if (!TravelAdmitted() || !ReferenceEquals(travelSync.Pending,prepared)
-                    || TravelBinding(permit) != prepared.Binding || !prepared.Fresh(DateTime.UtcNow)) throw new OperationCanceledException();
+                    || TravelBinding(permit) != prepared.Binding || !prepared.Fresh(SiteClock.UtcNow)) throw new OperationCanceledException();
                 pending = personalHttp.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token);
             });
             using var response = await pending!;
@@ -3120,12 +3199,12 @@ public sealed partial class Plugin : IDalamudPlugin {
             if (await ReadPersonalUploadFailureAsync(response, token) is { } refusal) throw refusal;
             if (status is not (200 or 201) || !TravelSyncPolicy.Receipt(status, await SyncResponsePolicy.ReadAsync(response.Content, token)))
                 throw new InvalidOperationException("Invalid travel receipt.");
-            JournalAdd(Journal.Upload(DateTime.UtcNow, SyncCategory.Travel, 1));
+            JournalAdd(Journal.Upload(SiteClock.UtcNow, SyncCategory.Travel, 1));
             await framework.RunOnFrameworkThread(() => {
                 if (!PermitIsCurrent(permit) || token.IsCancellationRequested || !TravelAdmitted()
                     || !ReferenceEquals(travelSync.Pending, prepared)) return;
-                if (!prepared.Fresh(DateTime.UtcNow)) { ClearTravelPending(); return; }
-                travelSync.Complete(prepared, true, status, null, DateTime.UtcNow);
+                if (!prepared.Fresh(SiteClock.UtcNow)) { ClearTravelPending(); return; }
+                travelSync.Complete(prepared, true, status, null, SiteClock.UtcNow);
                 travelRetries.Clear();
                 lastTravelUploadStatus = LocationUploadPresentation.Sent;
                 travelStatus = lastTravelUploadStatus;
@@ -3184,7 +3263,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         // P6: Hunts have their own lane, deadline and retry state. Release B: a refused lane stays paused.
         if (!PrivateLanePaused("hunt_bills")) TickHuntCoverage(now, prompt);
 #endif
-        if (!ContactReady(SyncCategory.Submarine) && !prompt) return;
+        if (!SiteClock.Shared.Settled || !ContactReady(SyncCategory.Submarine) && !prompt) return;
         if (!PersonalSyncPolicy.Due(now, nextPersonalUtc, personalRetryUtc, personalInFlight, prompt,
             PersonalEnabled("hunt_bills") && !PrivateLanePaused("hunt_bills")
             || PersonalEnabled("submarine_personal") && !PrivateLanePaused("submarine_personal"))) return;
@@ -3256,7 +3335,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     // Retry-After, 429 and other answers keep the existing wait.
     private void DelayLegacyCoverage(Exception? error) {
         var delay = HuntRetryDelay(error);
-        huntRetryUtc = DateTime.UtcNow.Add(delay);
+        huntRetryUtc = SiteClock.UtcNow.Add(delay);
         nextHuntUtc = huntRetryUtc;
         SyncFailed(SyncCategory.Hunt, error, delay);
         if (error is not GillionsHttpException { HuntCoverageNotCurrent: true } || huntNotCurrentTries > 3) LogHuntRetry(error, delay);
@@ -3276,10 +3355,6 @@ public sealed partial class Plugin : IDalamudPlugin {
         var current = huntCoverageSync.Prepare(owner, coveragePayload, huntLocal.CoverageEpoch, now, System.Diagnostics.Stopwatch.GetTimestamp());
         if (current is null || current.Acknowledged || current.Blocked) return;
         NoteSkippedHuntBills(key, HuntFloor());
-        // P6 clock skew: hold the sample until Site's clock has passed it. The prepared
-        // sample is kept; only the dispatch waits.
-        var observedUtc = huntLocal.CoverageObservedAtUtc(key, now) ?? now;
-        if (siteClock.Hold(observedUtc, now) is var hold && hold > TimeSpan.Zero) { nextHuntUtc = now.Add(hold); return; }
         var clock = Environment.TickCount64;
         if (!personalPacer.CanSend(clock, hunt: true)) { nextHuntUtc = now.AddMilliseconds(PersonalPacer.GapMilliseconds); return; }
         personalPacer.Record(clock);
@@ -3295,7 +3370,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private bool CoveragePreparedCurrent(PersonalPreparedSnapshot prepared, SyncRequestPermit permit) {
         if (!huntCoverageAccepted || !PermitIsCurrent(permit) || !PersonalEnabled("hunt_bills")) return false;
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var key = HuntBillRetentionPolicy.CharacterKey(permit.ContentId);
         var owner = PersonalSyncPolicy.Owner(permit.Session!.Generation, key);
         return huntCoverageSync.Current(prepared, owner, PermissionObservationFilter.FreshPersonal("hunt_bills", huntLocal.CoveragePayload(key, now), HuntFloor()), huntLocal.CoverageEpoch, now, System.Diagnostics.Stopwatch.GetTimestamp());
@@ -3318,7 +3393,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 if (!PersonalEnabled(prepared.Resource) || !NativeProduct.TransportOrigin(permit.Origin) || !personalAccepted.Contains(prepared.Resource)) throw new OperationCanceledException();
                 if (!coverage && !configuration.PersonalSync.Prepared.Contains(prepared)) throw new OperationCanceledException();
                 if (coverage && !CoveragePreparedCurrent(prepared, permit)) throw new OperationCanceledException();
-                if (coverage && !PersonalSyncPolicy.HuntCoverageFresh(prepared.Payload, DateTime.UtcNow, forDispatch: true))
+                if (coverage && !PersonalSyncPolicy.HuntCoverageFresh(prepared.Payload, SiteClock.UtcNow, forDispatch: true))
                     return; // Leave time for Site's freshness recheck. The next observation can supersede this one.
                 started = Environment.TickCount64;
                 if (coverage) HuntSent(uploadId, prepared.Payload);
@@ -3422,11 +3497,11 @@ public sealed partial class Plugin : IDalamudPlugin {
 
     private bool CaptureRetainerResult(OwnedCharacterState state, out string status) {
         if (configuration.CoverageGap.Paused) { status = "recording_paused"; return false; }
-        var result = DirectGameSnapshotCollector.ReadChangedRetainerResult(state.RetainerState, DateTime.UtcNow, out status);
+        var result = DirectGameSnapshotCollector.ReadChangedRetainerResult(state.RetainerState, SiteClock.UtcNow, out status);
         if (result is null) return false;
         var checkpoint = new DurableEvidenceCheckpoint(state);
         var changed = RetainerVentureSnapshotPolicy.AddPendingResult(state.RetainerState, result);
-        if (changed && !evidenceBudget.AcceptOrRestore(configuration.OwnedCharacters.Values, checkpoint, configuration.CoverageGap, DateTime.UtcNow)) {
+        if (changed && !evidenceBudget.AcceptOrRestore(configuration.OwnedCharacters.Values, checkpoint, configuration.CoverageGap, SiteClock.UtcNow)) {
             RequestConfigurationSave(); return false;
         }
         return changed;
@@ -3438,19 +3513,19 @@ public sealed partial class Plugin : IDalamudPlugin {
             var balance = DirectGameSnapshotCollector.ReadActiveRetainerGil();
             lastObservedRetainerId = balance?.RetainerId; lastObservedRetainerGil = balance?.Gil;
             gilLedgerDirty = false;
-            gilBurst.Clear(DateTime.UtcNow);
+            gilBurst.Clear(SiteClock.UtcNow);
             return;
         }
         var checkpoint = new DurableEvidenceCheckpoint(state);
         CaptureGilLedgerChange();
-        if (!evidenceBudget.AcceptOrRestore(configuration.OwnedCharacters.Values, checkpoint, configuration.CoverageGap, DateTime.UtcNow)) {
+        if (!evidenceBudget.AcceptOrRestore(configuration.OwnedCharacters.Values, checkpoint, configuration.CoverageGap, SiteClock.UtcNow)) {
             // Keep observing balances while paused; no fabricated catch-up delta.
             pendingRetainerBalance = null; recentRetainerWithdrawals.Clear();
             RequestConfigurationSave();
         }
     }
     private void AfterAcknowledgedDrain(int retiredRecords) {
-        if (retiredRecords > 0 && evidenceBudget.ResumeAfterDrain(configuration.OwnedCharacters.Values, configuration.CoverageGap, DateTime.UtcNow)) {
+        if (retiredRecords > 0 && evidenceBudget.ResumeAfterDrain(configuration.OwnedCharacters.Values, configuration.CoverageGap, SiteClock.UtcNow)) {
             // Backpressure affected every partition, including retainers not currently loaded.
             // Persist invalidation alongside recovery; keep historical values and pending evidence intact.
             foreach (var state in configuration.OwnedCharacters.Values) {
@@ -3532,7 +3607,7 @@ public sealed partial class Plugin : IDalamudPlugin {
 #if GILLIONS_TEST_BUILD
             return true;
 #else
-            return DateTime.UtcNow < diagnosticRecordingUntilUtc;
+            return SiteClock.UtcNow < diagnosticRecordingUntilUtc;
 #endif
         }
     }
@@ -3558,7 +3633,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     // part's first three changes).
     private void RecordLoginChange(LoginWindow window, (string Name, bool On)[] flags) {
         RecordDiagnostic("Login load measure, a change of " + window.Title + ": " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.LoginFlags) {
             Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),
         });
     }
@@ -3567,7 +3642,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     // "nothing seen".
     private void RecordLoginMeasureOff() {
         RecordDiagnostic("Login load measure: off, this game version isn't checked for the plates or Shared FATEs.");
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.LoginFlags) {
             Route = new JournalLoginFlags([NativeLoginLoads.Off], []),
         });
     }
@@ -3576,14 +3651,14 @@ public sealed partial class Plugin : IDalamudPlugin {
     private void RecordLoginFlags((string Name, bool On)[] native, bool fateSetSendable) {
         var flags = native.Concat(NativeLoginLoads.StartFlags(fateSetSendable)).ToArray();
         RecordDiagnostic("Login flags at a character's first frame: " + string.Join(", ", flags.Select(flag => flag.Name + "=" + (flag.On ? "on" : "off"))) + ".");
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.LoginFlags) {
             Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),
         });
     }
 
     private void RecordDiagnostic(string message) {
         if (!IsDiagnosticRecording) return;
-        var line = $"{DateTime.Now:HH:mm:ss} {message}";
+        var line = $"{SiteClock.LocalNow:HH:mm:ss} {message}";
         lock (diagnosticsLock) {
             diagnostics.Insert(0, line);
             if (diagnostics.Count > 40) diagnostics.RemoveRange(40, diagnostics.Count - 40);
@@ -3688,7 +3763,7 @@ internal sealed record PreparedSnapshot(
 internal sealed class SyncNotStartedException(string message) : OperationCanceledException(message);
 internal sealed record CapturedSnapshotBatch(string CharacterName, string CharacterWorld, SyncRequestPermit Permit,
     GameSnapshot[] Snapshots, GilLedgerEvent[] GilEvents, string GilSessionId, Dictionary<string, string> PayloadHashes,
-    Dictionary<string, string> InventoryHashes, bool RecordDiagnostics);
+    Dictionary<string, string> InventoryHashes, bool RecordDiagnostics, uint[] EarnedAchievements);
 
 [Newtonsoft.Json.JsonConverter(typeof(LegacyPlanConfigurationConverter))]
 public sealed partial class PluginConfiguration : IPluginConfiguration {

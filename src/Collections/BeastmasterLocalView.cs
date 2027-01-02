@@ -77,10 +77,10 @@ internal sealed class BeastmasterLocalView : IDisposable {
             Clear("Character changed; awaiting fresh loading state.");
             sampledCharacter = player->ContentId; nextSample = DateTime.MinValue;
         }
-        if (DateTime.UtcNow < nextSample) return;
-        nextSample = DateTime.UtcNow.AddSeconds(1);
+        if (SiteClock.UtcNow < nextSample) return;
+        nextSample = SiteClock.UtcNow.AddSeconds(1);
         rows = []; counts = "Ownership unknown";
-        sampledAt = DateTime.Now.ToString("HH:mm:ss");
+        sampledAt = SiteClock.LocalNow.ToString("HH:mm:ss");
         try {
             var manager = XBMManager.Instance();
             if (manager == null) { readiness.Reset(); state = "Unavailable"; status = "Native manager unavailable. Ownership unknown."; return; }

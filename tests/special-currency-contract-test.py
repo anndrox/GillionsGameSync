@@ -34,7 +34,7 @@ UPLOAD = '''#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
             else yield return new GameSnapshot("currencies", new { character = identity, items = currencies });
 #endif
 '''
-SETTLED = 'var loginSettled = !eventSends.Quiet(DateTime.UtcNow);'
+SETTLED = 'var loginSettled = !eventSends.Quiet(SiteClock.UtcNow);'
 WAIT = ('        if (background && !loginSettled && scopes.Contains("currencies", StringComparer.Ordinal)) {\n'
         '            withheld.Add("currencies:" + NativeAvailability.NotLoaded);\n'
         '            scopes = [.. scopes.Where(scope => scope != "currencies")];\n'
@@ -111,7 +111,7 @@ def problems(s):
     send = s['plugin'][s['plugin'].index('foreach (var snapshot in preparedSnapshots) {'):]
     need(-1 < send.find(UNCHANGED) < send.find('SnapshotRequest(') and s['plugin'].count(AUTOMATIC) == 1
          and s['plugin'].count('state.LastPayloadHashes[snapshot.ResourceType] = snapshot.PayloadHash;') == 1, 'C8 unchanged amounts are not uploaded')
-    need('SpecialCurrencyLocal.Read(dataManager, currencies, !eventSends.Quiet(DateTime.UtcNow));' in check, 'C6 the chat check waits as well')
+    need('SpecialCurrencyLocal.Read(dataManager, currencies, !eventSends.Quiet(SiteClock.UtcNow));' in check, 'C6 the chat check waits as well')
     need(not re.search(r'JournalAdd|RecordDiagnostic|GameSnapshot|SyncAsync|log\.|http', check), 'C5 the chat check only prints')
     need('SpecialCurrency' not in s['sets'] and "'SpecialCurrencyLocal.cs'" in s['outside'], 'C7 outside the fingerprint sets, and listed as such')
     need('tests/GillionsGameSync.SpecialCurrencyTests/GillionsGameSync.SpecialCurrencyTests.csproj' in s['verify']

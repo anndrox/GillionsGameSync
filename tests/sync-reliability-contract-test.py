@@ -29,36 +29,11 @@ assert 'request.Options.Set(GillionsHttp.Resendable, true);' in send
 assert 'linked.CancelAfter(TimeSpan.FromSeconds(12));' in split and 'request.Options.Set(GillionsHttp.Resendable, true);' in split
 print('T13 PASS: Hunt uploads use their own lane, 12 s deadline and resend-safe marking.')
 
-# 0.0.129.6: the Hunt lane holds the PREPARED sample for the PC clock, through PrepareHeld, and
-# says so (HuntClockNotice). The 0.0.129.5 order (the hold on the newest read, before Prepare) must not come back.
-split_tick = body(split, 'private bool TickHuntSplitHeld(', '\n    }\n')
-assert 'observed => siteClock.Hold(observed, now), out var held);' in split_tick, 'TickHuntSplit holds through PrepareHeld'
-assert 'if (held) { huntClock.Held(clock); return true; }' in split_tick, 'a held upload drives the clock notice'
-
-
-def f1_wiring(split):
-    """Only a clock hold keeps the 15 s count; past the clamp the notice is held (refused)."""
-    tick = body(split, 'private bool TickHuntSplitHeld(', '\n    }\n')
-    return ('    private void TickHuntSplit(DateTime now) {\n        if (!TickHuntSplitHeld(now)) huntClock.Released();\n    }' in split
-            and tick.count('return true;') == 1 and 'return;' not in tick
-            and 'huntClock.Update(ahead, HuntSplitEnabled, clock, HuntClockRefused)' in split
-            and 'private bool HuntClockRefused => siteClock.TooFarAheadSeconds is not null;' in split
-            and 'huntClock.LastSentUtc?.ToLocalTime(), HuntClockRefused) : null;' in split)
-
-
-assert f1_wiring(split), 'clock notice wiring'
-for label, before, after in [
-        ('the count is never released', 'if (!TickHuntSplitHeld(now)) huntClock.Released();', 'TickHuntSplitHeld(now);'),
-        ('a non-clock return counts as held', 'if (preparation is null) return false;', 'if (preparation is null) return true;'),
-        ('past the clamp not passed to the notice', 'huntClock.Update(ahead, HuntSplitEnabled, clock, HuntClockRefused)', 'huntClock.Update(ahead, HuntSplitEnabled, clock)'),
-        ('past the clamp not in the text', 'huntClock.LastSentUtc?.ToLocalTime(), HuntClockRefused) : null;', 'huntClock.LastSentUtc?.ToLocalTime()) : null;')]:
-    assert split.count(before) == 1, label
-    assert not f1_wiring(split.replace(before, after)), 'clock notice wiring mutant survived: ' + label
-assert 'siteClock.Hold(sample' not in split and 'huntSplitUpload.Prepare(' not in split_tick, 'no hold on the newest read'
-assert split_tick.index('PrepareHeld(') < split_tick.index('personalPacer.CanSend('), 'the pacer counts only a released upload'
-assert 'huntClock.Sent(DateTime.UtcNow);' in split and 'huntClock.Clear();' in split
-assert 'TickHuntClock(now, clock);' in reliability and 'JournalEvent.ClockHeld' in split
-print('0.0.129.6 PASS: Hunt uploads hold the prepared sample and say when they wait for the PC clock.')
+# #1967: the Hunt lane sends the prepared sample at once; the one clock keeps it out of the site's future (site-clock-contract-test.py).
+split_tick = body(split, 'private void TickHuntSplit(', '\n    }\n')
+assert 'huntSplitUpload.Prepare(revision, sample, now, clock, () => huntLocal.PrivateBills(key, floor));' in split_tick
+assert split_tick.index('Prepare(') < split_tick.index('personalPacer.CanSend('), 'the pacer counts only an upload that is ready'
+print('#1967 PASS: Hunt uploads leave as prepared, without a wait for the PC clock.')
 
 # T16: the hunt map poll shares no lane, flag or client with hunt uploads.
 hunt_map = body(plugin, 'private async Task PollHuntMapRequestAsync(', 'private async Task<HttpResponseMessage> SendHuntMapAsync(')
@@ -100,7 +75,7 @@ assert plugin.count(note) == 1
 counted = '''        var separate = SeparateGilChanges(lastObservedGil.Value);
         var logsSinceRow = gilBurst.SinceLastRow(recentGilLedgerLogs); // before the burst is cleared
         lastObservedGil = currentGil;
-        gilBurst.Clear(DateTime.UtcNow);
+        gilBurst.Clear(SiteClock.UtcNow);
 '''
 assert plugin.count(counted) == 1 and plugin.count('GilLedgerCause.Single(delta, recent, recentChatSale, logsSinceRow);') == 1
 assert 'GilLedgerCause.Classify(' not in plugin
@@ -111,13 +86,13 @@ assert (named_ids := {int(n) for n in re.findall(r'\b\d+\b', named)}) >= {734, 7
 # Entering or leaving a sanctuary (732, 733) is not kept: as the newest message it would hide a teleport's own.
 assert not kept_ids & {732, 733}
 # Testing only: the sync log counts the messages that came with a Gil change, once per flush and before the burst is cleared.
-messages = '''        if (!gilLedgerDirty || DateTime.UtcNow < nextGilLedgerFlushUtc) return;
+messages = '''        if (!gilLedgerDirty || SiteClock.UtcNow < nextGilLedgerFlushUtc) return;
         gilLedgerDirty = false;
         var delta = currentGil.Value - lastObservedGil.Value;
 #if GILLIONS_TEST_BUILD
         // Forgejo #1615: whether one teleport or one market purchase writes one message or two shows in the sync log only.
         if (gilBurst.MessageCounts(recentGilLedgerLogs) is { } counts)
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Gil, JournalEvent.GilNotes) { Route = new JournalGilNotes(counts.Changes, counts.Teleports, counts.Purchases) });
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Gil, JournalEvent.GilNotes) { Route = new JournalGilNotes(counts.Changes, counts.Teleports, counts.Purchases) });
 #endif
         var separate = '''
 assert plugin.count(messages) == 1 and plugin.count('JournalEvent.GilNotes') == 1
@@ -167,7 +142,7 @@ hover = dot.split('if(pill1.Hovered) {', 1)[1].split('if(pill2Hit.Hovered)', 1)[
 assert 'HealthTooltip()' in hover
 assert 'DrawPageHeader(page);' in ui and 'DrawHealthDot' not in ui and 'DrawBranding' not in ui
 tick = body(reliability, 'private void TickReliability(DateTime now)', END)
-assert 'healthLevel = (int)health.Level(contact, behind, clock, siteClock.TooFarAheadSeconds);' in tick
+assert 'healthLevel = (int)health.Level(contact, behind, clock);' in tick
 failed = body(reliability, 'private SyncFailureKind SyncFailed(', END)
 assert 'health.Refused(category, (error as GillionsHttpException)?.ServerCode);' in failed and 'TransportRetryPolicy.FailureEvent(error)' in failed
 assert 'health.Accepted(category);' in body(reliability, 'private void SyncSucceeded(', END)

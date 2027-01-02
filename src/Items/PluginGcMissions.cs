@@ -15,7 +15,7 @@ public sealed partial class Plugin {
 
     private void QueueGcMissionsUpload() {
         if (configuration.AutomaticSync && !string.IsNullOrWhiteSpace(configuration.DeviceToken))
-            nextGcMissionsUploadUtc = DateTime.UtcNow.AddMilliseconds(250);
+            nextGcMissionsUploadUtc = SiteClock.UtcNow.AddMilliseconds(250);
     }
 
     // False for a payload the Site already refused for its shape: the section is reported as refused, with no request.
@@ -32,7 +32,7 @@ public sealed partial class Plugin {
     // writes nothing.
     private void JournalGcUpload(byte[] payload, int? status, string? code) {
         var (supply, provisioning, turnedIn) = GcMissionsPolicy.UploadCounts(payload);
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcUpload) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.GcUpload) {
             Status = status, Code = code, Route = new JournalGcUpload(status is null, supply, provisioning, turnedIn),
         });
     }
@@ -58,7 +58,7 @@ public sealed partial class Plugin {
         if (IsDiagnosticRecording) log.Information("{Line}", line); else log.Debug("{Line}", line);
 #endif
         var slots = read.Supply.Concat(read.Provisioning).ToArray();
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcMissions) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.GcMissions) {
             GcMissions = new(GcMissionsPolicy.WindowText(window), GcMissionsPolicy.MomentText(moment), read.Agent, read.Block, kept,
                 [.. slots.Select(slot => slot.ItemId)], [.. slots.Select(slot => slot.Quantity)], read.Error, read.Active,
                 read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)] : null,
@@ -76,7 +76,7 @@ public sealed partial class Plugin {
         var line = $"Gillions GC missions: window {addon} {when}.";
         RecordDiagnostic(line);
         log.Information("{Line}", line);
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcAddon) { Route = new JournalGcAddon(addon, when) });
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.GcAddon) { Route = new JournalGcAddon(addon, when) });
     }
 
     // The Timers Supply & Provisioning popup's values as fixed tokens (numbers, item ids, text lengths, types).
@@ -88,7 +88,7 @@ public sealed partial class Plugin {
         var line = $"Gillions GC missions: Timers popup values ({count}): {string.Join(" ", tokens)}";
         RecordDiagnostic(line);
         log.Information("{Line}", line);
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.GcValues) { Route = new JournalGcValues("ContentsInfoDetail", count, tokens) });
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.GcValues) { Route = new JournalGcValues("ContentsInfoDetail", count, tokens) });
     }
 }
 #endif

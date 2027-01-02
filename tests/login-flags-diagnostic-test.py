@@ -32,7 +32,7 @@ HOOK = ('                if (contentId != plugin.loginFlagsContentId) {\n'
 SOURCES = ('InventoryType.SaddleBag1', 'InventoryType.SaddleBag2', 'InventoryType.PremiumSaddleBag1', 'InventoryType.PremiumSaddleBag2', 'InventoryType.RetainerPage1',
            'retainers->IsReady', 'retainers->LastSelectedRetainerId != 0', 'mirage->PrismBoxRequested', 'mirage->PrismBoxLoaded', 'mirage->GlamourPlatesRequested',
            'mirage->GlamourPlatesLoaded', 'ui->Cabinet.IsCabinetLoaded()', 'unlockState.IsAchievementListLoaded', 'unlockState.IsTitleListLoaded', 'ProbeTabs(out _, tabs);', 'Array.Exists(tabs, key => key.HasData)')
-ENTRY = ('        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {\n'
+ENTRY = ('        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.LoginFlags) {\n'
          '            Route = new JournalLoginFlags(flags.Where(flag => flag.On).Select(flag => flag.Name).ToArray(), flags.Where(flag => !flag.On).Select(flag => flag.Name).ToArray()),\n'
          '        });')
 RECORD = ('        var flags = native.Concat(NativeLoginLoads.StartFlags(fateSetSendable)).ToArray();\n'

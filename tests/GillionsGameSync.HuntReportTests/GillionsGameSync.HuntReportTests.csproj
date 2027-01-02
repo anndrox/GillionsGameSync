@@ -16,6 +16,7 @@
     <Compile Include="../../src/Hunts/HuntFlagChoice.cs" Link="HuntFlagChoice.cs" />
     <Compile Include="../../src/Hunts/HuntAwareness.cs" Link="HuntAwareness.cs" />
     <Compile Include="../../src/Hunts/HuntMapRequests.cs" Link="HuntMapRequests.cs" />
+    <Compile Include="../../src/Sync/SiteClock.cs" />
     <Compile Include="../../src/Hunts/HuntMonsterName.cs" Link="HuntMonsterName.cs" />
     <Compile Include="../../src/Hunts/HuntsFates.cs" Link="HuntsFates.cs" />
     <Compile Include="../../src/Hunts/PluginHuntRouteReport.cs" Link="PluginHuntRouteReport.cs" />

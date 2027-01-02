@@ -329,8 +329,33 @@ await Case("A3 a 409 is answered with a higher number; a wait Gillions asks for 
     plugin.Site.Answer = () => ++calls switch { 1 => (409, """{"ok":false,"code":"HUNT_ROUTE_STALE"}""", 0), 2 => (503, """{"ok":false,"code":"SITE_BUSY"}""", 600), _ => null };
     plugin.Planned(Fixture.Plan());
     await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == 1 && plugin.WaitSeconds is > 0 and <= 5, "a 409 waits as well");
+    plugin.WaitOver();
+    await plugin.SendReports();
     var numbers = plugin.Site.Bodies.Select(body => Json(body).GetProperty("planRevision").GetInt64()).ToArray();
     Fixture.Check(numbers.Length == 2 && numbers[1] > numbers[0] && plugin.WaitSeconds is > 590 and <= 600, "a higher number, then the wait");
+});
+// #1967: a PC whose clock was ahead left a number in the future with the website, which refuses lower ones until it lets that plan go.
+await Case("A7 a number from the future: one report for each wait, each with the number of its own moment, and nothing red or behind", async () => {
+    var plugin = Fixture.Plugin(player, null);
+    plugin.Site.Answer = () => (409, """{"ok":false,"code":"HUNT_ROUTE_STALE"}""", 0);
+    plugin.Planned(Fixture.Plan());
+    var most = new[] { 5, 15, 30, 60, 60 };
+    for (int i = 0; i < most.Length; i++) {
+        plugin.WaitOver();
+        await Task.Delay(20);
+        long before = SiteClock.OffsetNow.ToUnixTimeMilliseconds();
+        await plugin.SendReports();
+        Fixture.Check(plugin.Site.Bodies.Count == i + 1, "one report for each wait");
+        Fixture.Check(Json(plugin.Site.Bodies[i]).GetProperty("planRevision").GetInt64() >= before || i == 0, "numbered when it goes");
+        Fixture.Check(plugin.WaitSeconds > most[i] - 2 && plugin.WaitSeconds <= most[i], "5, 15, 30, then 60 s");
+    }
+    Fixture.Check(plugin.Failures.Count == 0 && plugin.Behind == 0 && plugin.ContactsProven == most.Length, "no failure, and not behind");
+    plugin.Site.Answer = () => null;
+    plugin.WaitOver();
+    await plugin.SendReports();
+    await plugin.SendReports();
+    Fixture.Check(plugin.Site.Bodies.Count == most.Length + 1, "taken once, then nothing more");
 });
 await Case("A4 a 403 that switches the route off ends the report", async () => {
     var plugin = Fixture.Plugin(player, null);

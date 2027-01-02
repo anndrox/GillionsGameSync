@@ -14,7 +14,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
+
+from build_folder import build_folder
 
 root = Path(__file__).resolve().parents[1]
 project = 'GillionsGameSync.HuntReportTests'
@@ -23,7 +24,7 @@ ROUTE, TAB, AWARE, PLUGIN = ('src/Hunts/PluginHuntRoute.cs', 'src/Hunts/PluginHu
 NOTE = 'huntRouteShown.Flagged(leg.Stop.Key, HuntRouteReportPoint(leg));'
 FLAGGED = 'huntRouteShown.Flagged(leg.Stop.Key, {} is {{ }} at ? new(new(Math.Round(at.XCoord, 1), Math.Round(at.YCoord, 1)), RoutePointWhy.Area) : HuntRouteReportPoint(leg));'
 AREA = "the target's coordinates are its own area's"
-OLD = 'if (body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {'
+OLD = '|| body.Located != TravelEnabled || body.SkipFate != HuntRouteSentSkipFate) {'
 faults = [
     ("a monster's position is reported", ROUTE, NOTE, FLAGGED.format('(CurrentHuntTabPoint() is { Exact: true, RelayUntil: null } point ? point.Link : null)'), 'M1 ', AREA),
     ("a monster's position is reported after a click", ROUTE, 'if (shown) NoteHuntRouteFlag(leg);',
@@ -56,6 +57,9 @@ faults = [
     ('a 403 from elsewhere counts as contact', REPORT, 'http is { Status: 403, SiteAnswer: true }', 'http is { Status: 403 }', 'A6 ', 'it is no contact with Gillions'),
     ('any 400 switches the points off', REPORT, 'http is { Status: 400, SiteAnswer: true } && body.Points', 'http is { Status: 400 } && body.Points', 'A1 ', 'it is no contact with Gillions'),
     ('a 400 from elsewhere drops the report', REPORT, '        if (http is { Status: 400, SiteAnswer: true }) {\n', '        if (http is { Status: 400 }) {\n', 'A1 ', "it can't set a long wait"),
+    ('a 409 is answered at once', REPORT, 'JournalEvent.Retry, WaitForHuntRouteReport(http), expected: true);', 'JournalEvent.Retry);', 'A7 ', 'one report for each wait'),
+    ('after a 409 the refused number goes out again', REPORT, '            huntRouteReportRenumber = true;\n', '', 'A7 ', 'numbered when it goes'),
+    ('a 409 counts as behind', REPORT, 'WaitForHuntRouteReport(http), expected: true);', 'WaitForHuntRouteReport(http));', 'A7 ', 'no failure, and not behind'),
     ('any page sets the wait', REPORT, 'http is { SiteAnswer: true, RetryAfter: { } after }', 'http is { RetryAfter: { } after }', 'A1 ', "it can't set a long wait"),
     ('a logout keeps the waiting report', ROUTE, '            ForgetHuntRouteReport();\n', '', 'L1 ', 'the next character sends nothing of it'),
     ('a logout keeps the last signature', REPORT, '        huntRouteReportSignature = "";\n        huntRouteLocatedSent = false; //',
@@ -70,7 +74,7 @@ faults = [
     ('a website that does not name the setting gets it', REPORT, 'huntRouteSkipFateNamed && !huntRouteSkipFateRefused ?', '!huntRouteSkipFateRefused ?', 'F1 ', 'the field is left out'),
     ('the first naming is not answered', REPORT, '        if (first) QueueHuntRouteReport(HuntRouteReason.Start);\n', '', 'F2 ', 'one report with the setting'),
     ('a changed setting alone is not sent', MODEL, '\n            + (skipFate is { } setting ? $"|{setting}" : "");', ';', 'F3 ', 'one report for each change'),
-    ('a waiting report keeps a field the website no longer names', REPORT, OLD, 'if (body.Located != TravelEnabled) {', 'F4 ', 'sent without it'),
+    ('a waiting report keeps a field the website no longer names', REPORT, OLD, '|| body.Located != TravelEnabled) {', 'F4 ', 'sent without it'),
     ('a refusal takes the points instead', REPORT, 'body.SkipFate is not null && !huntRouteSkipFateRefused', 'body.SkipFate is not null && huntRouteSkipFateRefused', 'F5 ', 'once more, the points stay'),
     ('every presence brings a refused setting back', REPORT, 'if (!skipFate) huntRouteSkipFateRefused = false;', 'huntRouteSkipFateRefused = false;', 'F5 ', 'still without it while presence goes on naming it'),
     ('a refused setting never comes back', REPORT, '        if (!skipFate) huntRouteSkipFateRefused = false;\n', '', 'F5 ', 'back when a website names it anew'),
@@ -145,7 +149,7 @@ def run(base, fault=None):
     return result.returncode, result.stdout
 
 
-with tempfile.TemporaryDirectory(prefix='gillions-hunt-report-position-') as temp, ThreadPoolExecutor(4) as pool:
+with build_folder('gillions-hunt-report-position-') as temp, ThreadPoolExecutor(4) as pool:
     jobs = [pool.submit(run, Path(temp) / str(index), fault) for index, fault in enumerate([None, *faults])]
     code, output = jobs[0].result()
     print(output, end='')

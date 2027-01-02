@@ -57,7 +57,11 @@ internal sealed class FixtureConfiguration {
     internal SubmarineRetention SubmarineVoyages=new();
     internal PersonalSyncState PersonalSync=new();
     internal HuntSyncOutbox HuntSyncOutbox=new();
+    internal int Repairs;
+    internal void RepairTimes(ClockChange change,DateTime now)=>Repairs++; // the real one: ConfigurationClockPackagedTests
 }
+internal static class NativeInventoryCollector;
+internal static class GcMissionsStore { internal static void Repair(ClockChange change,DateTime now){} } // as RepairTimes
 internal sealed class SubmarineRetention {internal bool LocalRetentionEnabled;}
 internal sealed class LocalCoverage {
     internal HuntBillItemCoverage Coverage=new(); internal HuntBillRetentionPolicy History;
@@ -81,6 +85,7 @@ public sealed partial class Plugin : IDisposable {
     private DateTime? lastPresenceSuccessUtc;
     private static readonly TimeSpan SitePresenceInterval=TimeSpan.FromSeconds(15);
     private readonly Noop requestLifetime=new();
+    private readonly HashSet<DateTime> timesAtStart=[];
     private void ClearTravelPending(){}
     private void RequestConfigurationSave(){}
     private void RecordDiagnostic(string s){}
@@ -89,7 +94,9 @@ public sealed partial class Plugin : IDisposable {
     private ulong activeRetainerCharacterContentId=123;
     private HuntBillItemSync huntCoverageSync=new();
     private LocalCoverage huntLocal;
-    private bool huntCoverageAccepted,disposed,personalInFlight,retainerUploadServerSupported,presenceInFlight,travelAccepted,syncStatusServerSupported;
+    private bool huntCoverageAccepted,disposed,personalInFlight,retainerUploadServerSupported,presenceInFlight,travelAccepted,syncStatusServerSupported,achievementsAddedServerSupported;
+    // #1968: the contract is parsed and tested in the ItemLink fixtures, as the section report's.
+    private static class EarnedAchievementsPolicy{internal static bool SiteAccepts(string presenceJson)=>presenceJson.Contains("achievements_added_v1",StringComparison.Ordinal);}
     // The section report contract is parsed and tested in the ItemLink fixtures; presence here only needs the call.
     private void ObserveSyncStatusContract(string presenceJson) => syncStatusServerSupported = presenceJson.Contains("sync_status_v1", StringComparison.Ordinal);
     private string marketAcceptedGeneration="",personalStatus="";
@@ -105,7 +112,7 @@ public sealed partial class Plugin : IDisposable {
     private readonly FixtureClient clientState=new();
     private readonly FixturePlayer playerState=new();
     private SyncRequestPermit CapturePermit(SyncRequestMode mode)=>Permit();
-    internal bool Desynth(uint item)=>AuthorizeDesynthesisCapture()&&desynthesisQueue.Capture(item,null,DateTime.UtcNow,[new(2,1)]);
+    internal bool Desynth(uint item)=>AuthorizeDesynthesisCapture()&&desynthesisQueue.Capture(item,null,SiteClock.UtcNow,[new(2,1)]);
     // The clock can't be moved in a test, so the time of the results set aside is.
     internal int DesynthAside=>((System.Collections.ICollection)DesynthField("aside").GetValue(desynthesisQueue)!).Count;
     internal long DesynthAsideWait=>(long)DesynthField("asideUntil").GetValue(desynthesisQueue)!-Environment.TickCount64;
@@ -133,7 +140,6 @@ public sealed partial class Plugin : IDisposable {
     private readonly RefusalLineGate refusalLines=new();
     // Hunt sync hotfix boundary: journal/contact hooks are recorded, not written.
     private readonly TransportBackoff presenceBackoff=new();
-    private readonly ClockSkew siteClock=new();
     private bool huntInFlight,huntRetryIsTransport,huntRetryLogged;
     private int huntFailures,huntNotCurrentTries,huntAttempts;
     private DateTime huntRetryUtc,nextHuntUtc;
@@ -159,9 +165,28 @@ public sealed partial class Plugin : IDisposable {
     internal bool ContactLost=>contact.Lost;
     private Task EnsureSuccessfulResponse(HttpResponseMessage r,CancellationToken t) {r.EnsureSuccessStatusCode();return Task.CompletedTask;}
     internal Exception? PresenceError;
+    // #1967: how far Gillions' clock is ahead of this PC's; null: an answer without Date, as in every other case.
+    internal HttpStatusCode PresenceStatus=HttpStatusCode.OK;
+    internal bool OwnTime; // X-Gillions-Time as well
+    internal double? ServerAhead; internal int Resets; internal int Repairs=>configuration.Repairs;
+    private string activeGeneration="g";
+    private void JournalAdd(JournalEntry entry)=>Reliability.Add($"journal:{entry.Event}");
+    private void ResetSessionContext(ulong content,bool samePairing) {if(!samePairing||content!=activeRetainerCharacterContentId)throw new Exception("the wrong session started over");Resets++;activeGeneration="";syncNowQueue.Queued=false;signedIn=content;activeRetainerCharacterContentId=0;}
+    // As the plugin's: after a reset the character is found again, which drops a queued Sync now once more. The real pair runs in
+    // AppearanceBackgroundPackagedTests.
+    private ulong signedIn;
+    private void RefreshSessionContext() {if(activeRetainerCharacterContentId!=0)return;activeRetainerCharacterContentId=signedIn;syncNowQueue.Queued=false;}
+    internal void NextFrame()=>RefreshSessionContext();
+    internal string Generation=>activeGeneration;
+    private sealed class PressedQueue{internal bool Queued;internal void Press()=>Queued=true;}
+    private readonly PressedQueue syncNowQueue=new();
+    internal bool Pressed{get=>syncNowQueue.Queued;set=>syncNowQueue.Queued=value;}
     private Task<HttpResponseMessage> SendPresenceAsync(HttpRequestMessage r,SyncRequestPermit p,CancellationToken t) {
-        t.ThrowIfCancellationRequested();if(PresenceError is {} presenceError) return Task.FromException<HttpResponseMessage>(presenceError);return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){
-            RequestMessage=new HttpRequestMessage(HttpMethod.Post,responseOrigin+"/api/game-sync/presence"),Content=new StringContent(nextPresence)});
+        t.ThrowIfCancellationRequested();if(PresenceError is {} presenceError) return Task.FromException<HttpResponseMessage>(presenceError);var answer=new HttpResponseMessage(PresenceStatus){
+            RequestMessage=new HttpRequestMessage(HttpMethod.Post,responseOrigin+"/api/game-sync/presence"),Content=new StringContent(nextPresence)};
+        if(ServerAhead is {} ahead)answer.Headers.Date=DateTimeOffset.UtcNow.AddSeconds(ahead); // whole seconds on the wire
+        if(OwnTime&&ServerAhead is {} own)answer.Headers.Add(SiteTime.Header,DateTime.UtcNow.AddSeconds(own).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",System.Globalization.CultureInfo.InvariantCulture));
+        return Task.FromResult(answer);
     }
     private HttpRequestMessage Request(string path,SyncRequestPermit p,object body)=>new(HttpMethod.Post,p.Origin+path){Content=new StringContent("{}")};
     private HttpRequestMessage SnapshotRequest(string path,SyncRequestPermit p,string resource,string nonce,byte[] payload)=>new(HttpMethod.Post,p.Origin+path){Content=new StringContent(JsonSerializer.Serialize(new{resourceType=resource,nonce,payload=JsonNode.Parse(payload)}),Encoding.UTF8,"application/json")};
@@ -190,7 +215,7 @@ public sealed partial class Plugin : IDisposable {
         // Same published freshness/permission filter and preparation call as TickPersonalSync.
         if(!PersonalEnabled("hunt_bills")||!huntCoverageAccepted||!personalAccepted.Contains("hunt_bills"))return null;
         var value=PermissionObservationFilter.FreshPersonal("hunt_bills",payload,FreshFrom("personalHunts"));
-        return value is null?null:huntCoverageSync.Prepare(Owner,value,huntLocal.CoverageEpoch,DateTime.UtcNow,Stopwatch.GetTimestamp());
+        return value is null?null:huntCoverageSync.Prepare(Owner,value,huntLocal.CoverageEpoch,SiteClock.UtcNow,Stopwatch.GetTimestamp());
     }
     internal bool Enabled=>PersonalEnabled("hunt_bills");
     internal DateTime LatestIssued=>(DateTime)typeof(PermissionAuthority).GetField("latestIssued",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(permissionAuthority)!;

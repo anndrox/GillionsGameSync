@@ -53,9 +53,9 @@ internal static class StatusAccuracyTests {
         }
 
         // Only requests that reached (or failed to reach) Gillions are connection states.
-        foreach (var stage in new[] { "snapshot_http", "snapshot_status", "snapshot_receipt", "gil_http", "gil_status", "gil_receipt" })
+        foreach (var stage in new[] { "snapshot_http", "snapshot_status", "snapshot_receipt", "gil_http", "gil_status", "gil_receipt", "earned_http", "earned_status", "earned_receipt" })
             Check(SyncFailureDiagnostic.IsTransportStage(stage), "transport stage " + stage);
-        foreach (var stage in new[] { "capture_scheduled", "capture_native", "prepare_snapshots", "snapshot_request", "gil_prepare", "snapshot_commit", "final_commit" })
+        foreach (var stage in new[] { "capture_scheduled", "capture_native", "prepare_snapshots", "snapshot_request", "gil_prepare", "earned_prepare", "earned_commit", "snapshot_commit", "final_commit" })
             Check(!SyncFailureDiagnostic.IsTransportStage(stage), "local stage " + stage + " is not Gillions unavailable");
 
         // Authorization and version refusals keep their code instead of "Gillions unavailable".

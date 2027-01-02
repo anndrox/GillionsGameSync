@@ -57,6 +57,8 @@ public sealed partial class OwnedCharacterState {
     public List<GilLedgerEvent> PendingRetainerGilReceipts { get; set; } = [];
     public List<GilLedgerEvent> PendingRetainerGilDeposits { get; set; } = [];
     public List<PendingRetainerSale> PendingRetainerSales { get; set; } = [];
+    // #1968: achievements earned and not yet accepted by Gillions.
+    public List<uint> PendingEarnedAchievements { get; set; } = [];
     // Last loaded contents of on-demand containers (saddlebags) for this owned
     // character, carried into inventory uploads while they are not loaded.
     public Dictionary<string, InventoryContainerObservation> InventoryContainers { get; set; } = new(StringComparer.Ordinal);

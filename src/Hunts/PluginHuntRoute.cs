@@ -69,7 +69,7 @@ public sealed partial class Plugin {
         get {
             long tick = Environment.TickCount64;
             return tick < Volatile.Read(ref huntTabRequestedUntil) || (huntOverlayPlayerOpened && tick < huntOverlayDrawnUntil)
-                || HuntFocusActive(DateTime.UtcNow);
+                || HuntFocusActive(SiteClock.UtcNow);
         }
     }
 
@@ -256,7 +256,7 @@ public sealed partial class Plugin {
             ? plan.Legs.FirstOrDefault()?.Stop.Key : null;
         huntRouteSiteChoice = false;
         var stop = plan.Legs.FirstOrDefault()?.Stop;
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Target) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.Target) {
             Route = new JournalRouteTarget((int)(stop?.TargetId ?? 0), (int)(stop?.TerritoryId ?? 0), (int)(stop?.MapId ?? 0),
                 HuntRouteChangeWord(change), plan.Legs.Length),
         });

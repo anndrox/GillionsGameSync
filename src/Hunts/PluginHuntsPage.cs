@@ -32,18 +32,6 @@ public sealed partial class Plugin {
         var fates = fateLocal.Hunts;
         long tick = Environment.TickCount64;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        // 0.0.129.6: Hunt uploads waiting for the PC clock, first and full strength.
-        if (HuntClockText() is { } clockNotice) {
-            ImGui.PushStyleColor(ImGuiCol.Text, UiAmber);
-            ImGui.PushTextWrapPos(0);
-            ImGui.TextUnformatted(clockNotice.Short);
-            ImGui.PopTextWrapPos();
-            ImGui.PopStyleColor();
-            if (ImGui.IsItemHovered()) Tooltip(clockNotice.Full);
-            if (DimLink("PC clock help", external: true)) Dalamud.Utility.Util.OpenLink(HuntClockNotice.HelpUrl); // Site's public page
-        }
-#endif
-#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         if (HuntRouteNotice() is { } notice) {
             ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(UiAmber.X, UiAmber.Y, UiAmber.Z, .8f));
             Label(notice.Short);
@@ -311,12 +299,12 @@ public sealed partial class Plugin {
         foreach (var mark in marks) {
             ImGui.PushID((int)mark.TargetId);
             var point = mark.Point;
-            bool clickable = point is not null && point.Clock.Unexpired(point.ExpiresAt) && !(point.RelayUntil <= DateTime.UtcNow);
+            bool clickable = point is not null && point.Clock.Unexpired(point.ExpiresAt) && !(point.RelayUntil <= SiteClock.UtcNow);
             var hit = HuntRow(clickable);
             var ink = ImGui.GetWindowDrawList();
             float mid = (hit.Min.Y + hit.Max.Y) / 2, textY = mid - ImGui.GetTextLineHeight() / 2;
             ink.AddText(new Vector2(hit.Min.X + 29 * s, textY), DimColour, "B");
-            string seen = mark.SeenAt is { } at ? LastSeenLabel(at, DateTime.UtcNow)["Last ".Length..] : "not seen yet";
+            string seen = mark.SeenAt is { } at ? LastSeenLabel(at, SiteClock.UtcNow)["Last ".Length..] : "not seen yet";
             HuntRowText(hit, mark.Name, "", 42 * s, 20 * s, false, false);
             ink.AddText(new Vector2(hit.Max.X - 20 * s - ImGui.CalcTextSize(seen).X, textY), DimColour, seen);
             if (clickable) IconFlag(ink, new Vector2(hit.Max.X - 14 * s, mid - 5.5f * s), 11 * s, hit.Hovered ? ImGui.GetColorU32(ImGuiCol.Text) : DimColour);

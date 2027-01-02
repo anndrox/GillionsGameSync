@@ -12,13 +12,14 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
+
+from build_folder import build_folder
 
 root = Path(__file__).resolve().parents[1]
 at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
 project = 'GillionsGameSync.FeatureIsolationTests'
 sources = ['FeatureIsolation.cs', 'BackgroundObservation.cs', 'PreJit.cs', 'SyncReliability.cs', 'SyncJournal.cs',
-           'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs']
+           'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs', 'SiteClock.cs']
 F = 'FeatureIsolation.cs'
 mutations = [
     ('threshold of 2 episodes', F,
@@ -77,7 +78,7 @@ def run(folder):
     return result.returncode, failed, summary.group(0)
 
 
-with tempfile.TemporaryDirectory(prefix='gillions-isolation-mutation-') as temp:
+with build_folder('gillions-isolation-mutation-') as temp:
     base = Path(temp)
     tests = base / 'tests' / project
     shutil.copytree(root / 'tests' / project, tests, ignore=shutil.ignore_patterns('bin', 'obj'))
@@ -160,7 +161,7 @@ wrapped = ('\x1b[31;1mException: x.ps1:176\x1b[0m\nLine |\n 176 | throw\n     | 
 assert unwrapped('must not read HuntFocusEligible(') in unwrapped(wrapped), 'the unwrapping lost a wrapped message'
 assert unwrapped('must not read AwarenessWorld(') not in unwrapped(wrapped), 'the unwrapping found a message that is not there'
 
-with tempfile.TemporaryDirectory(prefix='gillions-contract-mutation-') as temp:
+with build_folder('gillions-contract-mutation-') as temp:
     base = Path(temp)
     (base / 'tests').mkdir()
     shutil.copy2(root / 'tests' / 'release-b-contract-test.ps1', base / 'tests' / 'release-b-contract-test.ps1')

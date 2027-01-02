@@ -80,7 +80,7 @@ internal sealed class FateSenderState : IDisposable {
         if(correctionRequired) Status="FATE shape/receipt requires correction; no blind retry. Other sync unchanged.";
     }
     internal void DiscoveryFailed(long clock,double? retry=null) {
-        Install(null,DateTime.UtcNow,clock);
+        Install(null,SiteClock.UtcNow,clock);
         nextDiscovery=Math.Max(nextDiscovery,clock+(long)(1000*TransportSeconds(discoveryFailures++,retry)));
         discoveryTransportWait=retry is null;
     }

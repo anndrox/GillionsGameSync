@@ -46,7 +46,7 @@ public sealed partial class Plugin {
                 ? "Game Sync: {Feature} paused for this session because Gillions says this version can't send it ({Cause}). Other features continue. Reload the plugin or update to try again."
                 : "Game Sync: {Feature} paused for this session after repeated errors ({Cause}). Other features continue. Reload the plugin or update to try again.",
                 label, cause);
-            JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Paused) {
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.Paused) {
                 Feature = note.Spec.Name, Lane = note.Lane,
                 Code = refusal ? cause : null, ErrorType = refusal ? null : cause,
             });
@@ -99,14 +99,14 @@ public sealed partial class Plugin {
     private void FeatureSlow(ComponentSpec? spec, int low, int high) {
         log.Information("Game Sync: slow: {Feature} p95 {Range}.", spec?.Label ?? "all features (per frame)",
             new FeatureIsolation.FrameTimeRow("", low, high, true).Range);
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.Slow) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.Slow) {
             Feature = spec?.Name ?? Journal.TotalFeature, LowMicroseconds = low, HighMicroseconds = high,
         });
     }
 
     private void FeatureBackUnder(ComponentSpec? spec) {
         log.Information("Game Sync: back under budget: {Feature}.", spec?.Label ?? "all features (per frame)");
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.UnderBudget) { Feature = spec?.Name ?? Journal.TotalFeature });
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.UnderBudget) { Feature = spec?.Name ?? Journal.TotalFeature });
     }
 
     // ---- item 2: measurement 2 and the pre-JIT worker ----

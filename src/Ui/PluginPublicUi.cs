@@ -222,7 +222,7 @@ public sealed partial class Plugin {
         return "…";
     }
     private static string Ago(DateTime utc) {
-        var age=DateTime.UtcNow-utc;
+        var age=SiteClock.UtcNow-utc;
         if(age.TotalMinutes<1) return "just now";
         if(age.TotalHours<1) return $"{(int)age.TotalMinutes} min ago";
         if(age.TotalDays<1) return $"{(int)age.TotalHours} h ago";
@@ -524,10 +524,6 @@ public sealed partial class Plugin {
                     _ when full.StartsWith("Recording resumed after an offline-storage gap",StringComparison.Ordinal) => new("Recording resumed after an offline-storage gap.",full,1,null,null,null),
                     _ => new(full,full,1,null,null,null),
                 });
-#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        // 0.0.129.6: Hunt uploads waiting for the PC clock.
-        if(HuntClockText() is { } clock) list.Add(new(clock.Short,clock.Full,1,null,null,null));
-#endif
         return list;
     }
 
@@ -592,7 +588,7 @@ public sealed partial class Plugin {
     // "{n} on · {n} off", counted from the Sharing lines, or "unavailable".
     private string SharingSummary() {
         var status=consentStatus;
-        if(status is null || DateTime.UtcNow>=appearanceLease) return "unavailable";
+        if(status is null || SiteClock.UtcNow>=appearanceLease) return "unavailable";
         int on=status.Categories.Count(category => category.DisplayState=="On");
         return $"{on} on · {status.Categories.Count-on} off";
     }
@@ -777,6 +773,7 @@ public sealed partial class Plugin {
             ImGui.SameLine(); if(ImGui.Button("Submarine diagnostics")) submarineLocal.Show();
             if(ImGui.Button("Daily / weekly facts diagnostics")) dashboardLocal.Show();
             ImGui.SameLine(); if(ImGui.Button("Beastmaster diagnostics")) beastmasterLocal.Show();
+            if(ImGui.Button("Open Achievements in the game")) QueueUiAction(OpenAchievementsWindow);
             DimLine($"Sonar lines ignored: {ignoredSonarLines}");
             // Origin selection is Testing-only connection setup, not a policy editor.
             if(!uiState.Paired && ImGui.Button("Use shared TEST for next pairing")) {

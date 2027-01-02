@@ -64,7 +64,7 @@ GATE = ('            Observe("login load measure", now, static (plugin, _) => {\
         '                }\n')
 OFF = ('    private void RecordLoginMeasureOff() {\n'
        '        RecordDiagnostic("Login load measure: off, this game version isn\'t checked for the plates or Shared FATEs.");\n'
-       '        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.LoginFlags) {\n'
+       '        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.LoginFlags) {\n'
        '            Route = new JournalLoginFlags([NativeLoginLoads.Off], []),\n'
        '        });\n'
        '    }\n')
@@ -202,7 +202,7 @@ def main():
         'the measure in the report': ('SyncSectionReport.cs', '    internal const string AchievementsStep',
                                       '    internal static bool Fresh => NativeLoginLoads.Plates.Changed;\n    internal const string AchievementsStep', 'M1'),
         'the measure asks for a read': ('Plugin.cs', '                var bagShown = plugin.SaddlebagWindowShown();\n',
-                                        '                var bagShown = plugin.SaddlebagWindowShown();\n                if (bagShown) plugin.inventoryUploads.Changed(DateTime.UtcNow, TimeSpan.Zero);\n', 'M2'),
+                                        '                var bagShown = plugin.SaddlebagWindowShown();\n                if (bagShown) plugin.inventoryUploads.Changed(SiteClock.UtcNow, TimeSpan.Zero);\n', 'M2'),
         'a probe used by a read': ('DirectGameSnapshotCollector.cs', plates_line, '            _ = GlamourPlateCollector.Probe(out _, out _);\n' + plates_line, 'M2'),
         'the model copy of the plate read leaves out less': (MODEL, '                if (itemId == 0) continue;\n', '                if (itemId == 0 && slotIndex > 11) continue;\n', 'K1'),
         'the plate read changed, its copy not': ('DirectGameSnapshotCollector.cs', '                if (itemId == 0) continue;\n                slots.Add(', '                if (itemId == 0 && plateIndex > 0) continue;\n                slots.Add(', 'K1'),

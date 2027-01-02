@@ -125,7 +125,7 @@ internal sealed class HuntBillLocalView : IDisposable {
             || !message.TryGetIntParameter(2, out var count) || !message.TryGetIntParameter(3, out var required)) {
             lastProgressDiagnostic = "Hunt log4411 parameter shape unsupported; no progress inferred."; return;
         }
-        var proof = new HuntProgressMessage((uint)npc, count, required, DateTime.UtcNow);
+        var proof = new HuntProgressMessage((uint)npc, count, required, SiteClock.UtcNow);
         bool bound = session.Queue(proof);
         lastProgressDiagnostic = $"Hunt log4411 at {proof.ObservedAtUtc:u}: NPC name ID {npc}; count {count}/{required}; {(bound ? "uniquely bound to recent session bill; awaiting fresh order/gate check" : "rejected: invalid/ambiguous/unassociated session proof")}.";
     }
@@ -139,7 +139,7 @@ internal sealed class HuntBillLocalView : IDisposable {
                 $"Bill {b.BillTypeId} ({b.Category}, tier {b.Tier}) | order {b.OrderId}",
                 $"Retained observation {b.ObservedAtUtc:u}; current acceptance/cache ownership unverified"
             }.Concat(b.Targets.OrderBy(t => t.TargetIndex).Select(presentation.TargetLine))).ToArray() ?? [] : [];
-        var coverage = itemCoverage.Current(characterKey, DateTime.UtcNow, Stopwatch.GetTimestamp());
+        var coverage = itemCoverage.Current(characterKey, SiteClock.UtcNow, Stopwatch.GetTimestamp());
         view = new(store.LocalRetentionEnabled, status, rows, milliseconds, attempts, lastAttemptUtc, itemCoverage.Status,
             coverage?.ObservedAtUtc, coverage?.Domains.Select(d => $"Bill item {d.BillTypeId} / key item {d.KeyItemId}: {d.State}").ToArray());
     }
@@ -370,8 +370,8 @@ internal sealed class HuntBillLocalView : IDisposable {
                 _ = framework.RunOnFrameworkThread(() => { if (disposed) return; store.LocalRetentionEnabled = enabled; schedule.Reset(); session.Reset(); persist(); Publish(policy.Status); });
             }
             ImGui.TextWrapped(state.Status);
-            bool coverageFresh = state.CoverageObservedAtUtc is DateTime observed && DateTime.UtcNow >= observed
-                && DateTime.UtcNow - observed <= TimeSpan.FromSeconds(HuntBillItemCoverage.MaximumAgeSeconds);
+            bool coverageFresh = state.CoverageObservedAtUtc is DateTime observed && SiteClock.UtcNow >= observed
+                && SiteClock.UtcNow - observed <= TimeSpan.FromSeconds(HuntBillItemCoverage.MaximumAgeSeconds);
             ImGui.TextWrapped(coverageFresh ? state.CoverageStatus + $" Observed {state.CoverageObservedAtUtc:u}; current character/session context."
                 : "Hunt item coverage UNAVAILABLE/expired; retained progress unchanged.");
             if (coverageFresh && state.CoverageRows is not null) foreach (var row in state.CoverageRows) ImGui.TextUnformatted(row);
@@ -380,7 +380,7 @@ internal sealed class HuntBillLocalView : IDisposable {
             if (enabled && ImGui.Button("Prepare PRIVATE Hunt JSON (no upload)")) {
                 _ = framework.RunOnFrameworkThread(() => {
                     if (disposed) return;
-                    try { export = CoveragePayload(CurrentCharacterKey(), DateTime.UtcNow) ?? policy.PreparePrivateExport(CurrentCharacterKey()); }
+                    try { export = CoveragePayload(CurrentCharacterKey(), SiteClock.UtcNow) ?? policy.PreparePrivateExport(CurrentCharacterKey()); }
                     catch (Exception) { export = ""; Publish("Private export unavailable: no retained observation for active character, retention off or unsupported format."); }
                 });
             }

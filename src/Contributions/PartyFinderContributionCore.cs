@@ -193,7 +193,7 @@ internal sealed class PartyFinderContributor : IPartyFinderContributor {
         this.enabled = enabled;
         this.endpoint = XivpfEndpointPolicy.RequireSafe(endpoint, false);
         this.userAgent = userAgent;
-        this.utcNow = utcNow ?? (() => DateTime.UtcNow);
+        this.utcNow = utcNow ?? (() => SiteClock.UtcNow);
         this.uploadDelay = uploadDelay ?? UploadDelay;
         enabledState = enabled();
         source.ListingReceived += OnListing;

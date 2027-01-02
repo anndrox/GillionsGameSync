@@ -25,7 +25,7 @@ assert gc.startswith(testing) and gc.rstrip().endswith('#endif')
 
 # 2. On change: a kept capture queues the upload; the tick sends it after the character-refusal gate, like every dispatch.
 assert gc.count('if (kept) QueueGcMissionsUpload();') == 1
-assert 'nextGcMissionsUploadUtc = DateTime.UtcNow.AddMilliseconds(250);' in gc.split('private void QueueGcMissionsUpload()', 1)[1].split('}', 2)[0] + '}'
+assert 'nextGcMissionsUploadUtc = SiteClock.UtcNow.AddMilliseconds(250);' in gc.split('private void QueueGcMissionsUpload()', 1)[1].split('}', 2)[0] + '}'
 assert 'configuration.AutomaticSync && !string.IsNullOrWhiteSpace(configuration.DeviceToken)' in gc.split('private void QueueGcMissionsUpload()', 1)[1].split('\n    }', 1)[0]
 tick = plugin.split('private void UpdateOwnedState()', 1)[1].split('private void QueueRetainerUpload(', 1)[0]
 dispatch = tick.index('_ = SyncAutomaticallyAsync([GcMissionsPolicy.Resource]);')
@@ -80,8 +80,8 @@ assert 'read.Popup, read.Popup ? [.. slots.Select(slot => slot.ClassJobId ?? 0)]
 
 # 6. 0.0.129.1: turned-in supply and provisioning rows. The popup capture goes through the day's rows (GcMissionsDay),
 #    whose file is in the plugin's own config folder; agent reads stay as they were.
-assert 'var capture = day.Take(contentId, read, DateTime.UtcNow);' in take, 'the popup capture must carry the day rows'
-assert local.count('day.Take(') == 1 and local.count('GcMissionsPolicy.Build(read, DateTime.UtcNow)') == 1, 'only the popup read goes through the day rows'
+assert 'var capture = day.Take(contentId, read, SiteClock.UtcNow);' in take, 'the popup capture must carry the day rows'
+assert local.count('day.Take(') == 1 and local.count('GcMissionsPolicy.Build(read, SiteClock.UtcNow)') == 1, 'only the popup read goes through the day rows'
 assert 'day = new GcMissionsDay(string.IsNullOrEmpty(configDirectory) ? null : Path.Combine(configDirectory, GcMissionsDay.FileName));' in local, 'the day file must be in the config folder'
 assert 'ReportGcMissions, ReportGcAddon, ReportGcValues,\n            pluginInterface.GetPluginConfigDirectory());' in plugin, 'the plugin must pass its config folder'
 assert 'internal const string FileName = "gc-missions-today.json";' in policy, 'the day file name'

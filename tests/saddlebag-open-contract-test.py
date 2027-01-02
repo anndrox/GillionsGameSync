@@ -44,7 +44,7 @@ assert len(re.findall(r'\bRegisterListener\(', c)) == 2, 'no other listener'
 handler = c[c.index('private void OnSaddlebagOpened'):]
 assert re.search(r'if \(disposing \|\| !configuration\.AutomaticSync \|\| string\.IsNullOrWhiteSpace\(configuration\.DeviceToken\)\) return;', handler), \
     'only when automatic sync is on and linked, never while disposing'
-assert handler.count('inventoryUploads.Changed(DateTime.UtcNow, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));') == 1, \
+assert handler.count('inventoryUploads.Changed(SiteClock.UtcNow, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));') == 1, \
     'the ordinary inventory upload with the ordinary debounce'
 body = re.sub(r'\s+', ' ', handler)
 for banned in ('unsafe', 'Instance()', 'Save', 'File.', 'inventoryRevision', 'Requeue', 'TryDispatch', 'Reset('):

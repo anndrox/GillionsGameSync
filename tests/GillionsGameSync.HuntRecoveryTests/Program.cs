@@ -13,7 +13,7 @@ var results=new List<object>();int assertions=0,passed=0,failed=0;
 void Check(bool value,string message){assertions++;if(!value)throw new Exception(message);}
 async Task Case(string name,Func<Task> run){try{await run();results.Add(new{name,result="PASS"});passed++;}catch(Exception e){results.Add(new{name,result="FAIL",error=e.Message});failed++;}}
 string Presence(JsonNode? support,bool enabled=true,string gen=generation,Action<JsonObject>? mutate=null) {
-    var now=DateTime.UtcNow;
+    var now=SiteClock.UtcNow;
     var permissions=new JsonObject();
     foreach(var key in new[]{"marketContribution","partyFinderContribution","personalHunts","personalSubmarines","huntRoutingLocation","itemLinks","partyFinderLinks","automaticHuntMaps"})
         permissions[key]=new JsonObject{["scope"]=key=="marketContribution"?"account":"device",["state"]="explicit",["enabled"]=key=="personalHunts"&&enabled,["generation"]=gen,["decidedAt"]=now.AddMinutes(-1)};
@@ -27,7 +27,7 @@ string Presence(JsonNode? support,bool enabled=true,string gen=generation,Action
 }
 HuntBillItemCoverage coverage=new();
 string Sample(Plugin plugin,int counter=0) {
-    var now=DateTime.UtcNow;var mono=Stopwatch.GetTimestamp();var key=plugin.Character;
+    var now=SiteClock.UtcNow;var mono=Stopwatch.GetTimestamp();var key=plugin.Character;
     var history=new HuntBillRetention{LocalRetentionEnabled=false};
     var policy=new HuntBillRetentionPolicy(history){SiteRetentionAuthorized=()=>plugin.Enabled};
     var rows=targets.Select(t=>t with{ObservedKills=counter}).ToArray();
@@ -212,7 +212,7 @@ await Case("stale revisions and late old response preserve second terminal stop 
     await p.Presence(Presence(later));Check(ReferenceEquals(next,p.Prepare(Sample(p)))&&p.Handler.Calls==2,"accepted alternating revision granted second recovery");
 });
 // ---- Hunt sync hotfix: actual production methods, synthetic I/O ----
-double Wait(Plugin p)=>(p.HuntRetryUtc-DateTime.UtcNow).TotalSeconds;
+double Wait(Plugin p)=>(p.HuntRetryUtc-SiteClock.UtcNow).TotalSeconds;
 await Case("T1 hunt upload timeout retries at 5/15/30/60 s, then the existing schedule, never 120 s first",async()=>{
     using var p=new Plugin();await p.Presence(Presence(current));
     double[] low={5,15,30,60,120},high={6.1,18.1,36.1,72.1,151}; // +0-20% spread
@@ -353,7 +353,7 @@ await Case("T8/T9 relog or restart mid-queue: the same grant keeps its floor, so
 });
 await Case("T10 login reads before the first presence are re-stamped at the floor, not held for a minute",async()=>{
     var history=new HuntBillRetention{LocalRetentionEnabled=true};var policy=new HuntBillRetentionPolicy(history);var key=new string('c',64);
-    var t0=DateTime.UtcNow;var rows=targets.Select(t=>t with{ObservedKills=1}).ToArray();
+    var t0=SiteClock.UtcNow;var rows=targets.Select(t=>t with{ObservedKills=1}).ToArray();
     HuntBillObservation Obs(DateTime at)=>new((byte)input["billTypeId"]!.GetValue<int>(),"daily",1,input["orderId"]!.GetValue<uint>(),ids[18],rows,at,NativeCompatibility.November.GameBuild,"1.0.31.7"){SourceEvidence=HuntObservationAdmission.KeyItemEvidence};
     Check(policy.Observe(key,[Obs(t0)]),"first read");
     Check(!policy.Observe(key,[Obs(t0.AddSeconds(3))]),"unchanged row re-stamped without a floor");
@@ -369,12 +369,12 @@ HuntBillObservation LkBill(int kills,DateTime at)=>new((byte)input["billTypeId"]
 int LkKept(Plugin p)=>p.History.PrivateBills(p.Character,p.Floor).SingleOrDefault()?.Targets[0].ObservedKills??-1;
 async Task<(Plugin P,string Disk)> LkOutage(int kills){
     var p=new Plugin();await p.Presence(Presence(current));
-    Check(p.Enabled&&p.History.RetentionEnabled&&p.History.Observe(p.Character,[LkBill(0,DateTime.UtcNow)]),"before the outage: the bill is kept");
+    Check(p.Enabled&&p.History.RetentionEnabled&&p.History.Observe(p.Character,[LkBill(0,SiteClock.UtcNow)]),"before the outage: the bill is kept");
     var disk=p.Disk;p.Lapse();
     // The lease has lapsed while a presence request still hangs, so contact is not yet lost.
     Check(!p.Enabled&&!p.ContactLost&&p.History.HoldAdmitted,"the lapse before contact is lost does not admit held reads");
     await Task.Delay(5);
-    Check(!p.History.Observe(p.Character,[LkBill(kills,DateTime.UtcNow)])&&p.History.LastSemanticChange,"a held read asked to be persisted or was not a change");
+    Check(!p.History.Observe(p.Character,[LkBill(kills,SiteClock.UtcNow)])&&p.History.LastSemanticChange,"a held read asked to be persisted or was not a change");
     Check(p.History.Holding&&p.Disk==disk&&p.Flushes==0,"offline: the read is not held, or something was written");
     return (p,disk);
 }
@@ -388,7 +388,7 @@ await Case("LK1 an outage past the lease with local retention off: a bill that e
         Check(p.ContactLost&&!p.Enabled&&p.History.Holding&&p.Disk==disk,name+": the network failure dropped the held read or wrote it");
         p.PresenceError=null;await Task.Delay(5);await p.Presence(Presence(current));
         Check(p.Enabled&&!p.ContactLost,name+": contact did not return");
-        if(!endsOffline) Check(p.History.Observe(p.Character,[LkBill(lkRequired,DateTime.UtcNow)])||p.Flushes==1,name+": the read after return");
+        if(!endsOffline) Check(p.History.Observe(p.Character,[LkBill(lkRequired,SiteClock.UtcNow)])||p.Flushes==1,name+": the read after return");
         // The upload reads PrivateBills: the held read joins the store first, with its original time, and is saved.
         var kept=LkKept(p);
         Check(kept==lkRequired,$"{name}: the upload carries {kept} of {lkRequired}");
@@ -396,9 +396,9 @@ await Case("LK1 an outage past the lease with local retention off: a bill that e
         Check(HuntSyncOutboxPolicy.Counts(p.History.PreparePrivateExport(p.Character)).Single(c=>c.Target==0).Kills==lkRequired,name+": the export lost the kills");
     }
     // Local retention on: unchanged, the offline read goes to the store at once.
-    using var on=new Plugin();on.LocalRetention(true);await on.Presence(Presence(current));on.History.Observe(on.Character,[LkBill(0,DateTime.UtcNow)]);
+    using var on=new Plugin();on.LocalRetention(true);await on.Presence(Presence(current));on.History.Observe(on.Character,[LkBill(0,SiteClock.UtcNow)]);
     on.Lapse();await Task.Delay(5);
-    Check(!on.History.HoldAdmitted&&on.History.Observe(on.Character,[LkBill(lkRequired,DateTime.UtcNow)])&&!on.History.Holding,"retention on: the offline read is not kept as before");
+    Check(!on.History.HoldAdmitted&&on.History.Observe(on.Character,[LkBill(lkRequired,SiteClock.UtcNow)])&&!on.History.Holding,"retention on: the offline read is not kept as before");
     await on.Presence(Presence(current));Check(LkKept(on)==lkRequired&&on.Flushes==0,"retention on: the upload changed");
 });
 await Case("LK2 held kills are dropped, never written, when the decision ends; an ignored older answer keeps them",async()=>{
@@ -421,7 +421,7 @@ await Case("LK2 held kills are dropped, never written, when the decision ends; a
     // An older answer (issued before the last one) is ignored by Apply: it is not an answer that ends the decision.
     {
         var (p,disk)=await LkOutage(lkRequired);using var _=p;
-        void Older(JsonObject root){var a=root["permissionAuthority"]!.AsObject();var at=DateTime.UtcNow.AddSeconds(-20);a["issuedAt"]=at;a["expiresAt"]=at.AddSeconds(30);}
+        void Older(JsonObject root){var a=root["permissionAuthority"]!.AsObject();var at=SiteClock.UtcNow.AddSeconds(-20);a["issuedAt"]=at;a["expiresAt"]=at.AddSeconds(30);}
         await p.Presence(Presence(current,mutate:Older));
         Check(!p.Enabled&&p.History.Holding&&p.Disk==disk,"an ignored older answer dropped or wrote the held read");
         await Task.Delay(5);await p.Presence(Presence(current));
@@ -445,10 +445,10 @@ await Case("LK3 a restart while offline loses held kills (memory only, by design
     // Bounds: 16 characters kept; while holding, a 17th is refused without touching the store or its capacity flag.
     using var q=new Plugin();await q.Presence(Presence(current));
     string Key(int i)=>i.ToString("x2")+new string('0',62);
-    for(int i=0;i<16;i++) Check(q.History.Observe(Key(i),[LkBill(0,DateTime.UtcNow)]),"kept character "+i);
+    for(int i=0;i<16;i++) Check(q.History.Observe(Key(i),[LkBill(0,SiteClock.UtcNow)]),"kept character "+i);
     var before=q.Disk;q.Lapse();await Task.Delay(5);
-    Check(!q.History.Observe(Key(16),[LkBill(1,DateTime.UtcNow)])&&!q.History.Holding&&q.Disk==before,"a 17th character was held or set the capacity flag");
-    Check(!q.History.Observe(Key(3),[LkBill(lkRequired,DateTime.UtcNow)])&&q.History.Holding&&q.Disk==before,"a kept character's read was not held");
+    Check(!q.History.Observe(Key(16),[LkBill(1,SiteClock.UtcNow)])&&!q.History.Holding&&q.Disk==before,"a 17th character was held or set the capacity flag");
+    Check(!q.History.Observe(Key(3),[LkBill(lkRequired,SiteClock.UtcNow)])&&q.History.Holding&&q.Disk==before,"a kept character's read was not held");
     var held=HuntSyncOutboxPolicy.Counts(q.History.HeldExport(Key(3)));
     Check(held.Single(c=>c.Target==0).Kills==lkRequired,"the journal's held export lost the kills");
 });
@@ -468,23 +468,23 @@ await Case("LK4 the 0.0.126.0 field sequence: local Hunts flag false, retention 
     Check(p.Enabled,"explicit ON with the local flag false: uploads were allowed in the field");
     // Each box change is seen within the 250 ms maintenance gate, with the lease fresh, as in the field (seconds apart).
     p.LocalRetention(true);p.Tick();await Task.Delay(300);p.Tick();p.LocalRetention(false);p.Tick();await Task.Delay(300);p.Tick();
-    Check(p.Enabled&&p.History.Observe(p.Character,[LkBillOf(done,[0,1],DateTime.UtcNow),LkBillOf(open,[0],DateTime.UtcNow)]),"before the block: both bills kept");
+    Check(p.Enabled&&p.History.Observe(p.Character,[LkBillOf(done,[0,1],SiteClock.UtcNow),LkBillOf(open,[0],SiteClock.UtcNow)]),"before the block: both bills kept");
     var disk=p.Disk;
     p.Lapse();
     Check(!p.Enabled&&p.History.HoldAdmitted,"the lapsed lease under the Site's explicit ON did not admit held reads (0.0.126.0: the local Hunts flag)");
     Check(p.JournalEnabled,"the journal's queued gate was shut during the outage (no queued lines in the field)");
     await Task.Delay(5);
-    Check(!p.History.Observe(p.Character,[LkBillOf(done,[1,1,1],DateTime.UtcNow),LkBillOf(open,[1],DateTime.UtcNow)])&&p.History.LastSemanticChange,"an outage read asked to be persisted or was not a change");
+    Check(!p.History.Observe(p.Character,[LkBillOf(done,[1,1,1],SiteClock.UtcNow),LkBillOf(open,[1],SiteClock.UtcNow)])&&p.History.LastSemanticChange,"an outage read asked to be persisted or was not a change");
     await Task.Delay(5);
-    Check(!p.History.Observe(p.Character,[LkBillOf(done,all,DateTime.UtcNow),LkBillOf(open,[1,1],DateTime.UtcNow)]),"the completing read asked to be persisted");
+    Check(!p.History.Observe(p.Character,[LkBillOf(done,all,SiteClock.UtcNow),LkBillOf(open,[1,1],SiteClock.UtcNow)]),"the completing read asked to be persisted");
     Check(p.History.Holding&&p.Disk==disk&&p.Flushes==0,"offline: the reads are not held, or something was written");
     Check(HuntSyncOutboxPolicy.Counts(p.History.HeldExport(p.Character)).Where(c=>c.Bill==done).Sum(c=>c.Kills)==all.Sum(),"the queued line's held export lost the completed bill");
     // Turned in: the key item is confirmed absent, then the game cache lists only the open bill.
-    var turnedIn=new HuntBillItemSnapshot(Guid.NewGuid().ToString("N"),DateTime.UtcNow,NativeCompatibility.November.GameBuild,HuntBillRetentionPolicy.RunningCollectorVersion,"sdk",
+    var turnedIn=new HuntBillItemSnapshot(Guid.NewGuid().ToString("N"),SiteClock.UtcNow,NativeCompatibility.November.GameBuild,HuntBillRetentionPolicy.RunningCollectorVersion,"sdk",
         [new((byte)done,ids[done],"absent_confirmed")]);
     Check(!p.History.MarkEnded(p.Character,turnedIn),"a held end mark asked to be persisted");
     await Task.Delay(5);
-    p.History.Observe(p.Character,[LkBillOf(open,[2,1],DateTime.UtcNow)]);
+    p.History.Observe(p.Character,[LkBillOf(open,[2,1],SiteClock.UtcNow)]);
     // Contact is lost (a network failure keeps the decision), then returns with the same decision.
     p.PresenceError=new HttpRequestException("blocked");await p.Renew(Presence(current));
     Check(p.ContactLost&&p.History.Holding&&p.Disk==disk,"the network failure dropped or wrote the held reads");
@@ -503,21 +503,21 @@ await Case("LK4 the 0.0.126.0 field sequence: local Hunts flag false, retention 
 // held or kept meanwhile, so a bill turned in during the outage still lost its kills. The Site's decisions still move it.
 async Task LkBoxTicks(Plugin p,bool on){p.LocalRetention(on);p.Tick();await Task.Delay(300);p.Tick();}
 async Task LkReturn(Plugin p){p.PresenceError=new HttpRequestException("blocked");await p.Renew(Presence(current));p.PresenceError=null;await Task.Delay(5);await p.Presence(Presence(current));}
-HuntBillItemSnapshot LkTurnedIn(int bill)=>new(Guid.NewGuid().ToString("N"),DateTime.UtcNow,NativeCompatibility.November.GameBuild,HuntBillRetentionPolicy.RunningCollectorVersion,"sdk",
+HuntBillItemSnapshot LkTurnedIn(int bill)=>new(Guid.NewGuid().ToString("N"),SiteClock.UtcNow,NativeCompatibility.November.GameBuild,HuntBillRetentionPolicy.RunningCollectorVersion,"sdk",
     [new((byte)bill,ids[bill],"absent_confirmed")]);
 await Case("LK5 the retention box or the local Hunts flag changed mid-outage keeps the floor: a bill turned in meanwhile uploads every kill",async()=>{
     const int done=18;var all=targets.Select(t=>(int)t.RequiredKills).ToArray();
     foreach(var how in new[]{"box ticked","box ticked then unticked","local Hunts flag on then off"}){
         using var p=new Plugin();await p.Presence(Presence(current));
-        Check(p.History.Observe(p.Character,[LkBillOf(done,[0,1],DateTime.UtcNow)]),how+": before the outage");
+        Check(p.History.Observe(p.Character,[LkBillOf(done,[0,1],SiteClock.UtcNow)]),how+": before the outage");
         var floor=p.Floor;var fresh=p.HuntFresh;
         p.Lapse();await Task.Delay(5);
-        p.History.Observe(p.Character,[LkBillOf(done,[1,1,1],DateTime.UtcNow)]);
+        p.History.Observe(p.Character,[LkBillOf(done,[1,1,1],SiteClock.UtcNow)]);
         if(how=="box ticked") await LkBoxTicks(p,true);
         else if(how=="box ticked then unticked"){await LkBoxTicks(p,true);await LkBoxTicks(p,false);}
         else{p.LocalHunts(true);p.LocalHunts(false);await Task.Delay(300);p.Tick();}
         await Task.Delay(5);
-        p.History.Observe(p.Character,[LkBillOf(done,all,DateTime.UtcNow)]);
+        p.History.Observe(p.Character,[LkBillOf(done,all,SiteClock.UtcNow)]);
         p.History.MarkEnded(p.Character,LkTurnedIn(done));
         await LkReturn(p);
         Check(p.Enabled&&!p.ContactLost,how+": contact did not return");
@@ -529,13 +529,13 @@ await Case("LK5 the retention box or the local Hunts flag changed mid-outage kee
 await Case("LK6 the Site turns Hunts OFF during the outage (the box changed too): nothing read in the lapse is uploaded, and Hunts ON again starts a new floor",async()=>{
     const int done=18;var all=targets.Select(t=>(int)t.RequiredKills).ToArray();
     using var p=new Plugin();await p.Presence(Presence(current));
-    Check(p.History.Observe(p.Character,[LkBillOf(done,[0,1],DateTime.UtcNow)]),"before the outage");
+    Check(p.History.Observe(p.Character,[LkBillOf(done,[0,1],SiteClock.UtcNow)]),"before the outage");
     var floor=p.Floor;var fresh=p.HuntFresh;
     p.Lapse();await Task.Delay(5);
-    p.History.Observe(p.Character,[LkBillOf(done,[1,1,1],DateTime.UtcNow)]);
+    p.History.Observe(p.Character,[LkBillOf(done,[1,1,1],SiteClock.UtcNow)]);
     await LkBoxTicks(p,true);await LkBoxTicks(p,false);
-    await Task.Delay(5);p.History.Observe(p.Character,[LkBillOf(done,all,DateTime.UtcNow)]);
-    var last=DateTime.UtcNow;
+    await Task.Delay(5);p.History.Observe(p.Character,[LkBillOf(done,all,SiteClock.UtcNow)]);
+    var last=SiteClock.UtcNow;
     await p.Presence(Presence(current,enabled:false));
     Check(!p.Enabled&&!p.History.Holding&&p.History.HeldExport(p.Character) is null,"Hunts OFF: the outage reads are still held or the uploads still allowed");
     await Task.Delay(20);await p.Presence(Presence(current));
@@ -545,7 +545,7 @@ await Case("LK6 the Site turns Hunts OFF during the outage (the box changed too)
 // 0.0.121 item 1: an upload never carries a bill another build observed; the Site checks a bill's
 // catalog only when its version is the device's (personal-intake-routes.mjs:73-83), so one kept 0.0.119 bill refused it all.
 await Case("0.0.121 item 1: a kept bill from another build is left out of every upload, listed for the skip line, never deleted, and re-stamped when seen again",async()=>{
-    using var p=new Plugin();var key=p.Character;var now=DateTime.UtcNow;var floor=now.AddMinutes(-5);
+    using var p=new Plugin();var key=p.Character;var now=SiteClock.UtcNow;var floor=now.AddMinutes(-5);
     var history=new HuntBillRetention{LocalRetentionEnabled=true};
     var policy=new HuntBillRetentionPolicy(history){SiteRetentionAuthorized=()=>true};
     var billType=(byte)input["billTypeId"]!.GetValue<int>();
@@ -570,7 +570,7 @@ await Case("0.0.121 item 1: a kept bill from another build is left out of every 
 // Forgejo #1615, desynthesis results while Gillions is away. The real presence, permission, queue and send code.
 const string otherChoice="44444444-4444-4444-8444-444444444444";
 string Desynthesis(bool enabled=true,string gen=generation,bool decided=true)=>Presence(null,mutate:root=>{
-    if(decided)root["permissionAuthority"]!["permissions"]!["desynthesisResults"]=new JsonObject{["scope"]="device",["state"]="explicit",["enabled"]=enabled,["generation"]=gen,["decidedAt"]=DateTime.UtcNow.AddMinutes(-1)};
+    if(decided)root["permissionAuthority"]!["permissions"]!["desynthesisResults"]=new JsonObject{["scope"]="device",["state"]="explicit",["enabled"]=enabled,["generation"]=gen,["decidedAt"]=SiteClock.UtcNow.AddMinutes(-1)};
     ((JsonArray)root["personalObservations"]!["resources"]!).Add(new JsonObject{["resourceType"]="desynthesis_results",["schemaVersion"]=1,
         ["collectorSchema"]="desynthesis-results-v1",["capability"]="desynthesis_results_v1",["maxPayloadBytes"]=65536});
 });
@@ -648,8 +648,8 @@ await Case("a wait after a lost connection ends when contact comes back",async()
     Check(p.Handler.Calls==2&&p.DesynthWaiting==0,"the results still waited");
 });
 // Forgejo #1615: one result Gillions can't take must not hold up the others. 90xx are items it doesn't know.
-string Receipt(object? skipped=null)=>skipped is null?JsonSerializer.Serialize(new{ok=true,snapshotId=Guid.NewGuid(),unchanged=false,receivedAt=DateTime.UtcNow})
-    :JsonSerializer.Serialize(new{ok=true,snapshotId=Guid.NewGuid(),unchanged=false,receivedAt=DateTime.UtcNow,skipped});
+string Receipt(object? skipped=null)=>skipped is null?JsonSerializer.Serialize(new{ok=true,snapshotId=Guid.NewGuid(),unchanged=false,receivedAt=SiteClock.UtcNow})
+    :JsonSerializer.Serialize(new{ok=true,snapshotId=Guid.NewGuid(),unchanged=false,receivedAt=SiteClock.UtcNow,skipped});
 (string Id,uint Item)[] Rows(string body)=>JsonNode.Parse(body)!["payload"]!["observations"]!.AsArray().Select(row=>(row!["eventId"]!.GetValue<string>(),row["sourceItemId"]!.GetValue<uint>())).ToArray();
 bool Unknown(uint item)=>item is >=9000 and <9100;
 var stored=new List<uint>();
@@ -708,6 +708,31 @@ await Case("results set aside end with a logout or a new choice, and count in th
     using var full=await Desynthing();full.Handler.Answer=LeavesOut;full.Desynth(9001);full.Desynth(9002);await full.DesynthTick();
     for(uint i=0;i<499;i++)full.Desynth(6000+i);Check(full.DesynthWaiting==499&&full.DesynthAside==1,"the oldest result set aside did not go first");
     full.Desynth(6600);full.Desynth(6601);Check(full.DesynthWaiting==500&&full.DesynthAside==0,"more than 500 kept");
+});
+// #1967: the real presence path against a server whose clock differs from this PC's. An answer counts on a PC that is off by any
+// amount; a PC that was ahead starts its session over first and its next presence counts.
+foreach(var own in new[]{false,true})foreach(var ahead in new double[]{2,-2,5,-5,60,-60,600,-600,9*3600,-9*3600,0})await Case($"presence sets the clock: Gillions' clock {ahead} s from this PC's, own time {own}",async()=>{
+    using var p=new Plugin();p.ServerAhead=ahead;p.OwnTime=own;
+    void OnServerTime(JsonObject r){var a=r["permissionAuthority"]!.AsObject();var at=DateTime.UtcNow.AddSeconds(ahead);a["issuedAt"]=at;a["expiresAt"]=at.AddSeconds(30);
+        foreach(var permission in a["permissions"]!.AsObject())permission.Value!["decidedAt"]=at.AddMinutes(-1);}
+    var was=SiteClock.UtcNow-DateTime.UtcNow;var back=was.TotalSeconds>ahead+1.5;
+    p.Pressed=true;await p.Presence(Presence(current,mutate:OnServerTime));p.NextFrame();Check(p.Pressed,"a Sync now that waited for the answer was dropped");
+    Check(p.Resets==(back?1:0)&&p.Generation=="g",$"from {was.TotalSeconds:F1} s: {p.Resets} sessions started over");
+    Check(p.Enabled!=back,back?"an answer measured on the wrong clock was used":"the answer was refused");
+    Check(p.Repairs==p.Reliability.Count(line=>line=="journal:ClockSet")&&(!back||p.Repairs==1),"kept times and the sync log follow the clock");
+    if(back){await p.Presence(Presence(current,mutate:OnServerTime));Check(p.Enabled&&p.Resets==1,"the next answer was refused, or started over again");}
+    // The plugin's clock is read first: a pause between the two reads must not make it look ahead.
+    double Behind(double by){var ours=SiteClock.UtcNow;return (DateTime.UtcNow.AddSeconds(by)-ours).TotalSeconds;}
+    var off=Behind(ahead);
+    Check(SiteClock.Shared.Settled&&off is >=0 and <1.5,$"the clock is {off:F2} s behind Gillions");
+    // A refusal names the time as well; one without Date proves nothing.
+    p.PresenceStatus=System.Net.HttpStatusCode.Forbidden;p.ServerAhead=ahead+90;await p.Presence("{}");
+    Check(Behind(ahead+90) is >=0 and <1.5,"a refusal did not set the clock");
+    p.ServerAhead=ahead;await p.Presence("{}");p.PresenceStatus=System.Net.HttpStatusCode.OK;
+    // Another address says something about its own clock only.
+    var before=SiteClock.UtcNow-DateTime.UtcNow;p.ServerAhead=ahead+7200;
+    await p.Presence(Presence(current,mutate:OnServerTime),"https://example.invalid");
+    Check((SiteClock.UtcNow-DateTime.UtcNow-before).Duration()<TimeSpan.FromSeconds(.5),"another address moved the clock");
 });
 Console.WriteLine(JsonSerializer.Serialize(new {fixtureOnly=true,sourceVariant="maintained-source",passed,failed,assertions,results},new JsonSerializerOptions{WriteIndented=true}));
 return failed==0?0:1;

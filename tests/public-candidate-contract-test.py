@@ -33,6 +33,7 @@ market_changes=[
 for p in ['FateTransport.cs','FateDiscovery.cs','PersonalSync.cs','TravelSync.cs','MarketContributionCore.cs','PartyFinderLinkRequests.cs']:
  text=next((r / 'src').rglob(p), r / p).read_text()
  previous=subprocess.check_output(['git','show',runtime_base+':'+p],cwd=r).decode().replace('\r\n','\n')
+ text=text.replace('SiteClock.UtcNow','DateTime.UtcNow') # #1967: one clock on Gillions' time, otherwise as before.
  if p=='MarketContributionCore.cs':
   for changed,original in market_changes:
    assert text.count(changed)==1,changed

@@ -34,8 +34,10 @@ for name in listed:
 # sync (inventory), which is not fingerprinted, as for DirectGameSnapshotCollector.cs. It runs only on GC's exact runtimes.
 # SpecialCurrencyLocal.cs (Forgejo #1847) reads the currencies outside the Currency container; the rows go up through ordinary
 # sync (currencies), which is not fingerprinted either. It runs only on GC's exact runtimes.
+# PluginAchievementsWindow.cs (Testing, Forgejo #1968) reads nothing: a click opens the game's own Achievements window, only on GC's
+# exact runtimes (earned-achievements-contract-test.py).
 outside = {'Plugin.cs', 'DirectGameSnapshotCollector.cs', 'BeastmasterLocalView.cs', 'DashboardLocalView.cs', 'DeviceCredential.cs', 'GcMissionsLocal.cs', 'HousingStorageLocal.cs',
-           'ItemOrderLocal.cs', 'SpecialCurrencyLocal.cs'}
+           'ItemOrderLocal.cs', 'SpecialCurrencyLocal.cs', 'PluginAchievementsWindow.cs'}
 # The project compiles every .cs file outside tests/, so one left at the top would ship without the source checks seeing it.
 stray = sorted(path.name for path in r.glob('*.cs'))
 assert not stray, 'move these sources to a folder in src/: ' + ', '.join(stray)

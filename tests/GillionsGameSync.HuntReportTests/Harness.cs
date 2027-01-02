@@ -89,7 +89,7 @@ namespace GillionsGameSync {
     internal sealed record FateContext(ulong LocalCharacter, uint World, uint Territory, uint Instance);
     internal sealed class FateView { internal HuntsFates Hunts = HuntsFates.Unavailable; internal bool CanFlag(HuntsFates snapshot) => ReferenceEquals(snapshot, Hunts); }
     internal sealed class Contact { internal bool Lost = false; }
-    internal sealed class Behind { internal void Pending(SyncCategory category, long now, JournalReason reason) { } }
+    internal sealed class Behind { internal int Count; internal void Pending(SyncCategory category, long now, JournalReason reason) => Count++; }
 
     // The website: keeps the bytes of every request and acknowledges the plan, unless a case gives other answers.
     internal sealed class Website : HttpMessageHandler {
@@ -227,6 +227,7 @@ namespace GillionsGameSync {
         }
         internal void ContactIs(bool lost) { contact.Lost = lost; TickHuntRouteContact(true); }
         internal bool AwaitsContactReport => huntRouteHandBack.AwaitingAck;
+        internal int Behind => behind.Count;
         internal double WaitSeconds => Math.Max(0, (huntRouteReportNotBefore - Environment.TickCount64) / 1000.0);
         internal void WaitOver() => huntRouteReportNotBefore = 0;
         internal async Task SendReports() {

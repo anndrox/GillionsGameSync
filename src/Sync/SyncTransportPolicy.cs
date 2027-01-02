@@ -90,7 +90,7 @@ public static class SyncResponsePolicy {
         var travelTimeAhead = status == 400 && code == "INVALID_TRAVEL_CONTEXT" && detail == "Future/invalid travel observations are not current.";
         var huntCoverageNotCurrent = status == 400 && code == "INVALID_HUNT_COVERAGE" && detail == "Hunt coverage is not current.";
         var retry = response.Headers.RetryAfter;
-        var retryAfter = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow;
+        var retryAfter = retry?.Delta ?? retry?.Date - SiteClock.OffsetNow;
         var message = code switch {
             "TRIAL_EXPIRED" => "Your Gillions trial has ended.",
             "ACCOUNT_DISABLED" => "This Gillions account is disabled.",

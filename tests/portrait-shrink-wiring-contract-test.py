@@ -72,7 +72,7 @@ def check(files):
     # Titles waiting for their window don't count against it (PortraitShrinkGuard.EveryListLoaded, tested in PcReview123Tests).
     need('var allLoaded = PortraitShrinkGuard.EveryListLoaded(withheld.Skip(withheldBefore));' in guard,
          'G3 every list loaded means no Collections list was left out by this read')
-    need('PortraitShrinkGuard.Apply(payload, state.PortraitKeptLists, state.CharacterContentId, GameBuildVersion ?? "", allLoaded,\n                DateTime.UtcNow, portraitShrinkSession);' in guard,
+    need('PortraitShrinkGuard.Apply(payload, state.PortraitKeptLists, state.CharacterContentId, GameBuildVersion ?? "", allLoaded,\n                SiteClock.UtcNow, portraitShrinkSession);' in guard,
          'G4 Apply gets the kept lists, the character, the game version, every-list-loaded, the time and the session')
     need(ordered(guard, 'var result = PortraitShrinkGuard.Apply(', 'withheld.AddRange(result.Withheld);', 'foreach (var key in result.AcceptedShorter)')
          and len(re.findall(r'\bresult\s*=(?!=)', guard)) == 1, 'G5 the lists the guard left out, from its own result, join the withheld list')
@@ -93,7 +93,7 @@ def check(files):
                  'throw new InvalidOperationException("Invalid sync receipt.");',
                  'failureStage = "snapshot_commit";\n                await CommitAsync(captured.Permit, state => {',
                  'state.LastPayloadHashes[snapshot.ResourceType] = snapshot.PayloadHash;', accept,
-                 'state.LastSyncUtc = DateTime.UtcNow;\n                    AfterAcknowledgedDrain(retired);'),
+                 'state.LastSyncUtc = SiteClock.UtcNow;\n                    AfterAcknowledgedDrain(retired);'),
          'A1 the kept lists change only in the commit after a valid receipt, from the bytes sent')
     need('if (snapshot.ResourceType == CollectibleSnapshotPolicy.Resource && GameBuildVersion is { Length: > 0 } acceptedVersion)\n                        ' + accept in sync,
          'A2 only an accepted Collections send with a known game version sets the kept lists')
@@ -130,7 +130,7 @@ def main():
         'always every list loaded': ('Plugin.cs', 'var allLoaded = PortraitShrinkGuard.EveryListLoaded(', 'var allLoaded = true || PortraitShrinkGuard.EveryListLoaded(', 'G3'),
         'earlier reads count': ('Plugin.cs', 'EveryListLoaded(withheld.Skip(withheldBefore));', 'EveryListLoaded(withheld);', 'G3'),
         'no game version': ('Plugin.cs', 'state.CharacterContentId, GameBuildVersion ?? "", allLoaded,', 'state.CharacterContentId, "", allLoaded,', 'G4'),
-        'a new session every read': ('Plugin.cs', '                DateTime.UtcNow, portraitShrinkSession);', '                DateTime.UtcNow, new PortraitShrinkSession());', 'G4'),
+        'a new session every read': ('Plugin.cs', '                SiteClock.UtcNow, portraitShrinkSession);', '                SiteClock.UtcNow, new PortraitShrinkSession());', 'G4'),
         'left-out lists not named': ('Plugin.cs', '            withheld.AddRange(result.Withheld);\n', '', 'G5'),
         'result thrown away': ('Plugin.cs', '            var result = PortraitShrinkGuard.Apply(',
                                '            var result = new PortraitShrinkResult([], []); _ = PortraitShrinkGuard.Apply(', 'G5'),
