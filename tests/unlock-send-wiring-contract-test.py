@@ -69,7 +69,7 @@ SUBSCRIBE = ('        unlockState.Unlock += OnProgressionUnlock;\n        client
 UNSUBSCRIBE = ('        unlockState.Unlock -= OnProgressionUnlock;\n        clientState.LevelChanged -= OnLevelChanged;\n'
                '        clientState.ClassJobChanged -= OnClassJobChanged;\n')
 RUN_QUEUED = ('        var betweenAreas = BetweenAreas();\n'
-              '        if (syncNowQueue.Ready(syncInFlight, betweenAreas)) {\n'
+              '        if (syncNowQueue.Ready(syncInFlight || ClockPending, betweenAreas)) {\n'
               '            JournalAdd(new JournalEntry(now, SyncCategory.Sections, JournalEvent.Started));\n'
               '            _ = SyncAsync(queued: true);\n            return;\n        }\n'
               '        if (syncNowQueue.Queued && !syncInFlight && settingsMessage != SyncNowQueue.Line(betweenAreas)) settingsMessage = SyncNowQueue.Line(betweenAreas);\n')
@@ -79,24 +79,24 @@ START_QUEUED = ('                if (BetweenAreas())\n'
                 '                // The queued press is used only now that its sync holds the sync, and the line says so.\n'
                 '                if (queued) { syncNowQueue.Clear(); settingsMessage = SyncNowQueue.StartedLine; }\n')
 NOT_STARTED = ('                if (background && scopes is not null)\n'
-               '                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);\n'
+               '                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, SiteClock.UtcNow, UnlockUploadSchedule.Settle);\n'
                '                // A queued press that can never start (logged out, unpaired, shutting down) is dropped\n'
                '                // with its reason shown; one that waits for a loading screen stays queued.\n'
                '                if (queued && notStarted.Message != SyncNowQueue.WaitingForLoadingScreen) syncNowQueue.Clear();\n')
 WITHHELD = ('                if (background && scopes is not null)\n'
             '                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains))\n'
-            '                        if (notReady.Contains(resource, StringComparer.Ordinal)) RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);\n'
+            '                        if (notReady.Contains(resource, StringComparer.Ordinal)) RequeueEventSend(resource, SiteClock.UtcNow, UnlockUploadSchedule.Settle);\n'
             '                        else if (!parked.Contains(resource)) eventSends.Sent(resource);\n')
 FAILED = ('                    if (scopes is not null)\n'
           '                        foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, now, delay);\n')
-IN_FLIGHT = ('                if (syncInFlight) {\n'
+IN_FLIGHT = ('                if (syncInFlight || ClockPending && force && mode == SyncRequestMode.Manual) {\n'
              '                    // Sync now is never lost to a sync already in flight (the start-up syncs, a rotation turn).\n'
              '                    if (force && mode == SyncRequestMode.Manual) {\n                        syncNowQueue.Press();\n'
-             '                        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Sections, JournalEvent.Queued));\n'
+             '                        JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Sections, JournalEvent.Queued));\n'
              '                        throw new SyncNotStartedException(SyncNowQueue.WaitingForSync);\n'
              '                    }\n                    throw new SyncNotStartedException("A sync is already in progress. Please wait.");\n                }')
 STAMP = ('                if (!background) settingsMessage = SyncSectionReport.Stamped(SyncSectionReport.Message(sectionReport, submitted > 0), '
-         'submitted > 0, DateTime.Now);')
+         'submitted > 0, SiteClock.LocalNow);')
 REQUEUE = ('    private void RequeueEventSend(string resource, DateTime now, TimeSpan delay) {\n'
            '        if (resource == CollectibleSnapshotPolicy.Resource && collectibleCaptureRevision == Volatile.Read(ref unlockRevision)) { eventSends.Sent(resource); return; }\n'
            '        eventSends.NotSent(resource, now, delay);\n    }')
@@ -192,12 +192,12 @@ def main():
         'queued send to the rotation': ('Plugin.cs', '_ = SyncAutomaticallyAsync([changed]);', '_ = SyncAutomaticallyAsync([NextAutomaticScope()]);', 'U3'),
         'dispatch while in flight': ('Plugin.cs', [(DISPATCH, ''), ('        if (!configuration.AutomaticSync) return;\n', '        if (!configuration.AutomaticSync) return;\n' + DISPATCH)], 'U3'),
         'dispatch in a loading screen': ('Plugin.cs', '!betweenAreas && eventSends.Due(now)', 'eventSends.Due(now)', 'U3'),
-        'withheld not retried': ('Plugin.cs', ' RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);\n                        else', ' { }\n                        else', 'U4'),
+        'withheld not retried': ('Plugin.cs', ' RequeueEventSend(resource, SiteClock.UtcNow, UnlockUploadSchedule.Settle);\n                        else', ' { }\n                        else', 'U4'),
         'withheld retried only for Collections': ('Plugin.cs', '                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains))\n                        if (notReady',
                                                   '                    foreach (var resource in scopes.Where(r => r == CollectibleSnapshotPolicy.Resource))\n                        if (notReady', 'U4'),
         'read whole never ends the send': ('Plugin.cs', '                        else if (!parked.Contains(resource)) eventSends.Sent(resource);\n', '', 'U4'),
         'parked ends the send': ('Plugin.cs', 'else if (!parked.Contains(resource)) eventSends.Sent(resource);', 'else eventSends.Sent(resource);', 'U4'),
-        'not started not retried': ('Plugin.cs', '                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, DateTime.UtcNow, UnlockUploadSchedule.Settle);\n', '', 'U4'),
+        'not started not retried': ('Plugin.cs', '                    foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, SiteClock.UtcNow, UnlockUploadSchedule.Settle);\n', '', 'U4'),
         'failure not retried': ('Plugin.cs', '                        foreach (var resource in scopes.Where(EventSendSchedule.Resources.Contains)) RequeueEventSend(resource, now, delay);\n', '', 'U4'),
         'failure retried at once': ('Plugin.cs', 'RequeueEventSend(resource, now, delay);', 'RequeueEventSend(resource, now, TimeSpan.Zero);', 'U4'),
         'retries forever': ('Plugin.cs', '        eventSends.NotSent(resource, now, delay);\n    }', '        eventSends.Requeue(resource, now, delay);\n    }', 'U5'),
@@ -209,11 +209,11 @@ def main():
         'Sync now refused again': ('Plugin.cs', '                        syncNowQueue.Press();\n', '', 'Q1'),
         'every sync queued': ('Plugin.cs', '                    if (force && mode == SyncRequestMode.Manual) {\n                        syncNowQueue.Press();',
                               '                    if (true) {\n                        syncNowQueue.Press();', 'Q1'),
-        'queue not journaled': ('Plugin.cs', '                        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Sections, JournalEvent.Queued));\n', '', 'Q1'),
+        'queue not journaled': ('Plugin.cs', '                        JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Sections, JournalEvent.Queued));\n', '', 'Q1'),
         'queued message hidden': ('Plugin.cs', 'throw new SyncNotStartedException(SyncNowQueue.WaitingForSync);', 'throw new SyncNotStartedException("Sync now is queued.");', 'Q1'),
         'queued never runs': ('Plugin.cs', '            _ = SyncAsync(queued: true);\n', '', 'Q2'),
-        'queued runs during a sync': ('Plugin.cs', 'if (syncNowQueue.Ready(syncInFlight, betweenAreas)) {', 'if (syncNowQueue.Queued) {', 'Q2'),
-        'queued runs during a loading screen': ('Plugin.cs', 'if (syncNowQueue.Ready(syncInFlight, betweenAreas)) {', 'if (syncNowQueue.Ready(syncInFlight, false)) {', 'Q2'),
+        'queued runs during a sync': ('Plugin.cs', 'if (syncNowQueue.Ready(syncInFlight || ClockPending, betweenAreas)) {', 'if (syncNowQueue.Queued) {', 'Q2'),
+        'queued runs during a loading screen': ('Plugin.cs', 'if (syncNowQueue.Ready(syncInFlight || ClockPending, betweenAreas)) {', 'if (syncNowQueue.Ready(syncInFlight || ClockPending, false)) {', 'Q2'),
         'loading screen line never shown': ('Plugin.cs', '        if (syncNowQueue.Queued && !syncInFlight && settingsMessage != SyncNowQueue.Line(betweenAreas)) settingsMessage = SyncNowQueue.Line(betweenAreas);\n', '', 'Q2'),
         'queued only with automatic sync': ('Plugin.cs', [(RUN_QUEUED, ''), ('        if (!configuration.AutomaticSync) return;\n', '        if (!configuration.AutomaticSync) return;\n' + RUN_QUEUED)], 'Q2'),
         'queued runs twice': ('Plugin.cs', '                if (queued) { syncNowQueue.Clear(); settingsMessage = SyncNowQueue.StartedLine; }\n', '', 'Q5'),
@@ -226,7 +226,7 @@ def main():
         'button never told of the queue': ('Plugin.cs', 'configuration.SyncBlockedCode, syncNowQueue.Queued),', 'configuration.SyncBlockedCode),', 'Q6'),
         'private refresh twice': ('Plugin.cs', 'force && mode == SyncRequestMode.Manual && !queued) {', 'force && mode == SyncRequestMode.Manual) {', 'Q3'),
         'no finish time': ('Plugin.cs', STAMP, '                if (!background) settingsMessage = SyncSectionReport.Message(sectionReport, submitted > 0);', 'Q4'),
-        'always says sent': ('Plugin.cs', 'SyncSectionReport.Message(sectionReport, submitted > 0), submitted > 0, DateTime.Now);', 'SyncSectionReport.Message(sectionReport, submitted > 0), true, DateTime.Now);', 'Q4'),
+        'always says sent': ('Plugin.cs', 'SyncSectionReport.Message(sectionReport, submitted > 0), submitted > 0, SiteClock.LocalNow);', 'SyncSectionReport.Message(sectionReport, submitted > 0), true, SiteClock.LocalNow);', 'Q4'),
         'background stamps the line': ('Plugin.cs', '                if (!background) settingsMessage = SyncSectionReport.Stamped(', '                settingsMessage = SyncSectionReport.Stamped(', 'Q4'),
         'not due unmarked': ('Plugin.cs', '                            notDue.Add(scope);\n', '', 'J1'),
         'time for a skipped read': ('Plugin.cs', 'if (collectTicks > 0 && !notDue.Contains(scope)) readMilliseconds', 'if (collectTicks > 0) readMilliseconds', 'J2'),

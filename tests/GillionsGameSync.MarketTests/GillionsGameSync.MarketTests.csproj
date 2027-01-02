@@ -13,6 +13,7 @@
   <ItemGroup>
     <Reference Include="Dalamud" HintPath="$(DalamudLibPath)/Dalamud.dll" />
     <Compile Include="../../src/Contributions/MarketContributionCore.cs" Link="MarketContributionCore.cs" />
+    <Compile Include="../../src/Sync/SiteClock.cs" />
     <Compile Include="../../src/Contributions/ContributionAnswer.cs" Link="ContributionAnswer.cs" />
     <Compile Include="../../src/Contributions/MarketContributionSource.cs" Link="MarketContributionSource.cs" />
   </ItemGroup>

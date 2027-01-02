@@ -81,7 +81,7 @@ internal sealed class MarketContributor : IDisposable {
     private int epoch;
     private string status = "On; awaiting compatible authenticated Gillions market intake. No market queries or upload before compatibility acceptance.";
     internal MarketContributor(Action<string> report, Func<DateTime>? utcNow = null) {
-        this.report = report; this.utcNow = utcNow ?? (() => DateTime.UtcNow);
+        this.report = report; this.utcNow = utcNow ?? (() => SiteClock.UtcNow);
     }
     internal bool Enabled { get { lock (gate) return enabled; } }
     internal string Status { get { lock (gate) return status; } }

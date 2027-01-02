@@ -118,7 +118,7 @@ public sealed partial class Plugin {
             || marketConditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51]) return null;
         var point = huntTabMap;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
-        if (point?.RelayUntil is { } until && (!configuration.UseSonarChatMessages || until <= DateTime.UtcNow)) return null;
+        if (point?.RelayUntil is { } until && (!configuration.UseSonarChatMessages || until <= SiteClock.UtcNow)) return null;
 #endif
         return point?.AppliesTo(playerState.CurrentWorld.RowId, clientState.TerritoryType,
             clientState.MapId, clientState.Instance) == true ? point : null;

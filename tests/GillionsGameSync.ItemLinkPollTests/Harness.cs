@@ -83,7 +83,6 @@ public sealed partial class Plugin : IDisposable {
     private readonly ContactMonitor contact = new();
     private readonly BehindTracker behind = new();
     private readonly SyncHealth health = new();
-    private readonly ClockSkew siteClock = new();
     private readonly TransportBackoff presenceBackoff = new(), ordinaryBackoff = new(), huntMapBackoff = new(), itemLinkBackoff = new();
     private readonly WebsiteCommandPollClock websiteItemPoll = new(), huntMapPoll = new();
     private readonly RefusalLineGate refusalLines = new();
@@ -116,6 +115,6 @@ public sealed partial class Plugin : IDisposable {
     // The once-a-second reliability tick (TickReliability) at a later clock: the 60 s behind threshold without waiting.
     internal string? BehindLine(long ahead) => behind.Line(Environment.TickCount64 + ahead, _ => null);
     internal void Reported(long ahead) { foreach (var _ in behind.NewlyBehind(Environment.TickCount64 + ahead).ToArray()) { } }
-    internal SyncHealthLevel Level(long ahead) => health.Level(contact, behind, Environment.TickCount64 + ahead, siteClock.TooFarAheadSeconds);
+    internal SyncHealthLevel Level(long ahead) => health.Level(contact, behind, Environment.TickCount64 + ahead);
     public void Dispose() { disposed = true; http.Dispose(); }
 }

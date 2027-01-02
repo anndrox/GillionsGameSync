@@ -129,8 +129,8 @@ internal sealed class SubmarineLocalView : IDisposable {
             activeWorkshopKey = ""; personalExport = "";
             Publish("Unsupported game/SDK build; no submarine native read. Retained history preserved."); return;
         }
-        if (DateTime.UtcNow < nextReadUtc) return;
-        nextReadUtc = DateTime.UtcNow.AddSeconds(1);
+        if (SiteClock.UtcNow < nextReadUtc) return;
+        nextReadUtc = SiteClock.UtcNow.AddSeconds(1);
         transportCharacter = 0; transportPayload = "";
         var started = Stopwatch.GetTimestamp();
         bool changed = false;
@@ -147,7 +147,7 @@ internal sealed class SubmarineLocalView : IDisposable {
             }
             var workshop = housing->WorkshopTerritory;
             if (workshop->HouseId.Id is 0 or ulong.MaxValue) { activeWorkshopKey = ""; personalExport = ""; Publish("Workshop identity unavailable; history preserved."); return; }
-            var now = DateTime.UtcNow;
+            var now = SiteClock.UtcNow;
             var selected = workshop->Submersible.DataPointers[4].Value;
             int selectedSlot = -1;
             for (byte slot = 0; slot < 4; slot++) {

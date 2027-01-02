@@ -17,7 +17,7 @@ assert 'characterRefusals' not in presence
 # Only a refusal on the current permit arms the wait; an accepted upload or a session change clears it.
 sync = plugin.split('private async Task SyncAutomaticallyAsync(', 1)[1].split('private GameSnapshot[] CollectScopes(', 1)[0]
 catch = sync.split('} catch (Exception error) {', 1)[1]
-assert catch.index('!PermitIsCurrent(operationPermit)) return;') < catch.index('characterRefusals.Refused(DateTime.UtcNow);')
+assert catch.index('!PermitIsCurrent(operationPermit)) return;') < catch.index('characterRefusals.Refused(SiteClock.UtcNow);')
 assert 'if (submitted > 0) characterRefusals.Reset();' in sync
 reset = plugin.split('private void ResetSessionContext()', 1)[1].split('private void RefreshSessionContext()', 1)[0]
 assert 'characterRefusals?.Reset();' in reset
@@ -30,7 +30,7 @@ print('Character refusal back-off wiring PASS: captures before the gate, uploads
 ui = (Path(__file__).resolve().parents[1] / 'src/Ui/PluginPublicUi.cs').read_text(encoding='utf-8')
 health = ui.split('private void PublishPublicHealth(DateTime now)', 1)[1].split('string character=', 1)[0]
 assert 'PublicHealth.Contact(activeOwnedState is not null && clientState.IsLoggedIn, lastPresenceSuccessUtc, now, SitePresenceInterval' in health
-assert 'lastPresenceSuccessUtc = DateTime.UtcNow;' in presence.split('} catch (Exception error) {', 1)[0]
+assert 'lastPresenceSuccessUtc = SiteClock.UtcNow;' in presence.split('} catch (Exception error) {', 1)[0]
 assert 'lastPresenceSuccessUtc = null;' in reset
 assert 'SitePermissionOrigin ? SitePresenceInterval' in presence
 print('Connected row wiring PASS: it reads the last accepted presence, reset with the session.')

@@ -709,5 +709,28 @@ await Case("results set aside end with a logout or a new choice, and count in th
     for(uint i=0;i<499;i++)full.Desynth(6000+i);Check(full.DesynthWaiting==499&&full.DesynthAside==1,"the oldest result set aside did not go first");
     full.Desynth(6600);full.Desynth(6601);Check(full.DesynthWaiting==500&&full.DesynthAside==0,"more than 500 kept");
 });
+// #1967: the real presence path against a server whose clock differs from this PC's. An answer counts on a PC that is off by any
+// amount; a PC that was ahead starts its session over first and its next presence counts.
+foreach(var own in new[]{false,true})foreach(var ahead in new double[]{2,-2,5,-5,60,-60,600,-600,9*3600,-9*3600,0})await Case($"presence sets the clock: Gillions' clock {ahead} s from this PC's, own time {own}",async()=>{
+    using var p=new Plugin();p.ServerAhead=ahead;p.OwnTime=own;
+    void OnServerTime(JsonObject r){var a=r["permissionAuthority"]!.AsObject();var at=DateTime.UtcNow.AddSeconds(ahead);a["issuedAt"]=at;a["expiresAt"]=at.AddSeconds(30);
+        foreach(var permission in a["permissions"]!.AsObject())permission.Value!["decidedAt"]=at.AddMinutes(-1);}
+    var was=SiteClock.UtcNow-DateTime.UtcNow;var back=was.TotalSeconds>ahead+1.5;
+    p.Pressed=true;await p.Presence(Presence(current,mutate:OnServerTime));Check(p.Pressed,"a Sync now that waited for the answer was dropped");
+    Check(p.Resets==(back?1:0)&&p.Generation=="g",$"from {was.TotalSeconds:F1} s: {p.Resets} sessions started over");
+    Check(p.Enabled!=back,back?"an answer measured on the wrong clock was used":"the answer was refused");
+    Check(p.Repairs==p.Reliability.Count(line=>line=="journal:ClockSet")&&(!back||p.Repairs==1),"kept times and the sync log follow the clock");
+    if(back){await p.Presence(Presence(current,mutate:OnServerTime));Check(p.Enabled&&p.Resets==1,"the next answer was refused, or started over again");}
+    var off=(DateTime.UtcNow.AddSeconds(ahead)-SiteClock.UtcNow).TotalSeconds;
+    Check(SiteClock.Shared.Settled&&off is >=0 and <1.5,$"the clock is {off:F2} s behind Gillions");
+    // A refusal names the time as well; one without Date proves nothing.
+    p.PresenceStatus=System.Net.HttpStatusCode.Forbidden;p.ServerAhead=ahead+90;await p.Presence("{}");
+    Check((DateTime.UtcNow.AddSeconds(ahead+90)-SiteClock.UtcNow).TotalSeconds is >=0 and <1.5,"a refusal did not set the clock");
+    p.ServerAhead=ahead;await p.Presence("{}");p.PresenceStatus=System.Net.HttpStatusCode.OK;
+    // Another address says something about its own clock only.
+    var before=SiteClock.UtcNow-DateTime.UtcNow;p.ServerAhead=ahead+7200;
+    await p.Presence(Presence(current,mutate:OnServerTime),"https://example.invalid");
+    Check((SiteClock.UtcNow-DateTime.UtcNow-before).Duration()<TimeSpan.FromSeconds(.5),"another address moved the clock");
+});
 Console.WriteLine(JsonSerializer.Serialize(new {fixtureOnly=true,sourceVariant="maintained-source",passed,failed,assertions,results},new JsonSerializerOptions{WriteIndented=true}));
 return failed==0?0:1;

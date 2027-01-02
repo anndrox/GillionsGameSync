@@ -7,7 +7,7 @@ public sealed partial class Plugin {
     // Testing 0.0.129.3 (Forgejo #1350 items 1-5): each housing storage change goes to the diagnostics, the Dalamud log and the
     // sync log (Support > Export sync log). Local only: nothing here queues, selects or sends anything.
     private void ReportHousing(HousingRead read, HousingContainerRead[] changed, bool house) {
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         if (house) {
             var line = HousingStoragePolicy.Line(read);
             RecordDiagnostic(line);
@@ -32,7 +32,7 @@ public sealed partial class Plugin {
         var line = $"Gillions housing storage: window {addon} {when}.";
         RecordDiagnostic(line);
         log.Information("{Line}", line);
-        JournalAdd(new JournalEntry(DateTime.UtcNow, null, JournalEvent.HousingWindow) { Route = new JournalHousingWindow(addon, when) });
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, null, JournalEvent.HousingWindow) { Route = new JournalHousingWindow(addon, when) });
     }
 }
 #endif

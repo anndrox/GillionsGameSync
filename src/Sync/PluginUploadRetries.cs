@@ -59,7 +59,7 @@ public sealed partial class Plugin {
     }
 
     private void ScheduleOrdinaryRetry(string resource, TimeSpan wait) {
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         if (resource == "inventory") inventoryUploads.Requeue(now, wait);
         // A Collections send after an unlock retries on the same schedule, not on the rotation's next turn.
         // So does any other section an event queued (a level, a quest, a currency).

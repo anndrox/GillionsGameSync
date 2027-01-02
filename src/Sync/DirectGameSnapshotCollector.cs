@@ -33,7 +33,7 @@ public static class DirectGameSnapshotCollector {
     internal static RetainerBalanceRead? ReadActiveRetainerGil() => NativeInventoryCollector.ReadActiveRetainerGil();
 
     internal static bool CaptureRetainerVentureResultObservation(RetainerVentureLocalState state, out string resultProbeStatus) {
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         // The game can clear the active retainer's completion timestamp while
         // constructing the result view. Capture reward evidence against the
         // prior positive assignment before the fresh roster replaces it.
@@ -47,7 +47,7 @@ public static class DirectGameSnapshotCollector {
     }
 
     internal static bool CaptureRetainerVentureRosterAndGear(RetainerVentureLocalState state) {
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var changed = RetainerVentureSnapshotPolicy.MergeGear(state, RetainerVentureNativeCollector.ReadLoadedActiveRetainerGear(now));
         changed |= RetainerVentureSnapshotPolicy.MergeRoster(state, RetainerVentureNativeCollector.ReadCompleteRoster(now), now);
         return changed;
@@ -711,7 +711,7 @@ internal static class NativeInventoryCollector {
         // Like player gil: an unloaded retainer balance reads 0, which is not a balance.
         // The balance also stays resident after a switch, so it belongs only to a stably active retainer.
         if (!Loaded(manager->GetInventoryContainer(InventoryType.RetainerGil))
-            || StableActiveRetainerId(DateTime.UtcNow) != activeRetainer->RetainerId.ToString()) return null;
+            || StableActiveRetainerId(SiteClock.UtcNow) != activeRetainer->RetainerId.ToString()) return null;
         var gil = manager->GetRetainerGil();
         if (!RetainerEmpties.Counts(activeRetainer->RetainerId.ToString(), RetainerPart.Gil, gil == 0, activeRetainer->Gil > 0)) return null;
         return new RetainerBalanceRead(activeRetainer->RetainerId.ToString(), activeRetainer->NameString ?? "", activeRetainer->Town.ToString(), gil);
@@ -739,7 +739,7 @@ internal static class NativeInventoryCollector {
             }
         }
         lock (RetainerListingCacheLock) {
-            if (RecentRetainerItems.TryGetValue(itemId, out var cached) && cached.ObservedAtUtc >= DateTime.UtcNow.AddSeconds(-10)
+            if (RecentRetainerItems.TryGetValue(itemId, out var cached) && cached.ObservedAtUtc >= SiteClock.UtcNow.AddSeconds(-10)
                 && cached.Context.RetainerId == activeRetainer->RetainerId.ToString()) return cached.Context;
             RecentRetainerItems.Remove(itemId);
         }
@@ -757,7 +757,7 @@ internal static class NativeInventoryCollector {
             // is active. The manager can keep stale page data resident after
             // leaving a bell or switching retainers; only a stably active
             // retainer is valid data.
-            if (StableActiveRetainerId(DateTime.UtcNow) is null) return false;
+            if (StableActiveRetainerId(SiteClock.UtcNow) is null) return false;
             var manager = InventoryManager.Instance();
             if (manager == null) return false;
             ReadLoadedRetainerBags(manager);
@@ -804,7 +804,7 @@ internal static class NativeInventoryCollector {
         }
         // #1781: an empty saddlebag page counts only once the saddlebag was open with that page loaded.
         reads = SaddlebagEmpties.Apply(reads, PlayerContentId());
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var assembled = InventoryObservationPolicy.Assemble(reads, carried, now);
         if (assembled is null) return null;
         // 0.0.129.5: the saddlebags read now get a read time; carried ones send their last read time.
@@ -842,7 +842,7 @@ internal static class NativeInventoryCollector {
     // stay resident after leaving a bell or switching retainers, so they are
     // attributed only to the stably active retainer.
     private static unsafe RetainerBagRead ReadLoadedRetainerBags(InventoryManager* manager) {
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var retainerId = StableActiveRetainerId(now);
         if (retainerId is null) { lastBags = null; return new RetainerBagRead([], false, []); }
         if (now < nextBagCapture && lastBags?.RetainerIds.FirstOrDefault() == retainerId) return lastBags;
@@ -926,7 +926,7 @@ internal static class NativeInventoryCollector {
     }
 
     public static unsafe RetainerInventorySourceRead[] ReadRetainerInventoryCoverage(IEnumerable<RetainerVentureProfile> retainers) {
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var manager = InventoryManager.Instance();
         var result = new List<RetainerInventorySourceRead>();
         result.Add(ReadCoverageSource(manager, "character_inventory", null, now,

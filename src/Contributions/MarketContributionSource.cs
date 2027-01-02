@@ -17,7 +17,7 @@ internal sealed class MarketContributionSource : IDisposable {
     private bool disposed;
     internal MarketContributionSource(IMarketBoard market, MarketContributor contributor, Func<MarketContributionSession?> capture, Func<DateTime>? utcNow = null) {
         this.market = market; this.contributor = contributor; this.capture = capture;
-        this.utcNow = utcNow ?? (() => DateTime.UtcNow);
+        this.utcNow = utcNow ?? (() => SiteClock.UtcNow);
         market.OfferingsReceived += Listings; market.HistoryReceived += History;
     }
     private void Listings(IMarketBoardCurrentOfferings packet) {

@@ -114,7 +114,7 @@ internal sealed class GcMissionsLocal : IDisposable {
         } catch (Exception error) when (error is not OutOfMemoryException) {
             read = GcMissionsRead.Failed(error) with { Popup = true };
         }
-        var capture = day.Take(contentId, read, DateTime.UtcNow);
+        var capture = day.Take(contentId, read, SiteClock.UtcNow);
         var kept = capture is not null && GcMissionsStore.Offer(contentId, capture);
         if (popupGate.Logs(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept)) report(GcMissionsWindow.Timers, GcMissionsMoment.Open, read, kept);
     }
@@ -171,7 +171,7 @@ internal sealed class GcMissionsLocal : IDisposable {
             var contentId = ContentId();
             if (contentId == 0) return;
             var read = Read();
-            var capture = GcMissionsPolicy.Build(read, DateTime.UtcNow);
+            var capture = GcMissionsPolicy.Build(read, SiteClock.UtcNow);
             var kept = capture is not null && GcMissionsStore.Offer(contentId, capture);
             if (logGate.Logs(window, moment, read, kept)) report(window, moment, read, kept);
         } catch (Exception error) when (error is not OutOfMemoryException) {

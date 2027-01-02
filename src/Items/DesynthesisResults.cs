@@ -54,7 +54,7 @@ internal static class DesynthesisResults {
 
     internal static DesynthesisObservation? Create(uint source, int? job, DateTime observedAtUtc, ReadOnlySpan<DesynthesisOutput> outputs) {
         if (source == 0 || job is < 8 or > 15 || observedAtUtc.Kind != DateTimeKind.Utc
-            || observedAtUtc > DateTime.UtcNow.AddMinutes(2) || outputs.Length is < 1 or > 3) return null;
+            || observedAtUtc > SiteClock.UtcNow.AddMinutes(2) || outputs.Length is < 1 or > 3) return null;
         foreach (var output in outputs)
             if (output.ItemId == 0 || output.ItemId == source || output.Quantity is < 1 or > 999) return null;
         var copy = outputs.ToArray();

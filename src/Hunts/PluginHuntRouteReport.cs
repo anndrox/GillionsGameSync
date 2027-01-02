@@ -98,7 +98,7 @@ public sealed partial class Plugin {
         if (huntRouteHandBack.AwaitingAck) reason = HuntRouteReason.Contact; // every report of the hand-back is "contact"
         var plan = huntRoutePlan;
         var first = plan.Legs.FirstOrDefault();
-        long revision = HuntRouteReport.NextRevision(huntRouteRevision, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        long revision = HuntRouteReport.NextRevision(huntRouteRevision, SiteClock.OffsetNow.ToUnixTimeMilliseconds());
         var body = HuntRouteReport.Build(revision, reason, HuntRouteGameVersion(), plan,
             first is not null && huntRouteFollower.ReportedPinned(first.Stop.Key, TravelEnabled), huntRouteFollower.Skipped,
             [.. plan.Legs.Select((leg, index) => HuntRouteSentPoint(leg, index == 0))], !huntRoutePointsRefused, TravelEnabled,
@@ -184,7 +184,7 @@ public sealed partial class Plugin {
         huntRouteReportSlot = null;
         huntRouteLocatedSent = body.Located;
         huntRouteHandBack.Sent(body.PlanRevision, body.Reason == HuntRouteReason.Contact);
-        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Sent) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntRoute, JournalEvent.Sent) {
             Route = new JournalRouteReport(body.PlanRevision, RouteWord(body.Reason)),
         });
         huntRouteReportRequest = (permit, SendHuntRouteReportAsync(body, permit));
@@ -236,9 +236,9 @@ public sealed partial class Plugin {
         ContactProven(now);
         if (wait is not null) behind.Pending(SyncCategory.HuntRoute, now, TransportRetryPolicy.Reason(reply.Error));
         var http = reply.Error as GillionsHttpException;
-        JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, journalEvent) {
+        JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntRoute, journalEvent) {
             Reason = TransportRetryPolicy.Reason(reply.Error), Code = http?.ServerCode, Status = reply.Status > 0 ? reply.Status : null,
-            Wait = wait?.TotalSeconds, Next = wait is { } after ? DateTime.UtcNow + after : null,
+            Wait = wait?.TotalSeconds, Next = wait is { } after ? SiteClock.UtcNow + after : null,
         });
     }
 
@@ -249,7 +249,7 @@ public sealed partial class Plugin {
             SyncSucceeded(SyncCategory.HuntRoute);
             huntRouteHandBack.Acknowledged(acked);
             if (body is { Located: true, Pinned: false }) huntRouteFollower.LeftPinReported();
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
                 Route = new JournalRouteReport(acked, RouteWord(body.Reason)), Status = reply.Status,
             });
             if (reply.Replaced is { } replaced) LogReplacedPoints(body, replaced);
@@ -312,7 +312,7 @@ public sealed partial class Plugin {
         huntRoutePointsReplaced = now;
         foreach (var point in replaced) {
             log.Information("Hunt route: the website uses its own point for {Key} (place {Index}): {Why}.", body.Order[point.Index], point.Index, point.Why);
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.HuntRoute, JournalEvent.Acked) {
                 Route = new JournalRoutePoint(body.PlanRevision, body.Order[point.Index], point.Index, point.Why == "map"),
             });
         }

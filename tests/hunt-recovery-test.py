@@ -46,6 +46,7 @@ reliability = (root / 'src/Sync/PluginSyncReliability.cs').read_text(encoding='u
 start = reliability.index('    private bool HuntJournalEnabled => ')
 methods.append(reliability[start:reliability.index(';\n', start) + 2])
 methods += [method(reliability, anchor) for anchor in [
+    '    private bool ClockMeasured(',  # #1967: what a presence answer does to the clock
     '    private TimeSpan HuntRetryDelay(',
     '    private void LogHuntRetry(',
     '    private string? CurrentHuntGrantHash(',

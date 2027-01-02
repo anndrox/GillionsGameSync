@@ -18,7 +18,7 @@ root = Path(__file__).resolve().parents[1]
 at = lambda name: next((root / 'src').rglob(name)).relative_to(root)  # a source's place, from its bare name
 project = 'GillionsGameSync.FeatureIsolationTests'
 sources = ['FeatureIsolation.cs', 'BackgroundObservation.cs', 'PreJit.cs', 'SyncReliability.cs', 'SyncJournal.cs',
-           'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs']
+           'HuntSyncOutbox.cs', 'SyncTransportPolicy.cs', 'SiteClock.cs']
 F = 'FeatureIsolation.cs'
 mutations = [
     ('threshold of 2 episodes', F,

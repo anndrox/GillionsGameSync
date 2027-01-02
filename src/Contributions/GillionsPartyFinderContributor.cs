@@ -74,7 +74,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
         Func<GillionsPartyFinderSession?> captureSession, Func<bool> enabled, Action<string> report,
         Func<DateTime>? utcNow = null, Func<int>? jitter = null) {
         this.source = source; this.captureSession = captureSession; this.enabled = enabled; this.report = report;
-        this.utcNow = utcNow ?? (() => DateTime.UtcNow); this.jitter = jitter ?? (() => Random.Shared.Next(1, 4));
+        this.utcNow = utcNow ?? (() => SiteClock.UtcNow); this.jitter = jitter ?? (() => Random.Shared.Next(1, 4));
         enabledState = enabled(); source.ListingReceived += OnListing;
     }
     internal string Status { get { lock (gate) return status; } }
@@ -314,7 +314,7 @@ internal sealed class GillionsPartyFinderContributor : IPartyFinderContributor {
     }
     private static double RetryAfter(HttpResponseMessage response, byte[] bytes) {
         var seconds = response.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0;
-        if (response.Headers.RetryAfter?.Date is { } date) seconds = Math.Max(seconds, (date - DateTimeOffset.UtcNow).TotalSeconds);
+        if (response.Headers.RetryAfter?.Date is { } date) seconds = Math.Max(seconds, (date - SiteClock.OffsetNow).TotalSeconds);
         try {
             using var doc = JsonDocument.Parse(bytes);
             if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("retryAfterSeconds", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var supplied)) seconds = Math.Max(seconds, supplied);

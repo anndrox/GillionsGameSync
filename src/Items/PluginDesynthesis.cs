@@ -65,7 +65,7 @@ public sealed partial class Plugin {
     }
 
     private void TickDesynthesis() {
-        if (!AuthorizeDesynthesisCapture() || !DesynthesisAllowed || !desynthesisSupported || desynthesisFlight is { IsCancellationRequested: false }) return;
+        if (!AuthorizeDesynthesisCapture() || !SiteClock.Shared.Settled || !DesynthesisAllowed || !desynthesisSupported || desynthesisFlight is { IsCancellationRequested: false }) return;
         var clock = Environment.TickCount64;
         desynthesisQueue.Offer(clock);
         if (clock < nextDesynthesisSend || desynthesisQueue.Prepare() is not { } batch || !desynthesisRetry.Ready(clock, batch.Nonce)) return;

@@ -84,7 +84,7 @@ assert experience.count(' or PluginWindowModel.PairingInterrupted') == 1
 experience = experience.replace(' or PluginWindowModel.PairingInterrupted', '')
 experience = experience.replace('or Disconnected or DisconnectedLocally', 'or "Disconnected. Saved history remains on this PC."')
 assert outside_status(experience) == outside_status(accepted)
-hunt=(r/'src/Hunts/HuntBillLocalView.cs').read_text(encoding='utf-8').replace('    internal bool Reading => ReadEnabled;\n','')
+hunt=(r/'src/Hunts/HuntBillLocalView.cs').read_text(encoding='utf-8').replace('    internal bool Reading => ReadEnabled;\n','').replace('SiteClock.UtcNow','DateTime.UtcNow') # #1967: one clock on Gillions' time.
 # Hunt sync hotfix P4: the consent floor re-stamps unchanged bills through one pass-through property.
 restamp = '    internal DateTime RestampBelowUtc { get => policy.RestampBelowUtc; set => policy.RestampBelowUtc = value; }\n'
 assert hunt.count(restamp) == 1

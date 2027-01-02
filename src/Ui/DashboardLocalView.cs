@@ -281,7 +281,7 @@ internal sealed class DashboardLocalView : IDisposable {
     }
     private void ResetEvidence() { activeKey = ""; observedThisSession.Clear(); deliveryDiagnostics.Reset(); }
     private void Publish(string status, double milliseconds = 0) {
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var rows = policy.Rows(activeKey).OrderBy(DashboardRetentionPolicy.Identity).SelectMany(o => new[] {
             $"{o.System} / scope {o.ScopeId}: {DashboardRetentionPolicy.Freshness(o, now, observedThisSession.Contains(DashboardRetentionPolicy.Identity(o)))} at {o.ObservedAtUtc:u}; next: {o.NextAtUtc?.ToString("u") ?? "UNKNOWN"}"
         }.Concat(o.Values.Select(v => $"  {(o.System == "roulette-reward" && rouletteNames.TryGetValue(v.Id, out var name) ? name : "Reference " + v.Id)} / related {v.RelatedId}: progress {v.Progress?.ToString() ?? "UNKNOWN"}, limit {v.Limit?.ToString() ?? "UNKNOWN"}, remaining {v.Remaining?.ToString() ?? "UNKNOWN"}, completed {v.Completed?.ToString() ?? "UNKNOWN"}, eligibility {v.Available?.ToString() ?? "UNKNOWN"}"))).ToArray();
@@ -307,7 +307,7 @@ internal sealed class DashboardLocalView : IDisposable {
                     try {
                         var key = CurrentKey();
                         if (key.Length == 0 || key != activeKey) throw new InvalidOperationException();
-                        ImGui.SetClipboardText(policy.Export(key, DateTime.UtcNow, observedThisSession));
+                        ImGui.SetClipboardText(policy.Export(key, SiteClock.UtcNow, observedThisSession));
                     } catch (Exception) { Publish("Private export refused: off, unsupported or active character unavailable. Retention preserved."); }
                 });
             if (ImGui.Button("Copy aggregate facts diagnostics")) ImGui.SetClipboardText($"Gillions Testing {version}\nGame {GameVersion()}; SDK {typeof(PlayerState).Assembly.GetName().Version}\nFacts local: {state.Enabled}\n{state.Status}\n{state.DeliveryStatus}\nAttempts {state.Attempts}; cadence 5 seconds, one group\nRead/save {state.Milliseconds:F2} ms\nNo upload; no live correctness claim.");

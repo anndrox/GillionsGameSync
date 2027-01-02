@@ -137,9 +137,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Hunt spawn files failed.' }
 
 dotnet run --project (Join-Path $root 'tests/GillionsGameSync.PersonalStateTests/GillionsGameSync.PersonalStateTests.csproj') -c Release -- --fixture (Join-Path $root 'artifacts/verification/personal-state/hunt-bills-v1.json')
 if ($LASTEXITCODE -ne 0) { throw 'Hunt/private-state/patch fixtures failed.' }
-# 0.0.129.6: the Hunt clock hold (HuntClockHoldTests) must catch the 0.0.129.5 order, an ignored hold, a stale or a repeated send.
-python (Join-Path $root 'tests/hunt-clock-hold-mutation-test.py')
-if ($LASTEXITCODE -ne 0) { throw 'Hunt clock hold mutation check failed.' }
+# #1967: no source reads the PC's clock past the one clock, and its tests must catch a clock that runs ahead or trusts a changed Windows clock.
+python (Join-Path $root 'tests/site-clock-contract-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Site clock source contract failed.' }
+python (Join-Path $root 'tests/site-clock-mutation-test.py')
+if ($LASTEXITCODE -ne 0) { throw 'Site clock mutation check failed.' }
 python (Join-Path $root 'tests/personal-state-contract-test.py')
 if ($LASTEXITCODE -ne 0) { throw 'Personal-state source contracts failed.' }
 python (Join-Path $root 'tests/hunt-bill-items-contract-test.py')

@@ -67,7 +67,7 @@ public sealed partial class Plugin {
         ReconcilePermissions(force: true);
         permissionAuthority.Bind(permit.Session!.Generation + ":" + permit.ContentId, permit.Session.DeviceId);
         // Only the exact authenticated, non-redirected origin supplies issuer time.
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         if (response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority) != permit.Origin
             || roundTrip < TimeSpan.Zero || roundTrip > TimeSpan.FromSeconds(30)) { permissionAuthority.Invalidate(); return false; }
         if (response.Headers.Date is { } date) {
@@ -83,7 +83,7 @@ public sealed partial class Plugin {
     }
     private void ReconcilePermissions(bool force = false) {
         NoteLocalConsent();
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         if (!force && now < nextPermissionMaintenanceUtc) return;
         nextPermissionMaintenanceUtc = now.AddMilliseconds(250);
         var clock = Environment.TickCount64;

@@ -14,6 +14,7 @@ GillionsGameSync.BehindTracker+<>c	static fields: <>c,Func`2
 GillionsGameSync.CharacterAppearanceCollector	static fields: ValueTuple`4[]
 GillionsGameSync.CharacterProgressCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.CharacterRefusalBackoff	static fields: TimeSpan
+GillionsGameSync.ClockChange	static fields: TimeSpan (one second; reads nothing)
 GillionsGameSync.CollectibleCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.CollectibleCollector+<>c__6`1	static fields: <>c__6`1,Func`2
 GillionsGameSync.CollectibleOwnership+<>c	static fields: <>c,Func`2
@@ -50,6 +51,8 @@ GillionsGameSync.GilBurst+<>c	static fields: <>c and lambda caches (#1615: the l
 GillionsGameSync.GilLedgerCause+<>c	static fields: <>c and lambda caches (#1615: the all-zero check of a log message; reads no service or game memory)
 GillionsGameSync.GilLedgerPolicy	static fields: Regex,HashSet`1
 GillionsGameSync.GilLedgerPolicy+<>c	static fields: <>c,Func`2
+GillionsGameSync.GillionsClock	static fields: TimeSpan (two limits; reads nothing)
+GillionsGameSync.GillionsClock+<>c	static fields: <>c and lambda caches (the PC's time and the stopwatch, read when called; no service or game memory)
 GillionsGameSync.GillionsEndpoints+<>c	static fields: <>c,Func`2
 GillionsGameSync.GillionsHttp	static fields: HttpRequestOptionsKey`1
 GillionsGameSync.GillionsPartyFinderContributor	static fields: Uri,String,Int32
@@ -154,7 +157,9 @@ GillionsGameSync.SharedFateCollector	static fields: String,List`1,LoginPartKey[]
 GillionsGameSync.SharedFateCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.SheetRowCache`1	static fields: Object,ObservedSheetRows`1
 GillionsGameSync.SheetRowCache`1+<>c	static fields: <>c,Func`2
+GillionsGameSync.SiteClock	static fields: GillionsClock (made once: reads the PC's time and the stopwatch; no service or game memory)
 GillionsGameSync.SiteRefusalPolicy	static fields: Regex,String
+GillionsGameSync.SiteTime	static fields: TimeSpan,String (one second and the header's name; reads nothing)
 GillionsGameSync.SpecialCurrencyLocal+<>c	static fields: <>c,Func`2 (lambda cache; reads nothing)
 GillionsGameSync.SpecialCurrencyPolicy+<>c	static fields: <>c,Func`2,Predicate`1 (lambda cache; reads nothing)
 GillionsGameSync.SubmarineLocalView	static fields: String[],AddonEvent[]

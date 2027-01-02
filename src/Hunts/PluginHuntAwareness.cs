@@ -110,7 +110,7 @@ public sealed partial class Plugin {
         var world = AwarenessWorld();
         if (LatestAwareHunt(world) is not { } command) return null;
         var availability = CurrentAwareHunt(world) is null ? HuntAvailability.Unknown : currentHuntAvailability;
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         if (HasCurrentHuntRelay(command, now)) availability = HuntAvailability.Up;
         else if (sampledFateZone != (currentHuntWorld, (uint)clientState.TerritoryType, clientState.MapId, clientState.Instance)
             && HuntDeferState.Reason(command) == HuntDeferState.FateNotUp) availability = HuntAvailability.Unknown;
@@ -141,14 +141,14 @@ public sealed partial class Plugin {
         var mark = ObserveBRank(command);
         if (mark.Availability == HuntAvailability.Up) {
             currentHuntAvailability = mark.Availability;
-            currentBRankSeenAt = BRankSightingTime(mark.Link, DateTime.UtcNow);
+            currentBRankSeenAt = BRankSightingTime(mark.Link, SiteClock.UtcNow);
         }
         exactHuntFlag = mark.Link is not null;
         return mark.Link;
     }
 
     private (HuntAvailability Availability, MapLinkPayload? Link) ObserveBRank(HuntMapRequest command) {
-        var relay = HasCurrentHuntRelay(command, DateTime.UtcNow) ? huntSonar!.Value.Link : null;
+        var relay = HasCurrentHuntRelay(command, SiteClock.UtcNow) ? huntSonar!.Value.Link : null;
         if (clientState.TerritoryType != command.TerritoryId || clientState.MapId != command.MapId)
             return BRankSighting.Resolve(false, null, relay, false);
         if (ValidatedAwarenessMap(command.TerritoryId, command.MapId) is not { } map || objects.LocalPlayer is not { } player)
@@ -202,7 +202,7 @@ public sealed partial class Plugin {
             awarenessWorld = world;
             localFates.Clear(); sonarFates.Clear(); fateAlerts.ClearLegacy();
         }
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var legacy = watchedFatePoll.LegacyFallback ? trackedFates : null;
         IReadOnlyCollection<uint> watchIds = siteWatches ?? (IReadOnlyCollection<uint>?)legacy?.Items.Keys ?? Array.Empty<uint>();
         if (siteWatches is not null || legacy is not null) {
@@ -310,7 +310,7 @@ public sealed partial class Plugin {
     private void PrintTrackedFateAlert(TrackedFate fate, MapLinkPayload? link, string? elsewhere = null, DateTime? endsAt = null) {
         string place = string.IsNullOrEmpty(fate.ZoneName) ? "" : $" in {fate.ZoneName}";
         string region = elsewhere is null ? "" : $" on {elsewhere}";
-        int seconds = endsAt is { } end ? (int)Math.Clamp(Math.Ceiling((end - DateTime.UtcNow).TotalSeconds), 0, 32767) : 0;
+        int seconds = endsAt is { } end ? (int)Math.Clamp(Math.Ceiling((end - SiteClock.UtcNow).TotalSeconds), 0, 32767) : 0;
         string time = seconds > 0 ? $" · {seconds / 60:00}:{seconds % 60:00} left" : "";
         var message = new SeStringBuilder().AddText($"[Gillions] Watched FATE {fate.Name}{place}{region}{time}");
         if (link is not null) message.AddText(" ").Append(SeString.CreateMapLink(fate.TerritoryId, fate.MapId, link.RawX, link.RawY));
@@ -359,7 +359,7 @@ public sealed partial class Plugin {
         var world = huntPlayerState.CurrentWorld.Value.Name.ExtractText();
         var content = message.OriginalMessage.ExtractText();
         var instance = SonarChatRelay.Instance(content);
-        var now = DateTime.UtcNow;
+        var now = SiteClock.UtcNow;
         var command = CurrentAwareHunt(worldId);
         var bRank = command is not null && HuntDeferState.Reason(command) == HuntDeferState.BRankNotSeen;
         var matched = command is not null && command.TerritoryId == territory && command.MapId == map

@@ -26,6 +26,10 @@ if (args.Length == 4 && args[3] == "--block-record-restart") {
     BlockRecordRestartTests.Run(pluginAssembly, Path.Combine(fixturePath, "block-record-restart"));
     return;
 }
+if (args.Length == 4 && args[3] == "--kept-times-check") {
+    ConfigurationClockPackagedTests.Run(pluginAssembly, pluginAssembly.GetName().Name == "GillionsGameSyncTest");
+    return;
+}
 if (args.Length == 4 && args[3] == "--desynthesis-check") {
     DesynthesisPackagedTests.Run(pluginAssembly);
     return;
@@ -104,6 +108,7 @@ PermissionPackagedTests.Run(pluginAssembly);
 GcDiagnosticsPackagedTests.Run(pluginAssembly, testingProduct);
 MapFlagPackagedTests.Run(pluginAssembly);
 await PersonalUploadAndPairingPackagedTests.Run(pluginAssembly, testingProduct);
+ConfigurationClockPackagedTests.Run(pluginAssembly, testingProduct);
 DutyPausePackagedTests.Run(pluginAssembly);
 HuntV2PackagedTests.Run(pluginAssembly, nativeCapabilities, args.Length == 4 && args[3] != "--skip-channel-uninstall" ? args[3] : null);
 HuntBillItemPackagedTests.Run(pluginAssembly, nativeCapabilities);

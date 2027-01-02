@@ -66,8 +66,8 @@ assert 'timedOccurrences.Count < 128' in model and 'costs.Count == 240' in model
 assert not re.search(r'WriteAll|SavePluginConfig|File\.',model+transport)
 # #1884: the sync log gets one line for each FATE upload and each location upload Gillions accepted, and for no other: after
 # the receipt is checked, with a count and nothing else of what was sent.
-FATE_LINE = 'JournalAdd(Journal.Upload(DateTime.UtcNow,SyncCategory.Fate,accepted));'
-TRAVEL_LINE = 'JournalAdd(Journal.Upload(DateTime.UtcNow, SyncCategory.Travel, 1));'
+FATE_LINE = 'JournalAdd(Journal.Upload(SiteClock.UtcNow,SyncCategory.Fate,accepted));'
+TRAVEL_LINE = 'JournalAdd(Journal.Upload(SiteClock.UtcNow, SyncCategory.Travel, 1));'
 JOURNAL_UPLOAD = ('internal static JournalEntry Upload(DateTime now, SyncCategory category, int count) => '
                   'new(now, category, JournalEvent.Acked) { Queue = Math.Max(0, count) };')
 

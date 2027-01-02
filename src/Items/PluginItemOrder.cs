@@ -20,7 +20,7 @@ public sealed partial class Plugin {
                 chatGui.Print($"{name}: {SectionWords(stack.Section)} " + (stack.Shown is { } shown
                     ? ItemOrderPolicy.Words(shown)
                     : $"(no position: {(read.TryGetValue(stack.Section, out var why) ? why.Reason : "none")})") + $" (raw {stack.Container} slot {stack.Slot + 1}).", "Gillions");
-            JournalAdd(new JournalEntry(DateTime.UtcNow, SyncCategory.Inventory, JournalEvent.ItemOrderWhere) {
+            JournalAdd(new JournalEntry(SiteClock.UtcNow, SyncCategory.Inventory, JournalEvent.ItemOrderWhere) {
                 Route = new JournalItemOrderWhere(ids, [.. read.Select(pair => (pair.Key, pair.Value.Reason))],
                     [.. stacks.Select(stack => (stack.Section, stack.Container, stack.Slot,
                         stack.Shown is { } at ? at.Tab + 1 : (int?)null, stack.Shown is { } r ? r.Slot / ItemOrderPolicy.Columns + 1 : (int?)null,

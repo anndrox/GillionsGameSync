@@ -68,7 +68,7 @@ internal sealed class DesynthesisResultSource : IDisposable {
         if (items?.GetRowOrDefault(source) is not { Desynth: > 0 }) return;
         foreach (var output in outputs[..count])
             if (!items.HasRow(output.ItemId)) return;
-        if (queue.Capture(source, null, DateTime.UtcNow, outputs[..count]) && args.AddonName == Single)
+        if (queue.Capture(source, null, SiteClock.UtcNow, outputs[..count]) && args.AddonName == Single)
             singleCaptured = true;
     }
 

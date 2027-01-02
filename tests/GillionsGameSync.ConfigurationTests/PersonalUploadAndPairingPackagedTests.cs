@@ -113,7 +113,7 @@ internal static class PersonalUploadAndPairingPackagedTests {
         var passing = location.GetMethod("Passing", methods)!;
         const string Ahead = """{"code":"INVALID_TRAVEL_CONTEXT","error":"Future/invalid travel observations are not current."}""";
         foreach (var (status, body, words, passes) in new (int, string, string, bool)[] {
-            (400, Ahead, "Location: not accepted, your PC's clock is ahead", true),
+            (400, Ahead, "Location: not accepted this time, trying again", true),
             (409, """{"code":"TRAVEL_EXPIRED","error":"Travel context expired; prepare a new nonce with a fresh observation."}""", "Location: reached the site too late, trying again", true),
             (400, """{"code":"INVALID_TRAVEL_CONTEXT","error":"Travel metadata is unsupported."}""", "Location: not accepted by the site (game version)", false),
             (409, """{"code":"TRAVEL_CLIENT_UNSUPPORTED","error":"private words"}""", "Location: not accepted by the site (game version)", false),

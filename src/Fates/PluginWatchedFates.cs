@@ -65,10 +65,10 @@ public sealed partial class Plugin {
             using var response = await personalHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.RequestMessage?.RequestUri != request.RequestUri) return new(HttpStatusCode.BadGateway);
             retry = response.Headers.RetryAfter?.Delta?.TotalSeconds
-                ?? (response.Headers.RetryAfter?.Date is { } date ? (date - DateTimeOffset.UtcNow).TotalSeconds : null);
+                ?? (response.Headers.RetryAfter?.Date is { } date ? (date - SiteClock.OffsetNow).TotalSeconds : null);
             var tag = response.Headers.ETag is { Tag.Length: 66 } validator ? validator.ToString() : null;
             if (response.StatusCode != HttpStatusCode.OK) return new(response.StatusCode, ETag: tag, RetryAfter: retry);
-            var clock = WebsiteResponseClock.Capture(response.Headers.Date, DateTime.UtcNow, Stopwatch.GetElapsedTime(started));
+            var clock = WebsiteResponseClock.Capture(response.Headers.Date, SiteClock.UtcNow, Stopwatch.GetElapsedTime(started));
             var json = await SyncResponsePolicy.ReadBoundedAsync(response.Content, WatchedFateSnapshot.MaximumBytes, deadline.Token);
             return new(response.StatusCode, WatchedFateSnapshot.Parse(json), tag, clock, retry);
         } catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.IO.IOException

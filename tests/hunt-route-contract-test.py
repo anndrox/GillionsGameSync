@@ -286,7 +286,7 @@ def check(files):
     need(0 <= tick.find('bool tabOpen = tick < Volatile.Read(ref huntTabRequestedUntil);') < tick.find('if (tabOpen) NoteHuntOverlayChoice(true);')
          < tick.find('if (HuntsPageOpen) huntFlagGate.Act();') and glue.count('NoteHuntOverlayChoice(') == 2, 'the Hunts page makes the overlay the player\'s')
     need('return tick < Volatile.Read(ref huntTabRequestedUntil) || (huntOverlayPlayerOpened && tick < huntOverlayDrawnUntil)\n'
-         '                || HuntFocusActive(DateTime.UtcNow);' in glue,
+         '                || HuntFocusActive(SiteClock.UtcNow);' in glue,
          'the Hunts page, the overlay only once the player opened it, or the site\'s /hunts page (its focus lease)')
     ui = files['PluginPublicUi.cs']
     # #1668: the Hunts page's overlay buttons are the one place outside the overlay that opens or hides it.
@@ -639,7 +639,7 @@ mutants = {
     'the overlay counts by itself (0.0.129.6)': ('PluginHuntRoute.cs', '(huntOverlayPlayerOpened && tick < huntOverlayDrawnUntil)', 'tick < huntOverlayDrawnUntil'),
     'the Hunts page leaves the overlay as it was (#1668)': ('PluginHuntRoute.cs', '        if (tabOpen) NoteHuntOverlayChoice(true); // the overlay that opened by itself is the player\'s from here on\n', ''),
     'a click on the overlay leaves it as it was (#1668)': ('PluginPublicUi.cs', '                QueueUiAction(()=>NoteHuntOverlayChoice(true)); // #1668: a click makes an overlay that opened by itself the player\'s\n', ''),
-    'the site page ignored (0.0.129.6)': ('PluginHuntRoute.cs', '\n                || HuntFocusActive(DateTime.UtcNow);', ';'),
+    'the site page ignored (0.0.129.6)': ('PluginHuntRoute.cs', '\n                || HuntFocusActive(SiteClock.UtcNow);', ';'),
     'the page is not a page (0.0.129.6)': ('PluginHuntRoute.cs', 'bool allowed = huntFlagGate.Allows(arrived, HuntsPageOpen || huntRouteSiteChosen == current.Stop.Key);', 'bool allowed = huntFlagGate.Allows(arrived, huntRouteSiteChosen == current.Stop.Key);'),
     'an unasked website flag shown (0.0.129.6)': ('HuntRouteClick.cs', '!explicitClick && !sighting && !allowed;', 'false;'),
     'a website click gated (0.0.129.6)': ('HuntRouteClick.cs', '!explicitClick && !sighting && !allowed;', '!sighting && !allowed;'),

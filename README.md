@@ -91,8 +91,7 @@ Hunt updates, hunt maps and your location pause while you're in a duty.
 1. Open `/gillionssync` and look at **Status**. It says what's wrong and often has a button for it.
 2. Just had a game patch? Some parts wait until the plugin is updated for it. Look for an update in `/xlplugins`.
 3. Something is missing on the site? Open it once in the game, then press **Sync now**.
-4. Hunt updates come late? [Check your PC's clock](https://gillions.app/help/pc-clock).
-5. A character isn't recognized? Link it on gillions.app first.
+4. A character isn't recognized? Link it on gillions.app first.
 
 There's more in [Something looks wrong or missing](https://gillions.app/help/support) and in the [Game Sync help](https://gillions.app/help/character-tools).
 

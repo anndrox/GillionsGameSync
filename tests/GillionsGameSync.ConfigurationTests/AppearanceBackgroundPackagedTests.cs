@@ -158,6 +158,16 @@ internal static class AppearanceBackgroundPackagedTests {
             Require(((string)Call("AppearanceStatus", DateTime.UtcNow)!).StartsWith("Last sent ", StringComparison.Ordinal), "accepted receipt shows Last sent");
         }
 
+        // #1967: before an answer has settled the clock the portrait is read and waits; an answer without a time leaves the PC's time.
+        if (assembly.GetType("GillionsGameSync.SiteClock") is { } siteClock) {
+            var clock = siteClock.GetProperty("Shared", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            LoginWithGrant();
+            Set("appearanceNextRead", DateTime.MinValue);
+            Frame();
+            Require(samples == 1 && transport.Uploads == 0 && Get("appearanceFlight") is null, "a portrait was sent before the clock was settled");
+            clock.GetType().GetMethod("Observe", instance)!.Invoke(clock, [null, TimeSpan.Zero, TimeSpan.Zero]);
+            samples = 0;
+        }
         LoginWithGrant();
         // An earlier component fails on a frame before appearance becomes due.
         Set("appearanceNextRead", DateTime.MaxValue);

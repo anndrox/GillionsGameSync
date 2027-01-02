@@ -76,12 +76,12 @@ public sealed partial class Plugin {
             CancelAppearanceUpload();
         }
         appearanceGrant = descriptor?.Generation;
-        appearanceLease = DateTime.UtcNow.AddSeconds(25);
+        appearanceLease = SiteClock.UtcNow.AddSeconds(25);
     }
 
     private void DrawSharingStatus() {
         var status = consentStatus;
-        if (status is null || DateTime.UtcNow >= appearanceLease) {
+        if (status is null || SiteClock.UtcNow >= appearanceLease) {
             Label("Sharing status is unavailable.");
             Label("Character appearance");
             Label(appearanceSharingStatus);
@@ -157,7 +157,7 @@ public sealed partial class Plugin {
                 throw;
             }
         }
-        if (TakeAppearanceUpload(now) is { } p) {
+        if (SiteClock.Shared.Settled && TakeAppearanceUpload(now) is { } p) {
             var permit = CapturePermit(SyncRequestMode.Personal);
             if (!AppearanceAuthorized(now) || appearanceGrant is not { } grant || !ReferenceEquals(appearanceQueue.Pending, p)) return;
             if (appearanceCancellation.IsCancellationRequested) { appearanceCancellation.Dispose(); appearanceCancellation = new(); }
@@ -181,7 +181,7 @@ public sealed partial class Plugin {
             using var request=SnapshotRequest("/api/game-sync/sync",permit,AppearancePolicy.Resource,p.Nonce,Encoding.UTF8.GetBytes(p.Payload));AppearanceHeaders(request);request.Headers.Add("X-Gillions-Appearance-Grant",grant);
             if(request.Content!.Headers.ContentLength>20480)throw new InvalidOperationException();
             Task<HttpResponseMessage>? pending=null;
-            await framework.RunOnFrameworkThread(()=>{RequireDispatch(request, permit);token.ThrowIfCancellationRequested();if(!AppearanceAuthorized(DateTime.UtcNow)||appearanceGrant!=grant||!appearanceCollector.Available(permit.ContentId))throw new OperationCanceledException();pending=personalHttp.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token);});
+            await framework.RunOnFrameworkThread(()=>{RequireDispatch(request, permit);token.ThrowIfCancellationRequested();if(!AppearanceAuthorized(SiteClock.UtcNow)||appearanceGrant!=grant||!appearanceCollector.Available(permit.ContentId))throw new OperationCanceledException();pending=personalHttp.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token);});
             using var response = await pending!;
             if (await ReadPersonalUploadFailureAsync(response, token) is { } refusal) throw refusal;
             if ((int)response.StatusCode is not (200 or 201)) throw new InvalidOperationException("Invalid appearance receipt.");
@@ -191,7 +191,7 @@ public sealed partial class Plugin {
                 || receipt.GetProperty("contentHash").GetString() != p.Hash) throw new InvalidOperationException("Invalid appearance receipt.");
             await framework.RunOnFrameworkThread(() => {
                 if (!PermitIsCurrent(permit) || token.IsCancellationRequested || appearanceGrant != grant) return;
-                AcceptAppearance(p, DateTime.UtcNow);
+                AcceptAppearance(p, SiteClock.UtcNow);
             });
         } catch (Exception error) {
             if (!disposed) await framework.RunOnFrameworkThread(() => {

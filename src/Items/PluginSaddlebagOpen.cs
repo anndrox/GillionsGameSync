@@ -31,7 +31,7 @@ public sealed partial class Plugin {
 
     private void OnSaddlebagOpened(AddonEvent type, AddonArgs args) {
         if (disposing || !configuration.AutomaticSync || string.IsNullOrWhiteSpace(configuration.DeviceToken)) return;
-        inventoryUploads.Changed(DateTime.UtcNow, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));
+        inventoryUploads.Changed(SiteClock.UtcNow, TimeSpan.FromMilliseconds(InventoryChangeDebounceMilliseconds));
     }
 }
 #endif

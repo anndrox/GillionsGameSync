@@ -19,8 +19,8 @@ namespace GillionsGameSync;
 // email, IP or exception message can be written. The frame thread only enqueues.
 
 internal enum JournalEvent { Queued, Sent, Acked, Retry, Dropped, Lost, Back, SyncNow, Login, Behind, CaughtUp, Result, Started, SelfCheck, Paused, Slow, UnderBudget, Fare, Target, GcMissions, GcAddon, GcValues, GcUpload, Housing, HousingContainer, HousingWindow, InventoryLocations, ItemOrderWhere,
-    // 0.0.129.6: Hunt uploads wait for the PC clock ("wait" = seconds ahead), are held 15 s or more, then no longer wait ("ms").
-    ClockWait, ClockHeld, ClockOk,
+    // #1967: an answer settled or moved the clock ("wait" = seconds the Windows clock is ahead of Gillions, negative when behind).
+    ClockSet,
     // A section a sync covered that was read and matched what Gillions has ("unchanged"), was not read because nothing
     // changed and its audit is not due ("notdue"), or was left out with a reason ("skipped"). "sent" is the existing Sent.
     Unchanged, Skipped, NotDue,
@@ -495,7 +495,7 @@ internal static class Journal {
             foreach (var (name, on) in check.SafePrivate) w.WriteBoolean(name, on);
             w.WriteEndObject();
             w.WriteBoolean("journal", check.JournalOk);
-            if (check.ClockAheadSeconds is { } ahead) w.WriteNumber("clock_ahead_s", Math.Clamp(ahead, 0, 86_400));
+            if (check.ClockAheadSeconds is { } ahead) w.WriteNumber("clock_ahead_s", Math.Round(ahead, 1));
             w.WriteEndObject();
         }
         w.WriteEndObject();
@@ -564,7 +564,7 @@ internal sealed class SyncJournal : IDisposable {
                 var lost = Interlocked.Exchange(ref dropped, 0);
                 if (lost > 0) {
                     using var writer = new Utf8JsonWriter(buffer);
-                    Journal.Write(writer, new JournalEntry(DateTime.UtcNow, null, JournalEvent.Dropped) { Reason = JournalReason.Capacity, Queue = lost });
+                    Journal.Write(writer, new JournalEntry(SiteClock.UtcNow, null, JournalEvent.Dropped) { Reason = JournalReason.Capacity, Queue = lost });
                     writer.Flush(); buffer.WriteNewLine();
                 }
                 Directory.CreateDirectory(directory);
@@ -644,7 +644,7 @@ internal sealed record JournalHeader(string PluginVersion, string Channel, DateT
 // no names, worlds, ids, hosts or tokens.
 internal sealed record SelfCheckFacts(string Plugin, string Channel, string? Game, string[] Supported, string? Dalamud,
     bool Paired, bool? ContactOk, int? ContactMilliseconds, JournalReason ContactReason, (string Name, bool On)[] Private, bool JournalOk,
-    int? ClockAheadSeconds = null) {
+    double? ClockAheadSeconds = null) {
     private static readonly Regex VersionPattern = new("^[0-9A-Za-z.+_-]{1,40}$", RegexOptions.CultureInvariant);
     private static readonly Regex NamePattern = new("^[A-Z][A-Za-z]{1,19}$", RegexOptions.CultureInvariant);
 
@@ -669,7 +669,10 @@ internal sealed record SelfCheckFacts(string Plugin, string Channel, string? Gam
         });
         var personal = SafePrivate;
         if (personal.Length > 0) line.Append("; private: ").Append(string.Join(", ", personal.Select(p => p.Name + (p.On ? " on" : " off"))));
-        if (ClockAheadSeconds is { } ahead) line.Append("; PC clock ").Append(Math.Clamp(ahead, 0, 86_400)).Append(" s ahead");
+        // #1967: named for Support only; Game Sync corrects it by itself.
+        if (ClockAheadSeconds is { } ahead && Math.Abs(ahead) >= 2)
+            line.Append("; PC clock ").Append(Math.Abs(ahead).ToString("0", System.Globalization.CultureInfo.InvariantCulture))
+                .Append(ahead > 0 ? " s ahead (corrected)" : " s behind (corrected)");
         line.Append(JournalOk ? "; journal OK." : "; journal unavailable.");
         return line.ToString();
     }

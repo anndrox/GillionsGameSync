@@ -17,6 +17,7 @@
     <Compile Include="../../src/Native/NativeProduct.cs" Link="NativeProduct.cs" />
     <Compile Include="../../src/Account/PermissionAuthority.cs" Link="PermissionAuthority.cs" />
     <Compile Include="../../src/Account/PluginPermissions.cs" Link="PluginPermissions.cs" />
+    <Compile Include="../../src/Sync/SiteClock.cs" />
     <Compile Include="../../src/Sync/BackgroundObservation.cs" Link="BackgroundObservation.cs" />
     <Compile Include="../../src/Core/FeatureIsolation.cs" Link="FeatureIsolation.cs" />
     <Compile Include="../../src/Sync/SyncReliability.cs" Link="SyncReliability.cs" />

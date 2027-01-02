@@ -57,7 +57,10 @@ internal sealed class FixtureConfiguration {
     internal SubmarineRetention SubmarineVoyages=new();
     internal PersonalSyncState PersonalSync=new();
     internal HuntSyncOutbox HuntSyncOutbox=new();
+    internal int Repairs;
+    internal void RepairTimes(ClockChange change,DateTime now)=>Repairs++; // the real one: ConfigurationClockPackagedTests
 }
+internal static class NativeInventoryCollector;
 internal sealed class SubmarineRetention {internal bool LocalRetentionEnabled;}
 internal sealed class LocalCoverage {
     internal HuntBillItemCoverage Coverage=new(); internal HuntBillRetentionPolicy History;
@@ -133,7 +136,6 @@ public sealed partial class Plugin : IDisposable {
     private readonly RefusalLineGate refusalLines=new();
     // Hunt sync hotfix boundary: journal/contact hooks are recorded, not written.
     private readonly TransportBackoff presenceBackoff=new();
-    private readonly ClockSkew siteClock=new();
     private bool huntInFlight,huntRetryIsTransport,huntRetryLogged;
     private int huntFailures,huntNotCurrentTries,huntAttempts;
     private DateTime huntRetryUtc,nextHuntUtc;
@@ -159,9 +161,23 @@ public sealed partial class Plugin : IDisposable {
     internal bool ContactLost=>contact.Lost;
     private Task EnsureSuccessfulResponse(HttpResponseMessage r,CancellationToken t) {r.EnsureSuccessStatusCode();return Task.CompletedTask;}
     internal Exception? PresenceError;
+    // #1967: how far Gillions' clock is ahead of this PC's; null: an answer without Date, as in every other case.
+    internal HttpStatusCode PresenceStatus=HttpStatusCode.OK;
+    internal bool OwnTime; // X-Gillions-Time as well
+    internal double? ServerAhead; internal int Resets; internal int Repairs=>configuration.Repairs;
+    private string activeGeneration="g";
+    private void JournalAdd(JournalEntry entry)=>Reliability.Add($"journal:{entry.Event}");
+    private void ResetSessionContext(ulong content,bool samePairing) {if(!samePairing||content!=activeRetainerCharacterContentId)throw new Exception("the wrong session started over");Resets++;activeGeneration="";syncNowQueue.Queued=false;}
+    internal string Generation=>activeGeneration;
+    private sealed class PressedQueue{internal bool Queued;internal void Press()=>Queued=true;}
+    private readonly PressedQueue syncNowQueue=new();
+    internal bool Pressed{get=>syncNowQueue.Queued;set=>syncNowQueue.Queued=value;}
     private Task<HttpResponseMessage> SendPresenceAsync(HttpRequestMessage r,SyncRequestPermit p,CancellationToken t) {
-        t.ThrowIfCancellationRequested();if(PresenceError is {} presenceError) return Task.FromException<HttpResponseMessage>(presenceError);return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){
-            RequestMessage=new HttpRequestMessage(HttpMethod.Post,responseOrigin+"/api/game-sync/presence"),Content=new StringContent(nextPresence)});
+        t.ThrowIfCancellationRequested();if(PresenceError is {} presenceError) return Task.FromException<HttpResponseMessage>(presenceError);var answer=new HttpResponseMessage(PresenceStatus){
+            RequestMessage=new HttpRequestMessage(HttpMethod.Post,responseOrigin+"/api/game-sync/presence"),Content=new StringContent(nextPresence)};
+        if(ServerAhead is {} ahead)answer.Headers.Date=DateTimeOffset.UtcNow.AddSeconds(ahead); // whole seconds on the wire
+        if(OwnTime&&ServerAhead is {} own)answer.Headers.Add(SiteTime.Header,DateTime.UtcNow.AddSeconds(own).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",System.Globalization.CultureInfo.InvariantCulture));
+        return Task.FromResult(answer);
     }
     private HttpRequestMessage Request(string path,SyncRequestPermit p,object body)=>new(HttpMethod.Post,p.Origin+path){Content=new StringContent("{}")};
     private HttpRequestMessage SnapshotRequest(string path,SyncRequestPermit p,string resource,string nonce,byte[] payload)=>new(HttpMethod.Post,p.Origin+path){Content=new StringContent(JsonSerializer.Serialize(new{resourceType=resource,nonce,payload=JsonNode.Parse(payload)}),Encoding.UTF8,"application/json")};

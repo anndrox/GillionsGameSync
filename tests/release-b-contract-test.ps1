@@ -90,7 +90,7 @@ Assert-Contains $permissionsSource "if (!plugin.TravelEnabled) plugin.ClearTrave
 Assert-Contains $pluginSource "|| PrivateLanePaused(resource)) continue;" "A refused private lane must stay paused in the dispatch loop."
 Assert-Contains $pluginSource 'if (!PrivateLanePaused("hunt_bills")) TickHuntCoverage(now, prompt);' "A refused Hunt lane must not send coverage."
 $huntSplitSource = Get-Content -LiteralPath (Join-Path $pluginRoot "src/Hunts/PluginHuntSplit.cs") -Raw
-Assert-Contains $huntSplitSource '|| PrivateLanePaused("hunt_bills")) return false;' "A refused Hunt lane must not send Testing hunt splits."
+Assert-Contains $huntSplitSource '|| PrivateLanePaused("hunt_bills")) return;' "A refused Hunt lane must not send Testing hunt splits."
 Assert-Contains $pluginSource '!Isolation.IsPaused("private uploads"))' "Sync now must not resume paused private uploads."
 
 # Counting lives in Run, never in Report (permission keys and upload names also reach Report).
@@ -198,7 +198,7 @@ function Get-CallingComponent([int]$Index) {
   $context = $previous + " " + $sourceLines[$Index]
   if ($sourceLines[$Index] -match '(?:Observe|\.Run)\("([^"]+)"') { return $Matches[1] }
   if ($previous.TrimEnd() -match '(?:=>|,)$' -and $previous -match '(?:Observe|\.Run)\("([^"]+)"') { return $Matches[1] }
-  if ($sourceLines[$Index].Trim() -eq "TickPersonalSync(DateTime.UtcNow, prompt: true);" -and
+  if ($sourceLines[$Index].Trim() -eq "TickPersonalSync(SiteClock.UtcNow, prompt: true);" -and
       $context.IndexOf('!Isolation.IsPaused("private uploads"))', [StringComparison]::Ordinal) -ge 0) { return "private uploads" }
   return $null
 }
