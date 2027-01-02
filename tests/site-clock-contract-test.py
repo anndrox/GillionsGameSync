@@ -19,7 +19,7 @@ COLLECTIONS = {
     'sectionLastSent': 'cleared with its character', 'emittedRetainerChatEvidence': 'ClearTransientState',
     'RecentRetainerItems': 'DirectGameSnapshotCollector.ClearTransientState', 'steps': 'gilBurst.Clear',
     'Candidates': 'portraitShrinkSession.Reset()', 'attempts': 'written by a send', 'recent': 'written by an accepted send',
-    'requestAttempts': 'written by a send', 'InventoryContainerReadTimes': 'RepairTimes',
+    'requestAttempts': 'written by a send', 'InventoryContainerReadTimes': 'RepairTimes', 'timesAtStart': 'what was, never a wait',
 }
 
 
@@ -72,7 +72,11 @@ def presence(s):
                              '                plugin.SendCurrentRetainerPresence(plugin.activeRetainerCharacterContentId, at, SyncRequestMode.Personal));')
     need('off', 0 <= measure < s[PLUGIN].find('        if (!configuration.AutomaticSync) return;\n        if (!presenceInFlight'))
     measured = body(s[RELIABILITY], 'private bool ClockMeasured(')
-    need('repair', 'configuration.RepairTimes(change, now);' in measured)
+    need('repair', 'configuration.RepairTimes(change, now);' in measured and 'GcMissionsStore.Repair(change, now);' in measured)
+    need('kept', 0 <= measured.find('change = change with { Kept = timesAtStart };') < measured.index('if (!change.First'))
+    start = s[PLUGIN].find('        configuration = savedConfiguration ?? new PluginConfiguration();\n')
+    need('at start', 0 <= start < s[PLUGIN].find('try { timesAtStart = configuration.TimesAtStart(); }') < s[PLUGIN].find('configuration.UpgradeDevicePairing()')
+         and sum(text.count('timesAtStart =') for text in s.values()) == 2)
     need('start over', 'ResetSessionContext(activeRetainerCharacterContentId, samePairing: true);' in measured
          and measured.index('ResetSessionContext(') < measured.index('ClockRepair.EndWaits(now, [this, typeof(NativeInventoryCollector)], configuration);'))
     need('jump', 'if (SiteClock.Shared.Jumped() && HasPairedSession) nextRetainerPresenceUtc = now;' in body(s[RELIABILITY], 'private void TickReliability('))
@@ -131,6 +135,9 @@ for rule, path, before, after in [
         (presence, PLUGIN, 'if (answered is { Time: { } time } clock) ClockMeasured(', 'if (false) ClockMeasured('),
         (presence, PLUGIN, 'at, SyncRequestMode.Personal));', 'at));'),
         (presence, RELIABILITY, 'configuration.RepairTimes(change, now);', ''),
+        (presence, RELIABILITY, 'GcMissionsStore.Repair(change, now);', ''),
+        (presence, RELIABILITY, 'change = change with { Kept = timesAtStart };', 'change = change with { Kept = new HashSet<DateTime>() };'),
+        (presence, PLUGIN, 'timesAtStart = configuration.TimesAtStart();', 'timesAtStart = [];'),
         (presence, RELIABILITY, 'if (SiteClock.Shared.Jumped() && HasPairedSession) nextRetainerPresenceUtc = now;', ''),
         (texts, 'src/Travel/LocationUploadPresentation.cs', 'Location: not accepted this time, trying again', "Location: not accepted, your PC's clock is ahead")]:
     planted(rule, path, before, after); fired += 1

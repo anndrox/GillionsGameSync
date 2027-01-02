@@ -346,6 +346,8 @@ public sealed partial class Plugin : IDalamudPlugin {
         var savedConfiguration = pluginInterface.GetPluginConfig() as PluginConfiguration;
         bool freshInstall = savedConfiguration is null; // #1666: a new install opens no update window
         configuration = savedConfiguration ?? new PluginConfiguration();
+        // #1967: without this list no time moves, so settings that can't be walked never stop the plugin or make an old time new.
+        try { timesAtStart = configuration.TimesAtStart(); } catch (Exception error) when (error is not OutOfMemoryException) { timesAtStart = null; }
         var pairingUpgraded = configuration.UpgradeDevicePairing();
         if (configuration.CredentialStorageChanged || pairingUpgraded) RequestConfigurationSave();
         // #1668: Settings no longer offers a chat channel; a saved other channel moves to Echo once.

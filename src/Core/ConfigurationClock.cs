@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace GillionsGameSync;
@@ -6,6 +7,20 @@ namespace GillionsGameSync;
 // #1967: the kept times after an answer settled or moved the clock (ClockRepair.Time). Every DateTime in the settings is
 // either here or named as not ours in ConfigurationClockTests: times from the game's server (a venture's end) never move.
 public sealed partial class PluginConfiguration {
+    // Every time RepairTimes knows, as the settings were loaded: none of them is from this session.
+    internal HashSet<DateTime> TimesAtStart() {
+        OwnedCharacters ??= new(StringComparer.Ordinal); CoverageGap ??= new(); HuntBills ??= new(); // an older version's settings
+#if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
+        SubmarineVoyages ??= new();
+#endif
+#if GILLIONS_TEST_BUILD
+        DashboardFacts ??= new();
+#endif
+        HashSet<DateTime> times = [];
+        RepairTimes(new() { List = times }, DateTime.MaxValue);
+        return times;
+    }
+
     internal void RepairTimes(ClockChange change, DateTime now) {
         LastSyncUtc = ClockRepair.Time(LastSyncUtc, change, now);
         ClockRepair.Times(PendingGilLedgerEvents, change, now);

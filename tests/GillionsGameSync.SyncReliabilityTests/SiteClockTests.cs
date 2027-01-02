@@ -139,7 +139,7 @@ internal static class SiteClockTests {
             var old = clock.UtcNow.AddHours(-20);
             world.True += 3; var (early, earlyTrue) = (clock.UtcNow, world.Server);
             world.True += 4; var (later, laterTrue) = (clock.UtcNow, world.Server);
-            var change = world.Ask(clock);
+            var change = world.Ask(clock) with { Kept = new HashSet<DateTime> { old.AddHours(-1) } };
             var now = clock.UtcNow;
             DateTime Fixed(DateTime value) => ClockRepair.Time(value, change, now);
             check(Fixed(old) == old || Fixed(old) == now && old > now, $"SC6 ahead {ahead}: an old time moved from {old:O} to {Fixed(old):O}");
@@ -153,8 +153,24 @@ internal static class SiteClockTests {
             check(ClockRepair.Time((DateTime?)null, change, now) is null, "SC6: nothing became a time");
             // The next answers move nothing that was recorded since.
             world.True += 15; var since = clock.UtcNow; world.True += 1;
-            var next = world.Ask(clock);
+            var next = world.Ask(clock) with { Kept = change.Kept };
             check(ClockRepair.Time(since, next, clock.UtcNow) == since, $"SC6 ahead {ahead}: a settled time moved");
+        }
+        // SC6, a restart: the session before kept right times, and this start begins earlier than the last of them. They stay, whatever
+        // the difference, the break and the wait for the answer; a read of this session still moves, also one between two of them.
+        foreach (var (behind, pause, wait) in new[] { (120.0, 100.0, 40.0), (300, 240, 90), (600, 540, 90), (300, 5, 20), (32400, 3600, 15), (-60, 5, 20), (-600, 5, 20) }) {
+            var world = new World(-behind);
+            var kept = new[] { 0.0, 10, 30, 60, 120, 300, 600 }.Select(ago => world.Server.AddSeconds(-pause - ago)).ToHashSet();
+            var clock = world.Clock();
+            world.True += wait - 5; var (read, really) = (clock.UtcNow, world.Server); world.True += 5;
+            var answer = world.Ask(clock); var change = answer with { Kept = kept };
+            foreach (var at in kept) {
+                var after = ClockRepair.Time(at, change, clock.UtcNow);
+                check(after == at, $"SC6 restart, PC {behind} s behind: a kept time from {(world.Server - at).TotalSeconds:F0} s ago looks {(world.Server - after).TotalSeconds:F0} s old");
+                check(ClockRepair.Time(at, answer, clock.UtcNow) == at, "SC6 restart: a time moved though the kept times are not known");
+            }
+            var off = (really - ClockRepair.Time(read, change, clock.UtcNow)).TotalSeconds;
+            check(off is >= 0 and < 1.5, $"SC6 restart, PC {behind} s behind: this session's read is {off:F2} s behind what it was");
         }
 
         // SC7: after the clock went back, every wait planned on the earlier time ends at once, wherever our own objects hold it; times that

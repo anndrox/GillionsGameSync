@@ -287,6 +287,15 @@ internal static class GcMissionsStore {
     internal static GcMissionsCapture? For(ulong contentId) => contentId != 0 && keptFor == contentId ? kept : null;
 
     internal static void Clear() { keptFor = 0; kept = null; }
+
+    // #1967: an answer moved the clock. The read moves with it; on another missions day than it was read for, it goes: its turned-in
+    // rows are that day's. The next look at the window reads again.
+    internal static void Repair(ClockChange change, DateTime now) {
+        if (kept is null) return;
+        var at = ClockRepair.Time(kept.CapturedAtUtc, change, now);
+        if (GcMissionsPolicy.MissionsDay(at) != GcMissionsPolicy.MissionsDay(kept.CapturedAtUtc)) Clear();
+        else if (at != kept.CapturedAtUtc) kept = kept with { CapturedAtUtc = at };
+    }
 }
 
 // 0.0.129.1: turned-in rows. A delivered row leaves the Timers popup (seen: provisioning listed 2 rows

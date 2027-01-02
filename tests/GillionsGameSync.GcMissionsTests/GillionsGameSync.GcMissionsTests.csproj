@@ -11,5 +11,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Items/GcMissions.cs" Link="GcMissions.cs" />
+    <Compile Include="../../src/Sync/SiteClock.cs" Link="SiteClock.cs" />
   </ItemGroup>
 </Project>

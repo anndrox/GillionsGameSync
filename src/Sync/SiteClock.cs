@@ -108,6 +108,11 @@ internal sealed class GillionsClock {
 // taken from a proxy whose clock differs a little.
 internal readonly record struct ClockChange(bool First, DateTime From, TimeSpan Step, bool WasAhead) {
     internal static readonly TimeSpan Noticeable = TimeSpan.FromSeconds(1);
+    // The times that were in the settings when the plugin started. An earlier session recorded them, so they never move: on a PC that
+    // is behind they can lie after this session's start and still be old. Null: not known, then no time moves.
+    internal IReadOnlySet<DateTime>? Kept { get; init; }
+    // Not an answer: the repair only lists the times it comes to, and changes none (PluginConfiguration.TimesAtStart).
+    internal HashSet<DateTime>? List { get; init; }
 }
 
 internal static class SiteClock {
@@ -119,12 +124,14 @@ internal static class SiteClock {
 
 // What an answer that moves the clock does to times recorded before it.
 internal static partial class ClockRepair {
-    // A time recorded while the clock was not settled moves by the measured difference, once. Any time still later than now
-    // (an older version on a PC that was ahead kept it) becomes now: no kept time may hold back a newer read. An earlier time
-    // is never touched, so an old observation never looks new.
+    // A time this session recorded while the clock was not settled moves by the measured difference, once. Any time still later
+    // than now (an older version on a PC that was ahead kept it) becomes now: no kept time may hold back a newer read. An earlier
+    // time, and one an earlier session kept, never moves, so an old observation never looks new.
     internal static DateTime Time(DateTime value, ClockChange change, DateTime now) {
         if (value == DateTime.MinValue || value == DateTime.MaxValue) return value;
-        var moved = change.First && value >= change.From && value <= now - change.Step ? value + change.Step : value;
+        if (change.List is { } list) { list.Add(value); return value; }
+        var ours = change.First && change.Kept is { } kept && !kept.Contains(value);
+        var moved = ours && value >= change.From && value <= now - change.Step ? value + change.Step : value;
         return moved > now ? now : moved;
     }
 

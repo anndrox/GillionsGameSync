@@ -61,6 +61,7 @@ internal sealed class FixtureConfiguration {
     internal void RepairTimes(ClockChange change,DateTime now)=>Repairs++; // the real one: ConfigurationClockPackagedTests
 }
 internal static class NativeInventoryCollector;
+internal static class GcMissionsStore { internal static void Repair(ClockChange change,DateTime now){} } // as RepairTimes
 internal sealed class SubmarineRetention {internal bool LocalRetentionEnabled;}
 internal sealed class LocalCoverage {
     internal HuntBillItemCoverage Coverage=new(); internal HuntBillRetentionPolicy History;
@@ -84,6 +85,7 @@ public sealed partial class Plugin : IDisposable {
     private DateTime? lastPresenceSuccessUtc;
     private static readonly TimeSpan SitePresenceInterval=TimeSpan.FromSeconds(15);
     private readonly Noop requestLifetime=new();
+    private readonly HashSet<DateTime> timesAtStart=[];
     private void ClearTravelPending(){}
     private void RequestConfigurationSave(){}
     private void RecordDiagnostic(string s){}

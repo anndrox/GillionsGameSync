@@ -153,12 +153,16 @@ public sealed partial class Plugin {
     // The first answer is on its way. Not without contact: then a Sync now runs and says what is wrong.
     private bool ClockPending => !SiteClock.Shared.Settled && !contact.Lost && HasPairedSession && activeOwnedState is not null;
 
+    private HashSet<DateTime>? timesAtStart; // what the settings held when the plugin started (ClockChange.Kept)
+
     // Framework thread, before anything else of a presence answer is used. False when the clock had been ahead: the
     // session starts over: nothing read or planned on the earlier time may stay, and presence asks again at once.
     private bool ClockMeasured(ClockChange change) {
+        change = change with { Kept = timesAtStart };
         if (!change.First && !change.WasAhead && change.Step <= ClockChange.Noticeable) return true;
         var now = SiteClock.UtcNow;
         configuration.RepairTimes(change, now);
+        GcMissionsStore.Repair(change, now);
         RequestConfigurationSave();
         JournalAdd(new JournalEntry(now, null, JournalEvent.ClockSet) { Wait = SiteClock.Shared.PcAheadSeconds });
         if (!change.WasAhead) return true;
