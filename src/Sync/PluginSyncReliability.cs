@@ -127,6 +127,7 @@ public sealed partial class Plugin {
         if (ordinaryTransportWait) {
             ordinaryTransportWait = false; ordinaryBackoff.Clear();
             if (activeOwnedState?.PendingGilLedgerEvents.Count > 0) nextGilLedgerUploadUtc = now;
+            if (EarnedAchievementsWaiting) earnedAchievements.At(now);
             if (activeOwnedState?.RetainerState.PendingResultEvents.Count > 0) nextRetainerUploadUtc = now;
             if (ordinaryInventoryWait) inventoryUploads.Requeue(now, TimeSpan.Zero);
             ordinaryInventoryWait = false;

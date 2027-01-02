@@ -30,6 +30,7 @@ GillionsGameSync.DesynthesisResults+<>c	static fields: <>c,Func`2
 GillionsGameSync.DirectGameSnapshotCollector	static fields: RetainerResultViewCache
 GillionsGameSync.DirectGameSnapshotCollector+<>c	static fields: <>c,Func`2
 GillionsGameSync.DurableEvidenceBudget+<>c	static fields: <>c,CreateValueCallback,Func`2
+GillionsGameSync.EarnedAchievementsPolicy+<>c	static fields: <>c,Func`2 (lambda cache; reads nothing)
 GillionsGameSync.EventSendSchedule	static fields: TimeSpan,String[] (the 15 s login quiet time and the five section names; event sends)
 GillionsGameSync.FateDiscovery	static fields: String[],String
 GillionsGameSync.FateDiscovery+<>c	static fields: <>c,Func`2

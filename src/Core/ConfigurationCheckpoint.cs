@@ -45,6 +45,7 @@ public sealed partial class OwnedCharacterState {
         copy.PendingRetainerGilReceipts = PendingRetainerGilReceipts.ToList();
         copy.PendingRetainerGilDeposits = PendingRetainerGilDeposits.ToList();
         copy.PendingRetainerSales = PendingRetainerSales.ToList();
+        copy.PendingEarnedAchievements = PendingEarnedAchievements.ToList();
         copy.RetainerState = new() { CharacterContentId = RetainerState.CharacterContentId,
             RosterObservation = RetainerState.RosterObservation,
             Retainers = RetainerState.Retainers.Select(RetainerVentureSnapshotPolicy.CloneProfile).ToList(),

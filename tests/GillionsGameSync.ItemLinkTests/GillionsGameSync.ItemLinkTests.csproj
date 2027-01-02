@@ -13,6 +13,7 @@
     <Compile Include="../../src/Collections/PortraitShrinkGuard.cs" Link="PortraitShrinkGuard.cs" />
     <Compile Include="../../src/Collections/CollectibleOwnership.cs" Link="CollectibleOwnership.cs" />
     <Compile Include="../../src/Sync/SyncSectionReport.cs" Link="SyncSectionReport.cs" />
+    <Compile Include="../../src/Collections/EarnedAchievements.cs" Link="EarnedAchievements.cs" />
     <Compile Include="../../src/Sync/LoginLoadMeasure.cs" Link="LoginLoadMeasure.cs" />
     <Compile Include="../../src/Sync/SectionJournal.cs" Link="SectionJournal.cs" />
     <Compile Include="../../src/Sync/EventSends.cs" Link="EventSends.cs" />

@@ -662,6 +662,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 presenceBackoff.Clear();
                 SyncSucceeded(SyncCategory.Presence);
                 ObserveSyncStatusContract(responseJson);
+                achievementsAddedServerSupported = EarnedAchievementsPolicy.SiteAccepts(responseJson);
                 ClearConnectionFailure(presence: true);
                 var permissionsAccepted = ApplyPermissions(responseJson, permit, response, Stopwatch.GetElapsedTime(permissionRequestStarted));
                 // 0.0.129.4: after this presence's permissions, so "private: Hunts/Submarines" shows them.
@@ -779,6 +780,7 @@ public sealed partial class Plugin : IDalamudPlugin {
     private void ClearRetainerServerAcceptance() {
         retainerUploadServerSupported = false;
         syncStatusServerSupported = false;
+        achievementsAddedServerSupported = false;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         personalAccepted.Clear();
         huntCoverageAccepted = false;
@@ -1086,6 +1088,10 @@ public sealed partial class Plugin : IDalamudPlugin {
             return;
         }
 #endif
+        if (earnedAchievements.Due(now, EarnedAchievementsWaiting)) {
+            _ = SyncAutomaticallyAsync([]);
+            return;
+        }
         if (state.PendingGilLedgerEvents.Count > 0 && nextGilLedgerUploadUtc == DateTime.MaxValue) nextGilLedgerUploadUtc = now;
         if (now >= nextGilLedgerUploadUtc) {
             nextGilLedgerUploadUtc = DateTime.MaxValue;
@@ -1172,8 +1178,11 @@ public sealed partial class Plugin : IDalamudPlugin {
         var sheet = unlock.RowType?.Name;
         // A recipe, trait, action, quest or duty is not in Collections and no longer reads it again.
         if (EventSendSchedule.CountsForCollections(sheet)) Interlocked.Increment(ref collectibleEventRevision);
-        // #1968: an earned achievement sends the list again, once the game has loaded it.
-        if (unlock.Is<Lumina.Excel.Sheets.Achievement>() && unlockState.IsAchievementListLoaded) Interlocked.Increment(ref achievementEventRevision);
+        // #1968: an earned achievement goes out by itself, and sends the list again once the game has loaded it.
+        if (unlock.Is<Lumina.Excel.Sheets.Achievement>()) {
+            KeepEarnedAchievement(unlock.RowId);
+            if (unlockState.IsAchievementListLoaded) Interlocked.Increment(ref achievementEventRevision);
+        }
         // A completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.
         if (unlock.Is<Lumina.Excel.Sheets.Quest>()) Interlocked.Increment(ref questRevision);
         if (unlockSheets.Count < 256) unlockSheets.Enqueue(sheet ?? "other");
@@ -2065,7 +2074,8 @@ public sealed partial class Plugin : IDalamudPlugin {
                 return new CapturedSnapshotBatch(state.CharacterName, state.CharacterWorld, permit, [],
                     !SiteClock.Shared.Settled ? [] : state.PendingGilLedgerEvents.Select(entry => entry with { LogIntegerParameters = entry.LogIntegerParameters.ToArray() }).ToArray(),
                     state.GilLedgerSessionId, new(state.LastPayloadHashes, StringComparer.Ordinal),
-                    new(state.LastInventoryComponentHashes, StringComparer.Ordinal), IsDiagnosticRecording);
+                    new(state.LastInventoryComponentHashes, StringComparer.Ordinal), IsDiagnosticRecording,
+                    achievementsAddedServerSupported ? state.PendingEarnedAchievements.ToArray() : []);
             });
             long? scannedInventoryRevision = null;
             long? scannedCollectibleRevision = null;
@@ -2250,6 +2260,38 @@ public sealed partial class Plugin : IDalamudPlugin {
                 submitted++;
                 sent.Add("gil_ledger");
             }
+            // #1968: achievements earned since, with the list unopened as well.
+            foreach (var ids in captured.EarnedAchievements.Chunk(EarnedAchievementsPolicy.MaxPerSend)) {
+                failureResource = EarnedAchievementsPolicy.Resource; failureHttpStatus = null; failureStage = "earned_prepare";
+                var payload = EarnedAchievementsPolicy.Payload(captured.CharacterName, captured.CharacterWorld, ids);
+                var revision = Convert.ToHexString(SHA256.HashData(payload));
+                if (!await OrdinaryReadyAsync(captured.Permit, EarnedAchievementsPolicy.Resource, revision, parks)) {
+                    parked.Add(EarnedAchievementsPolicy.Resource);
+                    break;
+                }
+                var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                failureStage = "earned_request";
+                using var request = SnapshotRequest("/api/game-sync/sync", captured.Permit, EarnedAchievementsPolicy.Resource, nonce, payload);
+                failureStage = "earned_http";
+                using var response = await SendAsync(request, captured.Permit);
+                failureHttpStatus = (int)response.StatusCode; failureStage = "earned_status";
+                if (!await OrdinaryResponseAcceptedAsync(response, captured.Permit, EarnedAchievementsPolicy.Resource, revision, parks)) {
+                    parked.Add(EarnedAchievementsPolicy.Resource);
+                    break;
+                }
+                failureStage = "earned_receipt";
+                if (!SyncResponsePolicy.IsSnapshotReceipt(await SyncResponsePolicy.ReadAsync(response.Content, captured.Permit.Cancellation), EarnedAchievementsPolicy.Resource))
+                    throw new InvalidOperationException("Invalid achievements receipt.");
+                failureStage = "earned_commit";
+                await CommitAsync(captured.Permit, state => {
+                    EarnedAchievementsPolicy.Acknowledge(state.PendingEarnedAchievements, ids);
+                    state.LastSyncUtc = SiteClock.UtcNow; RequestConfigurationSave();
+                    JournalAdd(SectionJournal.Entry(new(EarnedAchievementsPolicy.Resource, SyncSectionOutcome.Sent, "", [], null, "", SiteClock.UtcNow, null), false, null, !background, SiteClock.UtcNow));
+                    RecordDiagnostic($"Uploaded new achievements: {ids.Length}; HTTP {(int)response.StatusCode}.");
+                });
+                submitted++;
+                sent.Add(EarnedAchievementsPolicy.Resource);
+            }
             failureStage = "final_commit";
             IReadOnlyList<SyncSectionStatus>? sectionReport = null;
             var sendSectionReport = false;
@@ -2303,6 +2345,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                 // A loading screen refuses every frame; retry a Gil flush after a short wait instead.
                 if (background && activeOwnedState?.PendingGilLedgerEvents.Count > 0 && nextGilLedgerUploadUtc == DateTime.MaxValue)
                     nextGilLedgerUploadUtc = SiteClock.UtcNow.AddSeconds(2);
+                if (background) earnedAchievements.Retry(SiteClock.UtcNow, TimeSpan.FromSeconds(2), EarnedAchievementsWaiting);
                 if (background && scopes?.Contains("inventory") == true) inventoryUploads.Requeue(SiteClock.UtcNow, TimeSpan.FromSeconds(2));
                 // Every event section, not only Collections, is tried again after a loading screen.
                 if (background && scopes is not null)
@@ -2344,6 +2387,7 @@ public sealed partial class Plugin : IDalamudPlugin {
                         SyncFailed(SyncCategory.Sections, error, delay);
                     }
                     if (activeOwnedState?.PendingGilLedgerEvents.Count > 0) nextGilLedgerUploadUtc = now.Add(delay);
+                    earnedAchievements.Retry(now, delay, EarnedAchievementsWaiting);
                     // A Retainer retry always schedules that resource explicitly.
                     if (activeOwnedState?.RetainerState.PendingResultEvents.Count > 0 || scopes?.Contains(RetainerClientPolicy.ResourceType) == true)
                         nextRetainerUploadUtc = now.Add(delay);
@@ -2608,6 +2652,7 @@ public sealed partial class Plugin : IDalamudPlugin {
         lock (diagnosticsLock) diagnostics.Clear();
         uiState = PluginUiSnapshot.Empty;
         uiRefreshPolicy.Reset();
+        earnedAchievements.Reset();
         gilLedgerDirty = false; gilBurst.Clear(SiteClock.UtcNow); inventoryUploads.Reset(); eventSends.Restart(); settingsMessage = syncNowQueue.Drop(settingsMessage); nextGilLedgerUploadUtc = DateTime.MaxValue;
 #if GILLIONS_TEST_BUILD || GILLIONS_PUBLIC_BUILD
         nextGcMissionsUploadUtc = DateTime.MaxValue;
@@ -3718,7 +3763,7 @@ internal sealed record PreparedSnapshot(
 internal sealed class SyncNotStartedException(string message) : OperationCanceledException(message);
 internal sealed record CapturedSnapshotBatch(string CharacterName, string CharacterWorld, SyncRequestPermit Permit,
     GameSnapshot[] Snapshots, GilLedgerEvent[] GilEvents, string GilSessionId, Dictionary<string, string> PayloadHashes,
-    Dictionary<string, string> InventoryHashes, bool RecordDiagnostics);
+    Dictionary<string, string> InventoryHashes, bool RecordDiagnostics, uint[] EarnedAchievements);
 
 [Newtonsoft.Json.JsonConverter(typeof(LegacyPlanConfigurationConverter))]
 public sealed partial class PluginConfiguration : IPluginConfiguration {

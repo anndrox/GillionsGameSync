@@ -600,6 +600,11 @@ object MakeLedger(int id) => Activator.CreateInstance(ledgerType, new object?[] 
     null, null, null, null, null, Array.Empty<int>(), "Fixture", "Test",
 })!;
 ledgerA.Add(MakeLedger(1)); ledgerB.Add(MakeLedger(2));
+// #1968: achievements not yet accepted by Gillions survive a restart, each with the character that earned it.
+List<uint> Earned(object state) => (List<uint>)ownedType.GetProperty("PendingEarnedAchievements")!.GetValue(state)!;
+Earned(ownedA).AddRange([1234u, 1235u]);
+var earnedCheckpoint = ownedType.GetMethod("Checkpoint", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(ownedA, null)!;
+Assert(Earned(earnedCheckpoint).SequenceEqual([1234u, 1235u]) && !ReferenceEquals(Earned(earnedCheckpoint), Earned(ownedA)), "A checkpoint must hold its own copy of the earned achievements.");
 var legacyLedger = (System.Collections.IList)configurationType.GetProperty("PendingGilLedgerEvents")!.GetValue(ownedConfig)!;
 legacyLedger.Add(MakeLedger(999));
 var gap = configurationType.GetProperty("CoverageGap")!.GetValue(ownedConfig)!;
@@ -624,10 +629,12 @@ Assert((bool)gap.GetType().GetProperty("Paused")!.GetValue(configurationType.Get
 Assert(JToken.DeepEquals(original["AutoRetainerVenturePlanBackups"], savedOwned["AutoRetainerVenturePlanBackups"])
     && JToken.DeepEquals(original["AutoRetainerPlanOwnershipStates"], savedOwned["AutoRetainerPlanOwnershipStates"]),
     "New ownership state must not change opaque legacy history.");
+Assert(Earned(getCharacter.Invoke(null, [restoredStates, restoredSession, 111UL])!).SequenceEqual([1234u, 1235u])
+    && Earned(getCharacter.Invoke(null, [restoredStates, restoredSession, 222UL])!).Count == 0, "Earned achievements must survive a restart with their own character only.");
 var secondSession = pairedSessionType.GetMethod("Create")!.Invoke(null, ["https://example.com", syntheticDeviceId, syntheticToken])!;
 configurationType.GetProperty("ActiveSession")!.SetValue(loadedOwned, secondSession);
 var newA = getCharacter.Invoke(null, [restoredStates, secondSession, 111UL])!;
-Assert(((System.Collections.IList)ownedType.GetProperty("PendingGilLedgerEvents")!.GetValue(newA)!).Count == 0
+Assert(((System.Collections.IList)ownedType.GetProperty("PendingGilLedgerEvents")!.GetValue(newA)!).Count == 0 && Earned(newA).Count == 0
     && beforeOwnedBytes.SequenceEqual((byte[])accounting.Invoke(null, [Values(restoredStates)])!),
     "A new pairing cannot adopt, delete or exclude the previous generation's admitted evidence from its budget.");
 configurationType.GetMethod("Save")!.Invoke(loadedOwned, [savedViaPlugin]);

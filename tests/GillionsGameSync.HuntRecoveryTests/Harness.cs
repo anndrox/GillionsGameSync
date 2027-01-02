@@ -94,7 +94,9 @@ public sealed partial class Plugin : IDisposable {
     private ulong activeRetainerCharacterContentId=123;
     private HuntBillItemSync huntCoverageSync=new();
     private LocalCoverage huntLocal;
-    private bool huntCoverageAccepted,disposed,personalInFlight,retainerUploadServerSupported,presenceInFlight,travelAccepted,syncStatusServerSupported;
+    private bool huntCoverageAccepted,disposed,personalInFlight,retainerUploadServerSupported,presenceInFlight,travelAccepted,syncStatusServerSupported,achievementsAddedServerSupported;
+    // #1968: the contract is parsed and tested in the ItemLink fixtures, as the section report's.
+    private static class EarnedAchievementsPolicy{internal static bool SiteAccepts(string presenceJson)=>presenceJson.Contains("achievements_added_v1",StringComparison.Ordinal);}
     // The section report contract is parsed and tested in the ItemLink fixtures; presence here only needs the call.
     private void ObserveSyncStatusContract(string presenceJson) => syncStatusServerSupported = presenceJson.Contains("sync_status_v1", StringComparison.Ordinal);
     private string marketAcceptedGeneration="",personalStatus="";

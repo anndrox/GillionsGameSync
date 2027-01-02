@@ -18,9 +18,9 @@ internal static class SyncFailureDiagnostic {
         "The current character is not ready.",
         "Saved character ownership is invalid. Pair again to start a fresh connection.",
         "No player inventory is currently loaded. Log into the selected character, open Inventory once, then try sync again.",
-        "Invalid Retainer receipt.", "Invalid sync receipt.", "Invalid Gil receipt.",
+        "Invalid Retainer receipt.", "Invalid sync receipt.", "Invalid Gil receipt.", "Invalid achievements receipt.",
         "Gillions response exceeded the size limit.",
-        "Pending Gil data failed validation and was preserved.",
+        "Pending Gil data failed validation and was preserved.", "Kept achievements failed validation and were preserved.",
         "Configuration persistence is unavailable after disposal."
     ];
     internal static string Describe(Exception error, string stage, string resource, int? httpStatus) {

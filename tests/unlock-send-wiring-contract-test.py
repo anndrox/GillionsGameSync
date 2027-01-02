@@ -59,8 +59,11 @@ UNLOCK = ('    private void OnProgressionUnlock(Lumina.Excel.RowRef unlock) {\n'
           '        var sheet = unlock.RowType?.Name;\n'
           '        // A recipe, trait, action, quest or duty is not in Collections and no longer reads it again.\n'
           '        if (EventSendSchedule.CountsForCollections(sheet)) Interlocked.Increment(ref collectibleEventRevision);\n'
-          '        // #1968: an earned achievement sends the list again, once the game has loaded it.\n'
-          '        if (unlock.Is<Lumina.Excel.Sheets.Achievement>() && unlockState.IsAchievementListLoaded) Interlocked.Increment(ref achievementEventRevision);\n'
+          '        // #1968: an earned achievement goes out by itself, and sends the list again once the game has loaded it.\n'
+          '        if (unlock.Is<Lumina.Excel.Sheets.Achievement>()) {\n'
+          '            KeepEarnedAchievement(unlock.RowId);\n'
+          '            if (unlockState.IsAchievementListLoaded) Interlocked.Increment(ref achievementEventRevision);\n'
+          '        }\n'
           '        // A completed quest also queues the quest journal and allied societies; the sheet name goes to the journal.\n'
           '        if (unlock.Is<Lumina.Excel.Sheets.Quest>()) Interlocked.Increment(ref questRevision);\n'
           '        if (unlockSheets.Count < 256) unlockSheets.Enqueue(sheet ?? "other");\n    }\n')
@@ -193,7 +196,7 @@ def main():
         'achievements not observed': ('Plugin.cs', '        eventSends.Observe(now, "achievements", Volatile.Read(ref achievementEventRevision));\n', '', 'U2'),
         'a loaded list is no change': ('Plugin.cs', '        if (achievementsLoaded && !achievementsWereLoaded) Interlocked.Increment(ref achievementEventRevision);\n', '', 'U2'),
         'a loaded list is a change every frame': ('Plugin.cs', '        achievementsWereLoaded = achievementsLoaded;\n', '', 'U2'),
-        'an achievement without the list queues a send': ('Plugin.cs', 'Achievement>() && unlockState.IsAchievementListLoaded)', 'Achievement>())', 'E1'),
+        'an achievement without the list queues a send': ('Plugin.cs', 'if (unlockState.IsAchievementListLoaded) Interlocked.Increment(ref achievementEventRevision);', 'Interlocked.Increment(ref achievementEventRevision);', 'E1'),
         'observed only when idle': ('Plugin.cs', [(OBSERVE, ''), ('        if (inventoryUploads.TryDispatch(now)) {', OBSERVE + '        if (inventoryUploads.TryDispatch(now)) {')], 'U2'),
         'sheets never journaled': ('Plugin.cs', '        foreach (var line in unlockJournal.Drain(now, eventSends.Quiet(now), unlockSheetBatch)) JournalAdd(line);\n', '', 'U2'),
         'login fill journaled line by line': ('Plugin.cs', 'unlockJournal.Drain(now, eventSends.Quiet(now), unlockSheetBatch)', 'unlockJournal.Drain(now, false, unlockSheetBatch)', 'U2'),

@@ -45,13 +45,14 @@ internal static class SyncSectionReport {
         ("glamour_plates", "Glamour plates"), ("gil_ledger", "Gil history"), ("retainer_ventures", "Retainer ventures"),
         // Testing 0.0.129.0: only a Testing build syncs it; the name keeps its lines and the Sync now message readable.
         ("gc_missions", "Grand Company missions"),
+        (EarnedAchievementsPolicy.Resource, "New achievements"),
     ];
 
     // GC missions load only while their window is open, like the other open-in-game sections.
     private static readonly HashSet<string> OpenInGameSections = new(StringComparer.Ordinal) { "glamour_plates", "shared_fates", "quest_journal", "reputation", "gc_missions" };
 
     // The sections the Site's sync_status_v1 accepts (section-status.mjs SECTIONS). It refuses a whole report that names
-    // any other, so a section outside this list (gc_missions, 0.0.129.0) stays in the local report and is not sent.
+    // any other, so a section outside this list (gc_missions, achievements_added) stays in the local report and is not sent.
     private static readonly HashSet<string> SiteStatusSections = new(StringComparer.Ordinal) {
         "inventory", "currencies", "achievements", "collectibles", "character", "quest_journal", "reputation", "shared_fates",
         "glamour_plates", "gil_ledger", "retainer_ventures",
@@ -264,12 +265,15 @@ internal static class SyncSectionReport {
     };
 
     // True only when the presence response names sync_status_v1; older Sites never receive the status.
-    internal static bool SiteSupportsStatus(string presenceJson) {
+    internal static bool SiteSupportsStatus(string presenceJson) => SiteNames(presenceJson, "syncStatusContract", StatusContract);
+
+    // A presence answer names a contract in a field of its own.
+    internal static bool SiteNames(string presenceJson, string field, string contractName) {
         try {
             using var document = JsonDocument.Parse(presenceJson);
             return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("syncStatusContract", out var contract)
-                && contract.ValueKind == JsonValueKind.String && contract.GetString() == StatusContract;
+                && document.RootElement.TryGetProperty(field, out var contract)
+                && contract.ValueKind == JsonValueKind.String && contract.GetString() == contractName;
         } catch (JsonException) {
             return false;
         }
