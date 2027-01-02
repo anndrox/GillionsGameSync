@@ -34,6 +34,15 @@ def wall_clock(s):
         + ([] if len(WALL.findall(s[CLOCK])) == 1 else ['SiteClock.cs: reads the PC clock in more than one place'])
 
 
+PRESS = 'if (pressed && activeRetainerCharacterContentId == character && activeGeneration == generation) syncNowQueue.Press();'
+def ordered(text, *parts):
+    at = -1
+    for part in parts:
+        at = text.find(part, at + 1)
+        if at < 0: return False
+    return True
+
+
 def gates(s):
     plugin, missing = s[PLUGIN], []
     def need(label, ok):
@@ -44,7 +53,7 @@ def gates(s):
     need('gil', '!SiteClock.Shared.Settled ? [] : state.PendingGilLedgerEvents.Select(' in plugin)
     need('submarines', 'if (!SiteClock.Shared.Settled || !ContactReady(SyncCategory.Submarine) && !prompt) return;' in body(plugin, 'private void TickPersonalSync('))
     need('sync now', 'syncNowQueue.Ready(syncInFlight || ClockPending, betweenAreas)' in plugin and 'if (syncInFlight || ClockPending && force && mode == SyncRequestMode.Manual) {' in plugin
-         and 'if (pressed) syncNowQueue.Press();' in s[RELIABILITY])
+         and ordered(body(s[RELIABILITY], 'private bool ClockMeasured('), 'ResetSessionContext(character, samePairing: true);', '        RefreshSessionContext();', PRESS))
     need('market', '!SiteClock.Shared.Settled' in body(plugin, 'private MarketContributionSession? CaptureMarketSession('))
     need('party finder', '!SiteClock.Shared.Settled' in body(plugin, 'private GillionsPartyFinderSession? CapturePartyFinderSession('))
     need('portraits', 'if (SiteClock.Shared.Settled && TakeAppearanceUpload(now) is' in s['src/Collections/PluginAppearance.cs'])
@@ -77,7 +86,7 @@ def presence(s):
     start = s[PLUGIN].find('        configuration = savedConfiguration ?? new PluginConfiguration();\n')
     need('at start', 0 <= start < s[PLUGIN].find('try { timesAtStart = configuration.TimesAtStart(); }') < s[PLUGIN].find('configuration.UpgradeDevicePairing()')
          and sum(text.count('timesAtStart =') for text in s.values()) == 2)
-    need('start over', 'ResetSessionContext(activeRetainerCharacterContentId, samePairing: true);' in measured
+    need('start over', 'ResetSessionContext(character, samePairing: true);' in measured
          and measured.index('ResetSessionContext(') < measured.index('ClockRepair.EndWaits(now, [this, typeof(NativeInventoryCollector)], configuration);'))
     need('jump', 'if (SiteClock.Shared.Jumped() && HasPairedSession) nextRetainerPresenceUtc = now;' in body(s[RELIABILITY], 'private void TickReliability('))
     return missing
@@ -130,7 +139,8 @@ for rule, path, before, after in [
         (gates, 'src/Collections/PluginAppearance.cs', 'SiteClock.Shared.Settled && ', ''),
         (gates, 'src/Items/PluginDesynthesis.cs', '!SiteClock.Shared.Settled || ', ''),
         (gates, PLUGIN, 'if (syncInFlight || ClockPending && force', 'if (syncInFlight && force'),
-        (gates, RELIABILITY, 'if (pressed) syncNowQueue.Press();', ''),
+        (gates, RELIABILITY, PRESS, ''),
+        (gates, RELIABILITY, '        RefreshSessionContext();\n        if (pressed', '        if (pressed'),
         (presence, CLOCK, 'GetLeftPart(UriPartial.Authority) != origin) return null;', 'GetLeftPart(UriPartial.Authority) is null) return null;'),
         (presence, PLUGIN, 'if (answered is { Time: { } time } clock) ClockMeasured(', 'if (false) ClockMeasured('),
         (presence, PLUGIN, 'at, SyncRequestMode.Personal));', 'at));'),

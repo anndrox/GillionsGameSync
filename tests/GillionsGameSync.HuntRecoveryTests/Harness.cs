@@ -171,7 +171,12 @@ public sealed partial class Plugin : IDisposable {
     internal double? ServerAhead; internal int Resets; internal int Repairs=>configuration.Repairs;
     private string activeGeneration="g";
     private void JournalAdd(JournalEntry entry)=>Reliability.Add($"journal:{entry.Event}");
-    private void ResetSessionContext(ulong content,bool samePairing) {if(!samePairing||content!=activeRetainerCharacterContentId)throw new Exception("the wrong session started over");Resets++;activeGeneration="";syncNowQueue.Queued=false;}
+    private void ResetSessionContext(ulong content,bool samePairing) {if(!samePairing||content!=activeRetainerCharacterContentId)throw new Exception("the wrong session started over");Resets++;activeGeneration="";syncNowQueue.Queued=false;signedIn=content;activeRetainerCharacterContentId=0;}
+    // As the plugin's: after a reset the character is found again, which drops a queued Sync now once more. The real pair runs in
+    // AppearanceBackgroundPackagedTests.
+    private ulong signedIn;
+    private void RefreshSessionContext() {if(activeRetainerCharacterContentId!=0)return;activeRetainerCharacterContentId=signedIn;syncNowQueue.Queued=false;}
+    internal void NextFrame()=>RefreshSessionContext();
     internal string Generation=>activeGeneration;
     private sealed class PressedQueue{internal bool Queued;internal void Press()=>Queued=true;}
     private readonly PressedQueue syncNowQueue=new();

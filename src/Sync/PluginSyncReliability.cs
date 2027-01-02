@@ -167,11 +167,14 @@ public sealed partial class Plugin {
         RequestConfigurationSave();
         JournalAdd(new JournalEntry(now, null, JournalEvent.ClockSet) { Wait = SiteClock.Shared.PcAheadSeconds });
         if (!change.WasAhead) return true;
-        var (generation, pressed) = (activeGeneration, syncNowQueue.Queued);
-        ResetSessionContext(activeRetainerCharacterContentId, samePairing: true);
+        var (character, generation, pressed) = (activeRetainerCharacterContentId, activeGeneration, syncNowQueue.Queued);
+        ResetSessionContext(character, samePairing: true);
         activeGeneration = generation; // as in the observation recovery
-        if (pressed) syncNowQueue.Press(); // a Sync now that waits for this answer still goes
         ClockRepair.EndWaits(now, [this, typeof(NativeInventoryCollector)], configuration);
+        // The reset forgets the character, and finding it again resets once more: that happens here, not on the next frame, where it
+        // would drop the press. A Sync now that waits for this answer still goes, for the same character and pairing only.
+        RefreshSessionContext();
+        if (pressed && activeRetainerCharacterContentId == character && activeGeneration == generation) syncNowQueue.Press();
         return false;
     }
 

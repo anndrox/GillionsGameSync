@@ -716,7 +716,7 @@ foreach(var own in new[]{false,true})foreach(var ahead in new double[]{2,-2,5,-5
     void OnServerTime(JsonObject r){var a=r["permissionAuthority"]!.AsObject();var at=DateTime.UtcNow.AddSeconds(ahead);a["issuedAt"]=at;a["expiresAt"]=at.AddSeconds(30);
         foreach(var permission in a["permissions"]!.AsObject())permission.Value!["decidedAt"]=at.AddMinutes(-1);}
     var was=SiteClock.UtcNow-DateTime.UtcNow;var back=was.TotalSeconds>ahead+1.5;
-    p.Pressed=true;await p.Presence(Presence(current,mutate:OnServerTime));Check(p.Pressed,"a Sync now that waited for the answer was dropped");
+    p.Pressed=true;await p.Presence(Presence(current,mutate:OnServerTime));p.NextFrame();Check(p.Pressed,"a Sync now that waited for the answer was dropped");
     Check(p.Resets==(back?1:0)&&p.Generation=="g",$"from {was.TotalSeconds:F1} s: {p.Resets} sessions started over");
     Check(p.Enabled!=back,back?"an answer measured on the wrong clock was used":"the answer was refused");
     Check(p.Repairs==p.Reliability.Count(line=>line=="journal:ClockSet")&&(!back||p.Repairs==1),"kept times and the sync log follow the clock");
