@@ -64,7 +64,8 @@ def run(project, folder):
     result = subprocess.run(['dotnet', str(dll)], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     stopped = re.search(STOPPED[project], result.stdout + result.stderr, re.M)
     passed = re.search(PASSED[project], result.stdout, re.M)
-    return result.returncode, (stopped.group(1) if stopped else None), passed is not None
+    failed = re.findall(r'^FAIL .*', result.stdout, re.M)
+    return result.returncode, (stopped.group(1) if stopped else None), passed is not None, failed
 
 
 def copy(project, base):
@@ -77,9 +78,9 @@ def copy(project, base):
 
 
 def control(project, base):
-    code, stopped, passed = run(project, copy(project, base))
+    code, stopped, passed, failed = run(project, copy(project, base))
     if code != 0 or stopped is not None or not passed:
-        raise SystemExit(f'CONTROL of {project} failed (rc {code}, stopped {stopped!r}); fix the suite before mutating.')
+        raise SystemExit(f'CONTROL of {project} failed (rc {code}, stopped {stopped!r}); fix the suite before mutating.\n' + '\n'.join(failed))
     return f'CONTROL of {project} passed.'
 
 
@@ -89,7 +90,7 @@ def mutate(project, base, label, name, before, after, reason):
     if original.count(before) != 1:
         raise SystemExit(f'Mutation anchor for "{label}" not found exactly once in {name}.')
     (base / at(name)).write_text(original.replace(before, after), encoding='utf-8')
-    code, stopped, passed = run(project, tests)
+    code, stopped, passed, _ = run(project, tests)
     if code == 0 or passed or stopped is None or not stopped.startswith(reason):
         raise SystemExit(f'Missed "{label}": rc {code}, stopped {stopped!r}, expected a stop on {reason!r}.')
     return f'Mutation caught: {label} -> {stopped}'

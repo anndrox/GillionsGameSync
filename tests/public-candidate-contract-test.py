@@ -12,7 +12,7 @@ def old(p):return subprocess.check_output(['git','show',base+':'+p],cwd=r).decod
 assert (r/'docs/public-ui-polish.md').read_text(encoding='utf-8')==old('docs/public-ui-polish.md')
 runtime_base='54492975c7b6ff2f90f3745bcf6bcde12365fbee'
 cs=(r/'GillionsGameSync.csproj').read_text()
-assert '<Version>1.0.31.27</Version>' in cs and 'GILLIONS_PUBLIC_BUILD' in cs
+assert '<Version>1.0.31.28</Version>' in cs and 'GILLIONS_PUBLIC_BUILD' in cs
 assert 'https://xivpf.com/contribute/multiple' not in cs
 # Market (#1615): only an answer from Gillions itself stops sharing. Exactly these places; MarketTests covers them.
 market_changes=[

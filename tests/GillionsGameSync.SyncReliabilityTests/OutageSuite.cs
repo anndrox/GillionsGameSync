@@ -15,6 +15,16 @@ internal enum Fault {
     Busy503, Error503RetryAfter, RateLimited, Refusal, NotCurrent, SiteBusy,
 }
 
+// Tidying up is no check: on Windows another program, such as a virus scanner, can still hold a file a case has just written.
+internal static class TestFolder {
+    internal static void Clear(string folder) {
+        try { Directory.Delete(folder, true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            Console.WriteLine($"Could not delete the temporary folder {Path.GetFileName(folder)}; the test result stands.");
+        }
+    }
+}
+
 internal sealed class FaultServer : HttpMessageHandler {
     // Exception text carries secrets on purpose: none may reach the journal.
     internal const string Secret = "Authorization: Bearer fixture-token-at-least-twenty-four from 203.0.113.45";
@@ -245,6 +255,6 @@ internal sealed class OutageSim : IDisposable {
 
     public void Dispose() {
         http.Dispose(); Log.Dispose();
-        try { Directory.Delete(Folder, true); } catch (IOException) { }
+        TestFolder.Clear(Folder);
     }
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.31.28 (Stable candidate)
+
+Game Sync takes the time from Gillions, so a wrong PC clock no longer matters, and achievements go out without "Sync now". See the [release notes](releases/v1.0.31.28.md).
+
 ## 1.0.31.27 (Stable candidate)
 
 Scrips, Bicolor Gemstones, society currencies and more are sent, the saddlebag no longer shows as empty after a login, teleports and single market board pieces are named in the gil history, unlocks and quests go out within seconds, and a window shows what's new after an update. See the [release notes](releases/v1.0.31.27.md).

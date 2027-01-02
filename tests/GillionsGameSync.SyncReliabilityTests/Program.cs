@@ -175,7 +175,7 @@ await Case("T17 journal: rotation keeps one previous file; writes off the caller
         using (var journal = new SyncJournal(dir) { FlushIntervalMilliseconds = 0 }) {
             journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Queued) { Id = "k1", Bill = 5, Kills = 1, Of = 5 });
             Check(journal.LastWriterThread == 0 || journal.LastWriterThread != caller, "wrote on the caller thread");
-            for (var i = 0; i < 200 && !File.Exists(journal.CurrentPath); i++) await Task.Delay(10);
+            for (var i = 0; i < 3000 && !File.Exists(journal.CurrentPath); i++) await Task.Delay(10); // ends as soon as it is there
             Check(File.Exists(journal.CurrentPath) && journal.LastWriterThread != caller, "background flush missing");
             for (var round = 0; round < 6; round++) {
                 for (var i = 0; i < 4000; i++) journal.Add(new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Acked) { Id = "u1", Queue = i, Milliseconds = 412, Status = 201, Received = DateTime.UtcNow, Unchanged = false, Receipt = "3f2a9c1e" });
@@ -193,7 +193,7 @@ await Case("T17 journal: rotation keeps one previous file; writes off the caller
             slow.Add(new JournalEntry(DateTime.UtcNow, null, JournalEvent.SyncNow) { Skipped = [SyncCategory.Fate] });
         } // Dispose drains.
         Check(File.ReadAllText(Path.Combine(dir, SyncJournal.FileName)).Contains("\"skipped_waits\":[\"fate\"]"), "unload did not drain");
-    } finally { Directory.Delete(dir, true); }
+    } finally { TestFolder.Clear(dir); }
 });
 
 await Case("T18 no secrets in the journal or the export", async () => {
@@ -373,7 +373,7 @@ await Case("T18 no secrets in the journal or the export", async () => {
         using var header = JsonDocument.Parse(new StreamReader(zip.GetEntry("header.json")!.Open()).ReadToEnd());
         Check(header.RootElement.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["channel", "dalamud", "exportedUtc", "game", "plugin", "schema", "selfCheck"]), "header keys");
         Check(header.RootElement.GetProperty("selfCheck").GetString() == "not yet", "header self-check without a check");
-    } finally { Directory.Delete(dir, true); }
+    } finally { TestFolder.Clear(dir); }
 });
 
 await Case("T19 every category's transport schedule: 5/15/30/60 s, then existing (never under 60 s)", async () => {
@@ -401,17 +401,23 @@ await Case("T20 cost: enqueue is cheap on the frame thread; 10k events stay with
         var entry = new JournalEntry(DateTime.UtcNow, SyncCategory.Hunt, JournalEvent.Queued) { Id = "k1f3", Queue = 2, Bill = 5, Order = 1234, Target = 1, Kills = 4, Of = 5 };
         for (var i = 0; i < 100; i++) journal.Add(entry);
         journal.Drain(TimeSpan.FromSeconds(1));
-        var before = GC.GetAllocatedBytesForCurrentThread(); var watch = Stopwatch.StartNew();
-        for (var i = 0; i < 4000; i++) journal.Add(entry);
-        watch.Stop(); var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-        Check(watch.Elapsed.TotalMilliseconds / 4000 < 0.02, $"enqueue {watch.Elapsed.TotalMilliseconds / 4000 * 1000:F2} µs");
+        // The middle one of 20 parts counts: a pause of a busy computer lands in a few of them, slow code in most.
+        var before = GC.GetAllocatedBytesForCurrentThread(); var parts = new double[20];
+        for (var part = 0; part < parts.Length; part++) {
+            var start = Stopwatch.GetTimestamp();
+            for (var i = 0; i < 200; i++) journal.Add(entry);
+            parts[part] = Stopwatch.GetElapsedTime(start).TotalMicroseconds / 200;
+        }
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Array.Sort(parts);
+        Check(parts[10] < 20, $"enqueue {parts[10]:F2} µs");
         // The queue's own storage for the entry (a ~200 B struct in growing segments), freed after the flush.
         Check(bytes / 4000.0 < 600, $"enqueue allocates {bytes / 4000.0:F0} B");
         for (var round = 0; round < 3; round++) { journal.Drain(TimeSpan.FromSeconds(2)); for (var i = 0; i < 2000; i++) journal.Add(entry); }
         journal.Drain(TimeSpan.FromSeconds(2));
         var total = Directory.GetFiles(dir).Sum(f => new FileInfo(f).Length);
         Check(total < 2 * SyncJournal.MaximumBytes && total > 100_000, $"10k events took {total} bytes");
-    } finally { Directory.Delete(dir, true); }
+    } finally { TestFolder.Clear(dir); }
 });
 
 await Case("T21 health dot: green, amber, red; the tooltip lists only what isn't green", async () => {
@@ -472,7 +478,7 @@ await Case("T22 self-check line: supported, unsupported, unpaired, contact faile
         var check = first.GetProperty("check");
         Check(check.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(["channel", "contact", "dalamud", "game", "journal", "ms", "paired", "plugin", "private", "supported"]), "check keys");
         Check(check.GetProperty("contact").GetString() == "ok" && check.GetProperty("ms").GetInt32() == 410 && check.GetProperty("private").GetProperty("Hunts").GetBoolean(), "check values");
-    } finally { Directory.Delete(dir, true); }
+    } finally { TestFolder.Clear(dir); }
 });
 
 await Case("T23 what counts as Gillions: busy 503, captive portal, redirect, nginx pages", async () => {

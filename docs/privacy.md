@@ -108,6 +108,7 @@ The Testing version is for people who help try out new things. It does everythin
 - sends fingerprints of the code it reads the game with, so Gillions can tell when that code has changed
 - keeps the portrait lists Gillions last accepted on your PC, so a list the game hasn't fully loaded doesn't take portraits away from you
 - can show and keep your daily and weekly progress on your PC, if you turn that on. It's never sent
+- has a button that opens the game's own Achievements window. It does that only when you click it
 - notes in its logs how full your housing storage is and some of the items in it, never the address. The logs stay on your PC
 - has **Copy PRIVATE** buttons that copy your hunt bills, your submarines with their names, the FATEs you saw or your daily progress. Only share those with someone you trust
 
