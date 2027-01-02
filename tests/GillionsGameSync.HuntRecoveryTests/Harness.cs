@@ -112,7 +112,7 @@ public sealed partial class Plugin : IDisposable {
     private readonly FixtureClient clientState=new();
     private readonly FixturePlayer playerState=new();
     private SyncRequestPermit CapturePermit(SyncRequestMode mode)=>Permit();
-    internal bool Desynth(uint item)=>AuthorizeDesynthesisCapture()&&desynthesisQueue.Capture(item,null,DateTime.UtcNow,[new(2,1)]);
+    internal bool Desynth(uint item)=>AuthorizeDesynthesisCapture()&&desynthesisQueue.Capture(item,null,SiteClock.UtcNow,[new(2,1)]);
     // The clock can't be moved in a test, so the time of the results set aside is.
     internal int DesynthAside=>((System.Collections.ICollection)DesynthField("aside").GetValue(desynthesisQueue)!).Count;
     internal long DesynthAsideWait=>(long)DesynthField("asideUntil").GetValue(desynthesisQueue)!-Environment.TickCount64;
@@ -210,7 +210,7 @@ public sealed partial class Plugin : IDisposable {
         // Same published freshness/permission filter and preparation call as TickPersonalSync.
         if(!PersonalEnabled("hunt_bills")||!huntCoverageAccepted||!personalAccepted.Contains("hunt_bills"))return null;
         var value=PermissionObservationFilter.FreshPersonal("hunt_bills",payload,FreshFrom("personalHunts"));
-        return value is null?null:huntCoverageSync.Prepare(Owner,value,huntLocal.CoverageEpoch,DateTime.UtcNow,Stopwatch.GetTimestamp());
+        return value is null?null:huntCoverageSync.Prepare(Owner,value,huntLocal.CoverageEpoch,SiteClock.UtcNow,Stopwatch.GetTimestamp());
     }
     internal bool Enabled=>PersonalEnabled("hunt_bills");
     internal DateTime LatestIssued=>(DateTime)typeof(PermissionAuthority).GetField("latestIssued",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(permissionAuthority)!;
